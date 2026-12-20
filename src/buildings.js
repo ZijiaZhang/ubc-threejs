@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { json, unpack, geometry as decode, finishMap } from './assets.js';
+import { json, unpack, geometry as decode, finishMap, inView } from './assets.js';
 
 const finishes = './finishes/';
 const structures = './buildings/';
@@ -141,8 +141,7 @@ async function facade(renderer, reflection) {
   return material;
 }
 
-async function meshFor(row, full, material) {
-  const buffer = await unpack(structures + row.uid + (full ? '' : '-far') + '.bin');
+function meshFor(row, buffer, material) {
   const geometry = decode(buffer);
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   const mesh = new T.Mesh(geometry, material);
@@ -178,10 +177,23 @@ function stairPatch(rows,x,z,level) {
   return {x,z,patch};
 }
 
-export async function createBuildings(scene, renderer, reflection) {
-  const [rows, material, walls] = await Promise.all([
-    json(structures+'index.json'), facade(renderer,reflection), json(finishes+'walls.json')
+export async function createBuildings(scene, renderer, reflection, camera) {
+  const [rows, material, walls, blocks] = await Promise.all([
+    json(structures+'index.json'), facade(renderer,reflection), json(finishes+'walls.json'),
+    json(structures+'horizon/index.json'),
   ]);
+  const cache=new Map();
+  async function silhouette(row,priority) {
+    const [key,start,end]=blocks[row.uid];
+    let pending=cache.get(key);
+    if (!pending) {
+      pending=unpack(structures+'horizon/'+key+'.bin',priority)
+        .catch(error=>{ cache.delete(key); throw error; });
+      cache.set(key,pending);
+      if (cache.size>24) cache.delete(cache.keys().next().value);
+    }
+    return (await pending).slice(start,end);
+  }
   for (const row of rows) {
     row.box = new T.Box3(new T.Vector3().fromArray(row.bounds),new T.Vector3().fromArray(row.bounds,3));
     row.world = row.box.clone().translate(new T.Vector3(...row.origin));
@@ -201,7 +213,33 @@ export async function createBuildings(scene, renderer, reflection) {
       row.mesh = null;
     }
   }
-  let stairs;
+  let stairs, dirty=false, running=0;
+  const wanted=[];
+  function visible(view,row) {
+    const {min,max}=row.world;
+    return inView(view,min.x,min.z,max.x,max.z,18);
+  }
+  async function fetchRow(row,full,priority) {
+    if (row.mesh && row.full===full) return;
+    if (row.pending) {
+      await row.pending;
+      if (!row.wanted || row.mesh && row.full===row.fullTarget) return;
+    }
+    if (!row.wanted || (full && !row.fullTarget)) return;
+    const task=full ? unpack(structures+row.uid+'.bin',priority) : silhouette(row,priority);
+    row.pending=task.then(buffer=>{
+      if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
+      const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material);
+      remove(row);
+      row.mesh=mesh;
+      row.full=full;
+      scene.add(mesh);
+      stairs=null;
+      dirty=true;
+    }).finally(()=>{row.pending=null;});
+    return row.pending;
+  }
+  const lens = {position:null, rotation:{y:0}, projectionMatrix:camera.projectionMatrix};
   return {
     step(x,z,base,previous) {
       const level = previous ?? base;
@@ -218,34 +256,54 @@ export async function createBuildings(scene, renderer, reflection) {
       if (Number.isFinite(result)) return result;
     },
     async update(position, high) {
-      const queue = [];
+      const immediate=[];
+      lens.position=position;
+      lens.rotation.y=position.yaw;
+      wanted.length=0;
       for (const row of rows) {
         const { min, max } = row.world;
-        const d = Math.hypot(Math.max(0,min.x-position.x,position.x-max.x),
+        const d = row.d = Math.hypot(Math.max(0,min.x-position.x,position.x-max.x),
           Math.max(0,min.z-position.z,position.z-max.z));
-        if (d > (high ? 780 : 590) + (row.mesh ? 60 : 0)) {
-          remove(row);
+        row.wanted=d <= (high ? 780 : 590) + (row.mesh ? 60 : 0);
+        if (!row.wanted) {
+          if (row.mesh) {remove(row); stairs=null; dirty=true;}
           continue;
         }
-        const full = d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0);
-        if (!row.mesh || row.full !== full) queue.push({row,full,d});
+        row.fullTarget=d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0);
+        if (row.mesh && row.full===row.fullTarget) continue;
+        wanted.push(row);
+        // The skyline is ready all the way to the original far plane on
+        // entry. Never substitute the skyline mesh for a nearby staircase.
+        const front=visible(lens,row);
+        const full=row.fullTarget && (d<76 || (front && d<128));
+        if (full || (!row.mesh && (front || d<180))) immediate.push({row,full});
       }
-      queue.sort((a,b) => a.d - b.d);
-      // Keep the old mesh resident until its replacement has finished decoding.
-      const next = async () => {
-        while (queue.length) {
-          const {row,full} = queue.shift();
-          const mesh = await meshFor(row, full, full && row.lit ? row.lit : material);
-          remove(row);
-          row.mesh = mesh;
-          row.full = full;
-          scene.add(mesh);
-        }
-      };
-      const changed = queue.length > 0;
-      await Promise.all(Array.from({length:6},next));
-      if (changed) stairs=null;
+      immediate.sort((a,b)=>a.row.d-b.row.d);
+      await Promise.all(immediate.map(({row,full})=>fetchRow(row,full,0)));
+    },
+    stream(view) {
+      const changed=dirty;
+      dirty=false;
+      const now=performance.now();
+      const batch=[];
+      for (const row of wanted) {
+        if (row.pending || row.retryAt>now || row.mesh && row.full===row.fullTarget) continue;
+        const front=visible(view,row);
+        if (!front && row.d>275) continue;
+        const full=row.fullTarget && (front || row.d<=245);
+        const priority=front ? 1 : 2;
+        batch.push({row,full,priority});
+      }
+      batch.sort((a,b)=>a.priority-b.priority||a.row.d-b.row.d);
+      for (const {row,full,priority} of batch) {
+        if (running>=5) break;
+        running++;
+        fetchRow(row,full,priority).catch(error=>{
+          row.retryAt=performance.now()+10000;
+          console.warn('建筑稍后重试',row.code,error);
+        }).finally(()=>running--);
+      }
       return changed;
-    }
+    },
   };
 }

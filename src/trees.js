@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js'
-import { json, unpack } from './assets.js'
+import { json, unpack, texture } from './assets.js'
+import { restoreMeshes, restoreRows } from './plant-codec.js'
 import { geometry } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
 import { leafLighting } from './leaf-light.js'
@@ -221,17 +222,34 @@ const detailed = { tree: 3250000, herb: 820000, shrub: 1460000, stone: 300000 }
 const reduced = { tree: 1080000, herb: 280000, shrub: 520000, stone: 135000 }
 const fullRange = { tree: 52, herb: 13, shrub: 20, stone: 38 }
 const lowRange = { tree: 32, herb: 8, shrub: 12, stone: 23 }
+const meshRange = { tree: 156, shrub: 56, herb: 44, stone: 150 }
+const shortMeshRange = { tree: 88, shrub: 34, herb: 27, stone: 95 }
+const plantPath = './trees/cells/'
 
 export async function createTrees(scene, renderer, camera) {
-  const loader = new THREE.TextureLoader()
   const textures = new Map()
-  const manifest = await json('./trees/canopy.json')
+  const [manifest, trunksData, mall] = await Promise.all([
+    json(plantPath+'index.json'), unpack(plantPath+'trunks.bin'),
+    createMallOaks(scene, renderer, camera), MeshoptSimplifier.ready,
+  ])
   const { models, trees, count } = manifest
-  const files = new Set(models.flatMap(m => [m.sheet, ...m.meshes.map(s => s.map)]).filter(Boolean))
+  // Keep a single sparse copy with the original offsets. Walking and jumping
+  // between destinations never require reallocating or renumbering roots.
+  const data = new ArrayBuffer(manifest.axes + count * 18)
+  restoreRows(data, manifest, trunksData)
+  const requests = new Map()
+  function once(key, task) {
+    if (!requests.has(key)) requests.set(key, task().catch(error => {
+      requests.delete(key)
+      throw error
+    }))
+    return requests.get(key)
+  }
   const leaves = new Set(models.filter(m => m.kind === 'tree')
     .flatMap(m => m.meshes.filter(s => s.cut).map(s => s.map)))
-  async function loadTexture(file) {
-    const map = await loader.loadAsync('./trees/' + file.replace(/\.png$/, '.webp'))
+  async function loadTexture(file, priority) {
+    const image = manifest.aliases?.[file] ?? file
+    const map = await once(image, () => texture('./trees/' + image.replace(/\.png$/, '.webp'), priority))
     // Several leaf textures have white padding. Store premultiplied sRGB
     // so the transparent pixels can't bleach the generated mip levels.
     map.premultiplyAlpha = leaves.has(file)
@@ -241,10 +259,6 @@ export async function createTrees(scene, renderer, camera) {
     map.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy())
     textures.set(file, map)
   }
-  const [data, mall] = await Promise.all([
-    unpack('./trees/canopy.bin'), createMallOaks(scene, renderer, camera),
-    MeshoptSimplifier.ready, ...Array.from(files, loadTexture),
-  ])
 
   const clock = { value: 0 }
   const herbFade = { value: 0 }, shrubFade = { value: 0 }
@@ -252,11 +266,23 @@ export async function createTrees(scene, renderer, camera) {
   group.name = 'Campus planting'
   const jacaranda = models.find(m => m.name.includes('jacaranda'))
   for (const model of models) {
-    const split = MeshoptSimplifier.supported
-    const limit = capacity[model.kind]
     model.near = []
     model.mid = []
     model.leaves = []
+    model.full = []
+    model.trimmed = []
+    model.cards = []
+  }
+  async function prepareMesh(model) {
+    const split = MeshoptSimplifier.supported
+    const limit = capacity[model.kind]
+    await Promise.all([
+      once(model.pack, async () => {
+        const input = await unpack(plantPath + model.pack + '.bin')
+        restoreMeshes(data, models.filter(m => m.pack === model.pack), input)
+      }),
+      ...model.meshes.filter(s => s.map).map(s => loadTexture(s.map, 0)),
+    ])
     model.cost = model.midCost = 0
     for (const s of model.meshes) {
       const g = geometry(data, s)
@@ -278,11 +304,11 @@ export async function createTrees(scene, renderer, camera) {
         }
       }
     }
+  }
+  async function prepareCard(model) {
+    await loadTexture(model.sheet, 1)
     model.far = billboard(group, model, textures, jacaranda)
     if (model.kind === 'shrub' && model.far) fadeAtDistance(model.far.material, shrubFade, model.size[0])
-    model.full = []
-    model.trimmed = []
-    model.cards = []
   }
   scene.add(group)
 
@@ -299,12 +325,16 @@ export async function createTrees(scene, renderer, camera) {
   const beds = new Map()
   const herbs = new Map()
   const trunks = new Map()
-  for (let i = 0; i < count; i++) {
+  function register(i) {
     const x = roots[3 * i], z = roots[3 * i + 2]
     const key = cellKey(Math.floor(x / CELL), Math.floor(z / CELL))
     const grid = i < trees ? trunks : modelAt(i).kind === 'herb' ? herbs : beds
     if (!grid.has(key)) grid.set(key, [])
-    grid.get(key).push(i)
+    // Rocks and shrubs share render bins but arrive in separate downloads.
+    // Preserve the original tie-break order for the triangle budget.
+    const bin = grid.get(key)
+    if (!bin.length || bin[bin.length-1] < i) bin.push(i)
+    else bin.splice(bin.findIndex(id => id > i), 0, i)
     if (i < trees) {
       const oakRadius = mall.radii.get(i)
       // tools/trees.py reserves code 127 for the separate avenue renderer.
@@ -313,7 +343,7 @@ export async function createTrees(scene, renderer, camera) {
       if (oakRadius !== undefined) {
         radius2[i] = (0.23 + oakRadius) ** 2
         collisionReach = Math.max(collisionReach, 0.23 + oakRadius)
-        continue
+        return
       }
       const model = modelAt(i), name = model.name
       const radius = name.includes('jacaranda') ? 0.64 : name.includes('Oak') ? 0.52 :
@@ -334,6 +364,44 @@ export async function createTrees(scene, renderer, camera) {
         Math.hypot(axes[k+1], axes[k+4], axes[k+7])) / 2048
       lodScale[i] = THREE.MathUtils.clamp(modelAt(i).size[0] * scale * 0.62, 0.56, 1)
     }
+  }
+  for (let i = 0; i < trees; i++) register(i)
+
+  // The next request starts after 8 m of walking. Keep enough extra room
+  // for adjacent model tiers, the spawn search and a delayed response.
+  const margin = 32
+  async function prepare(point, high) {
+    const {x, z} = point
+    const reach = high ? meshRange : shortMeshRange
+    const treeRadius = (high ? 780 : 580) + margin
+    const shrubRadius = (high ? 185 : 122) + margin
+    const close = new Set(), cards = new Set(), cells = []
+    for (let i = 0; i < trees; i++) {
+      if (types[i] === 127) continue
+      const d2 = (x - roots[3*i]) ** 2 + (z - roots[3*i+2]) ** 2
+      if (d2 > treeRadius * treeRadius) continue
+      cards.add(modelAt(i))
+      if (d2 <= (reach.tree + 7 + margin) ** 2) close.add(modelAt(i))
+    }
+    for (const cell of manifest.cells) {
+      const d = Math.hypot(Math.max(cell.x0-x, x-cell.x1, 0), Math.max(cell.z0-z, z-cell.z1, 0))
+      const radius = reach[cell.kind] + 3 + margin
+      if (d > (cell.kind === 'shrub' ? shrubRadius : radius)) continue
+      for (const type of cell.types) {
+        if (d <= radius) close.add(models[type])
+        if (models[type].sheet) cards.add(models[type])
+      }
+      if (!cell.loaded) cells.push(once(cell.name, async () => {
+        const input = await unpack(plantPath + cell.name + '.bin', d > radius ? 1 : 0)
+        for (const id of restoreRows(data, manifest, input)) register(id)
+        cell.loaded = true
+      }))
+    }
+    await Promise.all([
+      ...cells,
+      ...Array.from(close, m => once(m, () => prepareMesh(m))),
+      ...Array.from(cards, m => once(m.sheet + ':card', () => prepareCard(m))),
+    ])
   }
 
   function blocked(x, z) {
@@ -405,9 +473,7 @@ export async function createTrees(scene, renderer, camera) {
     lastShadow.copy(shadow)
     const budget = { ...(high ? detailed : reduced) }
     const close = high ? fullRange : lowRange
-    const ranges = high
-      ? { tree: 156, shrub: 56, herb: 44, stone: 150 }
-      : { tree: 88, shrub: 34, herb: 27, stone: 95 }
+    const ranges = high ? meshRange : shortMeshRange
     herbFade.value = ranges.herb
     shrubFade.value = high ? 185 : 122
     const sin = 1 / Math.hypot(1, lens), cos = lens * sin
@@ -437,7 +503,7 @@ export async function createTrees(scene, renderer, camera) {
             if (dist2 > range * range) continue
             const m = modelAt(i), d = Math.sqrt(dist2)
             const retained = old.has(i)
-            if (d > ranges[m.kind] + (retained ? hold : 0)) {
+            if (!m.near.length || d > ranges[m.kind] + (retained ? hold : 0)) {
               // Keep the near surroundings for reflections. Distant shrubs
               // need only a generous guard band around the visible path.
               if (m.far && (treesOnly || d <= range * lodScale[i] &&
@@ -525,5 +591,5 @@ export async function createTrees(scene, renderer, camera) {
     refresh(herbs, ranges.herb, groundCover)
     return dirty || mallDirty
   }
-  return { update, blocked, mall }
+  return { prepare, update, blocked, mall }
 }

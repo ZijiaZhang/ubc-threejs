@@ -1,93 +1,8 @@
 import * as THREE from 'three'
 import { createTurf } from '../tools/groundTurf.js'
-import { json, unpack } from './assets.js'
-
-// Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
-const surfaces = [
-  'grass', 'gravel', 'grass', 'grass', 'grass', 'grass', 'gravel', 'grass', 'grass',
-  'gravel', 'gravel', 'asphalt', 'stone', 'asphalt', 'asphalt', 'asphalt', 'stone',
-  'stone', 'water', 'water', 'stone', 'asphalt', 'asphalt', 'asphalt',
-]
-const WIDTH = 256
-const key = (i, j) => i + 64 * j
-
-// A sector can contain 400k triangles. Bin only sectors underfoot, then
-// refine each visited 16 m block to a metre for footsteps and grass roots.
-function bins(x, z, pitch, xyz, index, count, parent) {
-  const grid = Array.from({ length: 256 }, () => [])
-  const last = parent ? parent.length : count / 3
-  for (let i = 0; i < last; i++) {
-    const t = parent ? parent[i] : i * 3
-    const a = 3 * index[t], b = 3 * index[t + 1], c = 3 * index[t + 2]
-    const x0 = Math.max(0, Math.floor((Math.min(xyz[a], xyz[b], xyz[c]) - x) / pitch))
-    const x1 = Math.min(15, Math.floor((Math.max(xyz[a], xyz[b], xyz[c]) - x) / pitch))
-    const z0 = Math.max(0, Math.floor((Math.min(xyz[a+2], xyz[b+2], xyz[c+2]) - z) / pitch))
-    const z1 = Math.min(15, Math.floor((Math.max(xyz[a+2], xyz[b+2], xyz[c+2]) - z) / pitch))
-    for (let j = z0; j <= z1; j++) {
-      for (let k = x0; k <= x1; k++) grid[j * 16 + k].push(t)
-    }
-  }
-  return grid
-}
-
-function sampler(ox, oz, xyz, ns, finish, index, count) {
-  let blocks
-  const cells = []
-  return function sample(x, z) {
-    const u = Math.floor(x - ox), v = Math.floor(z - oz)
-    if (u < 0 || u >= WIDTH || v < 0 || v >= WIDTH) return null
-    const bx = u >> 4, bz = v >> 4, block = bx + 16 * bz
-    blocks ??= bins(ox, oz, 16, xyz, index, count)
-    cells[block] ??= bins(ox + 16 * bx, oz + 16 * bz, 1, xyz, index, count, blocks[block])
-    const nearby = cells[block][(u & 15) + 16 * (v & 15)]
-    for (let i = 0; i < nearby.length; i++) {
-      const t = nearby[i]
-      const a = 3 * index[t], b = 3 * index[t+1], c = 3 * index[t+2]
-      const dx = x - xyz[a], dz = z - xyz[a+2]
-      const abx = xyz[b] - xyz[a], abz = xyz[b+2] - xyz[a+2]
-      const acx = xyz[c] - xyz[a], acz = xyz[c+2] - xyz[a+2]
-      const det = abx * acz - acx * abz
-      if (Math.abs(det) < 1e-9) continue
-      const wb = (dx * acz - dz * acx) / det
-      if (wb < -1e-6 || wb > 1.000001) continue
-      const wc = (dz * abx - dx * abz) / det
-      const wa = 1 - wb - wc
-      if (wc < -1e-6 || wa < -1e-6) continue
-      const kind = finish[2 * index[t]]
-      return {
-        y: xyz[a+1]*wa + xyz[b+1]*wb + xyz[c+1]*wc,
-        surface: surfaces[kind], kind,
-        verge: (finish[2*index[t]+1]*wa + finish[2*index[t+1]+1]*wb + finish[2*index[t+2]+1]*wc) / 255,
-        nx: (ns[a]*wa + ns[b]*wb + ns[c]*wc) / 127,
-        nz: (ns[a+2]*wa + ns[b+2]*wb + ns[c+2]*wc) / 127,
-      }
-    }
-    return null
-  }
-}
-
-async function loadTile(tile, material) {
-  const bytes = await unpack(`./ground/${tile.name}.ubg`)
-  const [n, count, paint] = new Uint32Array(bytes, 0, 3)
-  const Index = n < 65536 ? Uint16Array : Uint32Array
-  const xyz = new Float32Array(bytes, 12, 3*n)
-  const index = new Index(bytes, 12 + 12*n, count)
-  const ns = new Int8Array(bytes, bytes.byteLength - 5*n, 3*n)
-  const finish = new Uint8Array(bytes, bytes.byteLength - 2*n, 2*n)
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(xyz, 3))
-  geometry.setAttribute('normal', new THREE.BufferAttribute(ns, 3, true))
-  geometry.setAttribute('finish', new THREE.BufferAttribute(finish, 2))
-  geometry.setIndex(new THREE.BufferAttribute(index, 1))
-  const mesh = new THREE.Mesh(geometry, material)
-  mesh.name = tile.name
-  mesh.receiveShadow = true
-  mesh.matrixAutoUpdate = false
-  return {
-    mesh,
-    sample: sampler(tile.x, tile.z, xyz, ns, finish, index, count - paint),
-  }
-}
+import { json, texture, refine, scan as layered } from './assets.js'
+import { terrainCells } from './terrain-cells.js'
+import { createFallback } from './terrain-fallback.js'
 
 // The avenue widens and curves at its south end. Index actual trunks in
 // two-metre squares in the Garden frame, with a 2.1 m root-zone overlap.
@@ -169,79 +84,50 @@ function oakBeds() {
 
 export async function createGround(scene, renderer) {
   const oaks = oakBeds()
-  const [names, material, turf] = await Promise.all([
-    json('./ground/tiles.json'), groundMaterial(renderer, oaks.uniforms), createTurf(scene),
+  const surface = groundMaterial(renderer, oaks.uniforms)
+  const [rows, material, turf, fallback] = await Promise.all([
+    json('./ground/cells/index.json'), surface, createTurf(scene), createFallback(scene, surface),
   ])
-  const tiles = names.map(name => {
-    const [, col, row] = name.split('_')
-    const i = +col - 5, j = 12 - row
-    return { name, key: key(i, j), x: i * WIDTH, z: j * WIDTH }
-  })
-  const active = new Map(), requests = new Map()
-  let generation = 0
-  let last
-
-  function query(x, z) {
-    const id = key(Math.floor(x / WIDTH), Math.floor(z / WIDTH))
-    return active.get(id)?.sample(x, z) ?? null
-  }
-  function sample(x, z) {
-    // Independent Godot surface compression can open sub-centimetre cracks
-    // between two adjoining materials. Keep intentional stair cutouts open.
-    return query(x, z) ?? query(x + .006, z) ?? query(x - .006, z)
-      ?? query(x, z + .006) ?? query(x, z - .006)
-  }
-
+  const { update, sample, stream, lawn } = terrainCells(scene, rows, material, fallback, turf, oaks.growth)
   function setOaks(sites) {
     oaks.set(sites)
-    if (last) {
-      turf.clear()
-      turf.update(last.x, last.z, query, last.high, oaks.growth)
-    }
+    turf.clear()
+    lawn()
   }
-
-  async function update({ x, z }, high = true) {
-    const current = ++generation
-    const radius = high ? 790 : 585
-    const needed = new Set(), additions = []
-    for (const tile of tiles) {
-      const dx = Math.max(0, tile.x - x, x - tile.x - WIDTH)
-      const dz = Math.max(0, tile.z - z, z - tile.z - WIDTH)
-      const id = tile.key
-      if (Math.hypot(dx, dz) > radius + (active.has(id) ? 48 : 0)) continue
-      needed.add(id)
-      if (active.has(id)) continue
-      if (!requests.has(id)) {
-        requests.set(id, loadTile(tile, material).finally(() => requests.delete(id)))
+  function materials(point,radius,step,priority) {
+    // Don't wait on the road scans when the walker starts on a footpath.
+    // Inspect the actual terrain, including the adjoining surface at curbs.
+    const surfaces=new Set()
+    for (let i=-radius;i<=radius;i+=step) for (let j=-radius;j<=radius;j+=step) {
+      const k=sample(point.x+i,point.z+j)?.kind
+      if (k==null || k===1 || k===6) continue
+      if (k<=8) surfaces.add('grass')
+      else if (k===11 || k===13 || k===14 || k===15 || k>=21) surfaces.add('asphalt')
+      else {
+        if (k===12 || k===17) surfaces.add('paving')
+        surfaces.add('grit')
       }
-      additions.push(requests.get(id).then(data => [id, data]))
     }
-    const loaded = await Promise.all(additions)
-    if (current !== generation) return
-    for (const [id, data] of active) {
-      if (needed.has(id)) continue
-      scene.remove(data.mesh)
-      data.mesh.geometry.dispose()
-      active.delete(id)
-    }
-    for (const [id, data] of loaded) {
-      active.set(id, data)
-      scene.add(data.mesh)
-    }
-    last = { x, z, high }
-    turf.update(x, z, query, high, oaks.growth)
+    return Promise.all([...surfaces].map(id=>material.near(id,priority)))
   }
-
-  return { update, sample, setOaks }
+  async function around(point, high) {
+    await update(point,high)
+    await materials(point,2,1,0)
+  }
+  return { update:around, sample, stream, setOaks, prepareScans:point=>materials(point,18,3,2) }
 }
 
 async function groundMaterial(renderer, oakUniforms) {
-  const loader = new THREE.TextureLoader()
+  const original = {}
   const textures = {}
   const jobs = []
   async function scan(id, file, color = false, mask = false) {
-    const tex = await loader.loadAsync('./ground/' + file)
     const hardscape = /^(paving|grit|asphalt|grass)/.test(id)
+    const paired=id==='grassDetail'||id==='asphaltDetail'
+    const url='./ground/'+file
+    const tex = paired ? await texture('./mips/'+file+'.png') :
+      hardscape ? await layered(url) : await texture(url)
+    if (tex.loadOriginal) original[id]=tex.loadOriginal
     tex.anisotropy = mask ? 1 : Math.min(hardscape ? 16 : 8, renderer.capabilities.getMaxAnisotropy())
     if (id !== 'roadCondition') tex.wrapS = tex.wrapT = THREE.RepeatWrapping
     if (color) tex.colorSpace = THREE.SRGBColorSpace
@@ -259,33 +145,44 @@ async function groundMaterial(renderer, oakUniforms) {
   // Batch two equal-format detail maps as independent layers, retaining
   // full resolution, repeat wrapping and separate mip chains.
   const layers = [textures.grassDetail.value, textures.asphaltDetail.value]
-  const {width, height} = layers[0].image
-  const layer = 4 * width * height
-  const pixels = new Uint8Array(layer * layers.length)
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d', { willReadFrequently:true })
-  // DataArrayTexture is uploaded without the TextureLoader Y flip.
-  ctx.setTransform(1, 0, 0, -1, 0, height)
-  layers.forEach(({image}, i) => {
-    if (image.width !== width || image.height !== height) throw Error('地表细节层尺寸不一致')
-    ctx.drawImage(image, 0, 0)
-    pixels.set(ctx.getImageData(0, 0, width, height).data, i * layer)
+  function combine(layers) {
+    const {width, height} = layers[0].image
+    const layer = 4 * width * height
+    const pixels = new Uint8Array(layer * layers.length)
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d', { willReadFrequently:true })
+    // DataArrayTexture is uploaded without the TextureLoader Y flip.
+    ctx.setTransform(1, 0, 0, -1, 0, height)
+    layers.forEach(({image}, i) => {
+      if (image.width !== width || image.height !== height) throw Error('地表细节层尺寸不一致')
+      ctx.drawImage(image, 0, 0)
+      pixels.set(ctx.getImageData(0, 0, width, height).data, i * layer)
+    })
+    const detail = new THREE.DataArrayTexture(pixels,width,height,layers.length)
+    detail.wrapS = detail.wrapT = THREE.RepeatWrapping
+    detail.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy())
+    detail.minFilter = THREE.LinearMipmapLinearFilter
+    detail.magFilter = THREE.LinearFilter
+    detail.generateMipmaps = true
+    detail.needsUpdate = true
+    return detail
+  }
+  const detail=combine(layers)
+  original.grassDetail=original.asphaltDetail=refine(async priority=>{
+    const maps=await Promise.all(['grass','asphalt'].map(id=>texture('./ground/'+id+'-detail.jpg',priority)))
+    const next=combine(maps)
+    textures.surfaceDetail.value.dispose()
+    textures.surfaceDetail.value=next
   })
-  const detail = new THREE.DataArrayTexture(pixels,width,height,layers.length)
-  detail.wrapS = detail.wrapT = THREE.RepeatWrapping
-  detail.anisotropy = layers[0].anisotropy
-  detail.minFilter = THREE.LinearMipmapLinearFilter
-  detail.magFilter = THREE.LinearFilter
-  detail.generateMipmaps = true
-  detail.needsUpdate = true
   delete textures.grassDetail
   delete textures.asphaltDetail
   textures.surfaceDetail = { value:detail }
 
   const time = { value: 0 }
   const material = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })
+  material.near=(id,priority)=>Promise.all([original[id+'Color'](priority),original[id+'Detail'](priority)])
   material.userData.surfaceLight = true
   material.onBeforeRender = () => { time.value = performance.now() * .001 }
   material.onBeforeCompile = shader => {

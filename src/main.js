@@ -6,7 +6,7 @@ import { createProps } from './props.js';
 import { createTrees } from './trees.js';
 import { Soundscape } from './sound.js';
 import { walker, footprints } from './walk.js';
-import { json } from './assets.js';
+import { json, traffic, streamScans } from './assets.js';
 import { atlas } from './map.js';
 import { controls } from './controls.js';
 import { createHorizon } from './horizon.js';
@@ -61,24 +61,51 @@ async function init() {
     fail(new Error('显卡上下文已断开，请重新载入'));
   });
   progress(10,'读取地形与植被');
-  const [data,ground,props,buildings,trees] = await Promise.all([
-    json('./places.json'),createGround(scene,renderer),createProps(scene,renderer,light.reflection),
-    createBuildings(scene,renderer,light.reflection),createTrees(scene,renderer,camera),light.setSky(state.gold)
+  const data=await json('./places.json');
+  const places=data.places;
+  const first = {...(places[Number(params.get('place') ?? 2)] ?? places[2])};
+  const preset = params.get('view');
+  if (Object.hasOwn(lightingViews,preset)) Object.assign(first,lightingViews[preset]);
+  for (const key of ['yaw','pitch']) {
+    const degrees=Number(params.get(key)), limit=key==='yaw'?360:80;
+    if (params.has(key) && Number.isFinite(degrees))
+      first[key]=T.MathUtils.degToRad(T.MathUtils.clamp(degrees,-limit,limit));
+  }
+  const [ground,props,buildings,trees] = await Promise.all([
+    createGround(scene,renderer),createProps(scene,renderer,light.reflection),
+    createBuildings(scene,renderer,light.reflection,camera),createTrees(scene,renderer,camera),
+    light.setSky(state.gold,first,state.distant)
   ]);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
   const view = walker(camera,{ground,props,buildings,trees},walls);
-  const places = data.places;
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,bake:light.bake});
   const last = new T.Vector3(Infinity,0,0);
   let pending = null;
-  function loadAround(point) {
+  let nextStream=0, probeDue=0, scanDirty=true;
+  function warmMaterials() {
+    scanDirty=false;
+    const point=view.position.clone();
+    Promise.all([streamScans(scene,renderer,camera,point),ground.prepareScans(point),trees.mall.prepareBark(point)])
+      .catch(error=>{
+        console.warn('材质稍后重试',error);
+        setTimeout(()=>{scanDirty=true;},12000);
+      });
+  }
+  function loadAround(point,yaw=view.yaw) {
+    point.yaw=yaw;
+    // Lead the next terrain disk along the actual path, including strafing.
+    // A map jump instead uses its selected camera heading.
+    const dx=point.x-last.x,dz=point.z-last.z,d=Math.hypot(dx,dz);
+    point.travelYaw=d>1 && d<24 && !state.busy ? Math.atan2(-dx,-dz) : yaw;
     last.copy(point);
     pending = Promise.all([
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
+      trees.prepare(point,state.distant),light.prepare(point,state.distant),
     ]).then(()=>{
       trees.mall.floor(point,ground.sample);
+      scanDirty=true;
       light.bind();
       light.invalidate();
     }).finally(()=>{pending=null;});
@@ -110,7 +137,7 @@ async function init() {
     show('正在前往' + (place.zh || place.name));
     try {
       await pending;
-      await loadAround(new T.Vector3(place.x,0,place.z));
+      await loadAround(new T.Vector3(place.x,0,place.z),place.yaw);
       progress(85,'计算光影与环境反射');
       if (!view.enter(place)) {
         if (initial) throw new Error('起点缺少可行走地面');
@@ -133,19 +160,20 @@ async function init() {
     try {
       await pending;
       light.quality(high,state.distant);
-      trees.update(camera.position,state.distant);
       await loadAround(view.position.clone());
+      trees.update(camera.position,state.distant);
       reveal();
     } catch (error) { fail(error); }
   }
   async function changeSky() {
     if (state.busy) return;
-    state.busy = true;
-    input.reset();
+    show('读取附近的光照');
     state.gold = !state.gold;
     try {
-      await light.setSky(state.gold);
-      state.busy = false;
+      await pending;
+      await light.setSky(state.gold,{x:view.position.x,z:view.position.z,yaw:view.yaw},state.distant);
+      trees.update(camera.position,state.distant);
+      reveal();
     } catch(error) { fail(error); }
   }
   let time=0, frames=0, start=0;
@@ -160,6 +188,25 @@ async function init() {
     const {x,z} = view.position;
     sound.update(dt,x,z,view.yaw,view.speed,view.surface);
     if (!pending && Math.hypot(last.x-x,last.z-z)>8) loadAround(view.position.clone()).catch(fail);
+    if (scanDirty) warmMaterials();
+    const fieldChanged=light.stream(camera,state.distant);
+    if (fieldChanged && !probeDue) probeDue=now+1800;
+    if (now>=nextStream && !pending) {
+      nextStream=now+170;
+      const exterior=buildings.stream(camera,state.distant);
+      const street=props.stream(camera,state.distant);
+      const terrain=ground.stream(camera,state.distant);
+      if (terrain) trees.mall.floor(camera.position,ground.sample);
+      if (exterior || street || terrain) {
+        light.bind();
+        light.invalidate();
+        if (!probeDue) probeDue=now+1200;
+      }
+    }
+    if (probeDue && now>=probeDue) {
+      light.invalidate(true);
+      probeDue=0;
+    }
     if (trees.update(camera.position,state.distant)) light.invalidate();
     horizon.update(camera.position,state.gold);
     props.reflect(camera,state.high,state.gold);
@@ -173,20 +220,14 @@ async function init() {
     }
   }
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {camera,scene,renderer,state,go,view,places,sound,ground,light,trees};
+    window.campus = {camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic};
   }
-  const first = {...(places[Number(params.get('place') ?? 2)] ?? places[2])};
-  const preset = params.get('view');
-  if (Object.hasOwn(lightingViews,preset)) Object.assign(first,lightingViews[preset]);
-  for (const key of ['yaw','pitch']) {
-    const degrees=Number(params.get(key)), limit=key==='yaw'?360:80;
-    if (params.has(key) && Number.isFinite(degrees))
-      first[key]=T.MathUtils.degToRad(T.MathUtils.clamp(degrees,-limit,limit));
-  }
+
   await go(first,true);
   observer.disconnect();
   meter.textContent='';
   renderer.setAnimationLoop(tick);
+  window.addEventListener('resize',()=>{scanDirty=true;});
 }
 
 init().catch(fail);

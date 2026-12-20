@@ -1,0 +1,254 @@
+import * as THREE from 'three'
+import { inView, unpack } from './assets.js'
+import { decodeTerrain } from './terrain-codec.js'
+
+// Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
+const surfaces = [
+  'grass', 'gravel', 'grass', 'grass', 'grass', 'grass', 'gravel', 'grass', 'grass',
+  'gravel', 'gravel', 'asphalt', 'stone', 'asphalt', 'asphalt', 'asphalt', 'stone',
+  'stone', 'water', 'water', 'stone', 'asphalt', 'asphalt', 'asphalt',
+]
+const WIDTH = 256
+const key = (i, j) => i + 64 * j
+
+// A sector can contain 400k triangles. Bin only sectors underfoot, then
+// refine each visited 16 m block to a metre for footsteps and grass roots.
+function bins(x, z, pitch, xyz, index, count, parent) {
+  const grid = Array.from({ length: 256 }, () => [])
+  const last = parent ? parent.length : count / 3
+  for (let i = 0; i < last; i++) {
+    const t = parent ? parent[i] : i * 3
+    const a = 3 * index[t], b = 3 * index[t + 1], c = 3 * index[t + 2]
+    const x0 = Math.max(0, Math.floor((Math.min(xyz[a], xyz[b], xyz[c]) - x) / pitch))
+    const x1 = Math.min(15, Math.floor((Math.max(xyz[a], xyz[b], xyz[c]) - x) / pitch))
+    const z0 = Math.max(0, Math.floor((Math.min(xyz[a+2], xyz[b+2], xyz[c+2]) - z) / pitch))
+    const z1 = Math.min(15, Math.floor((Math.max(xyz[a+2], xyz[b+2], xyz[c+2]) - z) / pitch))
+    for (let j = z0; j <= z1; j++) {
+      for (let k = x0; k <= x1; k++) grid[j * 16 + k].push(t)
+    }
+  }
+  return grid
+}
+
+function sampler(ox, oz, {xyz, ns, finish, index, paint, sources}) {
+  const count = index.length - paint
+  let blocks
+  const cells = []
+  return function sample(x, z) {
+    const u = Math.floor(x - ox), v = Math.floor(z - oz)
+    if (u < 0 || u >= WIDTH || v < 0 || v >= WIDTH) return null
+    const bx = u >> 4, bz = v >> 4, block = bx + 16 * bz
+    blocks ??= bins(ox, oz, 16, xyz, index, count)
+    cells[block] ??= bins(ox + 16 * bx, oz + 16 * bz, 1, xyz, index, count, blocks[block])
+    const nearby = cells[block][(u & 15) + 16 * (v & 15)]
+    for (let i = 0; i < nearby.length; i++) {
+      const t = nearby[i]
+      const a = 3 * index[t], b = 3 * index[t+1], c = 3 * index[t+2]
+      const dx = x - xyz[a], dz = z - xyz[a+2]
+      const abx = xyz[b] - xyz[a], abz = xyz[b+2] - xyz[a+2]
+      const acx = xyz[c] - xyz[a], acz = xyz[c+2] - xyz[a+2]
+      const det = abx * acz - acx * abz
+      if (Math.abs(det) < 1e-9) continue
+      const wb = (dx * acz - dz * acx) / det
+      if (wb < -1e-6 || wb > 1.000001) continue
+      const wc = (dz * abx - dx * abz) / det
+      const wa = 1 - wb - wc
+      if (wc < -1e-6 || wa < -1e-6) continue
+      const kind = finish[2 * index[t]]
+      return {
+        y: xyz[a+1]*wa + xyz[b+1]*wb + xyz[c+1]*wc,
+        surface: surfaces[kind], kind, order: sources ? sources[t / 3] : t / 3,
+        verge: (finish[2*index[t]+1]*wa + finish[2*index[t+1]+1]*wb + finish[2*index[t+2]+1]*wc) / 255,
+        nx: (ns[a]*wa + ns[b]*wb + ns[c]*wc) / 127,
+        nz: (ns[a+2]*wa + ns[b+2]*wb + ns[c+2]*wc) / 127,
+      }
+    }
+    return null
+  }
+}
+
+function meshFor(cell, data, material) {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(data.xyz, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(data.ns, 3, true))
+  geometry.setAttribute('finish', new THREE.BufferAttribute(data.finish, 2))
+  geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
+  geometry.computeBoundingSphere()
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = cell.name
+  mesh.receiveShadow = true
+  mesh.matrixAutoUpdate = false
+  return mesh
+}
+
+function distance(cell, x, z) {
+  const dx = Math.max(0, cell.x0 - x, x - cell.x1)
+  const dz = Math.max(0, cell.z0 - z, z - cell.z1)
+  return Math.sqrt(dx * dx + dz * dz)
+}
+
+// Exact cells are immutable. Only the dense central sectors subdivide.
+// Their measured bounds overlap where a triangle crosses a split line.
+export function terrainCells(scene, rows, material, fallback, turf, growth) {
+  const sectors = new Map(), byName = new Map(), cells = []
+  for (const [name, tiles] of rows) {
+    const [, col, row] = name.split('_')
+    const i = +col - 5, j = 12 - row
+    const sector = { x: i * WIDTH, z: j * WIDTH, loaded: 0, total: tiles.length, tiles: [] }
+    sectors.set(key(i, j), sector)
+    byName.set(name, sector)
+    for (const [index, [x0, z0, x1, z1]] of tiles.entries()) {
+      const cell = { name: name + '.' + index, sector, x0, z0, x1, z1, retry: 0 }
+      sector.tiles.push(cell)
+      cells.push(cell)
+    }
+  }
+
+  function query(x, z) {
+    const sector = sectors.get(key(Math.floor(x / WIDTH), Math.floor(z / WIDTH)))
+    if (!sector) return null
+    let best = null
+    for (const cell of sector.tiles) {
+      if (!cell.sample || x < cell.x0 || z < cell.z0 || x > cell.x1 || z > cell.z1) continue
+      const hit = cell.sample(x, z)
+      if (hit && (!best || hit.order < best.order)) best = hit
+    }
+    return best
+  }
+
+  function sample(x, z) {
+    // Independent Godot surfaces can open sub-centimetre cracks at a seam.
+    // Do not bridge intentional stair cutouts or walk on the temporary mesh.
+    const hit = query(x, z) ?? query(x + .006, z) ?? query(x - .006, z)
+      ?? query(x, z + .006) ?? query(x, z - .006)
+    if (!hit) return null
+    const { order, ...result } = hit
+    return result
+  }
+
+  let eye, radius, high, revision = 0, waiting = false
+  let dirty = false, changedLawn = false, queued = [], pending = 0
+
+  function lawn() {
+    if (!eye) return
+    const missing = cells.filter(t => !t.mesh && distance(t, eye.x, eye.z) <= (high ? 144 : 100))
+    function ready(x, z, size) {
+      return !missing.some(t => x < t.x1 && z < t.z1 && x + size > t.x0 && z + size > t.z0)
+    }
+    turf.update(eye.x, eye.z, query, high, growth, ready)
+    changedLawn = false
+  }
+
+  function refresh() {
+    fallback.update(eye.x, eye.z, radius, name => {
+      const sector = byName.get(name)
+      return !sector || sector.loaded === sector.total
+    })
+    if (changedLawn) lawn()
+    dirty = false
+  }
+
+  function load(cell, priority) {
+    const path = './ground/cells/' + cell.name + '.bin'
+    if (cell.request) {
+      // assets.js promotes a queued prefetch when it becomes a footstep.
+      if (priority < cell.priority) {
+        cell.priority = priority
+        unpack(path, priority).catch(() => {})
+      }
+      return cell.request
+    }
+    cell.priority = priority
+    cell.request = unpack(path, priority).then(bytes => {
+      const d = distance(cell, eye.x, eye.z)
+      if (d > radius + 48) return // Completed after a jump.
+      const data = decodeTerrain(bytes)
+      cell.mesh = meshFor(cell, data, material)
+      cell.sample = sampler(cell.sector.x, cell.sector.z, data)
+      scene.add(cell.mesh)
+      cell.sector.loaded++
+      if (d <= (high ? 144 : 100)) changedLawn = true
+      dirty = true
+    }).finally(() => { cell.request = null })
+    return cell.request
+  }
+
+  async function update({ x, z, yaw, travelYaw = yaw }, distant = true) {
+    const current = ++revision
+    waiting = true
+    queued = []
+    eye = { x, z }
+    high = distant
+    radius = distant ? 790 : 585
+    // On a jump, include another 15 metres in the initial view. Keep a
+    // complete disk behind us for stairs, collision and the densest turf.
+    const facing = Number.isFinite(travelYaw)
+    const fx = facing ? x - 15 * Math.sin(travelYaw) : x
+    const fz = facing ? z - 15 * Math.cos(travelYaw) : z
+    const close = []
+    for (const cell of cells) {
+      if (cell.mesh && distance(cell, x, z) > radius + 48) {
+        scene.remove(cell.mesh)
+        cell.mesh.geometry.dispose()
+        cell.mesh = cell.sample = null
+        cell.sector.loaded--
+      }
+      if (!cell.mesh && distance(cell, fx, fz) <= (facing ? 44 : 37)) close.push(cell)
+    }
+    close.sort((a, b) => distance(a, x, z) - distance(b, x, z))
+    try {
+      await Promise.all(close.map(t => load(t, 0)))
+      if (current !== revision) return
+      changedLawn = true
+      refresh()
+    } finally {
+      if (current === revision) waiting = false
+    }
+  }
+
+  // Keep only a few transfers in the shared scheduler. Each camera refresh
+  // replaces the remainder, so a turn outranks stale offscreen prefetch.
+  function pump() {
+    while (queued.length && pending < 4 && !waiting) {
+      // Reserve two slots for a sudden turn. Offscreen transfers also
+      // share the global prefetch queue with textures and buildings.
+      if (pending >= 2 && queued[queued.length - 1].priority === 2) break
+      const { cell, priority } = queued.pop()
+      if (cell.mesh || cell.request) continue
+      pending++
+      load(cell, priority).catch(error => {
+        cell.retry = performance.now() + 5000
+        console.warn('Terrain cell will retry', cell.name, error)
+      }).finally(() => {
+        pending--
+        pump()
+      })
+    }
+  }
+
+  function stream(camera, distant = high) {
+    if (!eye || waiting) return false
+    const changed = dirty
+    if (changed) refresh()
+    const {x, z} = camera.position, now = performance.now()
+    queued = []
+    for (const cell of cells) {
+      if (cell.mesh || now < cell.retry) continue
+      const d = distance(cell, x, z)
+      if (d > (distant ? 790 : 585)) continue
+      const visible = inView(camera, cell.x0, cell.z0, cell.x1, cell.z1, 10)
+      if (!visible && d>145) continue
+      const priority = visible || d < 68 ? 1 : 2
+      if (cell.request) {
+        if (priority < cell.priority) load(cell, priority)
+        continue
+      }
+      queued.push({ cell, priority, cost: d + (visible ? 0 : d < 68 ? 62 : 850) })
+    }
+    queued.sort((a, b) => b.cost - a.cost)
+    pump()
+    return changed
+  }
+
+  return { update, sample, stream, lawn }
+}

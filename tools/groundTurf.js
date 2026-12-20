@@ -199,7 +199,7 @@ export async function createTurf(scene) {
     }
   }
 
-  function update(x, z, sample, high = true, growth) {
+  function update(x, z, sample, high = true, growth, ready) {
     const quality = high ? 0 : 1
     const next = new Set()
     const queue = []
@@ -214,7 +214,11 @@ export async function createTurf(scene) {
           if (d > MARGIN) continue
           const key = quality + ':' + cell + ':' + i + ':' + j
           next.add(key)
-          if (!cells.has(key)) queue.push({ i, j, key, d, patch })
+          // Wait for every triangle crossing the patch before committing
+          // its seeded pattern. A partial patch must not be cached as empty.
+          if (!cells.has(key) && (!ready || ready(i * cell, j * cell, cell))) {
+            queue.push({ i, j, key, d, patch })
+          }
         }
       }
     }

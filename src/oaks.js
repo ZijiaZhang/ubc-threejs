@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { json, unpack } from './assets.js'
+import { json, unpack, texture, scan } from './assets.js'
+import { unpackOak } from './oak-codec.js'
 import { geometry } from './plant-geometry.js'
 import { createLitter } from './oak-floor.js'
 import { createRoots } from './oak-roots.js'
@@ -137,11 +138,11 @@ function oakMaterial(textures, state, leaf, depth, tier) {
 }
 
 export async function createMallOaks(scene,renderer,camera) {
-  const loader=new T.TextureLoader()
   const [sites,info,data,anchorData,bark,relief,foliage,detail]=await Promise.all([
-    json('./trees/mall.json'),json(source+'oak.json'),unpack(source+'oak.bin'),
+    json('./trees/mall.json'),json(source+'oak.json'),unpackOak(),
     unpack(source+'anchors.bin'),
-    ...['bark','relief','leaf','leaf-detail'].map(name=>loader.loadAsync(source+name+'.webp')),
+    scan(source+'bark.webp'),scan(source+'relief.webp'),
+    texture(source+'leaf.webp'),texture(source+'leaf-detail.webp'),
   ])
   for (const tex of [bark,relief,foliage,detail]) {
     tex.flipY=false
@@ -247,5 +248,9 @@ export async function createMallOaks(scene,renderer,camera) {
     roots(position,sample)
     scatter(position,sample)
   }
-  return {place,update,radii,group,trunks,floor}
+  function prepareBark(point) {
+    if (trunks.some(t=>Math.hypot(point.x-t.x,point.z-t.z)<36))
+      return Promise.all([bark.loadOriginal(),relief.loadOriginal()])
+  }
+  return {place,update,radii,group,trunks,floor,prepareBark}
 }

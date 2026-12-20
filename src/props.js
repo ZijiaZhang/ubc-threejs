@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { geometry, json, unpack, finishMap } from './assets.js';
+import { geometry, json, unpack, finishMap, inView } from './assets.js';
 import { createFountain } from './fountain.js';
 
 // Each mesh contains its world-space coordinates, sRGB swatch and finish family.
@@ -148,6 +148,9 @@ const highRange = [366,212,118], highReduction = [0,70,58];
 const lowRange = [226,120,64], lowReduction = [0,36,28];
 const retain = [28,18,14];
 const lead = 10; // The walker requests another batch every 8 metres.
+// The first frame covers a full turn, every collision surface near the
+// walker and the complete 16 m fallback search when entering a destination.
+const initial = [32,26,18];
 
 function rangeFor(tile,high) {
   const {tier,density} = tile;
@@ -156,15 +159,19 @@ function rangeFor(tile,high) {
   return 2*Math.round(metres*.5);
 }
 
+function casts(parent,high) {
+  const {tier,d}=parent;
+  return tier===0 ? d<180 : tier===1 && d<(high ? 116 : 78);
+}
+
 function configure(tile,high) {
-  const {mesh,tier,d} = tile;
+  const {mesh,parent} = tile;
   // Keep the detail bands inside the useful depth range of the sun atlas.
-  mesh.castShadow = tier===0 ? d<180 : tier===1 && d<(high ? 116 : 78);
+  mesh.castShadow = casts(parent,high);
   if (tile.high===high) return;
   tile.high = high;
-  tile.metres = rangeFor(tile,high);
   const range = mesh.geometry.attributes.siteRange;
-  range.array.fill(tile.metres/2);
+  range.array.fill(parent.metres/2);
   range.needsUpdate = true;
 }
 
@@ -265,74 +272,162 @@ function collisions(active) {
 
 export async function createProps(scene,renderer,reflection) {
   const fountain = createFountain(scene,renderer);
-  const [rows, material] = await Promise.all([
-    json('./props/index.json'), siteMaterial(renderer,reflection,fountain)
+  const [rows, cells, heights, material] = await Promise.all([
+    json('./props/index.json'), json('./props/cells/index.json'), json('./props/cells/heights.json'),
+    siteMaterial(renderer,reflection,fountain)
   ]);
-  const tiles = rows.map(([tier,i,j,left,top,right,bottom,count]) => ({
-    tier, left, top, right, bottom, url:'./props/'+tier+'_'+i+'_'+j+'.bin',
-    density:THREE.MathUtils.smoothstep(count,10000,65000)
-  }));
+  // A split only changes what we transfer together. The original bounding
+  // box and density still determine visibility, shadow casting and retention.
+  let heightIndex=0;
+  const parents = rows.map(([tier,i,j,left,top,right,bottom,count]) => {
+    const key = tier+'_'+i+'_'+j;
+    const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
+    const parts = cells[key] ?? [[left,top,right,bottom]];
+    parent.parts = parts.map(([left,top,right,bottom],id) => ({
+      tier,left,top,right,bottom,parent,span:tier===2 ? 0 : heights[heightIndex++],
+      url:'./props/'+(cells[key] ? 'cells/'+key+'_'+id : key)+'.bin'
+    }));
+    return parent;
+  });
+  if (heightIndex!==heights.length) throw new Error('街景分块与投影高度不匹配');
   const resident = new Set(), nearby = new Set();
   function reflect(camera,high,gold) {
     // A prefetched or retained tile can sit entirely beyond the last visible
     // fragment. Don't upload it or submit its triangles for the mirror, cube
     // probe or main camera until at least one corner is within range.
     const {x,z} = camera.position;
-    for (const tile of resident) {
-      const dx = Math.max(0,tile.left-x,x-tile.right);
-      const dz = Math.max(0,tile.top-z,z-tile.bottom);
-      tile.mesh.visible = dx*dx+dz*dz <= tile.metres*tile.metres;
+    for (const {parent,mesh} of resident) {
+      const dx = Math.max(0,parent.left-x,x-parent.right);
+      const dz = Math.max(0,parent.top-z,z-parent.bottom);
+      mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
     }
     fountain.reflect(camera,high,gold);
   }
-  let generation = 0, lastX=Infinity, lastZ=Infinity;
+
+  let generation=0, quality, updating=false, dirty=false;
+  const targets=[], queue=[];
+  function load(tile,priority) {
+    if (tile.pending) {
+      // Promote a queued prefetch if a teleport now needs it for collision.
+      // The shared request and its error are handled by the original promise.
+      if (priority<tile.rank) unpack(tile.url,priority).catch(()=>{});
+      tile.rank=Math.min(tile.rank,priority);
+      return tile.pending;
+    }
+    tile.rank=priority;
+    tile.pending = unpack(tile.url,priority).then(data=>{
+      // Another update may have teleported or changed quality during I/O.
+      if (!tile.parent.wanted) return false;
+      tile.mesh=siteMesh(data,tile,material);
+      configure(tile,quality);
+      scene.add(tile.mesh);
+      resident.add(tile);
+      if (tile.tier!==2 && tile.d<=32) nearby.add(tile);
+      tile.retryAt=0;
+      return true;
+    }).finally(()=>{tile.pending=null;});
+    return tile.pending;
+  }
+
   async function update({x,z},high) {
     const current = ++generation;
-    const walking = Math.hypot(lastX-x,lastZ-z)<24;
-    lastX=x; lastZ=z;
-    const queue = [];
+    quality=high;
+    updating=true;
+    targets.length=queue.length=0;
+    const first=[];
     let changed = false;
-    for (const tile of tiles) {
-      const d = tile.d = distance(tile,x,z);
-      const range = rangeFor(tile,high);
-      if (tile.mesh && d>32) {
-        nearby.delete(tile);
-        tile.cells=null;
-      }
-      if (tile.mesh) {
-        if (d > range+lead+retain[tile.tier]) {
+    for (const parent of parents) {
+      parent.d = distance(parent,x,z);
+      parent.metres = rangeFor(parent,high);
+      parent.wanted = parent.d<=parent.metres+lead;
+      const evict = parent.d>parent.metres+lead+retain[parent.tier];
+      for (const tile of parent.parts) {
+        if (!parent.wanted && !tile.mesh) continue;
+        tile.d = distance(tile,x,z);
+        if (parent.wanted) targets.push(tile);
+        if (!tile.mesh) {
+          if (tile.d<=initial[tile.tier]) first.push(tile);
+          continue;
+        }
+        if (tile.d>32 || evict) {
+          nearby.delete(tile);
+          tile.cells=null;
+        } else if (tile.tier!==2) nearby.add(tile);
+        if (evict) {
           scene.remove(tile.mesh);
           tile.mesh.geometry.dispose();
           tile.mesh = null;
           tile.high = undefined;
           resident.delete(tile);
           changed = true;
-        } else {
-          if (tile.tier!==2 && d<=32) nearby.add(tile);
-          configure(tile,high);
-        }
-      } else if (d <= range+lead) {
-        queue.push(tile);
+        } else configure(tile,high);
       }
     }
-    queue.sort((a,b) => a.d-b.d || a.tier-b.tier);
+    first.sort((a,b) => a.d-b.d || a.tier-b.tier);
     async function worker() {
-      while (current===generation && queue.length) {
-        const tile = queue.shift();
-        const data = await unpack(tile.url);
-        if (current!==generation) return;
-        tile.mesh = siteMesh(data,tile,material);
-        configure(tile,high);
-        scene.add(tile.mesh);
-        resident.add(tile);
-        if (tile.tier!==2 && tile.d<=32) nearby.add(tile);
-        changed = true;
+      while (current===generation && first.length) {
+        if (await load(first.shift(),0)) changed=true;
       }
     }
-    // Spread incoming uploads while walking. Cold starts and map jumps run
-    // behind the loading screen and can use the full decode queue.
-    await Promise.all(Array.from({length:walking ? 2 : 6},worker));
+    try {
+      await Promise.all(Array.from({length:Math.min(5,first.length)},worker));
+      return changed;
+    } finally {
+      if (current===generation) updating=false;
+    }
+  }
+
+  // The camera can turn faster than the network. Only hand a few jobs to
+  // the shared loader at once and replace all unstarted work on each tick.
+  let running=0;
+  function pump() {
+    while (!updating && queue.length && running<(queue[0].priority===1 ? 4 : 2)) {
+      const tile=queue.shift();
+      running++;
+      load(tile,tile.priority).then(added=>{
+        if (added) dirty=true;
+      },error=>{
+        if (!tile.retryAt) console.warn('街景载入稍后重试',tile.url,error);
+        tile.retryAt=performance.now()+15000;
+      }).finally(()=>{
+        running--;
+        pump();
+      });
+    }
+  }
+
+  function stream(camera,high) {
+    const changed=dirty;
+    dirty=false;
+    if (updating || quality!==high) return changed;
+    const {x,z}=camera.position;
+    const sun=scene.children.find(o=>o.isSunLight && o.castShadow)?.position;
+    const now=performance.now();
+    queue.length=0;
+    for (const tile of targets) {
+      if (tile.mesh || tile.pending || tile.retryAt>now) continue;
+      const d=distance(tile,x,z);
+      const {left,top,right,bottom,tier,parent}=tile;
+      const front=d<=parent.metres && inView(camera,left,top,right,bottom);
+      let shadow=false;
+      if (!front && sun && casts(parent,high)) {
+        // Sweep the bounds down the current sunlight direction. Allow for
+        // changing grade and suspended fittings beyond the measured span.
+        const reach=(tile.span+5)/Math.max(.15,sun.y);
+        const dx=-reach*sun.x, dz=-reach*sun.z;
+        shadow=inView(camera,left+Math.min(0,dx),top+Math.min(0,dz),
+          right+Math.max(0,dx),bottom+Math.max(0,dz),2);
+      }
+      if (!front && !shadow && d>initial[tier]+4 &&
+          (d>parent.metres+lead || !inView(camera,left,top,right,bottom,4))) continue;
+      tile.priority=front || shadow ? 1 : 2;
+      // Bring in silhouettes across the view alongside the closest fittings.
+      tile.score=tier===0 ? .18*d : tier===1 ? .58*d+4 : d+8;
+      queue.push(tile);
+    }
+    queue.sort((a,b)=>a.priority-b.priority || a.score-b.score);
+    pump();
     return changed;
   }
-  return {update, reflect, ...collisions(nearby)};
+  return {update, stream, reflect, ...collisions(nearby)};
 }

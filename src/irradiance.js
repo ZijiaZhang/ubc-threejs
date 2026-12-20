@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { json, unpack } from './assets.js';
+import { fieldStream, FLAGS } from './field-stream.js';
+import { W,H,WIDTH,HEIGHT,BASE } from './field-pages.js';
 import { patchSun } from './penumbra.js';
 
 // Each building has four elevation charts. Reproject in the same street
@@ -17,14 +18,16 @@ const wallLight = /* glsl */ `
   vec2 outward = (major ? chartFrame.xy : chartFrame.zw)*sign(side);
   float eligible = smoothstep(.54,.84,abs(side))*(1.-smoothstep(.32,.52,abs(flatFace.y)));
   eligible *= bakeAmount*(1.-smoothstep(98.,150.,length(vViewPosition)));
+  eligible*=fieldWeight(chartIndex);
   if (eligible>.001) {
-    vec2 uv = (vec2(dot(p.xz,right),p.y)*chartScale+rect.xy)/vec2(textureSize(campusField,0).xy);
-    vec4 zPair = texture(campusField,vec3(uv,4.+pavementGrid.w));
+    vec2 uv = vec2(dot(p.xz,right),p.y)*chartScale+rect.xy;
+    int chartPage;
+    vec4 zPair = texture(campusField,fieldCoord(uv,4.+pavementGrid.w,chartPage));
     vec2 z = rect.w<.5 ? zPair.xy : zPair.zw;
     float front = z.x*255.+z.y;
     float error = abs(rect.z-dot(p.xz,outward)-front);
     float weight = eligible*(1.-smoothstep(.085,.32,error));
-    vec4 incident = texture(campusField,vec3(uv,2.+pavementGrid.w+rect.w));
+    vec4 incident = texture(campusField,fieldCoord(uv,2.+pavementGrid.w+rect.w,chartPage));
     access=mix(access,.09+.84*incident.a,weight);
     // Blend the complete radiance term, including height attenuation of
     // the fallback, so the upper storeys retain their own baked light.
@@ -34,46 +37,14 @@ const wallLight = /* glsl */ `
 
 // One array sampler holds hemispheres, ground, wall charts and their depths.
 export function irradiance(scene) {
-  const layout = json('./finishes/gi.json');
-  const surface = json('./finishes/surface.json');
-  const walls = json('./finishes/walls.json');
-  const depth = unpack('./finishes/wall-depth.bin');
-  const cache = {};
   const materials = new WeakSet();
   const uniforms = {
-    campusField:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:{value:new T.Color()},
+    campusField:{value:null}, fieldCoverage:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:{value:new T.Color()},
     pavementGrid:{value:new T.Vector4()}, bakeAmount:{value:1},
     chartFrame:{value:new T.Vector4()},chartScale:{value:1},
   };
 
-  async function load(key) {
-    const [{origin,width,height,step,lights,bounces}, raw, plan, pavement, atlas, sides, depths] = await Promise.all([
-      layout, unpack('./finishes/'+key+'-gi.bin'),surface,unpack('./finishes/'+key+'-ground.bin'),
-      walls,unpack('./finishes/'+key+'-wall.bin'),depth
-    ]);
-    const layer=width*height*4;
-    if (raw.byteLength!==2*layer || pavement.byteLength!==layer*plan.tiles ||
-        atlas.tiles!==2 || sides.byteLength!==layer*atlas.tiles || depths.byteLength!==layer ||
-        [plan,atlas].some(b=>String(b.lights[key])!==String(lights[key]) || b.bounces!==bounces))
-      throw Error('光照缓存与场景不匹配');
-    // Use one array sampler even on the ground material with 12 texture maps.
-    const layers=2+plan.tiles+atlas.tiles+1;
-    const bytes = new Uint8Array(layer*layers);
-    let offset=0;
-    for (const plane of [raw,pavement,sides,depths]) {
-      bytes.set(new Uint8Array(plane),offset);
-      offset+=plane.byteLength;
-    }
-    const tex = new T.DataArrayTexture(bytes,width,height,layers);
-    tex.minFilter = tex.magFilter = T.LinearFilter;
-    tex.needsUpdate = true;
-    uniforms.campusGrid.value.set(...origin,1/(step*width),1/(step*height));
-    uniforms.pavementGrid.value.set(...plan.origin,1/plan.step,plan.tiles);
-    uniforms.chartFrame.value.fromArray(atlas.axes.flat());
-    uniforms.chartScale.value=1/atlas.step;
-    const [azimuth, elevation] = lights[key].map(T.MathUtils.degToRad);
-    return {tex, azimuth, elevation};
-  }
+  const pages=fieldStream(uniforms);
   function attach(m) {
     if (!m || materials.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial)) return;
     materials.add(m);
@@ -85,7 +56,10 @@ export function irradiance(scene) {
     m.onBeforeCompile = function(shader, renderer) {
       compile.call(this,shader,renderer);
       Object.assign(shader.uniforms,uniforms);
-      if (wall) shader.uniforms.elevationRect={value:wall};
+      if (wall) {
+        shader.uniforms.elevationRect={value:wall};
+        shader.uniforms.chartIndex={value:pages.chart(wall[0])};
+      }
       // Match the circular streaming footprint, including at wide screen edges.
       shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>',
         T.ShaderChunk.fog_fragment.replaceAll('vFogDepth', 'length(vViewPosition)'));
@@ -94,7 +68,31 @@ export function irradiance(scene) {
         uniform vec4 campusGrid, pavementGrid;
         uniform vec3 campusBounce;
         uniform float bakeAmount;
-        ${wall ? 'uniform vec4 elevationRect[4], chartFrame; uniform float chartScale;' : ''}
+        uniform vec4 fieldCoverage[${FLAGS}];
+        const vec2 fieldSize=vec2(${WIDTH}.,${HEIGHT}.);
+        const vec2 pageSize=vec2(${W}.,${H}.);
+        float fieldWeight(int id) {
+          return fieldCoverage[id>>2][id&3];
+        }
+        vec3 fieldCoord(vec2 pixel, float plane, out int tile) {
+          vec2 coord=clamp(pixel,vec2(.5),fieldSize-.5);
+          vec2 page=floor(coord/pageSize);
+          tile=int(page.x)+int(page.y)*4;
+          return vec3((coord-page*pageSize+1.)/(pageSize+2.),float(tile)+16.*plane);
+        }
+        void sampleField(vec2 uv, out vec4 upper, out vec4 lower) {
+          int tile;
+          vec3 loc=fieldCoord(uv*fieldSize,0.,tile);
+          float amount=fieldWeight(tile);
+          upper=texture(campusField,loc);
+          lower=texture(campusField,loc+vec3(0.,0.,16.));
+          if (amount<1.) {
+            vec2 low=(clamp(uv*pageSize,vec2(.5),pageSize-.5)+1.)/(pageSize+2.);
+            upper=mix(texture(campusField,vec3(low,${BASE}.)),upper,amount);
+            lower=mix(texture(campusField,vec3(low,${BASE+1}.)),lower,amount);
+          }
+        }
+        ${wall ? 'uniform vec4 elevationRect[4], chartFrame; uniform float chartScale; uniform int chartIndex;' : ''}
       ` + patchSun(shader.fragmentShader).replace('#include <lights_fragment_end>', `
         #include <lights_fragment_end>
         {
@@ -103,8 +101,8 @@ export function irradiance(scene) {
           // Bias towards the exterior cell on walls. Offset fades along the
           // horizontal to keep bumpy paving from modulating the lookup.
           vec2 cellUV = (p.xz + n.xz*(1.-abs(n.y))*1.5 - campusGrid.xy)*campusGrid.zw;
-          vec4 upper = texture(campusField,vec3(cellUV,0.));
-          vec4 lower = texture(campusField,vec3(cellUV,1.));
+          vec4 upper, lower;
+          sampleField(cellUV,upper,lower);
           float reach = 1.-smoothstep(2.,17.,p.y-(lower.a*127.5-8.));
           vec2 edge = min(cellUV, 1.-cellUV);
           reach *= bakeAmount*smoothstep(0.,.005,min(edge.x,edge.y));
@@ -114,7 +112,7 @@ export function irradiance(scene) {
             vec2 mapMetres=mat2(.88294759,-.46947156,.46947156,.88294759)
               * (p.xz*vec2(1.,-1.)-vec2(10.44009164,55.54872128))+vec2(79.63,0.);
             vec2 coord=(mapMetres-pavementGrid.xy)*pavementGrid.z;
-            vec2 extent=vec2(textureSize(campusField,0).xy);
+            vec2 extent=fieldSize;
             float stride=extent.y-2.;
             vec2 remaining=vec2(extent.x,stride*pavementGrid.w)-coord;
             vec2 margin=min(coord,remaining);
@@ -122,8 +120,10 @@ export function irradiance(scene) {
             blend*=1.-smoothstep(.55,2.75,abs(p.y-(lower.a*127.5-8.)));
             if (blend>.001) {
               float band=floor(coord.y/stride);
-              vec2 st=vec2(coord.x,1.+coord.y-band*stride)/extent;
-              vec4 texel=texture(campusField,vec3(st,2.+band));
+              int pavementTile;
+              vec3 st=fieldCoord(vec2(coord.x,1.+coord.y-band*stride),2.+band,pavementTile);
+              blend*=fieldWeight(16+int(band)*16+pavementTile);
+              vec4 texel=texture(campusField,st);
               float sky=.08+.92*texel.a;
               access=mix(access,mix(1.,sky,reach),blend);
               light=mix(light,texel.rgb*texel.rgb*.25,blend);
@@ -149,11 +149,7 @@ export function irradiance(scene) {
   }
   return {
     enabled(value) { uniforms.bakeAmount.value=value ? 1 : 0; },
-    async select(key) {
-      const field = await (cache[key] ??= load(key));
-      uniforms.campusField.value = field.tex;
-      return field;
-    },
+    select:pages.select,update:pages.update,stream:pages.stream,
     setSun(sun) {
       uniforms.campusBounce.value.copy(sun.color).multiplyScalar(sun.intensity/Math.PI);
     },

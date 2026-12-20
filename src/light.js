@@ -111,9 +111,11 @@ export function daylight(scene, camera, renderer) {
       field.enabled(enabled);
       invalidate(true);
     },
-    async setSky(gold) {
+    prepare:field.update,
+    stream:field.stream,
+    async setSky(gold,point,distant) {
       const key = gold ? 'gold' : 'sun';
-      const gi = field.select(key);
+      const gi = field.select(key,point,distant);
       const {texture,angle,altitude,bearing} = await (skies[key] ??= panorama(key,gi));
       await gi;
       sun.position.set(Math.cos(bearing)*Math.cos(altitude),Math.sin(altitude),Math.sin(bearing)*Math.cos(altitude));

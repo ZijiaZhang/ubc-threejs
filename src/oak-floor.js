@@ -117,7 +117,7 @@ export function createLitter(scene, foliage, sites) {
   return function update(position,sample) {
     for (const site of sites) {
       const d = Math.hypot(position.x-site.x,position.z-site.z)
-      if (d<60 && !active.has(site)) active.set(site,scatter(site,sample))
+      if (d<60 && !active.has(site) && sample(site.x,site.z)) active.set(site,scatter(site,sample))
       if (d>76 && active.has(site)) {
         const group = active.get(site)
         group?.removeFromParent()

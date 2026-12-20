@@ -1,22 +1,159 @@
 import * as T from 'three';
 import { restoreTile } from './tile-codec.js';
+import { scanParts } from './scan-parts.js';
 
-export async function load(url) {
-  for (let attempt=0; ; attempt++) {
-    let response;
-    try {
-      response = await fetch(url);
-    } catch(error) {
-      if (attempt===2) throw error;
-    }
-    if (response?.ok) return response;
-    if (response && (attempt===2 || (response.status<500 && response.status!==429)))
-      throw new Error(url + ' · HTTP ' + response.status);
-    await new Promise(resolve=>setTimeout(resolve,800*2**attempt+Math.random()*350));
+// Keep bandwidth available for the next footstep even while distant layers
+// are streaming. The queue covers transfers, decompression and image decoding.
+const queues = [[], [], []]
+const active = [0, 0, 0]
+const tasks = new Map()
+function pump() {
+  while (active[0]+active[1]+active[2]<12) {
+    const rank = queues[0].length ? 0 :
+      queues[1].length && active[1]+active[2]<8 ? 1 :
+      queues[2].length && active[2]<3 && active[1]+active[2]<8 ? 2 : -1
+    if (rank<0) return
+    const job = queues[rank].shift()
+    active[rank]++
+    job.started = true
+    job.run().then(job.resolve,job.reject).finally(()=>{
+      active[rank]--
+      tasks.delete(job.id)
+      pump()
+    })
   }
 }
+function request(id,priority,run) {
+  let job=tasks.get(id)
+  if (!job) {
+    job={id,priority,run}
+    job.promise=new Promise((resolve,reject)=>Object.assign(job,{resolve,reject}))
+    tasks.set(id,job)
+    queues[priority].push(job)
+  } else if (!job.started && priority<job.priority) {
+    const q=queues[job.priority]
+    q.splice(q.indexOf(job),1)
+    job.priority=priority
+    queues[priority].push(job)
+  }
+  pump()
+  return job.promise
+}
+export const traffic=()=>({active:[...active],waiting:queues.map(q=>q.length)})
 
-export const json = async url => (await load(url)).json();
+async function retry(url,read) {
+  for (let attempt=0;;attempt++) {
+    try { return await read() }
+    catch (error) {
+      if (attempt>=2 || error.permanent) throw new Error(url+' · '+(error.message||'网络异常'))
+      await new Promise(resolve=>setTimeout(resolve,500*2**attempt+Math.random()*250))
+    }
+  }
+}
+async function load(url,priority) {
+  const response = await fetch(url, {priority:priority?'low':'high'})
+  if (!response.ok) {
+    const e=new Error('HTTP '+response.status)
+    e.permanent=response.status<500 && ![408,429].includes(response.status)
+    throw e
+  }
+  return response
+}
+export function json(url,priority=0) {
+  return request(url,priority,()=>retry(url,async()=>(await load(url,priority)).json()))
+}
+export function unpack(url,priority=0) {
+  return request(url,priority,()=>retry(url,async()=>{
+    const {body}=await load(url,priority)
+    return new Response(body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  }))
+}
+export async function texture(url,priority=0) {
+  const loader=new T.TextureLoader()
+  if (!scanParts[url]) return request(url,priority,()=>retry(url,()=>loader.loadAsync(url)))
+  // Don't hold a network slot while waiting on the child requests.
+  const parts=await Promise.all(scanParts[url].map(path=>request(path,priority,
+    ()=>retry(path,async()=>(await load(path,priority)).arrayBuffer()))))
+  const blob=URL.createObjectURL(new Blob(parts,{type:url.endsWith('.jpg')?'image/jpeg':'image/webp'}))
+  try { return await loader.loadAsync(blob) }
+  finally { URL.revokeObjectURL(blob) }
+}
+
+// Start with the real, already-filtered levels used by distant surfaces.
+// Put the original bytes back on the same uniforms, including materials
+// cloned per facade and the materials used for shadows and reflections.
+export function refine(task) {
+  let pending
+  return (priority=2)=>pending??=task(priority).catch(e=>{pending=null;throw e})
+}
+export async function scan(url) {
+  const map=await texture('./mips/'+url.split('/').pop()+'.png')
+  map.loadOriginal=refine(async priority=>{
+    const full=await texture(url,priority)
+    map.dispose()
+    map.image=full.image
+    map.needsUpdate=true
+  })
+  return map
+}
+
+// Track the surfaces actually using each scan. A single museum wall should
+// not fetch its close-up material for the entire campus. Store conservative
+// bounds per material once, on the geometry so eviction releases them too.
+const boxes=new WeakMap()
+function materialsIn(g) {
+  if (boxes.has(g)) return boxes.get(g)
+  const result=Array.from({length:4},()=>new T.Box2())
+  const {position,finish,siteRange}=g.attributes
+  for (let i=0;i<position.count;i++) {
+    const k=finish.array[i*4+3]
+    if (k===1||k===2||siteRange&&(k===6||k===7)) continue
+    const layer=k===5?2:siteRange?0:k===4?1:k===6?3:0
+    const x=position.array[3*i],z=position.array[3*i+2],{min,max}=result[layer]
+    min.x=Math.min(min.x,x)
+    min.y=Math.min(min.y,z)
+    max.x=Math.max(max.x,x)
+    max.y=Math.max(max.y,z)
+  }
+  boxes.set(g,result)
+  return result
+}
+
+export async function streamScans(scene,renderer,camera,point) {
+  // Upper bound on pixels per metre at the edge of the frame. Each pitch
+  // uses its actual repeat period and available filtered texture level.
+  const f=camera.projectionMatrix.elements
+  const scale=renderer.domElement.height*f[5]*.5*(1+1/(f[0]*f[0]))
+  const reach=[4/512,3.55/256,1.8/512,2.65/256].map(pitch=>scale*pitch+14)
+  const near=new Set()
+  const eye=new T.Vector2()
+  for (const mesh of scene.children) {
+    const g=mesh.geometry
+    if (g?.attributes.finish?.itemSize!==4 || !g.boundingSphere) continue
+    const sphere=g.boundingSphere
+    eye.set(point.x-mesh.position.x,point.z-mesh.position.z)
+    if (Math.hypot(eye.x-sphere.center.x,eye.y-sphere.center.z)>sphere.radius+reach[1]) continue
+    materialsIn(g).forEach((bounds,i)=>{
+      if (!bounds.isEmpty() && bounds.distanceToPoint(eye)<=reach[i]) near.add(i)
+    })
+  }
+  if (near.size) near.add(0) // Detail grain is shared by several surface types.
+  await Promise.all([...near].flatMap(i=>['base','normal'].map(async key=>
+    (await finishMap(renderer,key+i)).loadOriginal())))
+}
+
+// Conservative horizontal frustum. Include the full box, even when its
+// centre sits outside the lens, and don't evict the horizon when looking up.
+export function inView(camera,minX,minZ,maxX,maxZ,padding=0) {
+  const x=(maxX+minX)*.5-camera.position.x, z=(maxZ+minZ)*.5-camera.position.z
+  const yaw=camera.rotation.y
+  const a=-Math.sin(yaw), b=-Math.cos(yaw)
+  const dx=(maxX-minX)*.5, dz=(maxZ-minZ)*.5
+  const t=1/camera.projectionMatrix.elements[0]
+  const pad=padding*Math.sqrt(1+t*t)
+  const outside=(u,v)=>x*u+z*v+dx*Math.abs(u)+dz*Math.abs(v)<-pad
+  return !(outside(a,b)||outside(a*t-b,b*t+a)||outside(a*t+b,b*t-a))
+}
 
 // Buildings and furniture use the very same metre-scale source scans.
 const shared = new WeakMap();
@@ -24,7 +161,7 @@ export function finishMap(renderer,name) {
   if (!shared.has(renderer)) shared.set(renderer,new Map());
   const bank=shared.get(renderer);
   if (!bank.has(name)) {
-    bank.set(name,new T.TextureLoader().loadAsync('./finishes/'+name+'.webp').then(map=>{
+    bank.set(name,scan('./finishes/'+name+'.webp').then(map=>{
       map.wrapS = map.wrapT = T.RepeatWrapping;
       if (name.startsWith('base')) map.colorSpace = T.SRGBColorSpace;
       map.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -34,10 +171,7 @@ export function finishMap(renderer,name) {
   return bank.get(name);
 }
 
-export async function unpack(url) {
-  const { body } = await load(url);
-  return new Response(body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-}
+
 
 // Shared layout from buildings.py and props_pack.py. Normal data is padded
 // to a four-byte boundary so the index can be viewed without copying.

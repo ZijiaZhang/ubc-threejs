@@ -31,9 +31,7 @@ jobs:
       - name: Verify site and Pages size
         run: |
           test -s dist/index.html
-          test -s dist/props/index.json
-          test -s dist/trees/red-oak/oak.bin
-          test -s dist/finishes/gold-gi.bin
+          node tools/verify-site.mjs
           test "$(du -sb dist | cut -f1)" -lt 1000000000
       - uses: actions/upload-pages-artifact@v4
         with:
