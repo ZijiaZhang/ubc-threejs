@@ -27,6 +27,9 @@ function image(path) {
 for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/Fescue.glb',
   'trees/cells/trunks.bin','trees/mall.json','trees/red-oak/oak.json','trees/red-oak/anchors.bin',
   'ground/cells/base.bin','finishes/scans.json','finishes/walls.json']) check(path)
+const starts=JSON.parse(readFileSync('src/starts.json'))
+assert.deepEqual(starts,read('places.json').places.map(p=>[p.name,p.zh]))
+for(const i of starts.keys()) for(const light of ['sun','gold']) check('menu/'+light+'-'+i+'.webp')
 const buildings=read('buildings/horizon/index.json')
 for (const {uid} of read('buildings/index.json')) {
   check('buildings/'+uid+'.bin')

@@ -1,0 +1,109 @@
+import places from './starts.json'
+import { displayInputs, preferences, savePreferences } from './display.js'
+import './menu.css'
+
+const $=id=>document.getElementById(id)
+const menu=$('menu'), spawn=$('spawn'), vista=$('vista')
+const params=new URLSearchParams(location.search)
+const initial=preferences(params)
+const choices=menu.querySelectorAll('.pills button')
+let draft, session, picture, resume, starting=false
+
+// Only UI, location names and the selected still are needed before launch.
+places.forEach(([,zh],i)=>spawn.add(new Option(zh,String(i))))
+const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('start-render-size'),(aa,scale)=>{
+  Object.assign(draft,{aa,scale})
+  syncDisplay(draft)
+})
+function update() {
+  const {gold,high,range,place}=draft
+  const name=places[place][0]
+  spawn.value=String(place)
+  $('start-name').textContent=name
+  $('start-name').classList.toggle('long-name',name.length>20)
+  $('start-zh').textContent=places[place][1]
+  $('place-count').textContent=String(place+1).padStart(2,'0')+' / '+places.length
+  const light=gold?'gold':'sun'
+  for (const button of choices) {
+    const {light:time,quality,distance}=button.dataset
+    button.setAttribute('aria-pressed',String(time===light||quality===(high?'high':'low')||distance===range))
+  }
+  syncDisplay(draft)
+  const file='./menu/'+light+'-'+place+'.webp'
+  if (picture?.getAttribute('src')===file) return
+  const img=picture=new Image()
+  img.alt=''
+  img.onload=()=>{
+    if (picture!==img) return
+    const previous=vista.lastElementChild
+    vista.append(img)
+    if (previous) setTimeout(()=>previous.remove(),500)
+  }
+  img.src=file
+}
+function changePlace(n) {
+  draft.place=(n+places.length)%places.length
+  update()
+}
+$('next-place').onclick=()=>changePlace(draft.place+1)
+$('prev-place').onclick=()=>changePlace(draft.place-1)
+spawn.onchange=()=>changePlace(Number(spawn.value))
+for (const button of choices) button.onclick=()=>{
+  const {light,quality,distance}=button.dataset
+  if (light) draft.gold=light==='gold'
+  if (quality) draft.high=quality==='high'
+  if (distance) draft.range=distance
+  update()
+}
+function openMenu(options,back) {
+  const {high,range,gold,aa,scale,place}=options
+  draft={high,range,gold,aa,scale,place:places[place]?place:2}
+  resume=back
+  $('resume').hidden=!back
+  $('hud').hidden=true
+  $('world').inert=true
+  $('loading').hidden=true
+  menu.hidden=false
+  update()
+  if (back) $('resume').focus({preventScroll:true})
+}
+$('resume').onclick=()=>{
+  if (!resume || starting) return
+  menu.hidden=true
+  $('world').inert=false
+  resume()
+}
+window.addEventListener('keydown',e=>{
+  if (menu.hidden || e.target.tagName==='SELECT') return
+  if (e.key==='Escape' && resume) $('resume').click()
+  if (e.key==='ArrowLeft' || e.key==='ArrowRight') changePlace(draft.place+(e.key==='ArrowLeft'?-1:1))
+})
+window.addEventListener('resize',()=>{if (!menu.hidden) syncDisplay(draft)})
+async function launch(options) {
+  if (starting) return
+  starting=true
+  menu.hidden=true
+  $('world').inert=false
+  $('loading').hidden=false
+  $('loading').classList.remove('fade')
+  try {
+    if (!session) {
+      const {init}=await import('./main.js')
+      session=await init(options,openMenu)
+    } else await session(options)
+  } catch(error) {
+    console.error(error)
+    $('status').textContent='载入失败 · '+error.message
+    $('retry').hidden=false
+    $('retry').onclick=()=>location.reload()
+  } finally {starting=false}
+}
+$('launch').onsubmit=e=>{
+  e.preventDefault()
+  savePreferences(draft)
+  launch(draft)
+}
+// Existing deep links from the lighting gallery and benchmark tools still
+// enter their exact camera. A normal visit always starts with the menu.
+if (!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))) launch(initial)
+else openMenu(initial)

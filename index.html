@@ -24,6 +24,45 @@
   <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
   <symbol id="mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></symbol>
 </svg>
+<main id="menu" hidden>
+  <div id="vista" aria-hidden="true"></div>
+  <div class="intro">
+    <div class="mast"><strong>UBC</strong><span>VANCOUVER</span></div>
+    <div class="caption">
+      <div class="location-label"><svg><use href="#pin"/></svg><span id="start-zh"></span></div>
+      <div id="start-name" lang="en" aria-live="polite"></div>
+      <div class="browse">
+        <button id="prev-place" aria-label="上一个起点"><svg><use href="#go"/></svg></button>
+        <span id="place-count"></span>
+        <button id="next-place" aria-label="下一个起点"><svg><use href="#go"/></svg></button>
+      </div>
+    </div>
+  </div>
+  <form id="launch">
+    <div class="menu-heading"><h1>校园漫步</h1><button id="resume" type="button" hidden>继续漫步 <svg><use href="#go"/></svg></button></div>
+    <div class="row"><label for="spawn">起点</label><span class="select-box"><select id="spawn"></select></span></div>
+    <div class="row"><b>时段</b><div class="pills" role="group" aria-label="时段">
+      <button type="button" data-light="sun"><svg><use href="#sun"/></svg>日间</button>
+      <button type="button" data-light="gold"><svg><use href="#evening"/></svg>傍晚</button>
+    </div></div>
+    <div class="menu-graphics">
+      <div class="row"><b>画质</b><div class="pills" role="group" aria-label="画质">
+        <button type="button" data-quality="low">流畅</button><button type="button" data-quality="high">精细</button>
+      </div></div>
+      <div class="row"><b>视距</b><div class="pills" role="group" aria-label="视距">
+        <button type="button" data-distance="auto">随画质</button><button type="button" data-distance="standard">标准</button><button type="button" data-distance="long">远景</button>
+      </div></div>
+    <div class="display">
+      <div class="row"><label for="start-antialias">抗锯齿</label><span class="select-box"><select id="start-antialias"></select></span></div>
+      <div class="row"><label for="start-resolution">渲染分辨率</label><span class="select-box"><select id="start-resolution"></select></span></div>
+      <output class="render-size" id="start-render-size" aria-live="polite"></output>
+      <p class="fallback" hidden></p>
+    </div>
+    </div>
+    <button type="submit" id="start-walk">开始漫步<svg><use href="#go"/></svg></button>
+  </form>
+  <nav class="menu-links"><a href="./compare/" target="_blank" rel="noopener">光照对比</a><span></span><a href="./credits.html" target="_blank" rel="noopener">素材与署名</a></nav>
+</main>
 <canvas id="world" aria-label="UBC 校园三维步行视角" tabindex="0"></canvas>
 <div id="hud" hidden>
   <header>
@@ -41,10 +80,17 @@
       <button data-range="auto" title="精细画质使用远景，流畅画质使用标准">随画质</button>
       <button data-range="standard">标准</button><button data-range="long">远景</button>
     </div></div>
+    <div class="display">
+      <div class="row"><label for="antialias">抗锯齿</label><span class="select-box"><select id="antialias"></select></span></div>
+      <div class="row"><label for="resolution">渲染分辨率</label><span class="select-box"><select id="resolution"></select></span></div>
+      <output class="render-size" id="render-size" aria-live="polite"></output>
+      <p class="fallback" hidden></p>
+    </div>
     <div class="row"><b>烘焙光照</b><button id="bake" title="开关间接光 (B)">最多 4 次反弹</button></div>
     <div class="row"><b>漫步提示</b><button id="tips">显示操作</button></div>
     <div class="row"><b>沉浸模式</b><button id="hide">隐藏界面</button></div>
     <p>按 H 或轻触画面恢复界面</p>
+    <button id="home"><svg><use href="#go"/></svg>返回主菜单</button>
     <nav class="links"><a href="./compare/" target="_blank" rel="noopener">光照对比</a><a href="./credits.html" target="_blank" rel="noopener">素材与署名</a></nav>
   </section>
   <button id="where" title="打开校园地图 (M)" aria-label="打开校园地图">
@@ -72,7 +118,7 @@
     <div id="legend">选择地标或点击地图前往</div>
   </section>
 </dialog>
-<div id="loading" role="status">
+<div id="loading" role="status" hidden>
   <div class="loadcontent">
     <div class="seal">UBC</div><div class="campus">VANCOUVER</div>
     <div id="track"><div></div></div><p id="status">正在载入校园</p>
@@ -80,6 +126,6 @@
     <button id="retry" hidden>重新载入</button>
   </div>
 </div>
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/entry.js"></script>
 </body>
 </html>

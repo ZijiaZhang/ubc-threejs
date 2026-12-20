@@ -58,7 +58,7 @@ const air = rays + /* glsl */`
 
 const temporal = rays + /* glsl */`
   uniform sampler2D hdr, atmosphere, history;
-  uniform float valid;
+  uniform float historyValid;
   uniform mat4 previous;
   uniform vec2 invSize, jitterDelta;
   uniform vec2 depthRange;
@@ -100,7 +100,7 @@ const temporal = rays + /* glsl */`
     vec3 now=c+L;
     vec4 prior=previous*vec4(eye+v,1.);
     vec2 uv=prior.xy/prior.w*.5+.5-jitterDelta;
-    if (valid>.5 && prior.w>0. && all(lessThan(abs(uv-.5),vec2(.4998)))) {
+    if (historyValid>.5 && prior.w>0. && all(lessThan(abs(uv-.5),vec2(.4998)))) {
       vec4 old=texture2D(history,uv);
       vec3 lo=opponent(c),hi=lo;
       for(int i=0;i<4;i++) {
@@ -149,6 +149,7 @@ export class Atmosphere extends Pass {
     this.camera=camera;
     this.sun=sun;
     this.ao=ao;
+    this.temporal=true;
     this.history=[target(),target()];
     this.readings=[target(),target()];
     this.fog=target();
@@ -163,7 +164,7 @@ export class Atmosphere extends Pass {
       nearAtlas:{value:sun.shadow.getMatrix(0)},farAtlas:{value:sun.shadow.getMatrix(1)},
       unproject:{value:new T.Matrix4()}, previous:{value:new T.Matrix4()},
       invSize:{value:new T.Vector2()},atmosphere:{value:this.fog.texture},
-      phase:{value:0},dt:{value:0},late:{value:0},valid:{value:0},
+      phase:{value:0},dt:{value:0},late:{value:0},valid:{value:0},historyValid:{value:0},
       depthRange:{value:new T.Vector2(1/camera.near,1/camera.far)},jitterDelta:{value:new T.Vector2()},
     });
     this.air=program(u,air);
@@ -188,6 +189,12 @@ export class Atmosphere extends Pass {
   }
   reset() {
     this.u.valid.value=0;
+    this.resetHistory();
+  }
+  resetHistory() {
+    this.u.historyValid.value=0;
+    this.u.jitterDelta.value.set(0,0);
+    this.u.phase.value=0;
     this.phase=0;
     this.offset.set(0,0);
   }
@@ -195,9 +202,10 @@ export class Atmosphere extends Pass {
     for(const rt of this.history) rt.setSize(w,h);
     this.fog.setSize(Math.ceil(w/2),Math.ceil(h/2));
     this.u.invSize.value.set(1/w,1/h);
-    this.reset();
+    this.resetHistory();
   }
   start() {
+    if (!this.temporal) return;
     const p=this.camera.projectionMatrix, size=this.u.invSize.value;
     const i=this.phase%8;
     this.phase++;
@@ -238,5 +246,6 @@ export class Atmosphere extends Pass {
     this.history.reverse();
     u.previous.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     u.valid.value=1;
+    u.historyValid.value=this.temporal ? 1 : 0;
   }
 }

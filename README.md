@@ -1,12 +1,12 @@
 # UBC Vancouver 校园漫步
 
-[进入校园](https://zijiazhang.github.io/ubc-threejs/) · [Main Mall 南端](https://zijiazhang.github.io/ubc-threejs/?view=southloop) · [傍晚的逆光树叶](https://zijiazhang.github.io/ubc-threejs/?view=veins&light=gold) · [光照对比](https://zijiazhang.github.io/ubc-threejs/compare/)
+[进入校园](https://zijiazhang.github.io/ubc-threejs/) · [图书馆花园平台](https://zijiazhang.github.io/ubc-threejs/?view=terrace) · [Main Mall 南端](https://zijiazhang.github.io/ubc-threejs/?view=southloop) · [傍晚的逆光树叶](https://zijiazhang.github.io/ubc-threejs/?view=veins&light=gold) · [光照对比](https://zijiazhang.github.io/ubc-threejs/compare/)
 
 ![Main Mall 橡树与光影](public/compare/after22.jpg)
 
 用 Three.js 和 WebGL 2 在第一人称视角下探索 UBC 温哥华校区。可在地图上选择 22 个地标，沿 Main Mall 穿过 214 棵红橡树，在日间和傍晚之间切换，听脚步声和周围的环境声。这是独立制作的非官方项目。
 
-进入时优先加载出生点附近的路面、树木、街具和光照。远处细节会在画面出现后继续加载。建议使用宽带和开启硬件加速的桌面浏览器。性能有限时可选择[流畅画质](https://zijiazhang.github.io/ubc-threejs/?quality=low)。
+主菜单只读取当前起点和时段的预览。选好地点、时段与画面参数，点击「开始漫步」后才会下载 Three.js 和场景数据。进入时优先加载出生点附近的路面、树木、街具和光照。远处细节会在画面出现后继续加载。建议使用宽带和开启硬件加速的桌面浏览器。性能有限时可选择[流畅画质](https://zijiazhang.github.io/ubc-threejs/?quality=low)。
 
 ## 操作
 
@@ -20,6 +20,14 @@
 | 切换界面、全屏、性能统计 | H、F、P |
 
 触屏上，左侧滑动行走，右侧拖动环顾。点击左下角的地图可以选择目的地。
+
+## 画面设置
+
+右上角「漫步设置」可以实时调整画面，也可以返回主菜单更换地点或时段。选择「继续漫步」会回到暂停的位置。浏览器会记住画质、视距、抗锯齿及分辨率。
+
+- **抗锯齿**可选关闭、FXAA、SMAA、TAA 或 TAA + SMAA。精细画质默认用 TAA 稳定行走时的树叶和细线。流畅画质默认关闭抗锯齿，选择 TAA 或组合模式时会分别使用 FXAA 或 SMAA。缺少浮点渲染支持时，手动开启抗锯齿会使用 FXAA。
+- **渲染分辨率**可自动调整，也可按设备原生像素的 50% 到 200% 缩放。百分比同时作用于宽和高。受显卡尺寸和 829 万像素上限约束，实际像素数和生效模式显示在选项下方。
+- 带 `?place=` 或 `?view=` 的直达链接会跳过菜单。可以用 `?aa=taa-smaa&scale=150` 预选参数。
 
 ## 本地运行
 
@@ -36,6 +44,8 @@ npm run dev
 - `npm run preview` 在本地预览构建结果。
 - `npm test` 在构建后自动启动临时预览服务，用本机安装的 Chrome 进行漫游测试，截图写入 `test-results/`。
 
+- `npm run test:menu` 检查菜单首屏请求、时段选择、移动端布局、暂停和换地点。
+- `npm run test:display` 检查分辨率、抗锯齿、全屏和设置持久化。
 - `npm run measure` 在空缓存的 Chrome 中测量首帧、原地停留、向前快走、转身及切换时段的累计资源量，保存截图和请求明细到 `test-results/stream/`。设置 `URL` 可以测试已部署的站点。
 
 ## 按位置加载
@@ -47,6 +57,8 @@ npm run dev
 - 更远的建筑、地形和光照等待精细块时使用已有轮廓、测绘地形和基础光照衔接。桌面精细画质的雾化终点仍为 745 米，阴影相机远平面仍为 240 米。
 
 ## 资源及发布
+
+主菜单的 44 张昼夜预览来自真实场景。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄，完成后再次构建。
 
 `public/` 包含运行所需的模型、纹理、地形和两套烘焙光照。建筑和街具按区块加载，浏览器使用 `src/tile-codec.js` 无损还原网格。开发和部署无需 Blender 或 Unreal Engine。仓库已包含分包结果。若要重建这些资源，可使用[分包前的素材版本](https://github.com/ZijiaZhang/ubc-threejs/tree/96e8c1f/public)，并按照 `tools/pack-*.mjs` 的输入路径生成各类小包。
 

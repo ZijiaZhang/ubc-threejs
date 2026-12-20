@@ -1,3 +1,4 @@
+import { displayInputs, savePreferences } from './display.js';
 const $ = id => document.getElementById(id);
 const icon = (id,symbol,title) => {
   const el = $(id);
@@ -6,7 +7,7 @@ const icon = (id,symbol,title) => {
   el.setAttribute('aria-label',title);
 };
 
-export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,bake}) {
+export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,bake,display,changeDisplay,menu}) {
   const canvas=$('world'), hud=$('hud'), prefs=$('preferences'), stick=$('stick');
   const keys=new Set();
   let look, pad, timer, started=false, quiet=false, notice, lastInput=performance.now();
@@ -62,11 +63,20 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   document.addEventListener('fullscreenchange',()=>document.fullscreenElement ?
     icon('full','shrink','退出全屏') : icon('full','expand','全屏'));
   $('options').onclick=()=>{prefs.hidden=!prefs.hidden;};
+  $('home').onclick=()=>{prefs.hidden=true;menu();};
+  const syncDisplay=displayInputs($('antialias'),$('resolution'),$('render-size'),(aa,scale)=>{
+    if (!state.busy) {
+      changeDisplay(aa,scale);
+      savePreferences(state);
+    }
+    syncDisplay(state,display());
+  });
   document.addEventListener('pointerdown',event=>{
     if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
   });
   const settings = prefs.querySelectorAll('.switch button');
   function quality() {
+    syncDisplay(state,display());
     for (const button of settings) {
       const active = button.dataset.range ? state.range===button.dataset.range :
         state.high===(button.id==='high');
@@ -91,6 +101,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     prefs.hidden=true;
     if (button.dataset.range) await changeQuality(state.high,button.dataset.range);
     else await changeQuality(button.id==='high');
+    savePreferences(state);
     quality();
   };
   $('tips').onclick=()=>{
@@ -111,6 +122,12 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   window.addEventListener('keydown',event=>{
     if (state.busy || event.ctrlKey || event.metaKey || event.altKey) return;
     const code=event.code;
+    if (code==='Escape' && !prefs.hidden) {
+      prefs.hidden=true;
+      $('options').focus();
+      return;
+    }
+    if (event.target.tagName==='SELECT') return;
     if (map.visible()) {
       if (code==='KeyM' && document.activeElement!==$('search')) open();
       return;
@@ -190,7 +207,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   });
   const held=(a,b)=>Number(keys.has(a)||keys.has(b));
   return {
-    reset,hint,
+    reset,hint,refresh(){quality();skyIcon();bakeLabel();},
     resting:()=>!look && !pad && !keys.size && performance.now()-lastInput>3800,
     step(dt) {
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown')-(pad?.dy||0);

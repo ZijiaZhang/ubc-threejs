@@ -31,7 +31,7 @@ function fail(error) {
   $('retry').onclick = () => location.reload();
 }
 
-async function init() {
+export async function init(options,openMenu) {
   // Count completed same-origin transfers while the first view is loading.
   // Include cached resources, so revisiting a walk still shows progress.
   const meter = $('transfer');
@@ -46,16 +46,13 @@ async function init() {
   const light = daylight(scene,camera,renderer);
   const horizon = createHorizon(scene);
   const sound = new Soundscape();
-  const high = params.has('quality') ? params.get('quality')!=='low' : !matchMedia('(pointer:coarse)').matches;
-  const range = params.get('range');
   const state = {
-    high, gold:params.get('light')==='gold', busy:true, baked:params.get('bake')!=='off',
-    range:['standard','long'].includes(range) ? range : 'auto',
+    ...options, busy:true, baked:params.get('bake')!=='off',
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
-  light.quality(high,state.distant);
+  light.quality(state.high,state.distant,state.aa,state.scale);
   light.bake(state.baked);
-  window.addEventListener('resize',light.resize);
+
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
     fail(new Error('显卡上下文已断开，请重新载入'));
@@ -63,12 +60,12 @@ async function init() {
   progress(10,'读取地形与植被');
   const data=await json('./places.json');
   const places=data.places;
-  const first = {...(places[Number(params.get('place') ?? 2)] ?? places[2])};
-  const preset = params.get('view');
+  const first = {...(places[state.place] ?? places[2])};
+  const preset = params.has('menu') ? null : params.get('view');
   if (Object.hasOwn(lightingViews,preset)) Object.assign(first,lightingViews[preset]);
   for (const key of ['yaw','pitch']) {
     const degrees=Number(params.get(key)), limit=key==='yaw'?360:80;
-    if (params.has(key) && Number.isFinite(degrees))
+    if (!params.has('menu') && params.has(key) && Number.isFinite(degrees))
       first[key]=T.MathUtils.degToRad(T.MathUtils.clamp(degrees,-limit,limit));
   }
   const [ground,props,buildings,trees] = await Promise.all([
@@ -80,7 +77,19 @@ async function init() {
   const walls = footprints(data.buildings);
   const view = walker(camera,{ground,props,buildings,trees},walls);
   const map = atlas(data,view,walls,go);
-  const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,bake:light.bake});
+  const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,bake:light.bake,
+    display:light.display,changeDisplay,menu:pause});
+  function changeDisplay(aa,scale) {
+    state.aa=aa;
+    state.scale=scale;
+    light.graphics(aa,scale);
+    scanDirty=true;
+  }
+  window.addEventListener('resize',()=>{
+    light.resize();
+    input.refresh();
+    scanDirty=true;
+  });
   const last = new T.Vector3(Infinity,0,0);
   let pending = null;
   let nextStream=0, probeDue=0, scanDirty=true;
@@ -144,6 +153,8 @@ async function init() {
         await loadAround(view.position.clone());
         input.hint('此处无法落脚，请选择附近的步道');
       } else {
+        const index=places.findIndex(p=>p.name===place.name);
+        if (index>=0) state.place=index;
         map.locate(place);
       }
       trees.update(camera.position,state.distant);
@@ -175,6 +186,34 @@ async function init() {
       trees.update(camera.position,state.distant);
       reveal();
     } catch(error) { fail(error); }
+  }
+  let restoreAudio=false;
+  function pause() {
+    if (state.busy) return;
+    input.reset();
+    state.busy=true;
+    restoreAudio=sound.enabled;
+    sound.setEnabled(false);
+    openMenu(state,()=>{
+      sound.setEnabled(restoreAudio);
+      $('hud').hidden=false;
+      state.busy=false;
+      canvas.focus();
+    });
+  }
+  async function restart(options) {
+    show('正在准备漫步');
+    sound.setEnabled(restoreAudio);
+    await pending;
+    const oldHigh=state.high,oldDistance=state.distant,oldGold=state.gold;
+    Object.assign(state,options);
+    if (oldHigh!==state.high || oldDistance!==state.distant)
+      light.quality(state.high,state.distant,state.aa,state.scale);
+    else light.graphics(state.aa,state.scale);
+    const destination=places[state.place]??places[2];
+    if (state.gold!==oldGold) await light.setSky(state.gold,destination,state.distant);
+    input.refresh();
+    await go(destination,true);
   }
   let time=0, frames=0, start=0;
   const stats=$('stats');
@@ -227,7 +266,5 @@ async function init() {
   observer.disconnect();
   meter.textContent='';
   renderer.setAnimationLoop(tick);
-  window.addEventListener('resize',()=>{scanDirty=true;});
+  return restart;
 }
-
-init().catch(fail);

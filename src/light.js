@@ -1,10 +1,7 @@
 import * as T from 'three';
 import { SunLight } from 'three/addons/lights/SunLight.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { Atmosphere } from './atmosphere.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { N8AOPass } from 'n8ao';
+import { postProcessing } from './post.js';
+import { displayMode, sizeFor } from './display.js';
 import { json, unpack } from './assets.js';
 import { irradiance } from './irradiance.js';
 
@@ -73,8 +70,12 @@ export function daylight(scene, camera, renderer) {
   scene.fog = new T.Fog(0xc6dae3,48,745);
   const skies = {};
   const lastPos = new T.Vector3(), lastRotation = new T.Quaternion();
-  let high = false, composer, atmosphere;
+  let high=false, aa='auto', scale='auto', display;
+  const gl=renderer.getContext();
+  const limit=Math.min(renderer.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+    ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
   const floating = renderer.extensions.has('EXT_color_buffer_float');
+  const post=postProcessing(renderer,scene,camera,sun,floating);
   const probe = new T.WebGLCubeRenderTarget(256, {
     type:floating ? T.HalfFloatType : T.UnsignedByteType, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter,
   });
@@ -85,24 +86,22 @@ export function daylight(scene, camera, renderer) {
     renderer.shadowMap.needsUpdate = true;
     if (probeToo) {
       refreshProbe = true;
-      atmosphere?.reset();
+      post.reset();
     }
   }
   function resize() {
-    const area = innerWidth*innerHeight;
-    // Oversample smaller viewports, preserving native pixels at 4K and 32:9.
-    const native = high ? Math.min(2.5,Math.max(devicePixelRatio,area>5000000 ? 1 : 1.25)) : 1;
-    const scale = Math.min(native,Math.sqrt((high ? 8294400 : 2457600)/area),
-      renderer.capabilities.maxTextureSize/Math.max(innerWidth,innerHeight));
+    if (!innerWidth || !innerHeight) return;
+    const {width,height,limited}=sizeFor(high,scale,limit);
     camera.aspect = innerWidth / innerHeight;
     // Avoid a 130-degree horizontal lens stretching both edges of an ultrawide.
     camera.fov = camera.aspect < .9 ? 72 : T.MathUtils.clamp(
       T.MathUtils.radToDeg(2*Math.atan(1.58/camera.aspect)),48,62);
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(scale);
-    renderer.setSize(innerWidth,innerHeight,false);
-    composer?.setPixelRatio(scale);
-    composer?.setSize(innerWidth,innerHeight);
+    if (renderer.domElement.width!==width || renderer.domElement.height!==height)
+      renderer.setDrawingBufferSize(width,height,1);
+    display={aa:displayMode(aa,high,floating),width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,
+      limited:limited||gl.drawingBufferWidth<width||gl.drawingBufferHeight<height};
+    post.configure(high,display.aa,display.width,display.height);
     invalidate();
   }
   return {
@@ -131,7 +130,15 @@ export function daylight(scene, camera, renderer) {
       renderer.toneMappingExposure = gold ? 1.12 : 1.04;
       invalidate(true);
     },
-    quality(value,distant) {
+    display:()=>display,
+    graphics(mode,resolution) {
+      aa=mode;
+      scale=resolution;
+      resize();
+    },
+    quality(value,distant,mode=aa,resolution=scale) {
+      aa=mode;
+      scale=resolution;
       high = value;
       scene.fog.near = distant ? 48 : 39;
       scene.fog.far = distant ? 745 : 555;
@@ -144,19 +151,6 @@ export function daylight(scene, camera, renderer) {
       }
       const size = Math.min(renderer.capabilities.maxTextureSize/2, high ? (distant ? 5120 : 4096) : 2048);
       sun.shadow.mapSize.set(size,size);
-      if (value && floating && !composer) {
-        composer = new EffectComposer(renderer);
-        const ao = new N8AOPass(scene,camera,innerWidth,innerHeight);
-        ao.setQualityMode('Medium');
-        Object.assign(ao.configuration, { gammaCorrection:false, halfRes:true, aoRadius:2.2,
-          distanceFalloff:1, intensity:2.2, aoSamples:12, denoiseSamples:8 });
-        composer.addPass(ao);
-        const output = new OutputPass();
-        atmosphere = new Atmosphere(camera,sun,ao,output);
-        composer.addPass(atmosphere);
-        composer.addPass(new UnrealBloomPass(new T.Vector2(innerWidth,innerHeight),.079,.60,1.44));
-        composer.addPass(output);
-      }
       resize();
       invalidate(true);
     },
@@ -167,11 +161,7 @@ export function daylight(scene, camera, renderer) {
         lastRotation.copy(camera.quaternion);
       }
       renderer.info.reset();
-      if (high && composer) {
-        atmosphere.start();
-        composer.render();
-        camera.updateProjectionMatrix();
-      } else renderer.render(scene,camera);
+      post.draw();
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.
       if (high && (refreshProbe || cube.position.distanceToSquared(camera.position)>22*22)) {

@@ -1,5 +1,6 @@
 // Fixed, walkable cameras shared with the indirect-light comparison page.
 export const lightingViews = {
+  terrace: {x:-63.8502,z:-33.5121,yaw:-1.363,pitch:-.352,name:'Main Mall',zh:'图书馆花园平台'},
   dlam: {x:-39.19,z:155.34,yaw:.48869,pitch:-.065,name:'DLAM',zh:'背光墙角'},
   aerl: {x:243.12,z:335.48,yaw:2.05949,pitch:-.13,name:'AERL',zh:'门廊'},
   angle: {x:89.88,z:-12.16,yaw:.48869,pitch:-.12,name:'Irving K. Barber Learning Centre',zh:'巴伯学习中心'},

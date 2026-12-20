@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { inView, unpack } from './assets.js'
 import { decodeTerrain } from './terrain-codec.js'
+import { gradeSedgewick } from './sedgewick-grade.js'
 
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
@@ -163,6 +164,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       const d = distance(cell, eye.x, eye.z)
       if (d > radius + 48) return // Completed after a jump.
       const data = decodeTerrain(bytes)
+      if (cell.x0 < -49 && cell.x1 > -61 && cell.z0 < -26 && cell.z1 > -42) gradeSedgewick(data)
       cell.mesh = meshFor(cell, data, material)
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
       scene.add(cell.mesh)

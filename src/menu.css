@@ -1,0 +1,128 @@
+/* The view underneath the menu is a single still from the chosen walk. */
+#menu {
+  position:fixed;inset:0;z-index:4;isolation:isolate;overflow:auto;overscroll-behavior:contain;
+  background:#112e32;color:#fff;--gutter:clamp(32px,5.4vw,112px);
+  display:grid;grid-template-columns:minmax(0,1fr) clamp(348px,29vw,400px);
+  grid-template-rows:1fr;gap:clamp(26px,4.5vw,104px);
+  padding:clamp(40px,6.5vh,86px) var(--gutter);align-items:center;
+}
+#vista,#vista img,#menu:before {position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#vista {z-index:-2}
+#vista img {object-fit:cover;animation:arrive .45s ease-out}
+@keyframes arrive {from {opacity:0}}
+#menu:before {content:"";z-index:-1;background:linear-gradient(90deg,#041f2452,transparent 48%,#081e2633),
+  linear-gradient(180deg,#061e2952,transparent 34%,#0416161f 52%,#021718b8)}
+.intro {align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:5vh}
+.mast,.location-label,.browse,.menu-links,.menu-heading,#resume,.pills button,#home {display:flex;align-items:center}
+.mast {gap:20px;text-shadow:0 1px 14px #0014186b}
+.mast strong {font:600 44px/1 Georgia,serif;letter-spacing:-2px}
+.mast span {font-size:13px;letter-spacing:4px;font-weight:600;border-left:1px solid #fff9;padding:5px 0 5px 20px}
+.location-label {gap:10px;font-weight:500;font-size:17px;letter-spacing:.18em}
+.location-label svg {width:19px}
+.caption {text-shadow:0 1px 20px #06181a4d}
+#start-name {font:normal clamp(64px,7.6vw,154px)/1.01 Georgia,serif;letter-spacing:-.05em;
+  margin:13px 0 clamp(26px,4.5vh,60px);text-wrap:balance;overflow-wrap:anywhere}
+#start-name.long-name {font-size:clamp(48px,5.5vw,108px)}
+.browse {gap:22px;font:500 13px/1 'Segoe UI',sans-serif;letter-spacing:.16em;font-variant-numeric:tabular-nums}
+.browse button {width:46px;height:46px;border:1px solid #ffffffad;border-radius:50%;background:#0d272b30}
+.browse button:hover {background:#ffffff40}
+#prev-place svg,#home svg {transform:rotate(180deg)}
+.menu-links {position:absolute;top:clamp(37px,5.5vh,78px);right:var(--gutter);gap:16px}
+.menu-links span {height:12px;border-right:1px solid #fffa}
+.menu-links a {color:white;text-decoration:none;letter-spacing:.03em;font-size:13px;text-shadow:0 1px 6px #123b3a}
+.menu-links a:hover {text-decoration:underline;text-underline-offset:4px}
+#launch {
+  --field:64%;border-radius:26px;background:linear-gradient(150deg,#132e34db,#091f26eb);
+  border:1px solid #ffffff3b;box-shadow:0 22px 70px #031d2740;
+  backdrop-filter:blur(26px);padding:clamp(23px,2.2vw,34px);font-size:15px;color:#ecf5f1;
+}
+.menu-heading {justify-content:space-between;margin-bottom:24px}
+#launch h1 {font-size:27px;letter-spacing:.08em;line-height:1.3}
+#resume {gap:6px;color:var(--mint);font-size:13px}
+#resume svg,#home svg {width:16px}
+#launch .row {margin-bottom:13px;gap:6px}
+#launch .row :is(label,b) {font-weight:500}
+#menu .pills,.select-box {background:#ffffff14;border:1px solid #ffffff1a;border-radius:12px}
+#menu .pills {display:flex;gap:2px;width:var(--field);padding:3px}
+.pills button {flex:1;gap:6px;min-height:33px;white-space:nowrap;border-radius:9px;font-size:13px;color:#dfebe8}
+.pills svg {height:16px;width:16px}
+.pills button:hover,.select-box:hover {background:#ffffff21}
+.pills button[aria-pressed=true] {background:var(--mint);color:#103534;font-weight:600}
+.menu-graphics {border-top:1px solid #fff3;margin-top:20px;padding-top:20px}
+.select-box {width:var(--field);position:relative;display:block;min-width:0;flex-shrink:1}
+.select-box:after {content:"";position:absolute;right:15px;top:calc(50% - 5px);width:6px;height:6px;
+  transform:rotate(45deg);border-right:1.5px solid;border-bottom:1.5px solid;pointer-events:none;color:#dcece9}
+.select-box select {display:block;width:100%;padding:0 29px 0 12px;height:39px;background:transparent;
+  appearance:none;cursor:pointer;border:0;font:inherit;font-size:14px;border-radius:inherit;
+  color:inherit;color-scheme:dark;text-overflow:ellipsis}
+.select-box option {color:#fff;background:#183238}
+.select-box select:focus-visible,.menu-links a:focus-visible {outline:2px solid var(--mint);outline-offset:2px}
+.display label {white-space:nowrap;font-weight:600}
+.render-size,.fallback {display:block;color:#c1d6d5;font-size:12px;line-height:1.55;text-align:right;font-variant-numeric:tabular-nums}
+.render-size {margin-top:-6px}
+.fallback {margin:4px 0 0}
+#start-walk {margin-top:22px;height:50px;border-radius:14px;width:100%;gap:14px;
+  font-size:16px;letter-spacing:.08em;background:var(--mint);color:#0a322f;font-weight:650}
+#start-walk svg {width:23px;transition:transform .18s}
+#start-walk:hover {background:#c0f2e3}
+#start-walk:hover svg {transform:translateX(4px)}
+#preferences {--field:60%;width:min(315px,100% - 2 * var(--edge));overscroll-behavior:contain;scrollbar-width:thin}
+#preferences .display {border-block:1px solid #ffffff26;padding:14px 0;margin-bottom:14px}
+#preferences .select-box {border-radius:11px}
+#preferences select {height:33px;font-size:13px}
+#preferences #home {width:100%;margin-top:16px;gap:9px;color:var(--mint)}
+#preferences .switch {gap:3px}
+#preferences .switch button {padding-inline:10px;white-space:nowrap}
+#preferences .links {justify-content:center}
+@media (min-width:761px) and (max-height:770px) {
+  #menu {padding-block:36px 30px}
+  .menu-links {top:auto;bottom:22px;right:auto;left:var(--gutter)}
+  .intro {padding-bottom:53px}
+  #launch {padding-block:22px}
+  .menu-heading {margin-bottom:16px}
+  #launch .row {margin-bottom:9px}
+  .menu-graphics {padding-top:15px;margin-top:15px}
+  #start-walk {margin-top:15px}
+}
+@media (max-width:760px) {
+  #menu {display:flex;flex-direction:column;justify-content:flex-start;gap:14px;
+    padding:22px 16px max(18px,env(safe-area-inset-bottom));--gutter:22px}
+  #vista {position:absolute;height:clamp(310px,100svh - 360px,68svh)}
+  #vista img {position:absolute}
+  #vista:after {content:"";position:absolute;inset:0;background:linear-gradient(#05242e22,transparent 38%,#061e2966 55%,#112e32 97%)}
+  #menu:before {background:linear-gradient(90deg,#041f242b,transparent 90%)}
+  .intro {padding:0 8px 6px;min-height:clamp(175px,100svh - 540px,50svh);flex:1}
+  .mast {gap:12px}
+  .mast strong {font-size:30px}
+  .mast span {font-size:10px;letter-spacing:2.7px;padding-left:12px}
+  .caption {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:5px 8px}
+  .location-label {grid-column:1/-1;font-size:13px;gap:5px}
+  .location-label svg {width:15px}
+  #start-name,#start-name.long-name {font-size:clamp(30px,10vw,58px);margin:0}
+  #start-name.long-name {font-size:clamp(26px,7vw,43px)}
+  .browse {gap:9px;align-self:center}
+  .browse button {width:36px;height:36px}
+  .browse span {display:none}
+  #launch {width:min(100%,480px);padding:18px 21px;border-radius:20px;font-size:14px}
+  #launch h1 {font-size:21px}
+  .menu-heading {margin-bottom:14px}
+  #launch .row {margin-bottom:9px}
+  #launch select {height:36px}
+  .pills button {min-height:30px}
+  .menu-graphics {margin-top:13px;padding-top:13px}
+  #start-walk {height:45px;margin-top:13px}
+  .menu-links {position:static}
+  .menu-links a {font-size:12px}
+}
+@media (max-width:360px) {
+  #launch {padding-inline:15px}
+  #launch .row :is(b,label) {font-size:13px}
+  #preferences {padding:16px}
+  #preferences .switch button {padding-inline:7px}
+}
+@media (min-width:761px) and (max-height:560px) {
+  #menu {grid-template-rows:auto auto;row-gap:20px}
+  .menu-links {position:static;grid-column:1}
+  .intro {padding-bottom:0}
+}
+@media (prefers-reduced-motion:reduce) {#vista img {animation:none}}
