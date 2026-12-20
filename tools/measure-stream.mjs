@@ -5,7 +5,7 @@ import { preview } from 'vite'
 import { mkdir, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-const server = !process.env.URL && await preview({preview:{port:0,host:'127.0.0.1'}})
+const server = process.env.URL ? null : await preview({preview:{port:0,host:'127.0.0.1'}})
 const target = new URL(process.env.URL || server.resolvedUrls.local[0])
 target.searchParams.set('inspect','1')
 const out = 'test-results/' + (process.env.RUN || 'stream')
