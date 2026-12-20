@@ -1,0 +1,201 @@
+const $ = id => document.getElementById(id);
+const icon = (id,symbol,title) => {
+  const el = $(id);
+  el.querySelector('use').setAttribute('href','#'+symbol);
+  el.title = title;
+  el.setAttribute('aria-label',title);
+};
+
+export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,bake}) {
+  const canvas=$('world'), hud=$('hud'), prefs=$('preferences'), stick=$('stick');
+  const keys=new Set();
+  let look, pad, timer, started=false, quiet=false, notice, lastInput=performance.now();
+  const hideTips=()=>{clearTimeout(timer);timer=setTimeout(()=>$('guide').classList.add('fade'),2900);};
+  const hint=text=>{
+    let note=$('note');
+    if (!note) {
+      note=document.createElement('div');
+      note.id='note';note.className='glass';
+      hud.append(note);
+    }
+    note.textContent=text; note.hidden=false;
+    clearTimeout(notice);
+    notice=setTimeout(()=>{note.hidden=true;},3000);
+  };
+  function reset() {
+    keys.clear();
+    look=pad=null;
+    if (document.pointerLockElement===canvas) document.exitPointerLock();
+    stick.hidden=true;
+    view.stop();
+  }
+  async function listen() {
+    if (quiet || started && sound.ctx?.state==='running') return;
+    const ok=await sound.unlock();
+    started=ok && !quiet;
+    if (started) icon('audio','speaker','关闭声音');
+  }
+  $('audio').onclick=async()=>{
+    quiet=started;
+    sound.setEnabled(!quiet);
+    if (quiet) {
+      started=false;
+      icon('audio','silent','开启声音');
+    } else {
+      await listen();
+      if (!started) hint('声音未能开启，请检查浏览器的音频权限');
+    }
+  };
+  function skyIcon() {
+    if (state.gold) icon('sky','evening','切换到白天光线');
+    else icon('sky','sun','切换到傍晚光线');
+  }
+  skyIcon();
+  $('sky').onclick=async()=>{await changeSky();skyIcon();};
+  if (!document.fullscreenEnabled) $('full').hidden=true;
+  $('full').onclick=async()=>{
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {hint('当前窗口不支持全屏');}
+  };
+  document.addEventListener('fullscreenchange',()=>document.fullscreenElement ?
+    icon('full','shrink','退出全屏') : icon('full','expand','全屏'));
+  $('options').onclick=()=>{prefs.hidden=!prefs.hidden;};
+  document.addEventListener('pointerdown',event=>{
+    if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
+  });
+  const settings = prefs.querySelectorAll('.switch button');
+  function quality() {
+    for (const button of settings) {
+      const active = button.dataset.range ? state.range===button.dataset.range :
+        state.high===(button.id==='high');
+      button.classList.toggle('chosen',active);
+      button.setAttribute('aria-pressed',String(active));
+    }
+  }
+  quality();
+  function bakeLabel() {
+    $('bake').textContent=state.baked?'最多 4 次反弹':'已关闭';
+    $('bake').classList.toggle('chosen',state.baked);
+    $('bake').setAttribute('aria-pressed',String(state.baked));
+  }
+  bakeLabel();
+  $('bake').onclick=()=>{
+    if (state.busy) return;
+    state.baked=!state.baked;
+    bake(state.baked);
+    bakeLabel();
+  };
+  for (const button of settings) button.onclick=async()=>{
+    prefs.hidden=true;
+    if (button.dataset.range) await changeQuality(state.high,button.dataset.range);
+    else await changeQuality(button.id==='high');
+    quality();
+  };
+  $('tips').onclick=()=>{
+    prefs.hidden=true;$('guide').classList.remove('fade');hideTips();
+  };
+  $('hide').onclick=()=>{prefs.hidden=true;hud.hidden=true;};
+  function open() {
+    if (state.busy) return;
+    reset();
+    prefs.hidden=true;
+    if (map.visible()) map.close();
+    else {hud.hidden=false;map.open();}
+  }
+  $('where').onclick=open;
+  window.addEventListener('blur',reset);
+  document.addEventListener('visibilitychange',reset);
+  const movement=['KeyW','KeyS','KeyA','KeyD','ShiftLeft','ShiftRight','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+  window.addEventListener('keydown',event=>{
+    if (state.busy || event.ctrlKey || event.metaKey || event.altKey) return;
+    const code=event.code;
+    if (map.visible()) {
+      if (code==='KeyM' && document.activeElement!==$('search')) open();
+      return;
+    }
+    if (movement.includes(code)) {
+      event.preventDefault();
+      keys.add(code);
+      if (!event.repeat) {listen();hideTips();lastInput=performance.now();}
+    } else if (!event.repeat) {
+      if (code==='KeyM') open();
+      if (code==='KeyH') hud.hidden=!hud.hidden;
+      if (code==='KeyF') $('full').click();
+      if (code==='KeyP') $('stats').hidden=!$('stats').hidden;
+      if (code==='KeyB') $('bake').click();
+      if (code==='Escape') {prefs.hidden=true;hud.hidden=false;}
+      if (code==='Home') go(places[2]);
+      if (/^Digit[1-9]$/.test(code)) go(places[Number(code.slice(-1))-1]);
+    }
+  });
+  window.addEventListener('keyup',event=>keys.delete(event.code));
+
+  const point=e=>({id:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0,moved:false});
+  canvas.addEventListener('pointerdown',e=>{
+    if (state.busy || map.visible()) return;
+    listen(); hideTips();
+    canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType==='touch' && e.clientX<innerWidth*.42 && !pad) {
+      pad=point(e);
+      stick.style.left=pad.x+'px';
+      stick.style.top=pad.y+'px';
+      stick.firstElementChild.style.transform='';
+      stick.hidden=false;
+    } else if (!look) look=point(e);
+  });
+  canvas.addEventListener('contextmenu',e=>e.preventDefault());
+  canvas.addEventListener('dblclick',async e=>{
+    if (!canvas.requestPointerLock || e.pointerType==='touch' || state.busy) return;
+    try {
+      await canvas.requestPointerLock();
+      hint('按 Esc 释放鼠标');
+    } catch { hint('可按住鼠标拖动环顾'); }
+  });
+  document.addEventListener('mousemove',e=>{
+    if (document.pointerLockElement!==canvas) return;
+    lastInput=performance.now();
+    view.yaw-=e.movementX*.002;
+    view.pitch=Math.max(-1.47,Math.min(1.47,view.pitch-e.movementY*.002));
+  });
+  canvas.addEventListener('pointermove',e=>{
+    if (document.pointerLockElement===canvas) return;
+    if (e.pointerId===look?.id) {
+      lastInput=performance.now();
+      const dx=e.clientX-look.x,dy=e.clientY-look.y;
+      look.moved ||= Math.abs(dx)+Math.abs(dy)>1;
+      const radians = (e.pointerType==='touch' ? 2.7 : 2.2)/Math.max(470,innerHeight);
+      view.yaw-=dx*radians;
+      view.pitch=Math.max(-1.47,Math.min(1.47,view.pitch-dy*radians));
+      look.x=e.clientX;look.y=e.clientY;
+    }
+    if (e.pointerId===pad?.id) {
+      const dx=e.clientX-pad.x,dy=e.clientY-pad.y;
+      pad.dx=dx/Math.max(40,Math.hypot(dx,dy));
+      pad.dy=dy/Math.max(40,Math.hypot(dx,dy));
+      pad.moved ||= Math.hypot(dx,dy)>5;
+      stick.firstElementChild.style.transform='translate('+pad.dx*31+'px,'+pad.dy*31+'px)';
+    }
+  });
+  canvas.addEventListener('lostpointercapture',e=>{
+    if (e.pointerId===look?.id) {
+      if (!look.moved) hud.hidden=false;
+      look=null;
+    }
+    if (e.pointerId===pad?.id) {
+      if (!pad.moved) hud.hidden=false;
+      pad=null;stick.hidden=true;
+    }
+  });
+  const held=(a,b)=>Number(keys.has(a)||keys.has(b));
+  return {
+    reset,hint,
+    resting:()=>!look && !pad && !keys.size && performance.now()-lastInput>3800,
+    step(dt) {
+      const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown')-(pad?.dy||0);
+      const right=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft')+(pad?.dx||0);
+      view.update(dt,right,forward,held('ShiftLeft','ShiftRight'));
+    }
+  };
+}

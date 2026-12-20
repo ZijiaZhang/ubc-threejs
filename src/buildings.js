@@ -1,0 +1,251 @@
+import * as T from 'three';
+import { json, unpack, geometry as decode, finishMap } from './assets.js';
+
+const finishes = './finishes/';
+const structures = './buildings/';
+
+function scans(name, renderer) {
+  return Promise.all([0,1,2,3].map(i=>finishMap(renderer,name+i)));
+}
+
+// Coordinates stay in metres across the separate wings of a building.
+// The fourth byte selects glass, metal, roof, masonry, timber or granite.
+async function facade(renderer, reflection) {
+  const [base, normal, means] = await Promise.all([
+    scans('base', renderer), scans('normal', renderer), json(finishes + 'scans.json')
+  ]);
+  const material = new T.MeshStandardMaterial({ side:T.DoubleSide, roughness:.79 });
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, {
+      albedoScans:{value:base}, detailScans:{value:normal},
+      averages:{value:means.map(c => new T.Vector3(...c))},
+      localReflection:reflection.map, hasReflection:reflection.ready,
+    });
+    const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish;\n';
+    shader.vertexShader = vary + 'attribute vec4 finish;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', `
+      #include <begin_vertex>
+      vCampus = (modelMatrix * vec4(position,1.)).xyz;
+      vLocal = position;
+      vFace = normal;
+      vFinish = vec4(pow(finish.rgb, vec3(2.2)),finish.a * 255.0);`);
+    shader.fragmentShader = vary + `
+      uniform sampler2D albedoScans[4], detailScans[4];
+      uniform vec3 averages[4];
+      uniform samplerCube localReflection;
+      uniform float hasReflection;
+      float cell(vec2 a) {
+        vec3 p = fract(a.xyx * vec3(.1031,.1030,.0973));
+        p += dot(p,p.yzx + 33.33);
+        return fract((p.x+p.y)*p.z);
+      }
+    ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
+      int kind = int(round(vFinish.a));
+      vec3 N = normalize(vFace);
+      vec3 T = abs(N.y) > .88 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
+      vec3 B = normalize(cross(N,T));
+      vec2 st = vec2(dot(T,vCampus),dot(B,vCampus));
+      float distanceM = length(vViewPosition);
+      diffuseColor.rgb = vFinish.rgb;
+      if(kind == 1) {
+        // Glazing spans both small individual lights and continuous walls.
+        // Keep every actual frame, with a slight rolling distortion in the glass.
+        vec2 pane = vec2(dot(T,vLocal),dot(B,vLocal));
+        vec2 warp = sin(pane*vec2(3.3,1.9)+.21*sin(pane.yx*3.));
+        roughnessFactor = .117 + .024*warp.x*warp.y;
+        metalnessFactor = .26;
+        diffuseColor.rgb *= vec3(.55,.65,.68);
+        normal = normalize(normal + mat3(viewMatrix)*(T*warp.x+B*warp.y)*.004);
+        if(abs(N.y)<.15 && distanceM<95.) {
+          // Project through the glass to a recessed shade and a deeper wall.
+          // Broad, low-contrast folds avoid imposing synthetic window divisions.
+          vec3 eye = normalize(cameraPosition-vCampus);
+          float facing = abs(dot(N,eye));
+          vec2 ray = vec2(dot(T,eye),dot(B,eye))/max(facing,.22);
+          vec2 back = pane - ray*2.35;
+          vec2 shade = pane - ray*.34;
+          float wall = .5+.5*sin(back.x*1.46+.41*sin(back.y*1.9));
+          float curtain = smoothstep(.15,.87,sin(shade.x*1.81+.56*sin(shade.x*.65)));
+          float folds = .82+.18*sin(31.*shade.x+.32*sin(26.*shade.x)+.15*shade.y)
+                            *(1.-smoothstep(16.,46.,distanceM));
+          vec3 room = mix(diffuseColor.rgb*.54,vec3(.054,.047,.039),wall);
+          room = mix(room,vec3(.099,.093,.083)*folds,curtain*.72);
+          float transmission = smoothstep(.22,.76,facing)*(1.-smoothstep(42.,95.,distanceM));
+          diffuseColor.rgb = mix(diffuseColor.rgb,room,.68*transmission);
+        }
+      } else if(kind == 2) {
+        metalnessFactor = .54;
+        roughnessFactor = .315;
+      } else {
+        int layer = kind==4 ? 1 : (kind==5 ? 2 : (kind==6 ? 3 : 0));
+        vec2 uv = st / (layer==1 ? 3.55 : layer==2 ? 1.8 : layer==3 ? 2.65 : 4.);
+        if(kind==7) uv = st/.91;
+        float proximity = 1.-smoothstep(90.,290.,distanceM);
+        vec3 tint = vec3(1.);
+        vec3 detail = vec3(.5,.5,.81);
+        // WebGL sampler arrays require constant subscripts.
+        ${[0,1,2,3].map(i => `
+        if(layer==${i}){
+          tint = texture2D(albedoScans[${i}],uv).rgb/averages[${i}];
+          detail = texture2D(detailScans[${i}],uv).rgb;
+        }`).join('')}
+        float amount = layer==0 ? .41 : layer==1 ? .81 : .66;
+        // Close raking light picks up pores below the scale of the main scan.
+        if(distanceM<26. && kind!=3) {
+          float fine = 1.-smoothstep(8.,26.,distanceM);
+          vec3 grain;
+          if(kind==5) grain = texture2D(detailScans[2],st/vec2(.52,1.23)).rgb;
+          else grain = texture2D(detailScans[0],st.yx/.57).grb;
+          detail.rg += (grain.rg-.5)*(.46*fine);
+          detail.b += (grain.b-.8)*(.22*fine);
+        }
+        diffuseColor.rgb *= mix(vec3(1.), clamp(tint,.22,2.4), amount*proximity);
+        if(kind==7) {
+          // Running bond. Measure both joints in metres and filter before
+          // offsetting alternate courses so their edges don't smear.
+          vec2 pitch = vec2(.228,.079);
+          vec2 aa = max(.5*fwidth(st),vec2(.0001));
+          vec2 grid = st/pitch;
+          grid.x += .5 * mod(floor(grid.y),2.);
+          vec2 brick = (fract(grid)-.5)*pitch;
+          vec2 d = .5*pitch-abs(brick)+clamp(tint.g-1.,-.5,.5)*.0018;
+          vec2 coverage = 1.-smoothstep(vec2(.0045)-aa,vec2(.0045)+aa,d);
+          coverage *= min(vec2(1.),.0045/aa);
+          float mask = 1.-smoothstep(.014,.039,max(aa.x,aa.y));
+          float joint = max(coverage.x,coverage.y)*mask;
+          vec2 bevel = sign(brick)*(1.-coverage)*(1.-smoothstep(vec2(.0045),vec2(.009)+aa,d));
+          detail.rg += bevel*(.72*mask);
+          detail.b = mix(detail.b,.94,joint);
+          float fired = cell(floor(grid))-.5;
+          diffuseColor.rgb *= 1.+vec3(.27,.36,.42)*fired*mask;
+          diffuseColor.rgb *= 1.-.16*length(bevel)*mask;
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.29,.264,.224),joint*.76);
+        }
+        normal = normalize(normal + mat3(viewMatrix) * (T*(detail.r-.5)+B*(detail.g-.5))*amount*proximity);
+        // Linear B shares the normal's UVs and mip chain. Preserve satin
+        // timber by centring the raw wood scan (mean .891) on its finish.
+        float scanned = layer==2 ? .55 + (detail.b-.891) : detail.b;
+        roughnessFactor = mix(clamp(scanned,.32,1.), layer==2 ? .55 : .81,
+                              smoothstep(35.,138.,distanceM));
+      }
+    `).replace('#include <opaque_fragment>', `
+      if(kind==1 && hasReflection > .5){
+        vec3 V = normalize(vViewPosition);
+        vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
+        vec3 reflected = textureLod(localReflection, R, 9.5*roughnessFactor).rgb;
+        float fresnel = pow(1.-abs(dot(V,normal)),4.);
+        outgoingLight = mix(outgoingLight,reflected,.18+.54*fresnel);
+      }
+      #include <opaque_fragment>`);
+  };
+  return material;
+}
+
+async function meshFor(row, full, material) {
+  const buffer = await unpack(structures + row.uid + (full ? '' : '-far') + '.bin');
+  const geometry = decode(buffer);
+  geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
+  const mesh = new T.Mesh(geometry, material);
+  mesh.name = row.code;
+  mesh.position.fromArray(row.origin);
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  return mesh;
+}
+
+// Some entrance stairs and plazas belong to the building bank. Keep a
+// small patch of upward-facing triangles around the walker's current feet.
+function stairPatch(rows,x,z,level) {
+  const patch = [];
+  for (const {mesh,world,full} of rows) {
+    if (!mesh || !full || x<world.min.x-3 || x>world.max.x+3 || z<world.min.z-3 || z>world.max.z+3) continue;
+    const {index,attributes:{position,normal}} = mesh.geometry;
+    const ox=mesh.position.x, oy=mesh.position.y, oz=mesh.position.z;
+    for (let i=0;i<index.count;i+=3) {
+      const a=index.array[i], b=index.array[i+1], c=index.array[i+2];
+      if (normal.getY(a)<.65 || Math.abs(position.getY(a)+oy-level)>4) continue;
+      const ax=position.getX(a)+ox,bx=position.getX(b)+ox,cx=position.getX(c)+ox;
+      if (Math.min(ax,bx,cx)>x+3 || Math.max(ax,bx,cx)<x-3) continue;
+      const az=position.getZ(a)+oz,bz=position.getZ(b)+oz,cz=position.getZ(c)+oz;
+      if (Math.min(az,bz,cz)>z+3 || Math.max(az,bz,cz)<z-3) continue;
+      const det=(bx-ax)*(cz-az)-(bz-az)*(cx-ax);
+      if (Math.abs(det)<.008) continue;
+      const ay=position.getY(a)+oy;
+      patch.push([ax,az,ay,bx-ax,bz-az,position.getY(b)+oy-ay,cx-ax,cz-az,position.getY(c)+oy-ay,det]);
+    }
+  }
+  return {x,z,patch};
+}
+
+export async function createBuildings(scene, renderer, reflection) {
+  const [rows, material, walls] = await Promise.all([
+    json(structures+'index.json'), facade(renderer,reflection), json(finishes+'walls.json')
+  ]);
+  for (const row of rows) {
+    row.box = new T.Box3(new T.Vector3().fromArray(row.bounds),new T.Vector3().fromArray(row.bounds,3));
+    row.world = row.box.clone().translate(new T.Vector3(...row.origin));
+    const chart = walls.faces[row.uid];
+    if (chart) {
+      // Only the chart transforms vary by building. Share the shader and
+      // textures, and keep the proxy mesh on the campus field at long range.
+      row.lit = material.clone();
+      row.lit.onBeforeCompile = material.onBeforeCompile;
+      row.lit.userData.facadeLight = chart.map(rect=>new T.Vector4(...rect));
+    }
+  }
+  function remove(row) {
+    if (row.mesh) {
+      scene.remove(row.mesh);
+      row.mesh.geometry.dispose();
+      row.mesh = null;
+    }
+  }
+  let stairs;
+  return {
+    step(x,z,base,previous) {
+      const level = previous ?? base;
+      if (level == null) return;
+      if (!stairs || Math.abs(stairs.x-x)>2.95 || Math.abs(stairs.z-z)>2.95)
+        stairs=stairPatch(rows,x,z,level);
+      let result = base ?? -Infinity;
+      for (const [ax,az,ay,u,v,h,s,t,k,det] of stairs.patch) {
+        const p=((x-ax)*t-(z-az)*s)/det, q=((z-az)*u-(x-ax)*v)/det;
+        if (p<0 || q<0 || p+q>1) continue;
+        const y=ay+p*h+q*k;
+        if (y>result && y<level+.38 && y>=level-.55) result=y;
+      }
+      if (Number.isFinite(result)) return result;
+    },
+    async update(position, high) {
+      const queue = [];
+      for (const row of rows) {
+        const { min, max } = row.world;
+        const d = Math.hypot(Math.max(0,min.x-position.x,position.x-max.x),
+          Math.max(0,min.z-position.z,position.z-max.z));
+        if (d > (high ? 780 : 590) + (row.mesh ? 60 : 0)) {
+          remove(row);
+          continue;
+        }
+        const full = d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0);
+        if (!row.mesh || row.full !== full) queue.push({row,full,d});
+      }
+      queue.sort((a,b) => a.d - b.d);
+      // Keep the old mesh resident until its replacement has finished decoding.
+      const next = async () => {
+        while (queue.length) {
+          const {row,full} = queue.shift();
+          const mesh = await meshFor(row, full, full && row.lit ? row.lit : material);
+          remove(row);
+          row.mesh = mesh;
+          row.full = full;
+          scene.add(mesh);
+        }
+      };
+      const changed = queue.length > 0;
+      await Promise.all(Array.from({length:6},next));
+      if (changed) stairs=null;
+      return changed;
+    }
+  };
+}

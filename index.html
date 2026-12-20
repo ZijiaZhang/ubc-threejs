@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#162e34">
+<meta name="description" content="Walk through UBC Vancouver in Three.js, from Main Mall to the Rose Garden. Explore 22 starting locations with daytime and evening light. Independent project.">
+<link rel="icon" href="data:,">
+<title>UBC Vancouver · 校园漫步</title>
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+  <symbol id="evening" viewBox="0 0 24 24"><path d="M2 17h20M5 21h14M7 17a5 5 0 0 1 10 0M3 9l2 2m14 0 2-2M12 2v6m-3-3 3 3 3-3"/></symbol>
+  <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="silent" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4M3 15v4q0 2 2 2h4m6 0h4q2 0 2-2v-4"/></symbol>
+  <symbol id="shrink" viewBox="0 0 24 24"><path d="M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6"/></symbol>
+  <symbol id="settings" viewBox="0 0 24 24"><path d="M3 5h4m4 0h10M3 12h10m4 0h4M3 19h4m4 0h10"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="19" r="2"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M12 22S4 15 4 10a8 8 0 0 1 16 0c0 5-8 12-8 12Z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+  <symbol id="map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zm6-3v15m6-12v15"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+  <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></symbol>
+</svg>
+<canvas id="world" aria-label="UBC 校园三维步行视角" tabindex="0"></canvas>
+<div id="hud" hidden>
+  <header>
+    <div id="brand"><strong>UBC</strong><span>VANCOUVER</span></div>
+    <div class="glass tools">
+      <button id="sky" title="切换到傍晚光线" aria-label="切换到傍晚光线"><svg><use href="#sun"/></svg></button>
+      <button id="audio" title="开启声音" aria-label="开启声音"><svg><use href="#silent"/></svg></button>
+      <button id="options" title="漫步设置" aria-label="漫步设置"><svg><use href="#settings"/></svg></button>
+      <button id="full" title="全屏" aria-label="全屏"><svg><use href="#expand"/></svg></button>
+    </div>
+  </header>
+  <section id="preferences" class="glass" hidden>
+    <div class="row"><b>画质</b><div class="switch"><button id="low">流畅</button><button id="high">精细</button></div></div>
+    <div class="row"><b>视距</b><div class="switch" role="group" aria-label="场景细节距离">
+      <button data-range="auto" title="精细画质使用远景，流畅画质使用标准">随画质</button>
+      <button data-range="standard">标准</button><button data-range="long">远景</button>
+    </div></div>
+    <div class="row"><b>烘焙光照</b><button id="bake" title="开关间接光 (B)">最多 4 次反弹</button></div>
+    <div class="row"><b>漫步提示</b><button id="tips">显示操作</button></div>
+    <div class="row"><b>沉浸模式</b><button id="hide">隐藏界面</button></div>
+    <p>按 H 或轻触画面恢复界面</p>
+    <nav class="links"><a href="./compare/" target="_blank" rel="noopener">光照对比</a><a href="./credits.html" target="_blank" rel="noopener">素材与署名</a></nav>
+  </section>
+  <button id="where" title="打开校园地图 (M)" aria-label="打开校园地图">
+    <canvas id="mini" width="320" height="320"></canvas>
+    <span class="location"><span id="local"></span><span id="name"></span>
+    <span id="maplink"><svg><use href="#map"/></svg> 校园地图 <kbd>M</kbd></span></span>
+  </button>
+  <div id="guide" class="glass">
+    <span class="desktop"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 行走</span>
+    <span class="desktop"><svg><use href="#mouse"/></svg> 拖动环顾</span>
+    <span class="desktop"><kbd>Shift</kbd> 快走</span>
+    <span class="touch">左侧滑动行走　右侧拖动环顾</span>
+  </div>
+  <output id="stats" hidden></output>
+</div>
+<div id="stick" hidden><i></i></div>
+<dialog id="atlas">
+  <div class="panel">
+    <div class="maphead"><h1>校园地图</h1><button id="close-map" aria-label="关闭地图"><svg><use href="#close"/></svg></button></div>
+    <input id="search" type="search" placeholder="搜索地标、楼名或缩写" aria-label="搜索地标、楼名或缩写">
+    <div id="destinations"></div>
+  </div>
+  <section id="overview"><canvas id="plan"></canvas>
+    <a class="attribution" href="./credits.html" target="_blank" rel="noopener">© OpenStreetMap contributors · 数据来源</a>
+    <div id="legend">选择地标或点击地图前往</div>
+  </section>
+</dialog>
+<div id="loading" role="status">
+  <div class="loadcontent">
+    <div class="seal">UBC</div><div class="campus">VANCOUVER</div>
+    <div id="track"><div></div></div><p id="status">正在载入校园</p>
+    <p id="transfer" aria-live="off"></p>
+    <button id="retry" hidden>重新载入</button>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

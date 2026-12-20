@@ -1,0 +1,529 @@
+import * as THREE from 'three'
+import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js'
+import { json, unpack } from './assets.js'
+import { geometry } from './plant-geometry.js'
+import { createMallOaks } from './oaks.js'
+import { leafLighting } from './leaf-light.js'
+
+const CELL = 24
+const cellKey = (x, z) => x * 65536 + z
+
+// Both the colour and shadow passes use an upright quad anchored to the surveyed
+// root. Select the closest of four Cycles azimuths plus their reverse views.
+function faceCamera(shader) {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <uv_vertex>', `
+      vec3 root = instanceMatrix[3].xyz;
+      vec2 toEye = isOrthographic ? vec2(viewMatrix[0].z, viewMatrix[2].z)
+                                  : cameraPosition.xz - root.xz;
+      vec2 front = normalize(toEye + vec2(0.0001, 0.0));
+      vec2 right = vec2(front.y, -front.x);
+      vec3 basisX = instanceMatrix[0].xyz;
+      vec3 basisZ = instanceMatrix[2].xyz;
+      float bearing = atan(dot(front, normalize(basisX.xz)), dot(front, normalize(basisZ.xz)));
+      float azimuth = mod(floor(bearing * 1.27323954 + 0.5), 8.0);
+      vec2 st = vec2(azimuth >= 4.0 ? 1.0 - uv.x : uv.x, 1.0 - uv.y);
+      vMapUv = 0.5 * (st + vec2(mod(azimuth, 2.0), mod(floor(azimuth * 0.5), 2.0)));
+    `)
+    .replace('#include <color_vertex>', `
+      #include <color_vertex>
+      #ifdef BROAD_CROWN
+        // The jacaranda sheet was baked with
+        // different sun exposure on each face. Balance the four frame means.
+        float frame = mod(azimuth, 4.0);
+        vColor.rgb *= frame < 0.5 ? vec3(1.08) : frame < 1.5 ? vec3(0.97)
+                    : frame < 2.5 ? vec3(1.36, 1.30, 1.24) : vec3(0.48, 0.66, 0.81);
+      #endif
+    `)
+    .replace('#include <defaultnormal_vertex>', `
+      vec2 lateral = right * (uv.x - 0.5) * 1.7 + front * 0.64;
+      vec3 transformedNormal = mat3(viewMatrix) * vec3(lateral.x, (uv.y - 0.46) * 1.9, lateral.y);
+    `)
+    .replace('#include <project_vertex>', `
+      vec2 offset = right * position.x * length(basisX);
+      vec4 worldPosition = vec4(root + vec3(offset.x, position.y * length(instanceMatrix[1].xyz), offset.y), 1.0);
+      vec4 mvPosition = viewMatrix * worldPosition;
+      gl_Position = projectionMatrix * mvPosition;
+    `)
+    .replace('#include <worldpos_vertex>', '')
+  // Resolve the same branch gaps when seen from the sun and the camera.
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, -0.58);')
+}
+
+function leafDepth(shader) {
+  // Keep the cached shadow map in the resting pose so wind doesn't make
+  // shadows jump each time the cascades are refreshed.
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <map_fragment>', 'diffuseColor.a *= texture2D(map, vMapUv, -0.42).a;')
+}
+
+function leafShader(clock, model) {
+  const { kind } = model
+  return shader => {
+    shader.uniforms.breezeTime = clock
+    // Scale diffuse skylight by the plant model.
+    shader.uniforms.skyGain = { value: kind === 'tree' ? 1.7 : 1.34 }
+    shader.uniforms.crownSize = { value: new THREE.Vector2(model.width, model.height) }
+    shader.vertexShader = `
+      uniform float breezeTime, skyGain;
+      uniform vec2 crownSize;
+      varying float vLeafSky;
+    ` + shader.vertexShader
+      .replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        vLeafSky = skyGain;
+        // For crowns without baked occlusion, attenuate diffuse skylight
+        // deeper inside the crown, leaving its top and edges exposed.
+        if (crownSize.x > 0.0) {
+          float radius = length(position.xz) / crownSize.x;
+          float openness = position.y / crownSize.y + 1.65 * radius * radius;
+          vLeafSky *= mix(0.58, 1.06, smoothstep(0.45, 1.0, openness));
+        }
+        vec3 p = (instanceMatrix * vec4(position, 1.0)).xyz;
+        float gust = sin(dot(p.xz, vec2(0.32, 0.24)) + breezeTime * 1.53);
+        float flutter = sin(p.y * 3.1 + p.x * 1.84 + breezeTime * 3.1);
+        transformed.xz += vec2(0.018, 0.008) * (gust + 0.38 * flutter)
+                          * smoothstep(0.0, 4.0, position.y);
+      `)
+    // Thin leaves scatter light forward when looking towards the sun.
+    // Both transmission and the broad surface highlight use shadowed light.
+    shader.fragmentShader = 'varying float vLeafSky;\n' + leafLighting(shader.fragmentShader,false)
+      .replace('#include <map_fragment>', `
+        #ifdef LEAF_COVERAGE
+          // Undo the coverage weighting after filtering, then linearize
+          // the recovered leaf colour for the lighting calculation.
+          vec4 leaf = texture2D(map, vMapUv, -0.42);
+          leaf.rgb /= max(leaf.a, 0.001);
+          diffuseColor *= sRGBTransferEOTF(leaf);
+        #else
+          #include <map_fragment>
+        #endif
+      `)
+      .replace('#include <lights_fragment_end>', `
+        #include <lights_fragment_end>
+        reflectedLight.indirectDiffuse *= vLeafSky*.64;
+      `)
+  }
+}
+
+function closeMaterial(s, model, textures, clock) {
+  const leaf = s.cut || s.map.includes('leaves') || model.kind === 'shrub'
+  const Material = leaf ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial
+  const m = new Material({
+    map: textures.get(s.map) ?? null,
+    side: THREE.DoubleSide, vertexColors: true, alphaTest: s.cut ? (model.kind === 'tree' ? 0.45 : 0.27) : 0,
+  })
+  if (leaf) {
+    m.onBeforeCompile = leafShader(clock, model)
+    if (m.map?.premultiplyAlpha) m.defines = { LEAF_COVERAGE: 1 }
+    if (model.kind === 'tree') {
+      if (model.name.includes('jacaranda')) m.color.setRGB(0.56, 0.76, 0.81)
+      else if (model.name.includes('fir_')) m.color.setRGB(0.63, 0.94, 0.81)
+      else m.color.setRGB(0.78, 0.88, 0.78)
+    }
+  } else {
+    m.roughness = 0.9
+  }
+  return m
+}
+
+function batch(group, model, geometry, material, count, card) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count)
+  mesh.name = model.name + (card ? ' • distance' : '')
+  mesh.visible = false
+  mesh.castShadow = card ? model.kind === 'tree' : model.kind !== 'herb'
+  mesh.receiveShadow = true
+  if (!card && mesh.castShadow && material.alphaTest > 0) {
+    mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+    mesh.customDepthMaterial.onBeforeCompile = leafDepth
+  }
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * count), 3)
+    .setUsage(THREE.DynamicDrawUsage)
+  group.add(mesh)
+  return mesh
+}
+
+function billboard(group, model, textures, jacaranda) {
+  const { size, sheet } = model
+  if (!sheet) return null
+  const [span, center] = size
+  const g = new THREE.PlaneGeometry(span, span).translate(0, center, 0)
+  const m = new THREE.MeshLambertMaterial({
+    map: textures.get(sheet), alphaTest: model.kind === 'shrub' ? 0.25 : 0.44, shadowSide: THREE.DoubleSide,
+  })
+  m.onBeforeCompile = faceCamera
+  if (sheet === jacaranda.sheet) m.defines = { BROAD_CROWN: 1 }
+  if (span < 1.8) m.color.setRGB(0.74, 0.94, 0.83)
+  else if (span < 3) m.color.setRGB(0.56, 0.73, 0.54)
+  else if (span < 7) m.color.setRGB(0.75, 0.83, 0.74)
+  else m.color.setRGB(1.16, 1.24, 1.22)
+  const mesh = batch(group, model, g, m, model.kind === 'shrub' ? 6000 : 4500, true)
+  if (mesh.castShadow) {
+    mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+    mesh.customDepthMaterial.onBeforeCompile = faceCamera
+  }
+  return mesh
+}
+
+// At the outer edge of the planting beds, thin out the last few pixels of
+// each plant over several metres before releasing the instance.
+function fadeAtDistance(material, range, span = 0) {
+  const compile = material.onBeforeCompile
+  const key = material.customProgramCacheKey()
+  material.customProgramCacheKey = () => key + '-plant-fade'
+  material.onBeforeCompile = shader => {
+    compile(shader)
+    shader.uniforms.plantRange = range
+    shader.uniforms.plantSpan = { value: span }
+    shader.vertexShader = 'uniform float plantRange, plantSpan;\nvarying float vPlantFade;\n' +
+      shader.vertexShader.replace('#include <fog_vertex>', `
+        #include <fog_vertex>
+        float d = length(cameraPosition.xz - instanceMatrix[3].xz);
+        float reach = plantRange;
+        if (plantSpan > 0.0) {
+          float scale = max(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
+          reach *= clamp(plantSpan * scale * 0.62, 0.56, 1.0);
+        }
+        vPlantFade = smoothstep(0.80 * reach, reach - 1.3, d);
+      `)
+    shader.fragmentShader = 'varying float vPlantFade;\n' +
+      shader.fragmentShader.replace('#include <alphatest_fragment>', `
+        #include <alphatest_fragment>
+        float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.005837))));
+        if (noise < vPlantFade) discard;
+      `)
+  }
+}
+
+// All tiers share their vertex buffers. Trees keep their entire crown and
+// simplify only the wood. The broadleaf shrubs have disconnected, untextured
+// leaves so a spatial simplification retains more of their silhouette.
+function simplerGeometry(source, kind, textured) {
+  const index = source.index.array
+  const positions = source.attributes.position.array
+  const ratio = kind === 'tree' ? 0.17 : kind === 'stone' ? 0.045 : 0.09
+  const target = 3 * Math.floor(index.length / 3 * ratio)
+  const [simplified] = kind === 'shrub' && !textured
+    ? MeshoptSimplifier.simplifySloppy(index, positions, 3, null, target, 0.08)
+    : MeshoptSimplifier.simplify(index, positions, 3, target, kind === 'tree' ? 0.005 : 0.05,
+      kind === 'herb' ? ['Prune', 'Permissive'] : [])
+  const g = new THREE.BufferGeometry()
+  for (const [name, attr] of Object.entries(source.attributes)) g.setAttribute(name, attr)
+  g.setIndex(new THREE.BufferAttribute(simplified, 1))
+  return g
+}
+
+const capacity = { tree: 256, herb: 640, shrub: 768, stone: 48 }
+// Main Mall has its own instanced meshes and budget across all distances.
+const detailed = { tree: 3250000, herb: 820000, shrub: 1460000, stone: 300000 }
+const reduced = { tree: 1080000, herb: 280000, shrub: 520000, stone: 135000 }
+const fullRange = { tree: 52, herb: 13, shrub: 20, stone: 38 }
+const lowRange = { tree: 32, herb: 8, shrub: 12, stone: 23 }
+
+export async function createTrees(scene, renderer, camera) {
+  const loader = new THREE.TextureLoader()
+  const textures = new Map()
+  const manifest = await json('./trees/canopy.json')
+  const { models, trees, count } = manifest
+  const files = new Set(models.flatMap(m => [m.sheet, ...m.meshes.map(s => s.map)]).filter(Boolean))
+  const leaves = new Set(models.filter(m => m.kind === 'tree')
+    .flatMap(m => m.meshes.filter(s => s.cut).map(s => s.map)))
+  async function loadTexture(file) {
+    const map = await loader.loadAsync('./trees/' + file.replace(/\.png$/, '.webp'))
+    // Several leaf textures have white padding. Store premultiplied sRGB
+    // so the transparent pixels can't bleach the generated mip levels.
+    map.premultiplyAlpha = leaves.has(file)
+    map.colorSpace = map.premultiplyAlpha ? THREE.NoColorSpace : THREE.SRGBColorSpace
+    map.flipY = false // the original UVs are in Godot's top-left space
+    map.wrapS = map.wrapT = THREE.RepeatWrapping
+    map.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy())
+    textures.set(file, map)
+  }
+  const [data, mall] = await Promise.all([
+    unpack('./trees/canopy.bin'), createMallOaks(scene, renderer, camera),
+    MeshoptSimplifier.ready, ...Array.from(files, loadTexture),
+  ])
+
+  const clock = { value: 0 }
+  const herbFade = { value: 0 }, shrubFade = { value: 0 }
+  const group = new THREE.Group()
+  group.name = 'Campus planting'
+  const jacaranda = models.find(m => m.name.includes('jacaranda'))
+  for (const model of models) {
+    const split = MeshoptSimplifier.supported
+    const limit = capacity[model.kind]
+    model.near = []
+    model.mid = []
+    model.leaves = []
+    model.cost = model.midCost = 0
+    for (const s of model.meshes) {
+      const g = geometry(data, s)
+      const material = closeMaterial(s, model, textures, clock)
+      if (model.kind === 'herb') fadeAtDistance(material, herbFade)
+      const mesh = batch(group, model, g, material, limit, false)
+      model.cost += s.count / 3
+      if (split && model.kind === 'tree' && s.cut) {
+        model.leaves.push(mesh)
+        model.midCost += s.count / 3
+      } else {
+        model.near.push(mesh)
+        if (split) {
+          const simple = simplerGeometry(g, model.kind, !!s.map)
+          const mid = batch(group, model, simple, material, limit, false)
+          mid.name += ' • mid'
+          model.mid.push(mid)
+          model.midCost += simple.index.count / 3
+        }
+      }
+    }
+    model.far = billboard(group, model, textures, jacaranda)
+    if (model.kind === 'shrub' && model.far) fadeAtDistance(model.far.material, shrubFade, model.size[0])
+    model.full = []
+    model.trimmed = []
+    model.cards = []
+  }
+  scene.add(group)
+
+  const types = new Uint8Array(data, manifest.species, count)
+  const roots = new Float32Array(data, manifest.roots, 3 * count)
+  mall.place(roots)
+  const axes = new Int16Array(data, manifest.axes, 9 * count)
+  const radius2 = new Float32Array(trees)
+  const lodScale = new Float32Array(count)
+  const crownRadius = new Float32Array(trees)
+  const crownHeight = new Float32Array(trees)
+  let collisionReach = 1
+  const modelAt = i => models[types[i] & 127]
+  const beds = new Map()
+  const herbs = new Map()
+  const trunks = new Map()
+  for (let i = 0; i < count; i++) {
+    const x = roots[3 * i], z = roots[3 * i + 2]
+    const key = cellKey(Math.floor(x / CELL), Math.floor(z / CELL))
+    const grid = i < trees ? trunks : modelAt(i).kind === 'herb' ? herbs : beds
+    if (!grid.has(key)) grid.set(key, [])
+    grid.get(key).push(i)
+    if (i < trees) {
+      const oakRadius = mall.radii.get(i)
+      // tools/trees.py reserves code 127 for the separate avenue renderer.
+      // Reject a stale manifest before any street tree can be drawn twice.
+      if ((types[i] === 127) !== (oakRadius !== undefined)) throw Error('主街树位与植被数据不匹配')
+      if (oakRadius !== undefined) {
+        radius2[i] = (0.23 + oakRadius) ** 2
+        collisionReach = Math.max(collisionReach, 0.23 + oakRadius)
+        continue
+      }
+      const model = modelAt(i), name = model.name
+      const radius = name.includes('jacaranda') ? 0.64 : name.includes('Oak') ? 0.52 :
+        name.includes('fir_tree') ? 0.245 : name.includes('sapling') ? 0.12 : 0.067
+      const scale = Math.hypot(axes[i * 9], axes[i * 9 + 6]) / 2048
+      radius2[i] = (0.23 + THREE.MathUtils.clamp(radius * scale, 0.048, 0.74)) ** 2
+      // Weight distance by projected crown size. A large street tree can
+      // dominate the view well beyond a group of nearby saplings.
+      const heightScale = Math.abs(axes[i * 9 + 4]) / 2048
+      crownRadius[i] = scale * (model.width ?? 15) * 0.54
+      crownHeight[i] = heightScale * (model.height ?? 19)
+      const area = 2 * crownRadius[i] * crownHeight[i]
+      lodScale[i] = THREE.MathUtils.clamp((100 / area) ** 0.25, 0.65, 1.5)
+    } else if (modelAt(i).kind === 'shrub') {
+      // Match the shader fade, letting shorter shrubs retire sooner.
+      const k = i * 9
+      const scale = Math.max(Math.hypot(axes[k], axes[k+3], axes[k+6]),
+        Math.hypot(axes[k+1], axes[k+4], axes[k+7])) / 2048
+      lodScale[i] = THREE.MathUtils.clamp(modelAt(i).size[0] * scale * 0.62, 0.56, 1)
+    }
+  }
+
+  function blocked(x, z) {
+    for (let a = Math.floor((x - collisionReach) / CELL); a <= Math.floor((x + collisionReach) / CELL); a++) {
+      for (let b = Math.floor((z - collisionReach) / CELL); b <= Math.floor((z + collisionReach) / CELL); b++) {
+        const list = trunks.get(cellKey(a, b))
+        if (list) for (const i of list) {
+          if ((x - roots[3 * i]) ** 2 + (z - roots[3 * i + 2]) ** 2 < radius2[i]) return true
+        }
+      }
+    }
+    return false
+  }
+
+  const pose = new THREE.Matrix4(), tint = new THREE.Color()
+  function upload(mesh, indices) {
+    mesh.count = Math.min(indices.length, mesh.instanceMatrix.count)
+    mesh.visible = mesh.count > 0
+    if (!mesh.visible) return
+    for (let j = 0; j < mesh.count; j++) {
+      const i = indices[j], k = i * 9, x = roots[3 * i], z = roots[3 * i + 2]
+      pose.set(
+        axes[k] / 2048, axes[k + 1] / 2048, axes[k + 2] / 2048, x,
+        axes[k + 3] / 2048, axes[k + 4] / 2048, axes[k + 5] / 2048, roots[3 * i + 1],
+        axes[k + 6] / 2048, axes[k + 7] / 2048, axes[k + 8] / 2048, z,
+        0, 0, 0, 1)
+      const shade = 0.81 + 0.2 * Math.abs(Math.sin(x * 5.81 + z * 3.47))
+      const warmth = 0.11 * Math.cos(x * 7.1 + z * 5.7)
+      if (types[i] & 128) tint.setRGB(1, 0.145, 0.09)
+      else tint.setRGB(shade + warmth, shade, shade - warmth)
+      mesh.setMatrixAt(j, pose)
+      mesh.setColorAt(j, tint)
+    }
+    for (const attr of [mesh.instanceMatrix, mesh.instanceColor]) {
+      attr.clearUpdateRanges()
+      attr.addUpdateRange(0, mesh.count * attr.itemSize)
+      attr.needsUpdate = true
+    }
+    mesh.computeBoundingSphere()
+  }
+
+  const last = new THREE.Vector3(Infinity, 0, 0)
+  const look = new THREE.Vector3(), lastLook = new THREE.Vector3()
+  const sun = scene.children.find(o => o.isSunLight)
+  const shadow = new THREE.Vector2(), lastShadow = new THREE.Vector2()
+  const ranks = new Float32Array(count)
+  const street = models.filter(m => m.kind === 'tree')
+  const understorey = models.filter(m => m.kind === 'shrub' || m.kind === 'stone')
+  const groundCover = models.filter(m => m.kind === 'herb')
+  const previous = new Map([[trunks, new Map()], [beds, new Map()], [herbs, new Map()]])
+  let previousQuality, previousLens
+
+  function update(position, high) {
+    const mallDirty = mall.update(position, high)
+    clock.value = performance.now() * 0.001
+    // Only horizontal coverage matters while walking. Looking up or down
+    // must not turn the trees at the edge of the road into flat cards.
+    camera.getWorldDirection(look)
+    look.y = 0
+    look.normalize()
+    const lens = camera.projectionMatrix.elements[0]
+    if (sun) shadow.set(-sun.position.x, -sun.position.z).divideScalar(Math.max(0.15, sun.position.y))
+    const moved = previousQuality !== high || last.distanceToSquared(position) >= 1.44
+    if (!moved && lastLook.dot(look) > 0.996 && previousLens === lens && lastShadow.equals(shadow)) return mallDirty
+    previousQuality = high
+    previousLens = lens
+    if (moved) last.copy(position)
+    lastLook.copy(look)
+    lastShadow.copy(shadow)
+    const budget = { ...(high ? detailed : reduced) }
+    const close = high ? fullRange : lowRange
+    const ranges = high
+      ? { tree: 156, shrub: 56, herb: 44, stone: 150 }
+      : { tree: 88, shrub: 34, herb: 27, stone: 95 }
+    herbFade.value = ranges.herb
+    shrubFade.value = high ? 185 : 122
+    const sin = 1 / Math.hypot(1, lens), cos = lens * sin
+    let dirty = false
+
+    // Signed distance to the nearer side of the horizontal view cone.
+    function edge(dx, dz) {
+      return Math.abs(dx * look.z - dz * look.x) * cos - (dx * look.x + dz * look.z) * sin
+    }
+
+    function refresh(grid, range, prototypes) {
+      const treesOnly = grid === trunks
+      const candidates = []
+      const active = new Map(), old = previous.get(grid)
+      const coverage = { shrub: 0, stone: 0, herb: 0 }
+      const hold = treesOnly ? 7 : 3
+      let changed = moved || grid === beds
+      for (const m of prototypes) m.full.length = m.trimmed.length = m.cards.length = 0
+      for (let a = Math.floor((position.x - range) / CELL); a <= (position.x + range) / CELL; a++) {
+        for (let b = Math.floor((position.z - range) / CELL); b <= (position.z + range) / CELL; b++) {
+          const list = grid.get(cellKey(a, b))
+          if (!list) continue
+          for (const i of list) {
+            if (treesOnly && mall.radii.has(i)) continue
+            const dx = roots[3 * i] - position.x, dz = roots[3 * i + 2] - position.z
+            const dist2 = dx * dx + dz * dz
+            if (dist2 > range * range) continue
+            const m = modelAt(i), d = Math.sqrt(dist2)
+            const retained = old.has(i)
+            if (d > ranges[m.kind] + (retained ? hold : 0)) {
+              // Keep the near surroundings for reflections. Distant shrubs
+              // need only a generous guard band around the visible path.
+              if (m.far && (treesOnly || d <= range * lodScale[i] &&
+                (d < 70 || edge(dx, dz) < 0.30 * d))) m.cards.push(i)
+              continue
+            }
+            let priority = d
+            if (treesOnly) {
+              priority *= lodScale[i]
+              const outside = edge(dx, dz) - crownRadius[i]
+              // Allow time for a turn, and keep nearby casters on every side.
+              // Trees further away still cast shadows using their sun-facing card.
+              if (d > (high ? 29 : 21) && outside > d * (retained ? 0.25 : 0.16)) {
+                const h = crownHeight[i] * 0.72
+                const sx = dx + h * shadow.x, sz = dz + h * shadow.y
+                if (sx*sx + sz*sz > 72*72 || edge(sx, sz) > crownRadius[i]) {
+                  m.cards.push(i)
+                  continue
+                }
+                priority += 24
+              } else priority += Math.max(0, outside) * 2.4
+            } else {
+              // Reserve the mesh budget for plants ahead, with extra space
+              // beside the walker for nearby shadows and camera turns.
+              const outside = edge(dx, dz) - 1
+              if (d > 9 && outside > 3 + d * (retained ? 0.26 : 0.16)) {
+                if (m.far) m.cards.push(i)
+                continue
+              }
+              // A stable variation keeps a whole bed from switching at once.
+              priority = d * (0.92 + 0.16 * ((i * 37) % 101) / 100) + Math.max(0, outside)
+              coverage[m.kind] += m.midCost
+            }
+            ranks[i] = priority - (retained ? hold : 0)
+            candidates.push(i)
+          }
+        }
+      }
+      candidates.sort((a, b) => ranks[a] - ranks[b])
+      // In dense gardens, protect the middle tier from a handful of very
+      // detailed plants using the entire budget before the rest of the bed.
+      for (const kind of Object.keys(coverage)) {
+        coverage[kind] = budget[kind] - Math.min(budget[kind] * 0.65, coverage[kind])
+      }
+      for (const i of candidates) {
+        const m = modelAt(i), lastTier = old.get(i)
+        const limit = close[m.kind] + (lastTier === 2 ? (treesOnly ? 5 : 2) : 0)
+        const mid = m.mid.length && (m.cost > budget[m.kind] ||
+          (!treesOnly && m.cost - m.midCost > coverage[m.kind]) ||
+          (roots[i*3] - position.x) ** 2 + (roots[i*3+2] - position.z) ** 2 > limit * limit)
+        const cost = mid ? m.midCost : m.cost
+        if (cost <= budget[m.kind] && m.full.length + m.trimmed.length < capacity[m.kind]) {
+          budget[m.kind] -= cost
+          if (!treesOnly && !mid) coverage[m.kind] -= m.cost - m.midCost
+          const tier = mid ? 1 : 2
+          if (mid) m.trimmed.push(i)
+          else m.full.push(i)
+          active.set(i, tier)
+          if (tier !== lastTier) {
+            changed = true
+            if (m.near[0].castShadow) dirty = true
+          }
+        } else if (m.far) m.cards.push(i)
+      }
+      for (const i of old.keys()) {
+        if (!active.has(i)) {
+          changed = true
+          if (modelAt(i).near[0].castShadow) dirty = true
+        }
+      }
+      previous.set(grid, active)
+      if (!changed) return
+      for (const m of prototypes) {
+        for (const mesh of m.near) upload(mesh, m.full)
+        for (const mesh of m.mid) upload(mesh, m.trimmed)
+        if (m.leaves.length) {
+          const all = m.full.concat(m.trimmed)
+          for (const mesh of m.leaves) upload(mesh, all)
+        }
+        if (m.far) upload(m.far, m.cards)
+      }
+    }
+    refresh(trunks, high ? 780 : 580, street)
+    refresh(beds, shrubFade.value, understorey)
+    refresh(herbs, ranges.herb, groundCover)
+    return dirty || mallDirty
+  }
+  return { update, blocked, mall }
+}

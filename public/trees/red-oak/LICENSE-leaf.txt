@@ -1,0 +1,16 @@
+Quercus rubra leaf
+Photograph by Andrikkos, 25 June 2014
+https://commons.wikimedia.org/wiki/File:Quercus_rubra_leaf.png
+
+The photograph and the adapted leaf.webp and leaf-detail.webp texture
+atlases are available under Creative Commons Attribution-ShareAlike 3.0
+Unported (CC BY-SA 3.0).
+https://creativecommons.org/licenses/by-sa/3.0/
+
+Adaptation for the UBC campus walk
+The leaf has been aligned, resampled and varied in shape and pigmentation.
+Color and coverage are stored separately from derived tangent-space normals
+and estimated optical thickness. The four variants share one photograph.
+
+This notice applies to the leaf image and these two derived texture files.
+The tree geometry and bark come from a separately licensed Fab asset.

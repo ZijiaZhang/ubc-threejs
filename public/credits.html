@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>资料来源与许可 · UBC Vancouver 校园漫游</title>
+  <style>
+    :root {
+      font: 16px/1.8 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      color: #e4efed;
+      background: #10262d;
+      --mint: #a8e2cf;
+      --muted: #b9cecf;
+      --rule: #ffffff26;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(ellipse 65rem 38rem at 78% -5rem, #21535a, transparent);
+    }
+    a { color: var(--mint); text-decoration-thickness: 1px; text-underline-offset: .22em; }
+    a:hover { color: #fff; }
+    a:focus-visible { outline: 2px solid var(--mint); outline-offset: 4px; }
+    header, main, footer { width: min(58rem, 89%); margin: auto; }
+    header, footer { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+    header { padding: 2rem 0; border-bottom: 1px solid var(--rule); }
+    .site { display: flex; align-items: center; gap: .85rem; }
+    .site b { font: 600 2rem/1 Georgia, serif; letter-spacing: -.05em; }
+    .site small { font-size: .72rem; letter-spacing: .22em; padding-left: .85rem; border-left: 1px solid var(--muted); }
+    .back {
+      text-decoration: none;
+      border: 1px solid #ffffff54;
+      border-radius: 2rem;
+      padding: .42rem 1.05rem;
+      font-size: .9rem;
+      white-space: nowrap;
+    }
+    .back:hover { background: #ffffff14; }
+    h1, h2, h3 { margin: 0; line-height: 1.4; color: #fff; }
+    h1 { margin: 2.75rem 0 .8rem; font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 600; }
+    h2 { font-size: 1.4rem; margin-bottom: 1.25rem; }
+    h3 { font-size: 1.04rem; margin: 1.25rem 0 .3rem; }
+    p { margin: .4rem 0 .95rem; }
+    .intro, footer, dd { color: var(--muted); }
+    nav { display: flex; gap: .55rem 1.5rem; flex-wrap: wrap; padding: .45rem 0 2.35rem; font-size: .94rem; }
+    section { padding: 2.2rem 0 1.55rem; border-top: 1px solid var(--rule); }
+    .notice { padding: 1rem 1.4rem; background: #a8e2cf0d; border-left: 3px solid var(--mint); margin-bottom: 1.25rem; }
+    .notice p { margin: 0; }
+    dl { display: grid; grid-template-columns: 9rem 1fr; gap: .95rem 1.25rem; }
+    dt { font-weight: 600; }
+    dd { margin: 0; }
+    code { font-size: .92em; }
+    footer { border-top: 1px solid var(--rule); padding: 1.5rem 0 3rem; font-size: .88rem; }
+    @media (max-width: 39rem) {
+      header { padding: 1.5rem 0; }
+      .site { gap: .55rem; }
+      .site b { font-size: 1.65rem; }
+      .site small { font-size: .6rem; letter-spacing: .14em; padding-left: .6rem; }
+      .back { padding: .36rem .78rem; }
+      dl { display: block; }
+      dt { margin: 1rem 0 .25rem; }
+      p, dd { overflow-wrap: anywhere; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="site" lang="en"><b>UBC</b><small>VANCOUVER</small></div>
+    <a class="back" href="./">← 返回漫游</a>
+  </header>
+  <main>
+    <h1>资料来源与许可</h1>
+    <p class="intro">这是一项独立制作的温哥华校区漫游体验，与不列颠哥伦比亚大学（UBC）无官方隶属关系。场景综合了不同年份的记录，建筑、植被与道路可能和现场有出入。</p>
+    <nav aria-label="本页目录">
+      <a href="#map">地图与地形</a>
+      <a href="#oak">主街红橡</a>
+      <a href="#materials">植被与材质</a>
+      <a href="#references">建筑参考</a>
+      <a href="#rights">软件与权利</a>
+    </nav>
+
+    <section id="map">
+      <h2>地图与地形</h2>
+      <div class="notice" lang="en">
+        <p>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database Licence 1.0</a></p>
+        <p>Contains information licensed under the <a href="https://open.canada.ca/en/open-government-licence-canada/">Open Government Licence – Canada</a>.</p>
+      </div>
+      <dl>
+        <dt>校园开放数据</dt>
+        <dd><a href="https://github.com/UBCGeodata/ubc-geospatial-opendata/tree/885732d332a20a59143f655c83fb15e1367ebe4d/ubcv">UBC Geospatial Open Data · Vancouver</a> 的地点、景观、交通与规划数据用于定位校园边界、建筑轮廓、出入口、步道和树木。相关数据采用 <a href="https://opendatacommons.org/licenses/pddl/1-0/">Open Data Commons PDDL 1.0</a>。</dd>
+        <dt>地面与屋顶高程</dt>
+        <dd>加拿大自然资源部的 <a href="https://open.canada.ca/data/en/dataset/0fe65119-e96e-4a57-8bfe-9d9245fba06b">CanElevation HRDEM Mosaic</a> 为地面坡度、步道起伏、屋顶高度和坡面提供高程参考。</dd>
+        <dt>道路与设施</dt>
+        <dd>项目使用 OpenStreetMap 数据核对路线与部分构筑物的位置，包括<a href="https://www.openstreetmap.org/way/684991010">公交换乘站雨棚</a>和<a href="https://www.openstreetmap.org/way/98830554">苗圃温室</a>。</dd>
+      </dl>
+    </section>
+
+    <section id="oak">
+      <h2>Main Mall 的红橡树</h2>
+      <h3>树干、树枝与叶片网格</h3>
+      <p>SachinGames 在 Fab 发布的 <a href="https://www.fab.com/listings/3ccde119-1eef-4e5a-8962-877f5873a472">Quercus Rubra Tree – Northern Red Oak</a> 采用 <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。项目转换并简化了网格，制作了多级细节模型，烘焙局部遮蔽，重新编码树皮纹理并从中估算凹凸细节。</p>
+      <p>主街沿线的 214 个树位共用这一树型。项目依据测绘记录调整位置、树高、冠幅和朝向，其中部分树位的实际树种与画面不同。</p>
+      <h3>叶片照片与衍生贴图</h3>
+      <p>Andrikkos 于 2014 年 6 月 25 日拍摄的 <a href="https://commons.wikimedia.org/wiki/File:Quercus_rubra_leaf.png">Quercus rubra leaf</a> 提供红橡叶的轮廓和纹理。项目对齐叶片网格，调整轮廓与色泽，制作四个变体，并估算叶脉法线和透光厚度。原图及两张衍生图集 <code>leaf.webp</code>、<code>leaf-detail.webp</code> 均采用 <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>。<a href="./trees/red-oak/LICENSE-leaf.txt">查看叶片许可说明</a></p>
+    </section>
+
+    <section id="materials">
+      <h2>植被、建筑材质与天空</h2>
+      <p>以下模型和纹理由 <a href="https://polyhaven.com/license">Poly Haven</a> 依据 <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a> 发布。项目为浏览器简化部分网格，重采样纹理，打包法线与粗糙度通道，并调整天空亮度和太阳方向。</p>
+      <dl>
+        <dt>乔木与幼树</dt>
+        <dd>Rico Cilliers 的 <a href="https://polyhaven.com/a/tree_small_02">Tree Small 02</a>、<a href="https://polyhaven.com/a/jacaranda_tree">Jacaranda Tree</a>、<a href="https://polyhaven.com/a/fir_tree_01">Fir Tree 01</a> 和 <a href="https://polyhaven.com/a/fir_sapling_medium">Fir Sapling Medium</a>。Rob Tuytel 为蓝花楹提供指导，并参与冷杉摄影。</dd>
+        <dt>林下植物与岩石</dt>
+        <dd>Rob Tuytel 与 Rico Cilliers 的 <a href="https://polyhaven.com/a/fern_02">Fern 02</a>，Rico Cilliers 的 <a href="https://polyhaven.com/a/grass_medium_02">Grass Medium 02</a>、<a href="https://polyhaven.com/a/shrub_02">Shrubs 02</a> 和 <a href="https://polyhaven.com/a/shrub_03">Shrubs 03</a>，Amal Kumar 的 <a href="https://polyhaven.com/a/periwinkle_plant">Periwinkle Plant</a>，Kless Gyzen 的 <a href="https://polyhaven.com/a/rock_moss_set_01">Rock Moss Set 01</a>。</dd>
+        <dt>路面与草坪</dt>
+        <dd>Charlotte Baglioni 与 Dario Barresi 的 <a href="https://polyhaven.com/a/asphalt_01">Asphalt 01</a> 和 <a href="https://polyhaven.com/a/gravel_concrete_02">Gravel Concrete 02</a>，Dimitrios Savva 的 <a href="https://polyhaven.com/a/clean_asphalt">Clean Asphalt</a> 和 <a href="https://polyhaven.com/a/yellow_flower_mulch">Yellow Flower Mulch</a>，Charlotte Baglioni 的 <a href="https://polyhaven.com/a/concrete_pavement_02">Concrete Pavement 02</a> 和 <a href="https://polyhaven.com/a/leafy_grass">Leafy Grass</a>。项目另行生成路面修补和磨损痕迹。</dd>
+        <dt>石材、混凝土与木材</dt>
+        <dd>Dimitrios Savva 与 Rico Cilliers 的 <a href="https://polyhaven.com/a/stone_brick_wall_001">Stone Brick Wall 001</a>，Dimitrios Savva 的 <a href="https://polyhaven.com/a/granite_wall">Granite Wall</a>，Charlotte Baglioni 与 Dario Barresi 的 <a href="https://polyhaven.com/a/concrete_wall_008">Concrete Wall 008</a>，Rob Tuytel 的 <a href="https://polyhaven.com/a/fine_grained_wood">Fine Grained Wood</a>。</dd>
+        <dt>天空与环境光</dt>
+        <dd>Greg Zaal 的 Kloofendal 系列包括 Jarod Guest 参与编辑的 <a href="https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky">Partly Cloudy</a> 和 Jenelle van Heerden 参与摄影的 <a href="https://polyhaven.com/a/kloofendal_28d_misty_puresky">Misty</a>。两套光照分别模拟白天和傍晚。</dd>
+      </dl>
+    </section>
+
+    <section id="references">
+      <h2>建筑与景观参考</h2>
+      <p>建模时参考了 UBC 的<a href="https://planning.ubc.ca/about-us/campus-maps">校园地图</a>、<a href="https://planning.ubc.ca/sites/default/files/2025-09/V_Ortho_2025.pdf">2025 年航拍图</a>及<a href="https://planning.ubc.ca/sites/default/files/2020-02/PROJECT-LibraryGardenPhase2_Boards.pdf">图书馆花园设计图</a>。UBC Campus + Community Planning 的<a href="https://www.arcgis.com/home/item.html?id=436d244c43c645e5a035ca46d876c16f">建筑档案</a>用于核对楼宇高程，另为 Harvest 两栋附楼的轮廓提供参考。</p>
+      <p>早期外观研究还参考了 <a href="https://www.google.com/maps/@?api=1&amp;map_action=pano&amp;viewpoint=49.2674065%2C-123.2532838&amp;heading=59.3&amp;pitch=22&amp;fov=63">UBC Studios 的街景全景</a>及 Xicotencatl 拍摄的<a href="https://commons.wikimedia.org/wiki/File:UBC-3.jpg">图书馆照片</a>（<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>），用于估算部分构件的位置和尺寸。</p>
+    </section>
+
+    <section id="rights">
+      <h2>软件与权利说明</h2>
+      <p>浏览器端使用 <a href="https://threejs.org/">Three.js</a>、<a href="https://github.com/N8python/n8ao">N8AO</a> 和 <a href="https://github.com/pmndrs/postprocessing">postprocessing</a>。脚步、风声、鸟鸣、水声和钟声通过 Web Audio 实时合成。<a href="./THIRD-PARTY.txt">查看第三方软件版权与许可全文</a></p>
+      <p>各项许可分别适用于对应的数据、素材或软件。项目作者保留原创部分未明确授予的权利。校园标识、商标、艺术品、补充建筑资料和参考影像的权利归各自权利人所有。再利用相关内容前，请查阅 <a href="https://www.ubc.ca/site/legal.html">UBC 使用条款</a>、<a href="https://brand.ubc.ca/guidelines/downloads/logos-signatures-and-visual-identity-assets/">视觉标识指南</a>及相应来源的授权条件。</p>
+    </section>
+  </main>
+  <footer>
+    <span lang="en">Independent campus walk · Vancouver</span>
+    <a href="./">返回漫游 ↑</a>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,251 @@
+import * as T from 'three'
+import { json, unpack } from './assets.js'
+import { geometry } from './plant-geometry.js'
+import { createLitter } from './oak-floor.js'
+import { createRoots } from './oak-roots.js'
+import { leafLighting } from './leaf-light.js'
+import { curveLowLeaves } from './leaf-curve.js'
+
+const source = './trees/red-oak/'
+const quality = {
+  high: { distance:[0, 58, 142, 282, 780], fade:[0, 5, 10, 18, 22] },
+  low:  { distance:[0, 0, 75, 156, 580], fade:[0, 0, 6, 11, 15] },
+}
+
+// All Main Mall trees share the packed geometry. Expand lobed blades by
+// the same amount used by the bake, keeping projected crown area stable.
+function leafGeometry(g,anchors) {
+  const {position,color}=g.attributes
+  const p=position.array,c=color.array
+  const cells=new Uint8Array(position.count*2)
+  if (anchors && anchors.length*4!==p.length) throw Error('Mismatched oak anchors')
+  for(let i=0;i<position.count;i+=4) {
+    const k=i*3
+    const tile=(c[k]+2*c[k+1]+3*c[k+2])%4
+    for(let v=i;v<i+4;v++){
+      cells[v*2]=tile%2
+      cells[v*2+1]=tile>>1
+    }
+    for(let j=0;j<3;j++){
+      const a=k+j,center=.25*(p[a]+p[a+3]+p[a+6]+p[a+9])
+      const offset=anchors?anchors[k/4+j]/4096:0
+      for(let b=a;b<a+12;b+=3) p[b]=center+(p[b]-center)*1.095+offset
+    }
+  }
+  return g.setAttribute('leafCell',new T.BufferAttribute(cells,2))
+}
+
+// The two closest branch densities share the original 35,740 leaves.
+// Each threshold has a complementary screen-door fade, also in the sun pass.
+function canopyShader(uniforms, leaf, depth) {
+  return shader => {
+    Object.assign(shader.uniforms,uniforms)
+    shader.vertexShader = `
+      uniform vec3 walkerEye;
+      uniform vec4 boundaries;
+      uniform float oakTime;
+      varying vec2 oakFade;
+    ` + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vec3 root = instanceMatrix[3].xyz;
+      float d = length(walkerEye.xz - root.xz);
+      oakFade = vec2(smoothstep(boundaries.x,boundaries.y,d),
+                     smoothstep(boundaries.z,boundaries.w,d));
+      // Small differences in branch habit, anchored to the planting position.
+      // Apply identical deformations across the seams of all mesh sections.
+      float phase = dot(root.xz,vec2(.714,1.439));
+      float lift = smoothstep(1.8,9.7,position.y);
+      ${!leaf ? `
+        // Broader bases for the mature avenue trees, tapering into the first fork.
+        float stem = (1.-smoothstep(.23,.65,length(position.xz))) * (1.-smoothstep(2.6,4.3,position.y));
+        float base = 1.-smoothstep(-.1,1.15,position.y);
+        float ridge = sin(5.*atan(position.z,position.x+1e-6)+phase);
+        transformed.xz *= 1.+stem*(.34+.10*cos(phase)+base*(.72+.23*ridge));
+        ${depth?'':'vColor.rgb *= 1.-.38*base;'}
+      ` : ''}
+      transformed.xz += vec2(cos(phase),sin(phase*.7))*.21*smoothstep(0.,3.,position.y)*(1.-lift);
+      transformed.xz += vec2(sin(position.y*.75+phase), cos(phase*.5))*.26*lift;
+      transformed.y += .042*dot(position.xz,vec2(sin(phase),cos(phase))) * (1.-lift);
+      ${leaf && !depth ? `
+        vec3 p = (instanceMatrix*vec4(position,1.)).xyz;
+        float gust = sin(dot(p.xz,vec2(.32,.24))+oakTime*1.53);
+        float flicker = sin(p.y*3.1+p.x*1.84+oakTime*3.1);
+        float freeTip = 1.-uv.y;
+        transformed.xz += vec2(.012,.006)*(gust+.44*flicker)*(.53+lift)*freeTip;
+        transformed.y += .005*flicker*freeTip;
+      ` : ''}
+    `)
+    shader.fragmentShader = 'varying vec2 oakFade;\n' + shader.fragmentShader
+      .replace('#include <clipping_planes_fragment>', `
+        #include <clipping_planes_fragment>
+        float mask = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+        if (mask >= oakFade.x || mask < oakFade.y) discard;
+      `)
+    if (!leaf) {
+      if (!depth) shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        // Preserve the broader bark fissures and use a second, finer scale
+        // for the highlights visible when standing within arm's reach.
+        float closeBark = 1.-smoothstep(2.,10.,length(vViewPosition));
+        if (closeBark>.001) {
+          vec3 pores = texture2D(map,vMapUv*3.19+vec2(.21,.76)).rgb;
+          float grain = clamp(dot(pores,vec3(.24,.65,.11))-.19,-.18,.35);
+          diffuseColor.rgb *= 1.+grain*.68*closeBark;
+          roughnessFactor = clamp(.89-grain*.65*closeBark,.63,.97);
+        }
+      `)
+      return
+    }
+    shader.vertexShader='attribute vec2 leafCell;\n'+shader.vertexShader.replace('#include <uv_vertex>',`
+      #include <uv_vertex>
+      vMapUv = .5*(uv + leafCell);
+    `)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', depth
+      ? 'diffuseColor.a *= texture2D(map,vMapUv,-.35).a;'
+      : `
+        vec4 leaf=texture2D(map,vMapUv,-.35);
+        leaf.rgb /= max(.015,leaf.a);
+        diffuseColor *= sRGBTransferEOTF(leaf);
+      `)
+    if (depth) return
+    shader.fragmentShader = leafLighting(shader.fragmentShader,true)
+      .replace('#include <lights_fragment_end>', `
+        #include <lights_fragment_end>
+        reflectedLight.indirectDiffuse *= 1.54;
+      `)
+  }
+}
+
+function oakMaterial(textures, state, leaf, depth, tier) {
+  const {bark,relief,foliage}=textures
+  const map = leaf ? foliage : bark
+  const props = {map, side:T.DoubleSide, alphaTest:leaf ? .38 : 0}
+  let m
+  if (depth) m=new T.MeshDepthMaterial({...props,depthPacking:T.RGBADepthPacking})
+  else if (leaf) {
+    // Trace and shade the same side of the thin sheet. The imported vertex
+    // normals are biased up to 22 degrees towards the crown exterior.
+    m=new T.MeshLambertMaterial({...props,vertexColors:true,normalMap:textures.detail,flatShading:tier>1})
+    m.color.setRGB(1.02,1.14,1.01)
+  } else {
+    m=new T.MeshStandardMaterial({...props,vertexColors:true,roughness:.89,
+      normalMap:tier<=1?relief:null,normalScale:new T.Vector2(.85,.85)})
+  }
+  m.onBeforeCompile=canopyShader(state,leaf,depth)
+  m.customProgramCacheKey=()=> 'red-oak-'+(leaf?'canopy':'bark')+(depth?'-shadow':'')
+  return m
+}
+
+export async function createMallOaks(scene,renderer,camera) {
+  const loader=new T.TextureLoader()
+  const [sites,info,data,anchorData,bark,relief,foliage,detail]=await Promise.all([
+    json('./trees/mall.json'),json(source+'oak.json'),unpack(source+'oak.bin'),
+    unpack(source+'anchors.bin'),
+    ...['bark','relief','leaf','leaf-detail'].map(name=>loader.loadAsync(source+name+'.webp')),
+  ])
+  for (const tex of [bark,relief,foliage,detail]) {
+    tex.flipY=false
+    const blade=tex===foliage||tex===detail
+    tex.wrapS=tex.wrapT=blade?T.ClampToEdgeWrapping:T.RepeatWrapping
+    tex.anisotropy=Math.min(blade?8:16,renderer.capabilities.getMaxAnisotropy())
+  }
+  bark.colorSpace=T.SRGBColorSpace
+  foliage.premultiplyAlpha=true
+  const textures={bark,relief,foliage,detail}
+  const radii=new Map()
+  const trunks=[]
+  const group=new T.Group()
+  group.name='Main Mall · Quercus rubra · UE5'
+  scene.add(group)
+  const time={value:0}
+  // Small spatial batches let Three cull offscreen stretches independently,
+  // without removing the trees behind the player from mirrors or shadows.
+  const batches=new Map()
+  const sections=[]
+  for (const leaf of [false,true]) {
+    const models=leaf?info.foliage:info.branches
+    models.forEach((surface,i)=>{
+      const tier=leaf?i+1:i
+      const geo=geometry(data,surface)
+      if(leaf) leafGeometry(geo,i===0?new Int16Array(anchorData):null)
+      if(leaf && i===0) curveLowLeaves(geo)
+      const uniforms={walkerEye:{value:camera.position},oakTime:time,boundaries:{value:new T.Vector4()}}
+      sections.push({
+        leaf,tier,first:leaf&&i===0?0:tier,last:tier+1,limits:uniforms.boundaries.value,
+        geometry:geo,material:oakMaterial(textures,uniforms,leaf,false,tier),
+        depth:oakMaterial(textures,uniforms,leaf,true,tier),
+      })
+    })
+  }
+  function place(roots) {
+    for (const [index,height,width,yaw,id] of sites) {
+      if (radii.has(index) || index<0 || index*3>=roots.length) throw Error('主街树位重复或超出清单')
+      const x=roots[index*3],y=roots[index*3+1],z=roots[index*3+2]
+      const v=height/info.height, h=width/info.width
+      radii.set(index,.26*h)
+      trunks.push({x,y,z,id,radius:.26*h})
+      const pose=new T.Matrix4().makeRotationY(yaw).scale(new T.Vector3(h,v,h)).setPosition(x,y,z)
+      const brightness=.94+.09*Math.sin(id*1.97)
+      const hue=.078*Math.cos(id*4.145)
+      const color=new T.Color().setRGB(brightness+hue,brightness,brightness-.76*hue)
+      const block=Math.floor((.46947*x+.88295*z+36)/84)
+      if (!batches.has(block)) batches.set(block,{rows:[],levels:[]})
+      batches.get(block).rows.push({index,pose,color,x,z})
+    }
+    for(const {rows,levels} of batches.values()) {
+      for(const s of sections) {
+        const m=new T.InstancedMesh(s.geometry,s.material,rows.length)
+        m.name='Red oak '+(s.leaf?'leaves ':'branches ')+s.tier
+        m.castShadow=s.tier<3
+        m.receiveShadow=true
+        m.visible=false
+        m.customDepthMaterial=s.depth
+        m.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*rows.length),3)
+        m.instanceColor.setUsage(T.DynamicDrawUsage)
+        levels.push({m,s})
+        group.add(m)
+      }
+    }
+  }
+  const last=new T.Vector3(Infinity,0,0)
+  let wasHigh
+  function update(position,high) {
+    time.value=performance.now()*.001
+    if (wasHigh===high && last.distanceToSquared(position)<1) return false
+    wasHigh=high
+    last.copy(position)
+    const {distance,fade}=high?quality.high:quality.low
+    for(const s of sections) {
+      const a=s.first,b=s.last
+      s.limits.set(distance[a]===0?-2:distance[a]-fade[a],distance[a]===0?-1:distance[a]+fade[a],
+                   distance[b]-fade[b], distance[b]+fade[b])
+    }
+    for(const {rows,levels} of batches.values()) {
+      for(const row of rows) row.dist=Math.hypot(row.x-position.x,row.z-position.z)
+      for(const {m,s} of levels) {
+        let count=0
+        if (high||s.tier>0) for(const row of rows) {
+          // The extra margin covers the one-metre cache step.
+          if (row.dist<s.limits.x-1.5||row.dist>s.limits.w+1.5) continue
+          m.setMatrixAt(count,row.pose)
+          m.setColorAt(count,row.color)
+          count++
+        }
+        m.visible=(m.count=count)>0
+        if (!m.visible) continue
+        m.instanceMatrix.needsUpdate=m.instanceColor.needsUpdate=true
+        m.computeBoundingSphere()
+        m.boundingSphere.radius+=1
+      }
+    }
+    return true
+  }
+  const scatter=createLitter(scene,foliage,trunks)
+  const roots=createRoots(scene,bark,relief,trunks)
+  function floor(position,sample) {
+    roots(position,sample)
+    scatter(position,sample)
+  }
+  return {place,update,radii,group,trunks,floor}
+}
