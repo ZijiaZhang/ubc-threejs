@@ -24,9 +24,9 @@ export function allocate() {
   return data;
 }
 
-// Arrivals are independent. A shared depth page has one byte pair per
-// wall chart plane. Updating one facade never erases another's depth.
-function writeWall(data, bytes, rects, dirty) {
+// Both allocation and upload must include the one-texel halo on each side.
+// A facade can cross colour tiles and share depth tiles with its neighbours.
+function wallPages(rects, visit) {
   let cursor=0;
   for (const [left,top,right,bottom,plane] of rects) {
     const width=right-left, pixels=width*(bottom-top);
@@ -35,34 +35,50 @@ function writeWall(data, bytes, rects, dirty) {
       const x0=Math.max(ox,left), x1=Math.min(ox+W+2,right);
       const y0=Math.max(oy,top), y1=Math.min(oy+H+2,bottom);
       if (x0>=x1 || y0>=y1) continue;
-      const tile=WALL+plane*CELLS+k;
+      visit(WALL+plane*CELLS+k,DEPTH+k,{x0,y0,x1,y1,ox,oy,left,top,width,plane,pixels,cursor});
+    }
+    cursor+=6*pixels;
+  }
+  return cursor;
+}
+
+export function layersFor({page,rects}) {
+  if (page===BASE) return [BASE,BASE+1];
+  if (page<GROUND) return [page,page+CELLS];
+  if (!rects) return [page];
+  const layers=new Set();
+  wallPages(rects,(colour,depth)=>{layers.add(colour);layers.add(depth);});
+  return [...layers];
+}
+
+// Mobile maps logical pages to reusable slots. Offline packing and desktop
+// rendering use the original identity mapping.
+export function install(data,entry,bytes,dirty=()=>{},slot=id=>id) {
+  if (entry.rects) {
+    const length=wallPages(entry.rects,(colour,depth,part)=>{
+      const {x0,y0,x1,y1,ox,oy,left,top,width,plane,pixels,cursor}=part;
+      const tile=slot(colour), z=slot(depth);
       for (let y=y0; y<y1; y++) {
         const start=(y-top)*width+x0-left, offset=(y-oy)*STRIDE+4*(x0-ox);
         const p=cursor+4*start;
         data.set(bytes.subarray(p,p+4*(x1-x0)),tile*PAGE+offset);
-        let src=cursor+4*pixels+2*start, dst=(DEPTH+k)*PAGE+offset+2*plane;
+        let src=cursor+4*pixels+2*start, dst=z*PAGE+offset+2*plane;
         for (let x=x0; x<x1; x++,dst+=4) {
           data[dst]=bytes[src++];
           data[dst+1]=bytes[src++];
         }
       }
       dirty(tile);
-      dirty(DEPTH+k);
-    }
-    cursor+=6*pixels;
+      dirty(z);
+    });
+    if (length!==bytes.length) throw Error('墙面光照尺寸错误');
+    return;
   }
-  if (cursor!==bytes.length) throw Error('墙面光照尺寸错误');
-}
-
-export function install(data,entry,bytes,dirty=()=>{}) {
-  if (entry.rects) return writeWall(data,bytes,entry.rects,dirty);
-  const pair=entry.page<GROUND || entry.page===BASE;
-  if (bytes.length!==PAGE*(pair?2:1)) throw Error('区域光照尺寸错误');
-  data.set(bytes.subarray(0,PAGE),entry.page*PAGE);
-  dirty(entry.page);
-  if (pair) {
-    const lower=entry.page+(entry.page===BASE ? 1 : CELLS);
-    data.set(bytes.subarray(PAGE),lower*PAGE);
-    dirty(lower);
+  const layers=layersFor(entry);
+  if (bytes.length!==PAGE*layers.length) throw Error('区域光照尺寸错误');
+  for (const [i,id] of layers.entries()) {
+    const tile=slot(id);
+    data.set(bytes.subarray(i*PAGE,(i+1)*PAGE),tile*PAGE);
+    dirty(tile);
   }
 }

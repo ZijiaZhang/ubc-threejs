@@ -1,10 +1,14 @@
 import * as T from 'three';
 import { json,unpack,inView } from './assets.js';
-import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,BASE,LAYERS,allocate,install,decode } from './field-pages.js';
+import { mobile } from './device.js';
+import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,LAYERS,PAGE,allocate,layersFor,install,decode } from './field-pages.js';
 
 const root='./finishes/field/';
 const home={x:-87.5,z:-70,yaw:-2.6529};
 export const FLAGS=26; // 16 hemisphere pairs + 64 ground tiles + 24 facades
+// Reserve two low-resolution hemispheres for every camera angle. The other
+// layers store exact, full-resolution bake samples, shared across facades.
+const MOBILE_LAYERS=48;
 
 function entries({gi,ground,facades}) {
   const out=[];
@@ -55,21 +59,87 @@ function visible(camera,e) {
   return !(outside(a,b)||outside(a*t-b,b*t+a)||outside(a*t+b,b*t-a));
 }
 
-function bank(key,meta) {
-  const data=allocate(), tex=new T.DataArrayTexture(data,W+2,H+2,LAYERS);
+function mobilePool(pages,data) {
+  const slots=new Float32Array(BASE), free=[];
+  for (let i=MOBILE_LAYERS-1;i>=2;i--) free.push(i);
+  for (const e of pages) e.layers=layersFor(e);
+
+  function slot(id) {
+    if (id>=BASE) return id-BASE;
+    if (slots[id]) return slots[id];
+    const n=free.pop();
+    if (n==null) throw Error('光照分页超出容量');
+    slots[id]=n;
+    // Ground and hemisphere packets replace their whole layer. Only wall
+    // charts need empty pixels, including the unset depth pair at seams.
+    if (id>=WALL) data.fill(id>=DEPTH?255:0,n*PAGE,(n+1)*PAGE);
+    return n;
+  }
+
+  function choose(point,camera,distant,evict) {
+    const candidates=[];
+    for (const e of pages) {
+      e.wanted=false;
+      const d=distance(point,e);
+      if (d>(e.rects?150:distant?745:555)) continue;
+      const front=camera && visible(camera,e);
+      if (d>e.near && !front && !e.loaded) continue;
+      // Keep a complete disk at the feet, then prioritise visible pages.
+      // A small retention bias stops ties flickering across tile borders.
+      const rank=d<=e.near ? 0 : front && d<=e.ahead ? 1 : front ? 2 : 3;
+      candidates.push({e,score:rank*1000+d-(e.loaded?12:0)});
+    }
+    candidates.sort((a,b)=>a.score-b.score);
+    const live=new Set();
+    for (const {e} of candidates) {
+      let need=0;
+      for (const id of e.layers) if (!live.has(id)) need++;
+      if (live.size+need>MOBILE_LAYERS-2) continue;
+      e.wanted=true;
+      for (const id of e.layers) live.add(id);
+    }
+    // Always evict whole packets. A depth or colour layer is reusable only
+    // when every nearby facade referencing it has left the working set.
+    for (const e of pages) if (e.loaded && !e.wanted) evict(e);
+    for (let id=0;id<BASE;id++) {
+      if (!slots[id] || live.has(id)) continue;
+      free.push(slots[id]);
+      slots[id]=0;
+    }
+  }
+  return {slots,slot,choose};
+}
+
+function bank(key,meta,reuse) {
+  const data=reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*MOBILE_LAYERS) : allocate());
+  const tex=reuse ?? new T.DataArrayTexture(data,W+2,H+2,data.length/PAGE);
   tex.minFilter=tex.magFilter=T.LinearFilter;
-  tex.needsUpdate=true;
   const pages=entries(meta);
+  const pool=mobile ? mobilePool(pages,data) : null;
   const coverage=new Float32Array(FLAGS*4);
   const fades=new Map();
-  let redraw=false,active=0,next=0;
+  let redraw=false,active=0,next=0,preparing=0,retired=false,lastYaw;
+  function evict(e) {
+    e.loaded=false;
+    fades.delete(e.index);
+    coverage[e.index]=0;
+    redraw=true;
+  }
+  function retire() {
+    // Do not overlap two large texture allocations during a sky change.
+    // Outstanding requests for the old sky may still finish after reuse.
+    retired=true;
+    tex.clearLayerUpdates();
+    return tex;
+  }
 
   async function request(e,priority) {
-    if (e.loaded) return;
+    if (e.loaded || retired) return;
     if (!e.promise) {
       const url=root+key+'-'+e.name+'.bin';
       e.promise=unpack(url,priority).then(buffer=>{
-        install(data,e,decode(buffer),i=>tex.addLayerUpdate(i));
+        if (retired || (pool && e!==base && !e.wanted)) return;
+        install(data,e,decode(buffer),i=>tex.addLayerUpdate(i),pool?.slot);
         tex.needsUpdate=true;
         e.loaded=true;
         redraw=true;
@@ -87,8 +157,10 @@ function bank(key,meta) {
     const camera=Number.isFinite(point.yaw) ? {
       position:point,rotation:{y:point.yaw},projectionMatrix:{elements:[1]},
     } : null;
+    pool?.choose(point,camera,false,evict);
     const queue=[];
     for (const e of pages) {
+      if (pool && !e.wanted) continue;
       const d=distance(point,e);
       if (d<=e.near || camera && d<=e.ahead && visible(camera,e)) {
         if (!e.loaded) queue.push({d,e});
@@ -99,23 +171,35 @@ function bank(key,meta) {
       while (queue.length) {
         const {e}=queue.shift();
         await request(e,0);
+        if (!e.loaded) continue;
         fades.delete(e.index);
         coverage[e.index]=1;
       }
     };
-    await Promise.all([request(base,0),worker(),worker(),worker()]);
+    preparing++;
+    try {
+      await Promise.all([request(base,0),worker(),worker(),pool?null:worker()]);
+    } finally {preparing--;}
   }
 
   function stream(camera,distant) {
+    if (retired) return false;
     const now=performance.now();
     for (const [id,time] of fades) {
       coverage[id]=T.MathUtils.smoothstep(now-time,0,310);
       if (coverage[id]>=1) fades.delete(id);
       redraw=true;
     }
-    if (now>=next && active<2) {
+    if (pool && (lastYaw==null || Math.abs(camera.rotation.y-lastYaw)>.10)) {
+      // During a fast pan the fallback remains available in all directions.
+      lastYaw=camera.rotation.y;
+      next=now+160;
+    }
+    if (now>=next && active<(pool?1:2) && !(pool && preparing)) {
+      pool?.choose(camera.position,camera,distant,evict);
       let closest=Infinity, target;
       for (const e of pages) {
+        if (pool && !e.wanted) continue;
         if (e.loaded || e.promise || e.retry>now) continue;
         const d=distance(camera.position,e);
         if (d>=closest || d>(e.rects?150:distant?745:555) || !visible(camera,e)) continue;
@@ -136,7 +220,7 @@ function bank(key,meta) {
   }
 
   const [azimuth,elevation]=meta.gi.lights[key].map(T.MathUtils.degToRad);
-  return {tex,azimuth,elevation,near,stream,coverage};
+  return {key,tex,azimuth,elevation,near,stream,coverage,slots:pool?.slots,retire};
 }
 
 export function fieldStream(uniforms) {
@@ -160,13 +244,15 @@ export function fieldStream(uniforms) {
     async select(key,point=home) {
       const id=++revision;
       const meta=await metadata;
-      const field=cache[key]??=bank(key,meta);
+      const field=mobile ? (pending?.key===key ? pending : bank(key,meta,pending?.retire()))
+                         : (cache[key]??=bank(key,meta));
       pending=field;
       await field.near(point);
       if (id===revision) {
         current=field;
         uniforms.campusField.value=field.tex;
         uniforms.fieldCoverage.value=field.coverage;
+        if (mobile) uniforms.fieldSlots.value=field.slots;
       }
       return field;
     },

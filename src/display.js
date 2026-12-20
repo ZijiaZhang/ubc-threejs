@@ -1,3 +1,5 @@
+import { mobile } from './device.js'
+
 // Shared by the lightweight start menu and the in-world graphics controls.
 const modes = {
   auto:'自动', off:'关闭', fxaa:'FXAA', smaa:'SMAA', taa:'TAA', 'taa-smaa':'TAA + SMAA',
@@ -36,7 +38,9 @@ export function sizeFor(high,scale,limit=Infinity) {
   const area=w*h, automatic=scale==='auto'
   const normal=high ? Math.min(2.5,Math.max(devicePixelRatio,area>5000000 ? 1 : 1.25)) : 1
   const requested=automatic ? normal : devicePixelRatio*Number(scale)/100
-  const budget=automatic && !high ? 2457600 : 8294400
+  // HDR has several full-frame intermediates. Use the same limit in the
+  // preview and in WebGL, including after rotating to landscape.
+  const budget=mobile ? (high ? 1310720 : 2097152) : automatic && !high ? 2457600 : 8294400
   const ratio=Math.min(requested,Math.sqrt(budget/area),limit/Math.max(w,h))
   return {width:Math.max(2,Math.floor(w*ratio)),height:Math.max(2,Math.floor(h*ratio)),
     limited:!automatic && ratio<requested-1e-6}

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mobile } from './device.js'
 import { createTurf } from '../tools/groundTurf.js'
 import { json, texture, refine, scan as layered } from './assets.js'
 import { terrainCells } from './terrain-cells.js'
@@ -160,6 +161,8 @@ async function groundMaterial(renderer, oakUniforms) {
       ctx.drawImage(image, 0, 0)
       pixels.set(ctx.getImageData(0, 0, width, height).data, i * layer)
     })
+    // Release the temporary canvas backing store before uploading the array.
+    canvas.width = canvas.height = 0
     const detail = new THREE.DataArrayTexture(pixels,width,height,layers.length)
     detail.wrapS = detail.wrapT = THREE.RepeatWrapping
     detail.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy())
@@ -171,6 +174,8 @@ async function groundMaterial(renderer, oakUniforms) {
   }
   const detail=combine(layers)
   original.grassDetail=original.asphaltDetail=refine(async priority=>{
+    // On iOS both final layers are the 512 px mips already combined above.
+    if (mobile) return
     const maps=await Promise.all(['grass','asphalt'].map(id=>texture('./ground/'+id+'-detail.jpg',priority)))
     const next=combine(maps)
     textures.surfaceDetail.value.dispose()

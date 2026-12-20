@@ -228,7 +228,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
     }
   }
 
-  function stream(camera, distant = high) {
+  function stream(camera, distant = high, turning = false) {
     if (!eye || waiting) return false
     const changed = dirty
     if (changed) refresh()
@@ -239,7 +239,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       const d = distance(cell, x, z)
       if (d > (distant ? 790 : 585)) continue
       const visible = inView(camera, cell.x0, cell.z0, cell.x1, cell.z1, 10)
-      if (!visible && d>145) continue
+      if ((!visible || turning) && d>145) continue
       const priority = visible || d < 68 ? 1 : 2
       if (cell.request) {
         if (priority < cell.priority) load(cell, priority)

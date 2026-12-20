@@ -1,4 +1,5 @@
 import places from './starts.json'
+import { recovery } from './device.js'
 import { displayInputs, preferences, savePreferences } from './display.js'
 import './menu.css'
 
@@ -105,5 +106,7 @@ $('launch').onsubmit=e=>{
 }
 // Existing deep links from the lighting gallery and benchmark tools still
 // enter their exact camera. A normal visit always starts with the menu.
-if (!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))) launch(initial)
+const retry=recovery()
+if (retry) launch(retry)
+else if (!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))) launch(initial)
 else openMenu(initial)

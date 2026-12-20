@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { geometry, json, unpack, finishMap, inView } from './assets.js';
+import { geometry, json, unpack, finishMap, inView, staticUpload } from './assets.js';
+import { mobile } from './device.js';
 import { createFountain } from './fountain.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 
@@ -178,8 +179,8 @@ function configure(tile,high) {
 
 function siteMesh(data,tile,material) {
   const g = geometry(data);
-  if (tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48)
-    settleSedgewick(g);
+  const movable=tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48;
+  if (movable) settleSedgewick(g);
   const p = g.attributes.position;
   // XZ bounds are known. A single linear pass over elevations avoids two
   // full bounding-volume scans during the first rendered frame of a tile.
@@ -191,6 +192,7 @@ function siteMesh(data,tile,material) {
                                 new THREE.Vector3(tile.right,high,tile.bottom));
   g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
   g.setAttribute('siteRange',new THREE.BufferAttribute(new Uint8Array(p.count),1));
+  if (tile.tier===2 && !movable) staticUpload(g);
   const mesh = new THREE.Mesh(g,material);
   mesh.name = tile.url;
   mesh.receiveShadow = true;
@@ -309,6 +311,14 @@ export async function createProps(scene,renderer,reflection) {
 
   let generation=0, quality, updating=false, dirty=false;
   const targets=[], queue=[];
+  function unload(tile) {
+    nearby.delete(tile);
+    resident.delete(tile);
+    scene.remove(tile.mesh);
+    tile.mesh.geometry.dispose();
+    tile.mesh=tile.high=tile.cells=null;
+  }
+
   function load(tile,priority) {
     if (tile.pending) {
       // Promote a queued prefetch if a teleport now needs it for collision.
@@ -325,6 +335,7 @@ export async function createProps(scene,renderer,reflection) {
       configure(tile,quality);
       scene.add(tile.mesh);
       resident.add(tile);
+      if (mobile) tile.lastSeen=performance.now();
       if (tile.tier!==2 && tile.d<=32) nearby.add(tile);
       tile.retryAt=0;
       return true;
@@ -357,11 +368,7 @@ export async function createProps(scene,renderer,reflection) {
           tile.cells=null;
         } else if (tile.tier!==2) nearby.add(tile);
         if (evict) {
-          scene.remove(tile.mesh);
-          tile.mesh.geometry.dispose();
-          tile.mesh = null;
-          tile.high = undefined;
-          resident.delete(tile);
+          unload(tile);
           changed = true;
         } else configure(tile,high);
       }
@@ -373,7 +380,7 @@ export async function createProps(scene,renderer,reflection) {
       }
     }
     try {
-      await Promise.all(Array.from({length:Math.min(5,first.length)},worker));
+      await Promise.all(Array.from({length:Math.min(mobile ? 3 : 5,first.length)},worker));
       return changed;
     } finally {
       if (current===generation) updating=false;
@@ -384,7 +391,7 @@ export async function createProps(scene,renderer,reflection) {
   // the shared loader at once and replace all unstarted work on each tick.
   let running=0;
   function pump() {
-    while (!updating && queue.length && running<(queue[0].priority===1 ? 4 : 2)) {
+    while (!updating && queue.length && running<(mobile ? 2 : queue[0].priority===1 ? 4 : 2)) {
       const tile=queue.shift();
       running++;
       load(tile,tile.priority).then(added=>{
@@ -399,8 +406,8 @@ export async function createProps(scene,renderer,reflection) {
     }
   }
 
-  function stream(camera,high) {
-    const changed=dirty;
+  function stream(camera,high,turning) {
+    let changed=dirty;
     dirty=false;
     if (updating || quality!==high) return changed;
     const {x,z}=camera.position;
@@ -408,7 +415,7 @@ export async function createProps(scene,renderer,reflection) {
     const now=performance.now();
     queue.length=0;
     for (const tile of targets) {
-      if (tile.mesh || tile.pending || tile.retryAt>now) continue;
+      if ((!mobile && tile.mesh) || tile.pending || tile.retryAt>now) continue;
       const d=distance(tile,x,z);
       const {left,top,right,bottom,tier,parent}=tile;
       const front=d<=parent.metres && inView(camera,left,top,right,bottom);
@@ -421,8 +428,17 @@ export async function createProps(scene,renderer,reflection) {
         shadow=inView(camera,left+Math.min(0,dx),top+Math.min(0,dz),
           right+Math.max(0,dx),bottom+Math.max(0,dz),2);
       }
-      if (!front && !shadow && d>initial[tier]+4 &&
-          (d>parent.metres+lead || !inView(camera,left,top,right,bottom,4))) continue;
+      // Retain the approach to a turn, nearby collision shapes and anything
+      // projecting a shadow into the frame. Discard old views on iOS even
+      // if the player spins in place and never crosses the next 8 m ring.
+      const wanted=front || shadow || d<=initial[tier]+4 ||
+        (d<=parent.metres+lead && inView(camera,left,top,right,bottom,4));
+      if (mobile && tile.mesh) {
+        if (wanted) tile.lastSeen=now;
+        else if (now-tile.lastSeen>1150) {unload(tile); changed=true;}
+        continue;
+      }
+      if (!wanted || (turning && tier>0 && d>initial[tier]+8)) continue;
       tile.priority=front || shadow ? 1 : 2;
       // Bring in silhouettes across the view alongside the closest fittings.
       tile.score=tier===0 ? .18*d : tier===1 ? .58*d+4 : d+8;

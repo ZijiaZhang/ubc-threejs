@@ -1,0 +1,26 @@
+// iPadOS can request desktop pages and identify itself as a Mac. Touch
+// support alone would also select Android and convertible PCs.
+const device = globalThis.navigator
+export const mobile = !!device && (/iPhone|iPad|iPod/.test(device.userAgent) ||
+  (device.maxTouchPoints > 1 && /Mac/.test(device.platform)))
+
+// Keep a single checkpoint only when the user asks to retry a lost context.
+// A fresh page can discard the old scene without changing saved preferences.
+const key='ubc-walk.retry.v1'
+export function retryAt(place,gold,view) {
+  const pose=view && {x:view.position.x,z:view.position.z,yaw:view.yaw,pitch:view.pitch}
+  try { sessionStorage.setItem(key,JSON.stringify({place,gold,pose})) } catch {}
+  location.reload()
+}
+
+export function recovery() {
+  if (!mobile) return
+  try {
+    const value=sessionStorage.getItem(key)
+    if (!value) return
+    sessionStorage.removeItem(key)
+    const {place,gold,pose}=JSON.parse(value)
+    if (pose && ![pose.x,pose.z,pose.yaw,pose.pitch].every(Number.isFinite)) return
+    return {place,gold,pose,high:false,aa:'off',scale:'auto',range:'standard'}
+  } catch {}
+}

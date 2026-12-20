@@ -3,6 +3,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { scanParts } from '../src/scan-parts.js'
+import { mobileMaps, mobileParts } from '../src/mobile-maps.js'
 import { oakParts } from '../src/oak-codec.js'
 
 const root=process.argv[2] || 'dist'
@@ -24,6 +25,7 @@ function image(path) {
   else check(path)
 }
 
+for (const path of Object.values(mobileMaps)) (mobileParts[path] ?? [path]).forEach(check)
 for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/Fescue.glb',
   'trees/cells/trunks.bin','trees/mall.json','trees/red-oak/oak.json','trees/red-oak/anchors.bin',
   'ground/cells/base.bin','finishes/scans.json','finishes/walls.json']) check(path)

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mobile, retryAt } from './device.js';
 import { makeRenderer, daylight } from './light.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
@@ -22,6 +23,7 @@ function progress(percent, text) {
   $('status').textContent = text;
 }
 function fail(error) {
+  if (failed) return;
   console.error(error);
   failed = true;
   $('loading').hidden = false;
@@ -53,9 +55,22 @@ export async function init(options,openMenu) {
   light.quality(state.high,state.distant,state.aa,state.scale);
   light.bake(state.baked);
 
+  let view;
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
-    fail(new Error('显卡上下文已断开，请重新载入'));
+    renderer.setAnimationLoop(null);
+    sound.setEnabled(false);
+    if (!mobile) return fail(new Error('显卡上下文已断开，请重新载入'));
+    failed=true;
+    const point=state.busy ? null : view;
+    state.busy=true;
+    $('menu').hidden=true;
+    $('loading').hidden=false;
+    $('loading').classList.remove('fade');
+    $('status').textContent='图形渲染已中断';
+    $('retry').textContent=point ? '用流畅画质回到原位' : '用流畅画质重新载入';
+    $('retry').hidden=false;
+    $('retry').onclick=()=>retryAt(state.place,state.gold,point);
   });
   progress(10,'读取地形与植被');
   const data=await json('./places.json');
@@ -68,6 +83,7 @@ export async function init(options,openMenu) {
     if (!params.has('menu') && params.has(key) && Number.isFinite(degrees))
       first[key]=T.MathUtils.degToRad(T.MathUtils.clamp(degrees,-limit,limit));
   }
+  if (options.pose) Object.assign(first,options.pose);
   const [ground,props,buildings,trees] = await Promise.all([
     createGround(scene,renderer),createProps(scene,renderer,light.reflection),
     createBuildings(scene,renderer,light.reflection,camera),createTrees(scene,renderer,camera),
@@ -75,7 +91,7 @@ export async function init(options,openMenu) {
   ]);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
-  const view = walker(camera,{ground,props,buildings,trees},walls);
+  view = walker(camera,{ground,props,buildings,trees},walls);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,bake:light.bake,
     display:light.display,changeDisplay,menu:pause});
@@ -85,10 +101,17 @@ export async function init(options,openMenu) {
     light.graphics(aa,scale);
     scanDirty=true;
   }
-  window.addEventListener('resize',()=>{
+  let resizeTimer;
+  function resize() {
     light.resize();
     input.refresh();
     scanDirty=true;
+  }
+  window.addEventListener('resize',()=>{
+    if (!mobile) return resize();
+    // Safari can send intermediate viewport sizes as the toolbar animates.
+    clearTimeout(resizeTimer);
+    resizeTimer=setTimeout(resize,140);
   });
   const last = new T.Vector3(Infinity,0,0);
   let pending = null;
@@ -128,6 +151,7 @@ export async function init(options,openMenu) {
     progress(46,text);
   }
   function reveal() {
+    if (failed) return;
     horizon.update(camera.position,state.gold);
     light.invalidate(true);
     props.reflect(camera,state.high,state.gold);
@@ -135,9 +159,10 @@ export async function init(options,openMenu) {
     progress(100,'准备就绪');
     $('hud').hidden = false;
     requestAnimationFrame(()=>{
+      if (failed) return;
       state.busy = false;
       $('loading').classList.add('fade');
-      setTimeout(()=>{if (!state.busy) $('loading').hidden=true;},420);
+      setTimeout(()=>{if (!state.busy && !failed) $('loading').hidden=true;},420);
     });
   }
   async function go(place,initial=false) {
@@ -217,10 +242,22 @@ export async function init(options,openMenu) {
   }
   let time=0, frames=0, start=0;
   const stats=$('stats');
+  let lastYaw;
+  const gl=renderer.getContext(), submitted=[];
+  // Don't build a long GPU command queue during touch swipes. Poll without
+  // blocking the main thread so the next frame gets the latest pointer data.
+  function backlogged() {
+    while (submitted.length) {
+      if (gl.clientWaitSync(submitted[0],0,0)===gl.TIMEOUT_EXPIRED) return submitted.length>=2;
+      gl.deleteSync(submitted.shift());
+    }
+    return false;
+  }
   function tick(now) {
     if (state.busy || failed || document.hidden) return;
     // Keep the ambient mix and wind moving when paused at a viewpoint.
     if (now-time<32 && input.resting() && view.speed<.01) return;
+    if (mobile && backlogged()) return;
     const dt = Math.min(.085,(now-time)/1000);
     time=now;
     input.step(dt);
@@ -232,9 +269,13 @@ export async function init(options,openMenu) {
     if (fieldChanged && !probeDue) probeDue=now+1800;
     if (now>=nextStream && !pending) {
       nextStream=now+170;
-      const exterior=buildings.stream(camera,state.distant);
-      const street=props.stream(camera,state.distant);
-      const terrain=ground.stream(camera,state.distant);
+      // Allow a glimpse to use the resident skyline before downloading its
+      // facade, while continuing to stream collisions and the walker's path.
+      const turning=mobile && lastYaw!=null && Math.abs(view.yaw-lastYaw)>.14;
+      lastYaw=view.yaw;
+      const exterior=buildings.stream(camera,state.distant,turning);
+      const street=props.stream(camera,state.distant,turning);
+      const terrain=ground.stream(camera,state.distant,turning);
       if (terrain) trees.mall.floor(camera.position,ground.sample);
       if (exterior || street || terrain) {
         light.bind();
@@ -250,6 +291,10 @@ export async function init(options,openMenu) {
     horizon.update(camera.position,state.gold);
     props.reflect(camera,state.high,state.gold);
     light.draw();
+    if (mobile) {
+      const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      if (sync) submitted.push(sync);
+    }
     map.update();
     frames++;
     if (now-start>750) {
@@ -265,6 +310,6 @@ export async function init(options,openMenu) {
   await go(first,true);
   observer.disconnect();
   meter.textContent='';
-  renderer.setAnimationLoop(tick);
+  if (!failed) renderer.setAnimationLoop(tick);
   return restart;
 }

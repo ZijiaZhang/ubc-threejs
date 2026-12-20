@@ -2,6 +2,9 @@ import * as T from 'three';
 import { fieldStream, FLAGS } from './field-stream.js';
 import { W,H,WIDTH,HEIGHT,BASE } from './field-pages.js';
 import { patchSun } from './penumbra.js';
+import { mobile } from './device.js';
+
+const fallback=mobile ? 0 : BASE;
 
 // Each building has four elevation charts. Reproject in the same street
 // frame as the bake and check distance to the recorded surface. A recessed
@@ -22,12 +25,12 @@ const wallLight = /* glsl */ `
   if (eligible>.001) {
     vec2 uv = vec2(dot(p.xz,right),p.y)*chartScale+rect.xy;
     int chartPage;
-    vec4 zPair = texture(campusField,fieldCoord(uv,4.+pavementGrid.w,chartPage));
+    vec4 zPair = samplePage(fieldCoord(uv,4.+pavementGrid.w,chartPage));
     vec2 z = rect.w<.5 ? zPair.xy : zPair.zw;
     float front = z.x*255.+z.y;
     float error = abs(rect.z-dot(p.xz,outward)-front);
     float weight = eligible*(1.-smoothstep(.085,.32,error));
-    vec4 incident = texture(campusField,fieldCoord(uv,2.+pavementGrid.w+rect.w,chartPage));
+    vec4 incident = samplePage(fieldCoord(uv,2.+pavementGrid.w+rect.w,chartPage));
     access=mix(access,.09+.84*incident.a,weight);
     // Blend the complete radiance term, including height attenuation of
     // the fallback, so the upper storeys retain their own baked light.
@@ -43,6 +46,7 @@ export function irradiance(scene) {
     pavementGrid:{value:new T.Vector4()}, bakeAmount:{value:1},
     chartFrame:{value:new T.Vector4()},chartScale:{value:1},
   };
+  if (mobile) uniforms.fieldSlots={value:null};
 
   const pages=fieldStream(uniforms);
   function attach(m) {
@@ -69,10 +73,18 @@ export function irradiance(scene) {
         uniform vec3 campusBounce;
         uniform float bakeAmount;
         uniform vec4 fieldCoverage[${FLAGS}];
+        ${mobile ? `uniform vec4 fieldSlots[${BASE/4}];` : ''}
         const vec2 fieldSize=vec2(${WIDTH}.,${HEIGHT}.);
         const vec2 pageSize=vec2(${W}.,${H}.);
         float fieldWeight(int id) {
           return fieldCoverage[id>>2][id&3];
+        }
+        vec4 samplePage(vec3 loc) {
+          ${mobile ? `
+            int id=int(loc.z);
+            loc.z=fieldSlots[id>>2][id&3];
+          ` : ''}
+          return texture(campusField,loc);
         }
         vec3 fieldCoord(vec2 pixel, float plane, out int tile) {
           vec2 coord=clamp(pixel,vec2(.5),fieldSize-.5);
@@ -84,12 +96,12 @@ export function irradiance(scene) {
           int tile;
           vec3 loc=fieldCoord(uv*fieldSize,0.,tile);
           float amount=fieldWeight(tile);
-          upper=texture(campusField,loc);
-          lower=texture(campusField,loc+vec3(0.,0.,16.));
+          upper=samplePage(loc);
+          lower=samplePage(loc+vec3(0.,0.,16.));
           if (amount<1.) {
             vec2 low=(clamp(uv*pageSize,vec2(.5),pageSize-.5)+1.)/(pageSize+2.);
-            upper=mix(texture(campusField,vec3(low,${BASE}.)),upper,amount);
-            lower=mix(texture(campusField,vec3(low,${BASE+1}.)),lower,amount);
+            upper=mix(texture(campusField,vec3(low,${fallback}.)),upper,amount);
+            lower=mix(texture(campusField,vec3(low,${fallback+1}.)),lower,amount);
           }
         }
         ${wall ? 'uniform vec4 elevationRect[4], chartFrame; uniform float chartScale; uniform int chartIndex;' : ''}
@@ -123,7 +135,7 @@ export function irradiance(scene) {
               int pavementTile;
               vec3 st=fieldCoord(vec2(coord.x,1.+coord.y-band*stride),2.+band,pavementTile);
               blend*=fieldWeight(16+int(band)*16+pavementTile);
-              vec4 texel=texture(campusField,st);
+              vec4 texel=samplePage(st);
               float sky=.08+.92*texel.a;
               access=mix(access,mix(1.,sky,reach),blend);
               light=mix(light,texel.rgb*texel.rgb*.25,blend);

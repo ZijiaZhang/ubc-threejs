@@ -2,6 +2,7 @@ import * as T from 'three';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { postProcessing } from './post.js';
 import { displayMode, sizeFor } from './display.js';
+import { mobile } from './device.js';
 import { json, unpack } from './assets.js';
 import { irradiance } from './irradiance.js';
 
@@ -69,6 +70,7 @@ export function daylight(scene, camera, renderer) {
   scene.add(sun, fill);
   scene.fog = new T.Fog(0xc6dae3,48,745);
   const skies = {};
+  let skyTarget;
   const lastPos = new T.Vector3(), lastRotation = new T.Quaternion();
   let high=false, aa='auto', scale='auto', display;
   const gl=renderer.getContext();
@@ -76,12 +78,43 @@ export function daylight(scene, camera, renderer) {
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
   const floating = renderer.extensions.has('EXT_color_buffer_float');
   const post=postProcessing(renderer,scene,camera,sun,floating);
-  const probe = new T.WebGLCubeRenderTarget(256, {
+  const probe = new T.WebGLCubeRenderTarget(mobile ? 128 : 256, {
     type:floating ? T.HalfFloatType : T.UnsignedByteType, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter,
   });
   const cube = new T.CubeCamera(1,275,probe);
   const reflection = {map:{value:null},ready:{value:0}};
-  let refreshProbe = true;
+  let refreshProbe = true, face = 0;
+  if (mobile) {
+    cube.coordinateSystem = renderer.coordinateSystem;
+    cube.updateCoordinateSystem();
+  }
+  // Keep the same capture point for all six faces. On iOS render one face
+  // per spare frame and generate mipmaps only after finishing the cube.
+  function captureProbe() {
+    const previous = reflection.map.value;
+    reflection.map.value = null;
+    reflection.ready.value = 0;
+    if (!face) {
+      cube.position.copy(camera.position);
+      refreshProbe = false;
+    }
+    if (mobile) {
+      if (!face) cube.updateMatrixWorld();
+      const prior = renderer.getRenderTarget();
+      const side = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
+      try {
+        probe.texture.mipmapsAutoUpdate = face === 5;
+        renderer.setRenderTarget(probe,face);
+        renderer.render(scene,cube.children[face]);
+        face = (face + 1) % 6;
+      } finally {
+        probe.texture.mipmapsAutoUpdate = true;
+        renderer.setRenderTarget(prior,side,level);
+      }
+    } else cube.update(renderer,scene);
+    reflection.map.value = face ? previous : probe.texture;
+    reflection.ready.value = reflection.map.value ? 1 : 0;
+  }
   function invalidate(probeToo = false) {
     renderer.shadowMap.needsUpdate = true;
     if (probeToo) {
@@ -115,7 +148,7 @@ export function daylight(scene, camera, renderer) {
     async setSky(gold,point,distant) {
       const key = gold ? 'gold' : 'sun';
       const gi = field.select(key,point,distant);
-      const {texture,angle,altitude,bearing} = await (skies[key] ??= panorama(key,gi));
+      const {texture,angle,altitude,bearing} = await (mobile ? panorama(key,gi) : skies[key] ??= panorama(key,gi));
       await gi;
       sun.position.set(Math.cos(bearing)*Math.cos(altitude),Math.sin(altitude),Math.sin(bearing)*Math.cos(altitude));
       sun.color.set(gold ? 0xffb26a : 0xffe3ba);
@@ -123,7 +156,18 @@ export function daylight(scene, camera, renderer) {
       field.setSun(sun);
       fill.intensity = gold ? .46 : .42;
       scene.fog.color.set(gold ? 0xe2c9b3 : 0xb8d1dd);
-      scene.environment = scene.background = texture;
+      // PMREM mip zero is the sharp HDR sky in r187. Sharing it avoids a
+      // second 1024² cubemap, and the source panorama can be released.
+      if (mobile) {
+        skyTarget?.dispose();
+        const generator = new T.PMREMGenerator(renderer);
+        try { skyTarget = generator.fromEquirectangular(texture); }
+        finally { generator.dispose(); texture.dispose(); }
+        face = 0;
+        reflection.map.value = null;
+        reflection.ready.value = 0;
+      }
+      scene.environment = scene.background = skyTarget?.texture ?? texture;
       scene.backgroundIntensity = gold ? .66 : .69;
       scene.environmentIntensity = gold ? .17 : .265;
       scene.environmentRotation.y = scene.backgroundRotation.y = angle - bearing;
@@ -143,20 +187,36 @@ export function daylight(scene, camera, renderer) {
       scene.fog.near = distant ? 48 : 39;
       scene.fog.far = distant ? 745 : 555;
       sun.shadow.camera.far = distant ? 240 : 175;
-      renderer.shadowMap.type = high && floating ? T.BasicShadowMap : T.PCFShadowMap;
-      if (sun.shadow.map) {
+      const type = high && floating ? T.BasicShadowMap : T.PCFShadowMap;
+      // Both cascades share one horizontal color/depth atlas. Reuse it
+      // across resizes and range changes when the format and size match.
+      const budget = mobile ? (high ? 1536 : 1024) : high ? (distant ? 5120 : 4096) : 2048;
+      const size = Math.min(Math.floor(limit/2),budget);
+      if (sun.shadow.map && (renderer.shadowMap.type!==type || sun.shadow.mapSize.x!==size)) {
+        // WebGLRenderTarget owns the depth texture as well in r187.
         sun.shadow.map.dispose();
         sun.shadow.map = null;
+      }
+      if (renderer.shadowMap.type!==type) {
+        // Switching between comparison and regular depth samplers also
+        // changes the shader defines for materials already in the scene.
         scene.traverse(o=>{if(o.material) o.material.needsUpdate=true;});
       }
-      const size = Math.min(renderer.capabilities.maxTextureSize/2, high ? (distant ? 5120 : 4096) : 2048);
+      renderer.shadowMap.type = type;
       sun.shadow.mapSize.set(size,size);
+      if (mobile && !high) {
+        face = 0;
+        reflection.map.value = null;
+        reflection.ready.value = 0;
+        probe.dispose();
+      }
       resize();
       invalidate(true);
     },
     draw() {
       if (lastPos.distanceToSquared(camera.position)>.81 || lastRotation.angleTo(camera.quaternion)>.07) invalidate();
-      if (renderer.shadowMap.needsUpdate) {
+      const updatingShadows = renderer.shadowMap.needsUpdate;
+      if (updatingShadows) {
         lastPos.copy(camera.position);
         lastRotation.copy(camera.quaternion);
       }
@@ -164,15 +224,9 @@ export function daylight(scene, camera, renderer) {
       post.draw();
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.
-      if (high && (refreshProbe || cube.position.distanceToSquared(camera.position)>22*22)) {
-        reflection.map.value = null;
-        reflection.ready.value = 0;
-        cube.position.copy(camera.position);
-        cube.update(renderer,scene);
-        reflection.map.value = probe.texture;
-        reflection.ready.value = 1;
-        refreshProbe = false;
-      } else if (!high) reflection.ready.value = 0;
+      if (!high) reflection.ready.value = 0;
+      else if (!(mobile && updatingShadows) &&
+        (face || refreshProbe || cube.position.distanceToSquared(camera.position)>22*22)) captureProbe();
     },
   };
 }

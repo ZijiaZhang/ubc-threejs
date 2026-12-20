@@ -7,6 +7,7 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { N8AOPass } from 'n8ao'
 import { Atmosphere } from './atmosphere.js'
+import { mobile } from './device.js'
 
 // A single pair of HDR buffers is shared when switching quality. Keep the
 // unprocessed low preset on the direct path until a filter is requested.
@@ -32,6 +33,7 @@ export function postProcessing(renderer,scene,camera,sun,floating) {
     if (changed) {
       for (const pass of [...composer.passes]) composer.removePass(pass)
       if (!rich && daylight) for (const pass of daylight) pass.setSize(64,64)
+      if (mobile && !rich && daylight) daylight[0].depthMipAtlas.releaseTarget()
       if (!aa.endsWith('smaa')) smaa?.setSize(1,1)
     }
     if (direct) {composer.setSize(2,2); return}
@@ -39,6 +41,12 @@ export function postProcessing(renderer,scene,camera,sun,floating) {
     if (!changed) return
     if (rich && !daylight) {
       const ao=new N8AOPass(scene,camera,width,height)
+      if (mobile) {
+        // Only the faint fallen-leaf contact shadows use blending. Keep
+        // them in the beauty pass without two extra full-screen HDR passes.
+        ao.autoDetectTransparency=false
+        ao.configuration.transparencyAware=false
+      }
       ao.setQualityMode('Medium')
       Object.assign(ao.configuration,{gammaCorrection:false,halfRes:true,aoRadius:2.2,
         distanceFalloff:1,intensity:2.2,aoSamples:12,denoiseSamples:8})

@@ -1,17 +1,22 @@
 import * as T from 'three';
+import { mobile } from './device.js';
 import { restoreTile } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
+import { mobileMaps, mobileParts } from './mobile-maps.js';
 
 // Keep bandwidth available for the next footstep even while distant layers
 // are streaming. The queue covers transfers, decompression and image decoding.
 const queues = [[], [], []]
 const active = [0, 0, 0]
 const tasks = new Map()
+// On iOS decompression, the resulting JS arrays and the WebGL upload
+// share memory. Reserve two slots for the floor and collision geometry.
+const parallel = mobile ? 5 : 12, background = mobile ? 3 : 8
 function pump() {
-  while (active[0]+active[1]+active[2]<12) {
+  while (active[0]+active[1]+active[2]<parallel) {
     const rank = queues[0].length ? 0 :
-      queues[1].length && active[1]+active[2]<8 ? 1 :
-      queues[2].length && active[2]<3 && active[1]+active[2]<8 ? 2 : -1
+      queues[1].length && active[1]+active[2]<background ? 1 :
+      queues[2].length && active[2]<(mobile ? 1 : 3) && active[1]+active[2]<background ? 2 : -1
     if (rank<0) return
     const job = queues[rank].shift()
     active[rank]++
@@ -69,10 +74,13 @@ export function unpack(url,priority=0) {
   }))
 }
 export async function texture(url,priority=0) {
+  // Select the encoded asset before fetching or decoding any desktop parts.
+  if (mobile) url=mobileMaps[url] ?? url
+  const pieces=mobileParts[url] ?? scanParts[url]
   const loader=new T.TextureLoader()
-  if (!scanParts[url]) return request(url,priority,()=>retry(url,()=>loader.loadAsync(url)))
+  if (!pieces) return request(url,priority,()=>retry(url,()=>loader.loadAsync(url)))
   // Don't hold a network slot while waiting on the child requests.
-  const parts=await Promise.all(scanParts[url].map(path=>request(path,priority,
+  const parts=await Promise.all(pieces.map(path=>request(path,priority,
     ()=>retry(path,async()=>(await load(path,priority)).arrayBuffer()))))
   const blob=URL.createObjectURL(new Blob(parts,{type:url.endsWith('.jpg')?'image/jpeg':'image/webp'}))
   try { return await loader.loadAsync(blob) }
@@ -87,8 +95,10 @@ export function refine(task) {
   return (priority=2)=>pending??=task(priority).catch(e=>{pending=null;throw e})
 }
 export async function scan(url) {
-  const map=await texture('./mips/'+url.split('/').pop()+'.png')
+  const mip='./mips/'+url.split('/').pop()+'.png'
+  const map=await texture(mip)
   map.loadOriginal=refine(async priority=>{
+    if (mobile && mobileMaps[url]===mip) return
     const full=await texture(url,priority)
     map.dispose()
     map.image=full.image
@@ -117,6 +127,17 @@ function materialsIn(g) {
   }
   boxes.set(g,result)
   return result
+}
+
+// For immutable, display-only meshes keep the precomputed bounds and
+// attribute counts. The index and vertex arrays share one large buffer.
+// Collision meshes and geometry with pending edits must retain their arrays.
+export function staticUpload(g) {
+  if (!mobile) return
+  materialsIn(g)
+  function release() { this.array=null }
+  for (const a of [g.index, g.attributes.position, g.attributes.normal, g.attributes.finish])
+    a.onUpload(release)
 }
 
 export async function streamScans(scene,renderer,camera,point) {

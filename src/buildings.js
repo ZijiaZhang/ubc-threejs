@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { json, unpack, geometry as decode, finishMap, inView } from './assets.js';
+import { json, unpack, geometry as decode, finishMap, inView, staticUpload } from './assets.js';
+import { mobile } from './device.js';
 
 const finishes = './finishes/';
 const structures = './buildings/';
@@ -190,7 +191,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       pending=unpack(structures+'horizon/'+key+'.bin',priority)
         .catch(error=>{ cache.delete(key); throw error; });
       cache.set(key,pending);
-      if (cache.size>24) cache.delete(cache.keys().next().value);
+      if (cache.size>(mobile ? 4 : 24)) cache.delete(cache.keys().next().value);
     }
     return (await pending).slice(start,end);
   }
@@ -230,6 +231,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     row.pending=task.then(buffer=>{
       if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
       const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material);
+      if (!full) staticUpload(mesh.geometry);
       remove(row);
       row.mesh=mesh;
       row.full=full;
@@ -269,34 +271,54 @@ export async function createBuildings(scene, renderer, reflection, camera) {
           if (row.mesh) {remove(row); stairs=null; dirty=true;}
           continue;
         }
-        row.fullTarget=d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0);
-        if (row.mesh && row.full===row.fullTarget) continue;
-        wanted.push(row);
-        // The skyline is ready all the way to the original far plane on
-        // entry. Never substitute the skyline mesh for a nearby staircase.
         const front=visible(lens,row);
-        const full=row.fullTarget && (d<76 || (front && d<128));
+        row.detail=d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0);
+        row.fullTarget=row.detail && (!mobile || d<34 || front);
+        if (mobile) {
+          row.lastSeen=performance.now();
+          row.visibleSince=front ? row.lastSeen : null;
+        }
+        // On iOS the set of full buildings changes with the view even when
+        // stationary. Keep the skyline and all nearby entrances at every yaw.
+        if (!mobile && row.mesh && row.full===row.fullTarget) continue;
+        wanted.push(row);
+        if (row.mesh && row.full===row.fullTarget) continue;
+        const full=row.fullTarget && (d<(mobile ? 34 : 76) || (front && d<128));
         if (full || (!row.mesh && (front || d<180))) immediate.push({row,full});
       }
       immediate.sort((a,b)=>a.row.d-b.row.d);
       await Promise.all(immediate.map(({row,full})=>fetchRow(row,full,0)));
     },
-    stream(view) {
+    stream(view,distant,turning) {
       const changed=dirty;
       dirty=false;
       const now=performance.now();
       const batch=[];
       for (const row of wanted) {
-        if (row.pending || row.retryAt>now || row.mesh && row.full===row.fullTarget) continue;
         const front=visible(view,row);
-        if (!front && row.d>275) continue;
-        const full=row.fullTarget && (front || row.d<=245);
+        if (mobile && row.detail && row.d>=34) {
+          // Never start multi-megabyte upgrades for a passing glance. A
+          // short grace period keeps the same model during small head turns.
+          if (front) {
+            row.lastSeen=now;
+            if (turning) row.visibleSince=null;
+            else row.visibleSince??=now;
+            if (row.visibleSince!=null && now-row.visibleSince>=240) row.fullTarget=true;
+            if (turning && !row.full) row.fullTarget=false;
+          } else {
+            row.visibleSince=null;
+            if (!row.full || now-row.lastSeen>850) row.fullTarget=false;
+          }
+        }
+        if (row.pending || row.retryAt>now || row.mesh && row.full===row.fullTarget) continue;
+        if (!front && row.d>275 && !(mobile && row.full)) continue;
+        const full=row.fullTarget && (front || row.d<=(mobile ? 34 : 245));
         const priority=front ? 1 : 2;
         batch.push({row,full,priority});
       }
       batch.sort((a,b)=>a.priority-b.priority||a.row.d-b.row.d);
       for (const {row,full,priority} of batch) {
-        if (running>=5) break;
+        if (running>=(mobile ? 2 : 5)) break;
         running++;
         fetchRow(row,full,priority).catch(error=>{
           row.retryAt=performance.now()+10000;

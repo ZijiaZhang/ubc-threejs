@@ -162,6 +162,9 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       stick.hidden=false;
     } else if (!look) look=point(e);
   });
+  // The canvas uses pointer capture for both thumbs. Don't let a fast
+  // swipe start a browser fling that consumes the next tap on the HUD.
+  canvas.addEventListener('touchmove',e=>{if (e.cancelable) e.preventDefault();},{passive:false});
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
   canvas.addEventListener('dblclick',async e=>{
     if (!canvas.requestPointerLock || e.pointerType==='touch' || state.busy) return;
