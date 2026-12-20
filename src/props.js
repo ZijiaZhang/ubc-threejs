@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { geometry, json, unpack, finishMap, inView } from './assets.js';
 import { createFountain } from './fountain.js';
+import { settleSedgewick } from './sedgewick-grade.js';
 
 // Each mesh contains its world-space coordinates, sRGB swatch and finish family.
 // Two of the facade scans also cover the smaller concrete slabs and cedar slats.
@@ -177,6 +178,8 @@ function configure(tile,high) {
 
 function siteMesh(data,tile,material) {
   const g = geometry(data);
+  if (tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48)
+    settleSedgewick(g);
   const p = g.attributes.position;
   // XZ bounds are known. A single linear pass over elevations avoids two
   // full bounding-volume scans during the first rendered frame of a tile.

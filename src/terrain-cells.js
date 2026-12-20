@@ -164,7 +164,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       const d = distance(cell, eye.x, eye.z)
       if (d > radius + 48) return // Completed after a jump.
       const data = decodeTerrain(bytes)
-      if (cell.x0 < -49 && cell.x1 > -61 && cell.z0 < -26 && cell.z1 > -42) gradeSedgewick(data)
+      if (cell.x0 < -46 && cell.x1 > -75 && cell.z0 < -16 && cell.z1 > -46) gradeSedgewick(data,cell.name)
       cell.mesh = meshFor(cell, data, material)
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
       scene.add(cell.mesh)

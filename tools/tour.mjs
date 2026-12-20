@@ -2,6 +2,8 @@ import { chromium } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';
 import { strict as assert } from 'node:assert';
 import { preview } from 'vite';
+import { lightingViews } from '../src/lighting-views.js';
+import { sampleTerrace } from './terrace.mjs';
 
 const server = !process.env.URL && await preview({preview:{host:'127.0.0.1',port:0}});
 const prefix = process.env.URL || server.resolvedUrls.local[0];
@@ -195,6 +197,13 @@ try {
     await ready();
     await capture('search');
     assert.equal(await page.textContent('#local'),'IBLC');
+    await page.evaluate(place=>window.campus.go(place),lightingViews.terrace);
+    await ready();
+    await capture('terrace');
+    const terrace=await page.evaluate(sampleTerrace);
+    console.log('Main Mall overlook',terrace);
+    assert(terrace.distance>8.9);
+    assert(terrace.min>89.33999 && terrace.max<89.34001);
   }
   assert.equal(errors,0);
 } finally { await browser.close(); if (server) await server.close(); }
