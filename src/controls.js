@@ -1,4 +1,5 @@
 import { displayInputs, periods, savePreferences } from './display.js';
+import { effects, features, saveEffects } from './features.js';
 const $ = id => document.getElementById(id);
 const icon = (id,symbol,title) => {
   const el = $(id);
@@ -7,7 +8,7 @@ const icon = (id,symbol,title) => {
   el.setAttribute('aria-label',title);
 };
 
-export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,display,changeDisplay,menu}) {
+export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,display,changeDisplay,changeEffects,menu}) {
   const canvas=$('world'), hud=$('hud'), prefs=$('preferences'), stick=$('stick');
   const keys=new Set();
   let look, pad, timer, started=false, quiet=false, notice, lastInput=performance.now();
@@ -68,7 +69,35 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   };
   document.addEventListener('fullscreenchange',()=>document.fullscreenElement ?
     icon('full','shrink','退出全屏') : icon('full','expand','全屏'));
-  $('options').onclick=()=>{prefs.hidden=!prefs.hidden;};
+  const panel=$('walk-effects');
+  panel.hidden=!effects.length;
+  for (const name of effects) {
+    const button=document.createElement('button');
+    button.id='effect-'+name;
+    button.textContent=$('feature-'+name).getAttribute('aria-label');
+    button.onclick=()=>{
+      if (state.busy) return;
+      features[name]=state.features[name]=!state.features[name];
+      changeEffects();
+      saveEffects(state.features);
+      syncEffects();
+    };
+    panel.append(button);
+  }
+  function syncEffects() {
+    if (panel.hidden) return;
+    const {effects:active,effectsSupported}=display();
+    $('effect-note').textContent=!effectsSupported?'设备暂不支持':!state.high?'流畅档暂停使用':
+      !state.features.shadows?'体积光需实时阴影':state.light==='night'?'夜晚暂停体积光':
+      '点击即时切换';
+    for (const name of effects) {
+      const button=$('effect-'+name);
+      button.classList.toggle('chosen',state.features[name]);
+      button.classList.toggle('paused',state.features[name] && !active[name]);
+      button.setAttribute('aria-pressed',String(state.features[name]));
+    }
+  }
+  $('options').onclick=()=>{prefs.hidden=!prefs.hidden;syncEffects();};
   $('home').onclick=()=>{prefs.hidden=true;menu();};
   const syncDisplay=displayInputs($('antialias'),$('resolution'),$('render-size'),(aa,scale)=>{
     if (!state.busy) {
@@ -83,6 +112,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   const settings = prefs.querySelectorAll('.switch button');
   function quality() {
     syncDisplay(state,display());
+    syncEffects();
     for (const button of settings) {
       const active = button.dataset.range ? state.range===button.dataset.range :
         state.high===(button.id==='high');

@@ -1,14 +1,19 @@
 import { mobile } from './device.js'
 
-// These options change which resources and shaders exist. The renderer
-// reads them only after the menu has committed the selection at launch.
-export const features={
+// World details are fixed at launch. Optional mobile post effects can also
+// be changed while walking, without rebuilding the world or reloading it.
+export const featureDefaults={
   facades:true, fittings:true, paverEdges:true, textures:true,
   plants:true, grass:true, groundLight:true, atlas:true,
   shadows:true, glass:true, water:true, post:true,
+  ...(mobile && {fog:false, bloom:false, ao:false, exposure:false}),
 }
-const names=Object.keys(features).filter(key=>!mobile || key!=='post')
+export const features={...featureDefaults}
+const names=Object.keys(featureDefaults).filter(key=>!mobile || key!=='post')
+const details=names.filter(name=>featureDefaults[name])
+export const effects=names.filter(name=>!featureDefaults[name])
 const preference='ubc-walk.details.v1'
+const effectsKey='ubc-walk.effects.v1'
 const reflectionKey='ubc-walk.reflection.v1'
 
 // Glass and water can be enabled independently of how their images are made.
@@ -31,18 +36,32 @@ export function saveReflection(mode) {
 }
 
 export function featureSettings(params) {
-  let value=params.get('off')
-  if (value===null) {
-    try { value=localStorage.getItem(preference) } catch {}
+  let off=params.get('off'), on=params.get('on')
+  // A legacy off= link describes the original defaults. Never inherit
+  // experimental effects on top of an explicit resource budget.
+  if (off===null) {
+    try {
+      off=localStorage.getItem(preference)
+      if (mobile && on===null) on=localStorage.getItem(effectsKey)
+    } catch {}
   }
-  const off=new Set(value?.split(','))
-  return Object.fromEntries(names.map(name=>[name,!off.has(name)]))
+  const disabledNames=new Set(off?.split(',')), enabledNames=new Set(on?.split(','))
+  return Object.fromEntries(names.map(name=>[name,featureDefaults[name] ? !disabledNames.has(name) : enabledNames.has(name)]))
 }
 
 export function disabled(settings) {
-  return names.filter(name=>settings[name]===false)
+  return details.filter(name=>settings[name]===false)
+}
+
+export function enabledEffects(settings) {
+  return effects.filter(name=>settings[name]===true)
+}
+
+export function saveEffects(settings) {
+  if (mobile) try {localStorage.setItem(effectsKey,enabledEffects(settings).join(','))} catch {}
 }
 
 export function saveFeatures(settings) {
   try {localStorage.setItem(preference,disabled(settings).join(','))} catch {}
+  saveEffects(settings)
 }

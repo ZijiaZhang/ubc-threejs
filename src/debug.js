@@ -1,7 +1,8 @@
 import { traffic } from './assets.js'
 import { periods } from './display.js'
 import { saveDebug, saveSample } from './debug-settings.js'
-import { bakedReflections, disabled } from './features.js'
+import { bakedReflections, disabled, enabledEffects } from './features.js'
+import { mobile } from './device.js'
 import { onAtlasStep, renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
 import { materialCompression } from './astc-textures.js'
@@ -14,7 +15,8 @@ export function monitor(renderer,readMemory,state,camera,display) {
   const stats=$('stats'), button=$('debug')
   let lastWrite=0, fps='–', timer
   let previousBytes=0, previousTime=performance.now(), speed=0
-  const off=disabled(state.features).map(name=>$('feature-'+name).getAttribute('aria-label'))
+  const label=name=>$('feature-'+name).getAttribute('aria-label')
+  const off=disabled(state.features).map(label)
   function sample(stage,rate) {
     if (rate!=null) fps=rate
     const {render,memory}=renderer.info
@@ -23,7 +25,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       if (rate!=null) stats.textContent=frame
       return
     }
-    const value=readMemory(), {width,height,aa}=display()
+    const value=readMemory(), {width,height,aa,effects}=display()
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
     const now=performance.now()
@@ -50,11 +52,14 @@ export function monitor(renderer,readMemory,state,camera,display) {
       'WebP '+atlas+' · '+reflection,
       'X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')+' · 间接光'+(state.baked?'开':'关'),
     ]
+    if (mobile) lines.push('高级效果 · '+(enabledEffects(effects??{}).map(label).join('、') || '未启用'))
     stats.textContent=lines.join('\n')
     if (rate==null || now-lastWrite>=700) {
       lastWrite=now
+      const inactive=enabledEffects(state.features).filter(name=>!effects?.[name])
       saveSample(stats.textContent+(lastFrame?'\n最近的光照或反射操作 · '+lastFrame:'')+
-        (off.length?'\n已关 '+off.join('、'):'\n细节选项全部开启'))
+        (off.length?'\n已关 '+off.join('、'):'\n细节选项全部开启')+
+        (inactive.length?'\n已选但未生效 '+inactive.map(label).join('、'):''))
     }
   }
   function sync() {

@@ -2,7 +2,7 @@ import places from './starts.json'
 import { suggested } from './destinations.js'
 import { mobile, recovery } from './device.js'
 import { displayInputs, periods, preferences, savePreferences } from './display.js'
-import { features, featureSettings, disabled, saveFeatures,
+import { features, featureSettings, disabled, enabledEffects, saveFeatures,
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
 import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
@@ -40,8 +40,8 @@ function update() {
   $('place-count').textContent=String(stops.indexOf(place)+1).padStart(2,'0')+' / '+stops.length
   $('start-time').textContent=periods[light].time
   $('start-debug').checked=draft.debug
-  const count=disabled(draft.features).length
-  $('detail-count').textContent=count ? '关 '+count : ''
+  const count=disabled(draft.features).length, extra=enabledEffects(draft.features).length
+  $('detail-count').textContent=extra ? '已改 '+(count+extra) : count ? '关 '+count : ''
   $('start-walk').querySelector('span').textContent=needsReload()?'重新载入并漫步':'开始漫步'
   for (const button of choices) {
     const {light:time,quality,distance,reflection}=button.dataset
@@ -117,8 +117,8 @@ async function launch(options) {
   $('loading').hidden=false
   $('loading').classList.remove('fade')
   try {
+    Object.assign(features,options.features)
     if (!session) {
-      Object.assign(features,options.features)
       setReflection(options.reflection)
       saveDebug(options.debug)
       const {init}=await import('./main.js')
@@ -142,6 +142,7 @@ $('launch').onsubmit=e=>{
     const {place,light,high,aa,range,scale,debug,reflection}=draft
     const query=new URLSearchParams({place,light,quality:high?'high':'low',aa,range,scale,reflection,
       off:disabled(draft.features).join(','),debug:Number(debug),restart:1})
+    if (mobile) query.set('on',enabledEffects(draft.features).join(','))
     for (const key of ['inspect','bake','v']) if (params.has(key)) query.set(key,params.get(key))
     location.replace('?'+query)
     return

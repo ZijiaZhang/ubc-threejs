@@ -4,7 +4,7 @@ import { features } from './features.js'
 // Shared by the lightweight start menu and the in-world graphics controls.
 const modes = {
   auto:'自动', off:'关闭', fxaa:'FXAA',
-  ...(!mobile && {smaa:'SMAA', taa:'TAA', 'taa-smaa':'TAA + SMAA'}),
+  ...(mobile ? {taa:'TAA'} : {smaa:'SMAA', taa:'TAA', 'taa-smaa':'TAA + SMAA'}),
 }
 const scales = ['auto','50','75','100','125','150','175','200']
 const key='ubc-walk.display.v1'
@@ -24,7 +24,7 @@ export function preferences(params) {
   return {
     high:['high','low'].includes(quality) ? quality==='high' : !matchMedia('(pointer:coarse)').matches,
     range:['standard','long'].includes(range) ? range : 'auto',
-    aa:mobile && ['smaa','taa','taa-smaa'].includes(aa) ? 'fxaa' : Object.hasOwn(modes,aa) ? aa : 'auto',
+    aa:mobile && ['smaa','taa-smaa'].includes(aa) ? 'fxaa' : Object.hasOwn(modes,aa) ? aa : 'auto',
     scale:scales.includes(scale) ? scale : 'auto',
     light:Object.hasOwn(periods,light) ? light : 'sun',
     place:Number(params.get('place')??2),
@@ -35,7 +35,10 @@ export function savePreferences({high,range,aa,scale}) {
 }
 
 export function displayMode(aa,high,floating=true,post=features.post) {
-  if (mobile) return floating && (aa==='auto' ? high : aa!=='off') ? 'fxaa' : 'off'
+  if (mobile) {
+    if (!floating || aa==='off' || (aa==='auto' && !high)) return 'off'
+    return high && aa==='taa' ? 'taa' : 'fxaa'
+  }
   if (high && !post && (aa==='auto'||aa==='taa'||aa==='taa-smaa'))
     return aa==='taa-smaa' && floating ? 'smaa' : 'fxaa'
   if (aa==='auto') return high && floating ? 'taa' : 'off'

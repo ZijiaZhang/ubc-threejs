@@ -151,7 +151,15 @@ export function daylight(scene, camera, renderer) {
   // The high preset also meters scene luminance. Match its dark adaptation
   // on the direct rendering path without lifting the whole daylight curve.
   const rich=()=>high && floating && !mobile && features.post;
-  const nightExposure=()=>rich() ? 1.72 : 2.34;
+  const nightExposure=()=>rich() || (mobile && high && floating && features.exposure) ? 1.72 : 2.34;
+  function configurePost() {
+    if (sun.userData.night) renderer.toneMappingExposure=nightExposure();
+    const effects=post.configure(high,display.aa,display.width,display.height);
+    if (mobile) {
+      display.effects=effects;
+      display.effectsSupported=floating;
+    }
+  }
   function resize() {
     if (!innerWidth || !innerHeight) return;
     const {width,height,limited}=sizeFor(high,scale,limit);
@@ -164,11 +172,11 @@ export function daylight(scene, camera, renderer) {
       renderer.setDrawingBufferSize(width,height,1);
     display={aa:displayMode(aa,high,floating),width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,
       limited:limited||gl.drawingBufferWidth<width||gl.drawingBufferHeight<height};
-    post.configure(high,display.aa,display.width,display.height);
+    configurePost();
     invalidate();
   }
   return {
-    reflection, resize, invalidate, bind:field.bind, attach:field.attach,
+    reflection, resize, invalidate, configurePost, bind:field.bind, attach:field.attach,
     bake(enabled) {
       field.enabled(enabled);
       invalidate(true);
@@ -184,6 +192,7 @@ export function daylight(scene, camera, renderer) {
       // Match the linear RGB and intensity used for each indirect bake.
       // At night the directional term approximates the brighter western sky.
       sun.userData.night=night;
+      if (mobile) configurePost();
       if (night) sun.color.setRGB(.38,.60,1);
       else if (gold) sun.color.setRGB(1,.361,.104);
       else sun.color.set(0xffe3ba);
@@ -222,7 +231,6 @@ export function daylight(scene, camera, renderer) {
       aa=mode;
       scale=resolution;
       high = value;
-      if (sun.userData.night) renderer.toneMappingExposure=nightExposure();
       scene.fog.near = distant ? 48 : 39;
       scene.fog.far = distant ? 745 : 555;
       sun.shadow.camera.far = distant ? 240 : 175;

@@ -115,7 +115,7 @@ async function setup(options,openMenu) {
   view = walker(camera,{ground,props,buildings,trees},walls);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
-    display:light.display,changeDisplay,menu:pause});
+    display:light.display,changeDisplay,changeEffects:light.configurePost,menu:pause});
   function changeDisplay(aa,scale) {
     state.aa=aa;
     state.scale=scale;

@@ -107,6 +107,7 @@ try {
   for(const key of ['facades','fittings','paverEdges','textures','grass','plants','shadows','groundLight','atlas','glass','water'])
     assert.equal(defaults[key],true,key)
   assert.equal(defaults.post,apple?undefined:true)
+  for(const key of ['fog','bloom','ao','exposure'])assert.equal(defaults[key],apple?false:undefined,key)
   await click('#disable-details')
   const off=await choices()
   assert(Object.values(off).every(v=>!v))
@@ -137,11 +138,22 @@ try {
   assert.deepEqual(await choices(),off)
   await click('label[for="feature-shadows"]')
   const shadows={...off,shadows:true}
+  if(apple){
+    await click('label[for="feature-fog"]')
+    shadows.fog=true
+  }
   assert.deepEqual(await choices(),shadows)
   await click('#apply-details')
   await Promise.all([page.waitForEvent('domcontentloaded'),click('#start-walk')])
   await check(shadows)
   await checkHud()
+  if(apple){
+    assert.match(await page.textContent('#stats'),/高级效果 · 体积光/)
+    await click('#options')
+    await click('#effect-fog')
+    assert.equal(await page.evaluate(()=>campus.light.display().effects.fog),false)
+    shadows.fog=false
+  }
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   await lastSample()
   await click('#last-debug summary')

@@ -80,7 +80,9 @@ async function test(name) {
   assert(config.place===1&&config.high&&config.distant&&config.aa==='off')
   assert.equal(config.light,light)
   const {atlas,glass,water}=config.features
-  assert.deepEqual(Object.keys(config.features).filter(k=>!config.features[k]&&k!=='post').sort(),
+  const optional=['fog','ao','bloom','exposure']
+  assert(optional.every(k=>!config.features[k]),'Optional effects should start disabled')
+  assert.deepEqual(Object.keys(config.features).filter(k=>!config.features[k]&&k!=='post'&&!optional.includes(k)).sort(),
     variants[name].split(',').filter(Boolean).sort(),name+' feature selection')
   const expected={pages:atlas?4:0,glassMap:glass,waterMap:water}
   async function sample(stage,settled=false) {

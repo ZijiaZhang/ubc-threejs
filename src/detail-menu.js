@@ -1,4 +1,5 @@
 import { mobile } from './device.js'
+import { featureDefaults } from './features.js'
 
 const groups=[
   ['建筑与路面',[
@@ -20,17 +21,28 @@ const groups=[
     ...(mobile ? [] : [['post','高级后期','环境遮蔽、辉光、体积光与 TAA 支持',true]]),
   ]],
 ]
+if (mobile) groups.unshift(['高级效果',[
+  ['fog','体积光','日间或傍晚可见光束，需开启实时阴影',true],
+  ['bloom','辉光','让阳光和灯光的亮部向外柔和扩散',true],
+  ['ao','环境遮蔽（AO）','加深缝隙和物体接触处的阴影',true],
+  ['exposure','自动曝光','随视野明暗变化逐渐调整画面亮度',true],
+],'开启会增加内存占用。TAA 可在抗锯齿中单独选择。'])
 
 export function detailMenu(getDraft,refresh) {
   const dialog=document.getElementById('detail-settings')
   const list=document.getElementById('detail-list')
   const inputs=new Map()
   const reflectionHints=new Map()
-  for (const [heading,rows] of groups) {
+  for (const [heading,rows,description] of groups) {
     const section=document.createElement('section')
     const title=document.createElement('h2')
     title.textContent=heading
     section.append(title)
+    if (description) {
+      const note=document.createElement('p')
+      note.textContent=description
+      section.append(note)
+    }
     for (const [name,label,note,highOnly] of rows) {
       const row=document.createElement('label')
       row.className='toggle'
@@ -48,6 +60,7 @@ export function detailMenu(getDraft,refresh) {
       copy.append(hint)
       const input=document.createElement('input')
       input.type='checkbox'
+      input.defaultChecked=featureDefaults[name]
       input.setAttribute('role','switch')
       input.id=row.htmlFor
       input.setAttribute('aria-label',label)
@@ -67,7 +80,7 @@ export function detailMenu(getDraft,refresh) {
     list.scrollTop=0
   }
   document.getElementById('disable-details').onclick=()=>{for(const input of inputs.values()) input.checked=false}
-  document.getElementById('reset-details').onclick=()=>{for(const input of inputs.values()) input.checked=true}
+  document.getElementById('reset-details').onclick=()=>{for(const input of inputs.values()) input.checked=input.defaultChecked}
   document.getElementById('cancel-details').onclick=()=>dialog.close()
   document.getElementById('apply-details').onclick=()=>{
     const draft=getDraft()

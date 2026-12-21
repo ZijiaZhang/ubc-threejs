@@ -91,13 +91,19 @@ const temporal = rays + /* glsl */`
   void main() {
     vec3 v=toSurface(uv0);
     float d=length(v);
+    float depth=texture2D(sceneZ,uv0).r;
+    #ifdef MOBILE_LAYERS
+    vec3 L=layerLight(uv0,depth);
+    float visibility=layerVisibility(uv0,depth);
+    #else
+    float visibility=1.;
     vec3 L=upsample(d);
     float towards=max(0.,dot(v/d,sunDir));
     // A small intense source, only where the ray reaches the HDR sky.
-    float depth=texture2D(sceneZ,uv0).r;
     if (dark<.5 && depth>=.9999999) L+=mix(vec3(1.,.84,.56),vec3(1.,.41,.128),late)*(
       9.*smoothstep(.999974,.999993,towards)+1.25*pow(towards,420.));
-    vec3 c=radianceAt(uv0);
+    #endif
+    vec3 c=radianceAt(uv0)*visibility;
     vec3 now=c+L;
     // The history lives on the unjittered pixel grid. Work relative to the
     // current eye so far-away world coordinates do not create false motion.
@@ -117,7 +123,7 @@ const temporal = rays + /* glsl */`
           vec3 lo=opponent(c),hi=lo;
           for(int i=0;i<4;i++) {
             vec2 e=i<2?vec2(invSize.x,0.):vec2(0.,invSize.y);
-            vec3 n=opponent(radianceAt(uv0+((i%2)==0?e:-e)));
+            vec3 n=opponent(radianceAt(uv0+((i%2)==0?e:-e))*visibility);
             lo=min(lo,n); hi=max(hi,n);
           }
           vec3 margin=(hi-lo)*.06+vec3(.002)+L.g*.20;
@@ -132,7 +138,7 @@ const temporal = rays + /* glsl */`
           // Reconstruct the centre of the pixel when a moving edge needs
           // fresh colour. A rejected sample should not show the raw jitter.
           float rebuild=moving*(.42+.55*(1.-confidence));
-          now=mix(c,radianceAt(uv0-sampleOffset),rebuild)+L;
+          now=mix(c,radianceAt(uv0-sampleOffset)*visibility,rebuild)+L;
         }
         // At rest jitter deliberately samples both sides of a leaf or a
         // window mullion. Integrate that coverage including sky scattering,
@@ -156,16 +162,126 @@ const meter = /* glsl */`
       vec2 at=vec2(float(i),float(j));
       vec2 coord=(at+.5+.32*sin(at.yx*4.47))/vec2(24.,14.);
       vec4 p=texture2D(image,coord);
-      float w=exp(-5.*dot(coord-.5,coord-.5))*(p.a>500.?.22:1.);
+      if (any(isnan(p.rgb)) || any(isinf(p.rgb))) continue;
+      float w=exp(-5.*dot(coord-.5,coord-.5));
+      #ifdef DEPTH_IN_ALPHA
+        w*=p.a>500.?.22:1.;
+      #endif
       energy+=w*log2(clamp(dot(p.rgb,vec3(.2126,.7152,.0722)),.014,1.8));
       total+=w;
     }
-    float target=clamp(exp2((log2(.128)-energy/total)*.38),.82,1.52);
+    float target=total>0. ? clamp(exp2((log2(.128)-energy/total)*.38),.82,1.52) : 1.;
     float old=texture2D(lastReading,vec2(.5)).r;
     float damp=exp(-dt*(old>target?3.3:1.55));
     gl_FragColor=vec4(vec3(mix(target,old,damp*valid)),1.);
   }
 `;
+
+// The mobile renderer can opt into either pass independently of the
+// desktop atmosphere. All history stays on the GPU and belongs to one view.
+export class TemporalHistory {
+  constructor(camera,u={},layers=null) {
+    this.camera=camera;
+    this.history=[target(),target()];
+    this.phase=0;
+    this.offset=new T.Vector2();
+    this.lastVP=new T.Matrix4();
+    this.u=u;
+    Object.assign(u,{
+      history:{value:null},hdr:{value:null},sceneZ:{value:null},
+      unproject:{value:new T.Matrix4()},previous:{value:new T.Matrix4()},
+      invSize:{value:new T.Vector2()},phase:{value:0},historyWeight:{value:0},
+      depthRange:{value:new T.Vector2(1/camera.near,1/camera.far)},jitterDelta:{value:new T.Vector2()},
+      sampleOffset:{value:new T.Vector2()},
+    });
+    this.setLayers(layers);
+  }
+  // Resolve depth-dependent lighting on the same jittered sample as the
+  // colour. Switching layers replaces only the shader, not the two HDR buffers.
+  setLayers(layers) {
+    if (this.resolve) {
+      this.resolve.material.dispose();
+      this.resolve.dispose();
+    }
+    const {source='',uniforms={}}=layers??{};
+    this.resolve=program(layers ? {...this.u,...uniforms} : this.u,source+temporal);
+    if (layers) this.resolve.material.defines.MOBILE_LAYERS=1;
+    this.resetHistory();
+  }
+  resetHistory() {
+    this.u.historyWeight.value=0;
+    this.u.jitterDelta.value.set(0,0);
+    this.u.phase.value=0;
+    this.phase=0;
+    this.offset.set(0,0);
+    this.u.sampleOffset.value.set(0,0);
+  }
+  setSize(w,h) {
+    for(const rt of this.history) rt.setSize(w,h);
+    this.u.invSize.value.set(1/w,1/h);
+    this.resetHistory();
+  }
+  start() {
+    const p=this.camera.projectionMatrix, size=this.u.invSize.value;
+    const i=this.phase%8;
+    this.phase++;
+    this.u.phase.value=(i*.618034)%1;
+    p.elements[8]+=((i*5)%8-3.5)*.225*size.x;
+    p.elements[9]+=([2,5,0,6,3,7,1,4][i]-3.5)*.225*size.y;
+    this.u.jitterDelta.value.set(p.elements[8],p.elements[9]).sub(this.offset).multiplyScalar(.5);
+    this.offset.set(p.elements[8],p.elements[9]);
+    this.u.sampleOffset.value.copy(this.offset).multiplyScalar(.5);
+    this.camera.projectionMatrixInverse.copy(p).invert();
+  }
+
+  prepare(color,depth) {
+    const u=this.u,camera=this.camera;
+    u.unproject.value.copy(camera.matrixWorld).setPosition(0,0,0).multiply(camera.projectionMatrixInverse);
+    u.previous.value.makeTranslation(camera.position).premultiply(this.lastVP);
+    u.hdr.value=color;
+    u.sceneZ.value=depth;
+    u.history.value=this.history[0].texture;
+  }
+  render(renderer,accumulate=true) {
+    renderer.setRenderTarget(this.history[1]);
+    this.resolve.render(renderer);
+    this.history.reverse();
+    this.lastVP.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
+    this.u.historyWeight.value=accumulate ? Math.min(.95,this.phase/(this.phase+1)) : 0;
+    return this.history[0].texture;
+  }
+  dispose() {
+    for (const rt of this.history) rt.dispose();
+    this.resolve.material.dispose();
+    this.resolve.dispose();
+  }
+}
+
+export function exposureMeter({depthInAlpha=true}={}) {
+  const readings=[target(),target()];
+  const u={image:{value:null},lastReading:{value:null},dt:{value:0},valid:{value:0}};
+  const adapt=program(u,meter), reading={value:null};
+  if (depthInAlpha) adapt.material.defines.DEPTH_IN_ALPHA=1;
+  return {
+    reading,
+    reset(){u.valid.value=0;},
+    render(renderer,image,dt) {
+      u.dt.value=Math.min(.12,dt);
+      u.image.value=image;
+      u.lastReading.value=readings[0].texture;
+      renderer.setRenderTarget(readings[1]);
+      adapt.render(renderer);
+      reading.value=readings[1].texture;
+      readings.reverse();
+      u.valid.value=1;
+    },
+    dispose() {
+      for (const rt of readings) rt.dispose();
+      adapt.material.dispose();
+      adapt.dispose();
+    }
+  };
+}
 
 // Accumulate scene-linear light before the bloom and display curve. Resolve
 // reprojection from scene depth; dynamic objects rely on local colour bounds.
@@ -176,30 +292,18 @@ export class Atmosphere extends Pass {
     this.sun=sun;
     this.ao=ao;
     this.temporal=true;
-    this.history=[target(),target()];
-    this.readings=[target(),target()];
     this.fog=target();
-    this.phase=0;
-    this.offset=new T.Vector2();
-    this.lastVP=new T.Matrix4();
-    const u=this.u={};
-    for(const name of ['hdr','history','image','lastReading','sceneZ','solarDepth','reading'])
-      u[name]={value:null};
-    Object.assign(u,{
-      eye:{value:camera.position},sunDir:{value:sun.position},
+    const u=this.u={
+      image:{value:null},solarDepth:{value:null},eye:{value:camera.position},sunDir:{value:sun.position},
       viewForward:{value:new T.Vector3()},cascadeEnd:{value:0},
       nearAtlas:{value:sun.shadow.getMatrix(0)},farAtlas:{value:sun.shadow.getMatrix(1)},
-      unproject:{value:new T.Matrix4()}, previous:{value:new T.Matrix4()},
-      invSize:{value:new T.Vector2()},atmosphere:{value:this.fog.texture},
-      phase:{value:0},dt:{value:0},late:{value:0},dark:{value:0},valid:{value:0},historyWeight:{value:0},
-      depthRange:{value:new T.Vector2(1/camera.near,1/camera.far)},jitterDelta:{value:new T.Vector2()},
-      sampleOffset:{value:new T.Vector2()},
-    });
+      atmosphere:{value:this.fog.texture},late:{value:0},dark:{value:0},
+    };
+    this.accumulation=new TemporalHistory(camera,u);
+    this.exposure=exposureMeter();
     this.air=program(u,air);
-    this.resolve=program(u,temporal);
-    this.adapt=program(u,meter);
     this.copy=program(u,'uniform sampler2D image; void main(){gl_FragColor=vec4(texture2D(image,uv0).rgb,1.);}');
-    output.uniforms.reading=u.reading;
+    output.uniforms.reading=this.exposure.reading;
     output.uniforms.invSize=u.invSize;
     output.material.fragmentShader=output.material.fragmentShader
       .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform vec2 invSize;')
@@ -216,34 +320,15 @@ export class Atmosphere extends Pass {
       `);
   }
   reset() {
-    this.u.valid.value=0;
-    this.resetHistory();
-  }
-  resetHistory() {
-    this.u.historyWeight.value=0;
-    this.u.jitterDelta.value.set(0,0);
-    this.u.phase.value=0;
-    this.phase=0;
-    this.offset.set(0,0);
+    this.exposure.reset();
+    this.accumulation.resetHistory();
   }
   setSize(w,h) {
-    for(const rt of this.history) rt.setSize(w,h);
+    this.accumulation.setSize(w,h);
     this.fog.setSize(Math.ceil(w/2),Math.ceil(h/2));
-    this.u.invSize.value.set(1/w,1/h);
-    this.resetHistory();
   }
   start() {
-    if (!this.temporal) return;
-    const p=this.camera.projectionMatrix, size=this.u.invSize.value;
-    const i=this.phase%8;
-    this.phase++;
-    this.u.phase.value=(i*.618034)%1;
-    p.elements[8]+=((i*5)%8-3.5)*.225*size.x;
-    p.elements[9]+=([2,5,0,6,3,7,1,4][i]-3.5)*.225*size.y;
-    this.u.jitterDelta.value.set(p.elements[8],p.elements[9]).sub(this.offset).multiplyScalar(.5);
-    this.offset.set(p.elements[8],p.elements[9]);
-    this.u.sampleOffset.value.copy(this.offset).multiplyScalar(.5);
-    this.camera.projectionMatrixInverse.copy(p).invert();
+    if (this.temporal) this.accumulation.start();
   }
   render(renderer, write, read, dt) {
     const u=this.u, camera=this.camera;
@@ -253,32 +338,16 @@ export class Atmosphere extends Pass {
     const split=(near+far)*.25+Math.sqrt(near*far)*.5;
     u.cascadeEnd.value=this.sun.castShadow ? split-.05*(split-near) : 0;
     camera.getWorldDirection(u.viewForward.value);
-    u.unproject.value.copy(camera.matrixWorld).setPosition(0,0,0).multiply(camera.projectionMatrixInverse);
-    u.previous.value.makeTranslation(camera.position).premultiply(this.lastVP);
-    u.hdr.value=read.texture;
-    u.sceneZ.value=this.ao.beautyRenderTarget.depthTexture;
+    this.accumulation.prepare(read.texture,this.ao.beautyRenderTarget.depthTexture);
     u.solarDepth.value=this.sun.shadow.map?.depthTexture ?? null;
     // The air pass needs the sun's depth atlas to trace visible shafts.
     u.dark.value=this.sun.userData.night ? 1 : 0;
     u.late.value=this.sun.position.y<.4 ? 1:0;
-    u.dt.value=Math.min(.12,dt);
-    u.history.value=this.history[0].texture;
-    u.lastReading.value=this.readings[0].texture;
     renderer.setRenderTarget(this.fog);
     this.air.render(renderer);
-    renderer.setRenderTarget(this.history[1]);
-    this.resolve.render(renderer);
-    u.image.value=this.history[1].texture;
-    renderer.setRenderTarget(this.readings[1]);
-    this.adapt.render(renderer);
-    u.reading.value=this.readings[1].texture;
+    u.image.value=this.accumulation.render(renderer,this.temporal);
+    this.exposure.render(renderer,u.image.value,dt);
     renderer.setRenderTarget(write);
     this.copy.render(renderer);
-    this.readings.reverse();
-    this.history.reverse();
-    this.lastVP.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    u.valid.value=1;
-    // Give the first samples equal weight, then keep a bounded history.
-    u.historyWeight.value=this.temporal ? Math.min(.95,this.phase/(this.phase+1)) : 0;
   }
 }

@@ -87,7 +87,7 @@
 .detail-head {padding:18px var(--inset) 14px;border-bottom:1px solid #ffffff20}
 .detail-head .menu-heading {margin-bottom:4px}
 #details-title {font-size:21px;letter-spacing:.05em;margin:0}
-#details-note,.toggle small {color:#bad2d2;font-size:12px;line-height:1.55;margin:0}
+#details-note,#detail-list p,.toggle small {color:#bad2d2;font-size:12px;line-height:1.55;margin:0}
 #cancel-details {width:38px;height:38px;border-radius:50%;background:#ffffff12}
 #detail-list {overflow-y:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:thin;padding:0 var(--inset) 10px}
 #detail-list h2 {margin:20px 0 4px;color:var(--mint);font-size:13px;letter-spacing:.1em}
@@ -105,6 +105,11 @@
 #start-walk:hover svg {transform:translateX(4px)}
 #preferences {--field:60%;width:min(315px,100% - 2 * var(--edge));overscroll-behavior:contain;scrollbar-width:thin}
 #preferences .display {border-block:1px solid #ffffff26;padding:14px 0;margin-bottom:14px}
+#walk-effects:not([hidden]) {display:grid;grid-template-columns:1fr 1fr;gap:7px;padding-bottom:14px;border-bottom:1px solid #ffffff26;margin-bottom:14px}
+#walk-effects .row {grid-column:1/-1;margin-bottom:3px}
+#effect-note {color:#c1d6d5;font-size:12px}
+#preferences #walk-effects button {padding:9px 4px;border-radius:10px}
+#walk-effects .paused {opacity:.65}
 #preferences .select-box {border-radius:11px}
 #preferences select {height:33px;font-size:13px}
 #preferences #home {width:100%;margin-top:16px;gap:9px;color:var(--mint)}

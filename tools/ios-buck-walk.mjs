@@ -135,7 +135,8 @@ function follow({target,speed,oneWay}) {
   }
   const gl=renderer.getContext()
   return [state.place,state.light,state.high,state.distant,state.reflection,state.debug,
-    [gl.drawingBufferWidth,gl.drawingBufferHeight],campus.light.display().aa,Object.values(state.features).every(Boolean)]
+    [gl.drawingBufferWidth,gl.drawingBufferHeight],campus.light.display().aa,
+    Object.entries(state.features).every(([name,on])=>on===!['fog','ao','bloom','exposure'].includes(name))]
 }
 
 async function run(light) {

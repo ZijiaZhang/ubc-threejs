@@ -2,6 +2,7 @@ import { beatyPoint } from './beaty-walk.js';
 
 // Fixed, walkable cameras shared with the indirect-light comparison page.
 export const lightingViews = {
+  wyman: {x:-80,z:-79.5,yaw:1.17,pitch:.196,name:'Main Mall',zh:'校园主轴'},
   'ikb-pavers': {x:42.662,z:-43.91,yaw:.183,pitch:-.688,name:'Irving K. Barber Learning Centre',zh:'图书馆广场'},
   'ikb-lamp': {x:47.646572,z:-52.510471,landing:88,yaw:-1.012,pitch:-.062,name:'Irving K. Barber Learning Centre',zh:'巴伯学习中心西门'},
   'ladner-steps': {x:.41725,z:-38.42132,landing:83.69,yaw:-.3804,pitch:-1.11,name:'Ladner Clock Tower',zh:'拉德纳钟楼'},
