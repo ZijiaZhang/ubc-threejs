@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { mapReceivers } from './receiver-light.js';
+import { paverEdges, paverWear } from './paver-edges.js';
+import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { geometry, json, unpack, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
@@ -17,25 +20,27 @@ async function siteMaterial(renderer, reflection, fountain) {
   async function texture(name) {
     return { value:await finishMap(renderer,name) };
   }
-  const [stone, wood, stoneN, woodN, mean] = await Promise.all([
+  const [stone, wood, stoneN, woodN, mean, wear] = await Promise.all([
     texture('base0'), texture('base2'), texture('normal0'), texture('normal2'),
-    json('./finishes/scans.json')
+    json('./finishes/scans.json'), paverWear(renderer)
   ]);
   const now = { value:0 }, boxwood = {value:boxwoodMap()};
   const material = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:.78 });
-  material.userData.surfaceLight = true;
+  material.userData.surfaceLight = 'paving';
+  material.defaultAttributeValues = {paverEdge:[0,0,0,0]};
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, fountain.uniforms, {
-      stone, wood, stoneN, woodN, seconds:now, boxwood, evening:reflection.evening,
+      stone, wood, stoneN, woodN, paverWear:{value:wear}, seconds:now, boxwood, evening:reflection.evening,
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       ...reflection.uniforms
     });
-    const vary = 'varying vec4 vSurface; varying vec3 vSite; varying vec3 vPlane; varying float vSiteRange; uniform float seconds;\n';
-    shader.vertexShader = vary + 'attribute vec4 finish; attribute float siteRange;\n' + shader.vertexShader.replace(
+    const vary = 'varying vec4 vSurface, vPaverEdge; varying vec3 vSite; varying vec3 vPlane; varying float vSiteRange; uniform float seconds;\n';
+    shader.vertexShader = vary + 'attribute vec4 finish, paverEdge; attribute float siteRange;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
       vSite = position;
+      vPaverEdge = paverEdge*.0001;
       vPlane = normal;
       vSiteRange = siteRange*2.;
       vSurface = vec4(pow(finish.rgb,vec3(2.2)),finish.a*255.);
@@ -53,6 +58,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       ${nightGlazing}
       uniform vec3 stoneMean, woodMean;
       ${reflectionShader}
+      ${paverShader}
       uniform sampler2D basinMap;
       uniform mat4 basinView;
       uniform float basinHeight, basinWeight;
@@ -138,7 +144,9 @@ async function siteMaterial(renderer, reflection, fountain) {
       } else if (finishId == 2) {
         metalnessFactor = .57;
         roughnessFactor = .34;
-      } else if (finishId == 0 || finishId == 4 || finishId == 5 || finishId == 9) {
+      } else if (finishId == 9 || finishId == 11) {
+        weatherPaver(vSite,vPaverEdge,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
+      } else if (finishId == 0 || finishId == 4 || finishId == 5) {
         vec3 N = normalize(vPlane);
         vec3 T = abs(N.y) > .85 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
         vec3 B = normalize(cross(N,T));
@@ -146,13 +154,6 @@ async function siteMaterial(renderer, reflection, fountain) {
         vec2 uv = vec2(dot(T,vSite),dot(B,vSite))/(cedar ? 1.64 : 2.18);
         vec3 albedo = cedar ? texture2D(wood,uv).rgb/woodMean : texture2D(stone,uv).rgb/stoneMean;
         vec2 bump = (cedar ? texture2D(woodN,uv).rg : texture2D(stoneN,uv).rg)-.5;
-        if (finishId == 9) {
-          // Paving joints, bevels and individual stone tones are in the mesh.
-          // Sample the finer aggregate separately from broad drying marks.
-          vec2 fine = vec2(-uv.y,uv.x)*3.37;
-          albedo = mix(albedo,texture2D(stone,fine).rgb/stoneMean,.42);
-          bump += .61*(texture2D(stoneN,fine).gr-.5)*vec2(1.,-1.);
-        }
         float mask = (1.-smoothstep(32.,134.,length(vViewPosition))) * (finishId == 0 ? .23 : .61);
         diffuseColor.rgb *= mix(vec3(1.),clamp(albedo,.28,2.3),mask);
         normal = normalize(normal+mat3(viewMatrix)*(T*bump.x+B*bump.y)*mask);
@@ -254,6 +255,17 @@ function siteMesh(data,tile,material,pane) {
   if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
   roundCrowns(g);
   const shrubs=plantSurfaces(g);
+  const ranges=tile.paving;
+  const ink=g.attributes.finish;
+  if (ranges && ranges[0]===ink.count) {
+    for (let j=1,v=0;j<ranges.length;j+=2) {
+      v+=ranges[j];
+      const end=v+ranges[j+1];
+      for (;v<end;v++) ink.array[4*v+3]=11;
+    }
+  }
+  paverEdges(g);
+  mapReceivers(g,tile);
   const clear = tagEntrances(g) ? separatePanels(g) : 0;
   const movable=tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48;
   if (movable) settleSedgewick(g);
@@ -294,7 +306,7 @@ function localSurfaces(tile) {
   for (let i=0; i<idx.length; i+=3) {
     const a = 3*idx[i], b = 3*idx[i+1], c = 3*idx[i+2];
     const kind = ink[idx[i]*4+3]&15;
-    if (kind >= 7) continue;
+    if (kind >= 7 && kind !== 11) continue;
     const x0 = Math.floor(Math.min(p[a],p[b],p[c])-.21);
     const x1 = Math.floor(Math.max(p[a],p[b],p[c])+.21);
     const z0 = Math.floor(Math.min(p[a+2],p[b+2],p[c+2])-.21);
@@ -363,12 +375,14 @@ export async function createProps(scene,renderer,reflection,attach) {
   const shoots=shootMaterial();
   attach(shoots);
   const fountain = createFountain(scene,renderer);
-  const [rows, cells, heights, material] = await Promise.all([
-    json('./props/index.json?v=cairn'), json('./props/cells/index.json?v=cairn'), json('./props/cells/heights.json'),
-    siteMaterial(renderer,reflection,fountain)
+  const [rows, cells, heights, material, paving] = await Promise.all([
+    json('./props/index.json?v=barber'), json('./props/cells/index.json?v=barber'), json('./props/cells/heights.json?v=barber'),
+    siteMaterial(renderer,reflection,fountain),
+    unpack('./props/paving.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer)))
   ]);
   const pane = material.clone();
   pane.onBeforeCompile = material.onBeforeCompile;
+  pane.defaultAttributeValues = material.defaultAttributeValues;
   pane.transparent = true;
   pane.opacity = .105;
   pane.depthWrite = false;
@@ -383,10 +397,10 @@ export async function createProps(scene,renderer,reflection,attach) {
     const key = tier+'_'+i+'_'+j;
     const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
-    // The old E occupied all three detail levels. Refresh them together.
-    const version = ['0_2_5','1_4_10','2_9_21'].includes(key) ? '?v=cairn' : '';
+    const version = '?v=barber';
     parent.parts = parts.map(([left,top,right,bottom],id) => ({
       tier,left,top,right,bottom,parent,span:tier===2 ? 0 : heights[heightIndex++],
+      paving:paving[cells[key] ? key+'_'+id : key],
       url:'./props/'+(cells[key] ? 'cells/'+key+'_'+id : key)+'.bin'+version
     }));
     return parent;

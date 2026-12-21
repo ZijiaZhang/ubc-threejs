@@ -22,10 +22,6 @@ try {
     document.getElementById('loading').hidden,null,{timeout:90000})
   await ready()
   for(const aa of ['taa','taa-smaa']) {
-    if(aa==='taa-smaa') {
-      await page.keyboard.press('l')
-      await ready()
-    }
     await page.waitForTimeout(1400)
     const stats=await page.evaluate(aa=>{
       const {state,renderer,light,camera}=campus
@@ -64,12 +60,12 @@ try {
         delete performance.now
         state.busy=false
       }
-      return {aa:light.display().aa,full:state.fullBake,samples:samples.size,
+      return {aa:light.display().aa,shadows:renderer.shadowMap.enabled,samples:samples.size,
         fraction:changes/(15*w*h),brightness:brightness/(16*w*h),detail:detail/(16*w*h),error}
     },aa)
     console.log(stats)
     assert.equal(stats.aa,aa)
-    assert.equal(stats.full,aa==='taa-smaa')
+    assert.equal(stats.shadows,true)
     assert.equal(stats.error,0)
     assert.equal(stats.samples,8)
     assert(stats.brightness>25 && stats.brightness<215 && stats.detail>4,'Blank or excessively blurred frame')

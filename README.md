@@ -26,17 +26,15 @@
 
 精细画质为玻璃保留两张环境反射图。后台拍完六面，生成完整的纹理层级后才将新倒影混入画面，通常用时约 0.42 秒。快速转向时不会显示只更新了一部分的环境图。
 
-## 比较光照模式
+## 混合光照
 
-两种模式都用全校 1.7 × 1.9 米间距的间接光探针。Main Mall 沿线 307.2 × 1,432 米的区域另有两层地面光照。脚边每像素 5 厘米，中远处及分块加载期间每像素 16 厘米。精细层按位置加载，三个时段与共享天空遮挡共 28.8 MB。桌面端从 29 至 47 米平滑过渡到中距离层，移动端从 7 至 15 米过渡。
+网页只使用混合光照。太阳阴影跟随相机实时更新，夜间按表面朝向与距离计算附近路灯的照明。日间、傍晚、夜晚分别烘焙间接光。按 **B** 可以在同一视角开关间接光。
 
-在主菜单或右上角设置中选择「混合光照」和「全烘焙」。漫步时按 **L** 可在原地切换，保留时段、朝向和画质。默认使用混合光照。首次切换需要下载所选时段的光照数据。
+全校间接光探针的间距为 1.7 × 1.9 米。Main Mall 沿线 307.2 × 1,432 米的区域另有两层地面光照。脚边每像素 5 厘米，中远处及分块加载期间每像素 16 厘米。精细层按位置加载，三个时段与共享天空遮挡共 28.8 MB。桌面端从 29 至 47 米平滑过渡到中距离层，移动端从 7 至 15 米过渡。
 
-- 混合光照会跟随相机更新阳光阴影，并在夜间实时计算附近路灯的照明。三个时段都使用烘焙间接光。
-- 全烘焙使用预计算的方向光遮挡图、天空与直射光辐照度表、路灯和入口灯的漫反射光场，以及相同的间接光。关闭实时阴影贴图，树影固定，不随风摆动。材质法线、玻璃倒影、高光、室内视差和屏幕空间效果仍随画面更新。
-- 全烘焙按位置加载阴影分块，日间、傍晚和夜间合计约 209 MB。全校基础与中距离分辨率为 1.28 米和 32 厘米，近处保留 10 厘米分块，Main Mall 和各地标附近最细达 5 厘米。细栏杆和叶片的投影可能变软。夜间还需下载约 26 MB 的灯光场，解压后占用约 62 MiB 显存。混合光照无需这些额外资源。
+抬高的物体使用实际表面位置查询间接光。钟楼花园的 43 块台阶石面与 36 块座板另有按面展开的 5 厘米试验图集，走近时只请求共享天空和当前时段，离开后释放。详见[压缩测试与全校容量估算](docs/lighting-compression.md)。
 
-[日间树影](https://zijiazhang.github.io/ubc-threejs/?view=scarfe&light=sun&bake=full) · [傍晚逆光](https://zijiazhang.github.io/ubc-threejs/?view=scarfe&light=gold&bake=full) · [夜间入口](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=night&bake=full) · [入口混合光照](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=night&bake=mixed)
+[钟楼台阶](https://zijiazhang.github.io/ubc-threejs/?view=ladner-steps&light=gold) · [花园长椅](https://zijiazhang.github.io/ubc-threejs/?view=ladner-seat&light=gold) · [IKB 铺砖](https://zijiazhang.github.io/ubc-threejs/?view=ikb-pavers&light=sun) · [西门灯柱](https://zijiazhang.github.io/ubc-threejs/?view=ikb-lamp&light=night)
 
 ## 傍晚与夜间漫步
 
@@ -58,8 +56,7 @@
 | 环顾 | 拖动鼠标 |
 | 打开地图 | M |
 | 切换时段、开启声音 | 右上角的太阳和扬声器按钮 |
-| 切换混合光照与全烘焙 | L |
-| 开关烘焙间接光，关闭时切到混合模式 | B |
+| 开关烘焙间接光 | B |
 | 切换界面、全屏、性能统计 | H、F、P |
 
 触屏上，左侧滑动行走，右侧拖动环顾。点击左下角的地图可以选择目的地。
@@ -93,8 +90,9 @@ npm run dev
 - `npm run preview` 在本地预览构建结果。
 - `npm test` 在构建后检查资源完整性及近远景玻璃分组，随后自动启动临时预览服务，用本机安装的 Chrome 进行漫游测试，截图写入 `test-results/`。
 
-- `npm run test:museum` 验证馆内步行、折返坡道、上下楼层、玻璃反射过渡、快捷进出和卸载资源。支持 `ENGINE=webkit` 与 `BAKE=full`。
-- `npm run test:taa` 固定相机和风，检查八个采样位置与连续 16 帧的明暗变化，同时检测画面细节，覆盖混合和全烘焙模式。
+- `node tools/surface-test.mjs` 检查台阶、长椅、铺砖和入口灯四个机位，以及按时段加载的表面光照包。设置 `ENGINE=webkit` 可复查移动端。
+- `npm run test:museum` 验证馆内步行、折返坡道、上下楼层、玻璃反射过渡、快捷进出和卸载资源。支持 `ENGINE=webkit`。
+- `npm run test:taa` 固定相机和风，检查八个采样位置与连续 16 帧的明暗变化，同时检测画面细节。
 - `npm run test:ios` 使用桌面 Chrome 模拟 iPhone，检查连续触控转向、横竖屏切换、切换时段和强制中断后的恢复。设置 `ENGINE=webkit` 并安装 Playwright WebKit 后可用桌面 WebKit 复查转向和时段切换。设备模拟无法复现系统内存限制。
 - `npm run test:menu` 检查菜单首屏请求、时段选择、移动端布局、暂停和换地点。
 - `npm run test:display` 检查分辨率、抗锯齿、全屏和设置持久化。

@@ -1,0 +1,750 @@
+{
+  "Acadia | Commons court": [
+    "CHAN | Paving",
+    "CHAN | Granite"
+  ],
+  "Agricultural | East crossing": [
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Commons | Buff 1",
+    "Commons | Buff 3",
+    "Commons | Buff 2",
+    "Commons | Buff 0"
+  ],
+  "Agricultural | Garden walk": [
+    "Commons | Buff 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 0",
+    "Commons | Buff 3"
+  ],
+  "Agricultural | Main crossing": [
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Commons | Buff 2",
+    "Commons | Buff 3"
+  ],
+  "Agronomy east | Paving and channels": [
+    "Southern | Fire clay"
+  ],
+  "Alumni | Banded plaza pavers": [
+    "Alumni | Pavement"
+  ],
+  "BRCK | East Mall paving": [
+    "BRCK | Paving"
+  ],
+  "Binning walk | Brick crossing bands and laybys": [
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 4"
+  ],
+  "Buchanan approach | Pavement joints and nonslip panels": [
+    "CHAN | Pale cast",
+    "CHAN | Granite"
+  ],
+  "Buchanan approach | Stairs ramp and forecourt": [
+    "CHAN | Paving"
+  ],
+  "Bus Island | Block paving and crossings": [
+    "Focal | Band",
+    "Focal | Walk",
+    "Focal | Porcelain"
+  ],
+  "CBH | Approach paving": [
+    "CBH | Pavement"
+  ],
+  "CEHX | Approach paving": [
+    "CEHX | Access flags"
+  ],
+  "CGPH | Exterior walks and steps": [
+    "CGPH | Pale tread"
+  ],
+  "CGPH | Terracotta and terrace paving": [
+    "CGPH | Pale tread"
+  ],
+  "CHBE | Approach paving": [
+    "CHBE | Band"
+  ],
+  "CIRS | Paving and thresholds": [
+    "CIRS | Cinder",
+    "CIRS | Bluestone",
+    "CIRS | Granite"
+  ],
+  "CIVX | Approach paving": [
+    "CIVX | Court panels"
+  ],
+  "Chan walk | Grey brick forecourt": [
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 1"
+  ],
+  "Chan west | Staggered pavers and bands": [
+    "CHAN | Paving",
+    "CHAN | Pale cast",
+    "CHAN | Granite"
+  ],
+  "Chancellor play | Andrews approach": [
+    "CHAN | Paving"
+  ],
+  "Chancellor play | East promenade": [
+    "CHAN | Granite",
+    "CHAN | Paving"
+  ],
+  "ChemPhys | Entrance paving": [
+    "ChemPhys | Threshold"
+  ],
+  "Coast | Herringbone aprons and gutters": [
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1"
+  ],
+  "Counselling | Paving": [
+    "Focal | Band",
+    "Focal | Walk"
+  ],
+  "DMSC | Approach paving": [
+    "DMSC | Walk"
+  ],
+  "DPAV | Approach paving": [
+    "DPAV | Paving",
+    "DPAV | Red paving"
+  ],
+  "EDCY | Approach paving": [
+    "EDCY | Footway"
+  ],
+  "East Mall south | Paving and channels": [
+    "Southern | Fire clay"
+  ],
+  "Entrance | Angus": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Aprons": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | ArtsPaths": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Chem": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Colonnade": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Connections": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Grades": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Henn": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Ikom": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Nest": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Porticos": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Rose": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | SouthPaths": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Thea": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Theatre": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Veranda": [
+    "Entrance | Unit paving"
+  ],
+  "Entrance | Vestibules": [
+    "Entrance | Unit paving"
+  ],
+  "FERC | Staggered forecourt paving": [
+    "FERC | Paver 1",
+    "FERC | Paver 2",
+    "FERC | Paver 3",
+    "FERC | Paver 0"
+  ],
+  "FNH | Jointed forecourt and threshold pavers": [
+    "FNH | Landing",
+    "FNH | Lower court broom finish"
+  ],
+  "FORWX | Approach paving": [
+    "FORWX | Design paving"
+  ],
+  "FRAS | Approach paving": [
+    "FRAS | Footway"
+  ],
+  "Fairview Two | Unit paving": [
+    "Focal | Band",
+    "Focal | Walk"
+  ],
+  "Fairview | Scored ramps and Fairview pavers": [
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 0"
+  ],
+  "Field | Barber East Mall crossing and forecourt": [
+    "Field | Barber paver"
+  ],
+  "Field | Chan Centre": [
+    "Field | Chan brick dark",
+    "Field | Chan brick ash",
+    "Field | Chan brick light",
+    "Field | Chan brick grey"
+  ],
+  "Field | David Lam 2033 entrance": [
+    "Field | Lam paver 2",
+    "Field | Lam paver 4",
+    "Field | Lam paver 1",
+    "Field | Lam paver 3",
+    "Field | Lam paver 0"
+  ],
+  "Field | Henry Angus": [
+    "Field | Angus brick 3",
+    "Field | Angus brick 5",
+    "Field | Angus brick 1",
+    "Field | Angus brick 4",
+    "Field | Angus brick 2",
+    "Field | Angus brick 0"
+  ],
+  "Field | Main Mall biology walk": [
+    "Field | Bio paver 2",
+    "Field | Bio paver 3",
+    "Field | Bio paver 4",
+    "Field | Bio paver 5",
+    "Field | Bio paver 6",
+    "Field | Bio paver 1",
+    "Field | Bio paver 0"
+  ],
+  "Field | Mathematics courtyard": [
+    "Field | court brick 6",
+    "Field | court brick 7",
+    "Field | court brick 5",
+    "Field | court brick 8",
+    "Field | court brick 4",
+    "Field | court brick 9",
+    "Field | court brick 3",
+    "Field | court brick 2"
+  ],
+  "Flagpole | Square grid unit paving": [
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 4"
+  ],
+  "Focal | Banded boulevard paving": [
+    "Focal | Band",
+    "Focal | Walk"
+  ],
+  "GMCG | Approach paving": [
+    "GMCG | Walk"
+  ],
+  "Gage corner | Paving and channels": [
+    "Southern | Fire clay"
+  ],
+  "Gage plaza | East promenade": [
+    "CHAN | Paving",
+    "CHAN | Granite"
+  ],
+  "Gage plaza | Gage court": [
+    "CHAN | Paving",
+    "CHAN | Granite"
+  ],
+  "Gage plaza | North landing": [
+    "CHAN | Paving"
+  ],
+  "Gage plaza | South approach": [
+    "CHAN | Paving"
+  ],
+  "Gateway North | Bus exchange pavers": [
+    "Focal | Band",
+    "Focal | Walk",
+    "Focal | Pearl"
+  ],
+  "Georgia Oak | Approach joints": [
+    "Georgia Oak | Warm court brick"
+  ],
+  "HPWK | Approach paving": [
+    "HPWK | Grey paving"
+  ],
+  "HPWK | Brick border": [
+    "HPWK | Brown paver",
+    "HPWK | Red paver"
+  ],
+  "Hillel | Pavers and seat walls": [
+    "Focal | Walk",
+    "Focal | Pearl"
+  ],
+  "IBLC | West terrace • fan stair and paving": [
+    "IBLC | Paver"
+  ],
+  "Iona courtyard | Inlaid walk 1": [
+    "CHAN | Paving"
+  ],
+  "Iona courtyard | Inlaid walk 2": [
+    "CHAN | Paving"
+  ],
+  "Iona courtyard | Inlaid walk 3": [
+    "CHAN | Paving"
+  ],
+  "Iona courtyard | Inlaid walk 4": [
+    "CHAN | Paving"
+  ],
+  "Iona courtyard | Inlaid walk 5": [
+    "CHAN | Paving"
+  ],
+  "Iona courtyard | Inlaid walk 6": [
+    "CHAN | Paving"
+  ],
+  "Iona courtyard | Inlaid walk 7": [
+    "CHAN | Paving"
+  ],
+  "Iona | Herringbone aprons and gutters": [
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3"
+  ],
+  "Knoll | Walk and fir paving 1": [
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 3"
+  ],
+  "Knoll | Walk and fir paving 2": [
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Commons | Buff 1",
+    "Commons | Buff 0",
+    "Commons | Buff 2",
+    "Commons | Buff 3"
+  ],
+  "Knoll | Walk and fir paving 3": [
+    "Commons | Buff 0",
+    "Commons | Buff 1",
+    "Commons | Buff 2",
+    "Commons | Buff 3",
+    "Knoll | Fir grey 2",
+    "Knoll | Fir grey 1",
+    "Knoll | Fir grey 0"
+  ],
+  "Knoll | Walk and fir paving 4": [
+    "Commons | Buff 2",
+    "Commons | Buff 1",
+    "Commons | Buff 0",
+    "Commons | Buff 3",
+    "Knoll | Fir grey 0",
+    "Knoll | Fir grey 1",
+    "Knoll | Fir grey 2"
+  ],
+  "Knoll | Walk and fir paving 5": [
+    "Commons | Buff 0",
+    "Commons | Buff 2",
+    "Commons | Buff 1",
+    "Commons | Buff 3"
+  ],
+  "LABX | Approach paving": [
+    "LABX | Rusty Hut paving",
+    "LABX | Power paving"
+  ],
+  "Library connector | Paving and channels": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 0"
+  ],
+  "Lower Mall | Herringbone aprons and gutters": [
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3"
+  ],
+  "MUSC | Inlaid Memorial paving": [
+    "MUSC | Paving",
+    "MUSC | Inlay"
+  ],
+  "Maple court | Paths and circular plaza": [
+    "Nest | Paving"
+  ],
+  "Marine court | Landing paving": [
+    "CHAN | Paving",
+    "CHAN | Granite"
+  ],
+  "Marine walk | Lower Mall brick drive": [
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 0"
+  ],
+  "Marine walk | Promenade running bond": [
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 2"
+  ],
+  "McCrae walk | Paving and channels": [
+    "Southern | Fire clay"
+  ],
+  "McCrae walk | Twin paver crossings": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4"
+  ],
+  "Mundell Park | North approach": [
+    "CHAN | Paving"
+  ],
+  "Mundell Park | South approach": [
+    "CHAN | Paving"
+  ],
+  "Museum gardens | Public approach": [
+    "CHAN | Paving"
+  ],
+  "Nest | Banded plinth paving and markings": [
+    "Nest | Paving",
+    "Nest | Dark inset"
+  ],
+  "Nobel walk | Unit pavement and parking inset": [
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 4"
+  ],
+  "Oak | Hanami platforms and flagstones": [
+    "Bosque | Split granite"
+  ],
+  "Orchard landscape | Braeburn east terrace": [
+    "CHAN | Granite",
+    "CHAN | Paving"
+  ],
+  "Orchard landscape | Braeburn landing": [
+    "CHAN | Paving",
+    "CHAN | Granite"
+  ],
+  "Orchard landscape | Braeburn open landing": [
+    "CHAN | Paving",
+    "CHAN | Granite"
+  ],
+  "PANH | Entrance paving": [
+    "PANH | Granite"
+  ],
+  "PAPC | Approach paving": [
+    "PAPC | Yard paving"
+  ],
+  "PAPC | Clay pavers": [
+    "PAPC | Rose modular pavers",
+    "PAPC | Red ochre pavers"
+  ],
+  "PARH | Approach paving": [
+    "PARH | Pavement"
+  ],
+  "PART | Approach paving": [
+    "PART | Pavement"
+  ],
+  "PHRM | Approach paving": [
+    "PHRM | Paving"
+  ],
+  "PRTX | Approach paving": [
+    "PRTX | Path"
+  ],
+  "Parterre | Brick joints and lawns": [
+    "Parterre | Ash",
+    "Parterre | Paver",
+    "Parterre | Buff"
+  ],
+  "Pathways | Long brick promenade": [
+    "Commons | Buff 3",
+    "Commons | Buff 2",
+    "Commons | Buff 1",
+    "Southern | Aggregate 3",
+    "Commons | Buff 0",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 1"
+  ],
+  "Patient Park | Path": [
+    "CHAN | Paving"
+  ],
+  "Piper | University Boulevard paving": [
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 4"
+  ],
+  "Pool court | Running bond court on pedestrian polygon 692": [
+    "Pool court | Silver paver 1",
+    "Pool court | Silver paver 2",
+    "Pool court | Silver paver 3",
+    "Pool court | Silver paver 5",
+    "Pool court | Silver paver 6",
+    "Pool court | Silver paver 4",
+    "Pool court | Silver paver 0"
+  ],
+  "RIXX | Approach paving": [
+    "RIXX | Lane flags"
+  ],
+  "RIXX | Dark entrance pavers": [
+    "RIXX | Oxidised enamel",
+    "RIXX | Paving joint"
+  ],
+  "RXPL | Approach paving": [
+    "RXPL | Pressed slabs"
+  ],
+  "Rose access | East walk pavers": [
+    "Parterre | Buff",
+    "Parterre | Paver",
+    "Parterre | Ash"
+  ],
+  "Rose access | West walk pavers": [
+    "Parterre | Paver",
+    "Parterre | Buff",
+    "Parterre | Ash"
+  ],
+  "Rose ground | Seaward pavers": [
+    "Parterre | Paver",
+    "Parterre | Buff",
+    "Parterre | Ash"
+  ],
+  "Rose terraces | Splayed coping and joints": [
+    "Parterre | Buff",
+    "Parterre | Paver",
+    "Parterre | Ash"
+  ],
+  "Ross Drive | Clay warnings and patterned crossings": [
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 4",
+    "Commons | Buff 1",
+    "Commons | Buff 3",
+    "Commons | Buff 2",
+    "Thunderbird | Russet brick",
+    "Thunderbird | Fired salmon",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1"
+  ],
+  "SHED | Paving insets and railings": [
+    "IBLC | Porcelain"
+  ],
+  "SITK | Approach paving": [
+    "SITK | Pavers"
+  ],
+  "SPPH | Main approach pavers": [
+    "Earth | Broom finish"
+  ],
+  "Shrum | Approach paving": [
+    "Focal | Band",
+    "Focal | Walk"
+  ],
+  "Somerset | East approach": [
+    "CHAN | Paving",
+    "CHAN | Granite"
+  ],
+  "Somerset | Lobby terrace": [
+    "CHAN | Paving",
+    "CHAN | Granite"
+  ],
+  "Southern | Agronomy north pavers": [
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4"
+  ],
+  "Southern | Agronomy south pavers": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 3"
+  ],
+  "Southern | Cairn pavers": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 0"
+  ],
+  "Southern | Forestry pavers": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 4"
+  ],
+  "Southern | ICCS pavers": [
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3"
+  ],
+  "Southern | MacLeod pavers": [
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4"
+  ],
+  "Southern | Pole square pavers": [
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 4"
+  ],
+  "Southern | Stores pavers": [
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 0"
+  ],
+  "Studio gardens | Entry paving 1": [
+    "CHAN | Paving"
+  ],
+  "Studio gardens | Entry paving 2": [
+    "CHAN | Granite",
+    "CHAN | Paving"
+  ],
+  "TEF3 | Approach paving": [
+    "TEF3 | Walk"
+  ],
+  "THR1 | Entrance pavement": [
+    "Homes | Walk units"
+  ],
+  "THR2 | Entrance pavement": [
+    "Homes | Walk units"
+  ],
+  "THR3 | Entrance pavement": [
+    "Homes | Walk units"
+  ],
+  "THR4 | Entrance pavement": [
+    "Homes | Walk units"
+  ],
+  "THR5 | Entrance pavement": [
+    "Homes | Walk units"
+  ],
+  "TRFH | Approach paving": [
+    "TRFH | Flagstone"
+  ],
+  "Terraces | North and south footways": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 4"
+  ],
+  "Theology | Herringbone aprons and gutters": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 0"
+  ],
+  "Thunderbird | Basketweave thresholds": [
+    "Thunderbird | Russet brick"
+  ],
+  "Thunderbird | Crosswalk infill": [
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3"
+  ],
+  "Thunderbird | Granite border courses": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4"
+  ],
+  "University west | Paving and channels": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 1"
+  ],
+  "Upper Plaza | Arc walks": [
+    "Nest | Paving"
+  ],
+  "Vanier edge | Concrete table and tactile edges": [
+    "Thunderbird | Russet brick"
+  ],
+  "Vanier grounds | Court entrance 1": [
+    "CHAN | Paving"
+  ],
+  "Vanier grounds | Court entrance 2": [
+    "CHAN | Paving"
+  ],
+  "Village Lane | Herringbone road paving": [
+    "Commons | Buff 1",
+    "Commons | Buff 3",
+    "Southern | Aggregate 3",
+    "Commons | Buff 2",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1"
+  ],
+  "Walter Gage | Paver shoulders and residence crossing": [
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 2"
+  ],
+  "West crossing | Main Mall return": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 0"
+  ],
+  "West crossing | Raised crossing": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 0"
+  ],
+  "West crossing | Service lane": [
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 0"
+  ],
+  "West crossing | West curb cut": [
+    "Southern | Aggregate 0",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 3"
+  ],
+  "WestGate | MacMillan · court pavers": [
+    "WestGate | Sandset",
+    "WestGate | Cinnamon"
+  ],
+  "Wordsworth walk | Herringbone and warm inset squares": [
+    "Southern | Aggregate 3",
+    "Southern | Aggregate 2",
+    "Southern | Aggregate 1",
+    "Southern | Aggregate 4"
+  ],
+  "Wordsworth walk | Paving and channels": [
+    "Southern | Fire clay"
+  ]
+}

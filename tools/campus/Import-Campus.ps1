@@ -55,6 +55,7 @@ try {
     Invoke-CampusTool $Python @('-B','-u','tools/campus/lamps.py')
     Invoke-CampusTool $Python @('-B','-u','tools/campus/lamp_depth.py')
     Invoke-CampusTool $Python @('-B','-u','tools/campus/bake_light.py')
+    Invoke-CampusTool $Python @('-B','-u','tools/campus/bake_receivers.py','--output',"$temp/stage/public/finishes/receivers")
     Invoke-CampusTool $Python @('-B','-u','tools/campus/ground_detail.py')
     Invoke-CampusTool $Python @('-B','-u','tools/campus/pack_ground_detail.py')
     Push-Location "$temp/stage"
@@ -65,14 +66,12 @@ try {
         Invoke-CampusTool node @("$tools/pack-terrain.mjs",'../raw/ground')
         Invoke-CampusTool node @("$tools/pack-lawn-edge.mjs")
         Invoke-CampusTool node @("$tools/pack-props.mjs")
+        Invoke-CampusTool $Python @('-B',"$tools/campus/unit_paving.py",'public/props')
         Invoke-CampusTool node @("$tools/pack-plants.mjs",'../raw/trees')
         Invoke-CampusTool node @("$tools/campus/pack-beds.mjs",'../props-cache/garden.json')
         Invoke-CampusTool node @("$tools/check-hedge-swatches.mjs",'../props-cache')
         Invoke-CampusTool node @("$tools/pack-field.mjs",'../raw/finishes')
     } finally { Pop-Location }
-    Invoke-CampusTool $Python @('-B','-u','tools/campus/bake_lamps.py')
-    Invoke-CampusTool $Python @('-B','-u','tools/campus/sun_atlas.py')
-    Invoke-CampusTool node @('tools/bake-sky.mjs',"$root/test-results/baked-sky","$temp/stage/public/finishes/field/index.json")
     Invoke-CampusTool node @('tools/campus/assemble.mjs')
     Write-Output 'Staged. Run tools/campus/Install-Campus.ps1 to switch public/ to this export.'
 } finally { Pop-Location }

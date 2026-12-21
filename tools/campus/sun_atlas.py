@@ -277,9 +277,9 @@ def bake(folder,workers):
     points = focus_points()
     tasks = {}
     streets = {}
-    # Preserve the complete footprint of the first 10 cm release, including
-    # outlying routes. Pin to its physical grid even if the base gets finer.
-    previous = b.ROOT/'public/finishes/solar/index.json'
+    # Preserve the preceding offline run's 10 cm coverage, including
+    # outlying routes. The website no longer publishes these maps.
+    previous = folder/'index.json'
     old = json.loads(previous.read_bytes())['lights'] if previous.exists() else {}
     used = 0
     for key,basis in bases.items():

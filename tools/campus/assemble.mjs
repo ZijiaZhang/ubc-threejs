@@ -37,6 +37,7 @@ save('beaty/index.json')
 for(const part of read('beaty/index.json').meshes) save('beaty/'+part.file,part.bytes)
 const split=read('props/cells/index.json')
 save('props/index.json')
+save('props/paving.bin')
 save('props/cells/index.json')
 save('props/cells/heights.json')
 for(const row of read('props/index.json')){
@@ -60,7 +61,13 @@ save('beds/index.json')
 for(const [key] of garden.cells) save('beds/'+key+'.bin')
 for(const i of garden.models.keys()) for(const kind of ['m','v']) save('beds/'+kind+i+'.bin')
 const field=read('finishes/field/index.json')
+assert.deepEqual(Object.keys(field.gi.lights).sort(),['gold','night','sun'])
 save('finishes/field/index.json')
+// The mapped UVs are derived from these corners. Do not pair a changed
+// layout with a stale receiver manifest in the JS bundle.
+assert.deepEqual(read('finishes/receivers/index.json'), JSON.parse(readFileSync('src/receivers.json')),
+  'Update src/receivers.json from the staged receiver layout before assembling')
+for(const key of ['sky','sun','gold','night']) save('finishes/receivers/'+key+'.bin')
 for (const key of ['sun','gold','night','sky']) {
   for (let y=0;y<32;y++) for(let x=0;x<8;x++) {
     const file=key+'-'+x+'-'+y+'.webp'
@@ -77,18 +84,4 @@ for(const time of Object.keys(field.gi.lights)){
   for(let i=0;i<GROUND_PAGES;i++) savePage('p'+i)
   for(const {name} of field.facades) savePage(name)
 }
-// Only include pages in this release's index. Older bakes and debug
-// products may remain in the offline working directory.
-const atlas=resolve('test-results/sun-atlas/production')
-const solar=JSON.parse(readFileSync(join(atlas,'index.json')))
-const direct=name=>save('finishes/solar/'+name,undefined,atlas,name)
-direct('index.json')
-for(const key of Object.keys(field.gi.lights)) {
-  direct(key+'/base.bin')
-  save('finishes/solar/'+key+'/sky.bin',undefined,resolve('test-results/baked-sky'),key+'.bin')
-  for(const [i,{tiles}] of solar.lights[key].levels.entries())
-    for(const [x,y] of tiles) direct(key+'/'+i+'-'+x+'-'+y+'.bin')
-}
-for(const file of ['baked-portal.bin','baked-lamps.bin'])
-  save('finishes/'+file,undefined,resolve('test-results/baked-lamps'),file)
 console.log('Prepared',files,'indexed files,',bytes,'bytes')

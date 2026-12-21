@@ -3,10 +3,8 @@ import { fieldStream, FLAGS } from './field-stream.js';
 import { W,H,WIDTH,HEIGHT,COLS,CELLS,BASE,GROUND,WALL,DEPTH,GROUND_WIDTH,GROUND_COLS,BAND_PAGES } from './field-pages.js';
 import { patchSun } from './penumbra.js';
 import { streetShader } from './street-light.js';
-import { solarShader } from './solar-field.js';
-import { bakedSkyShader } from './baked-sky.js';
-import { bakedLampShader } from './baked-lamps.js';
 import { groundDetailShader } from './ground-detail.js';
+import { receiverLight } from './receiver-light.js';
 import { mobile } from './device.js';
 
 const fallback=mobile ? 0 : BASE;
@@ -48,25 +46,36 @@ export function irradiance(scene, lighting) {
   const materials = new WeakSet();
   const uniforms = {
     ...lighting,
+    receiverMap:{value:null}, receiverActive:{value:0},
     groundDetailPages:{value:null}, campusField:{value:null}, fieldCoverage:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:{value:new T.Color()},
     pavementGrid:{value:new T.Vector4()}, bakeAmount:{value:1},
     chartFrame:{value:new T.Vector4()},chartScale:{value:1},
   };
   if (mobile) uniforms.fieldSlots={value:null};
 
-  const pages=fieldStream(uniforms);
+  const pages=fieldStream(uniforms), receivers=receiverLight(uniforms);
+  let revision=0;
   function attach(m) {
     if (!m || materials.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial)) return;
     materials.add(m);
     const compile = m.onBeforeCompile;
     const key = m.customProgramCacheKey();
-    const ground = !!m.userData.surfaceLight;
+    // Surface light was traced just above the terrain, with benches, steps
+    // and other props as occluders. Only the terrain and its thin paving
+    // overlays can receive it. Elevated meshes use the hemispherical probes.
+    const paving = m.userData.surfaceLight==='paving';
+    if (paving) m.defaultAttributeValues={...m.defaultAttributeValues,receiverUV:[0,0,0]};
+    const ground = m.userData.surfaceLight===true || paving;
     const wall = m.userData.facadeLight;
-    m.customProgramCacheKey = () => key+'-irradiance'+(ground?'-ground':wall?'-wall':'')
-      +(uniforms.solarField.value ? '-fixed' : '');
+    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'');
     m.onBeforeCompile = function(shader, renderer) {
       compile.call(this,shader,renderer);
       Object.assign(shader.uniforms,uniforms);
+      if (paving) {
+        shader.vertexShader='attribute vec3 receiverUV; varying vec3 vReceiver;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>', '#include <begin_vertex>\n vReceiver=receiverUV;');
+        shader.fragmentShader='varying vec3 vReceiver; uniform sampler2D receiverMap; uniform float receiverActive;\n'+shader.fragmentShader;
+      }
       if (wall) {
         shader.uniforms.elevationRect={value:wall};
         shader.uniforms.chartIndex={value:pages.chart(wall[0])};
@@ -74,25 +83,7 @@ export function irradiance(scene, lighting) {
       // Match the circular streaming footprint, including at wide screen edges.
       shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>',
         T.ShaderChunk.fog_fragment.replaceAll('vFogDepth', 'length(vViewPosition)'));
-      const fixed=!!uniforms.solarField.value;
-      const leaf=shader.fragmentShader.includes('vec3 leafT;');
-      // The full bake shares the two samplers reserved for cascaded shadows
-      // and nearby lamp data. Keep the material BRDF for view-dependent
-      // highlights, modulated by the same offline visibility as diffuse.
-      if (fixed) {
-        const begin=T.ShaderChunk.lights_fragment_begin.replace(
-          'getSunLightInfo( sunLight, directLight );',
-          'getSunLightInfo( sunLight, directLight ); directLight.color *= fixedVisibility;');
-        shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',`
-          vec3 fixedPoint=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
-          vec3 fixedNormal=normalize((vec4(normal,0.)*viewMatrix).xyz);
-          float fixedVisibility=solarVisibility(fixedPoint,fixedNormal);
-          ${begin}
-        `);
-      }
-      const sources=fixed ? '#define FULL_BAKE\n' + solarShader + bakedSkyShader
-        + '\nuniform float afterDark; uniform highp sampler2D streets;\n' + bakedLampShader : streetShader;
-      shader.fragmentShader = sources + `
+      shader.fragmentShader = streetShader + `
         uniform highp sampler2DArray campusField;
         uniform vec4 campusGrid, pavementGrid;
         uniform vec3 campusBounce;
@@ -139,7 +130,7 @@ export function irradiance(scene, lighting) {
           vec3 n = (vec4(geometryNormal,0.) * viewMatrix).xyz;
           // Bias towards the exterior cell on walls. Offset fades along the
           // horizontal to keep bumpy paving from modulating the lookup.
-          vec2 cellUV = (p.xz + n.xz*(1.-abs(n.y))*1.5 - campusGrid.xy)*campusGrid.zw;
+          vec2 cellUV = (p.xz${paving?'':' + n.xz*(1.-abs(n.y))*1.5'} - campusGrid.xy)*campusGrid.zw;
           vec4 upper, lower;
           sampleField(cellUV,upper,lower);
           float reach = 1.-smoothstep(2.,17.,p.y-(lower.a*127.5-8.));
@@ -156,7 +147,13 @@ export function irradiance(scene, lighting) {
             vec2 remaining=vec2(extent.x,stride*pavementGrid.w)-coord;
             vec2 margin=min(coord,remaining);
             float blend=smoothstep(0.,44.,min(margin.x,margin.y));
-            blend*=1.-smoothstep(.55,2.75,abs(p.y-(lower.a*127.5-8.)));
+            float aboveGrade=abs(p.y-(lower.a*127.5-8.));
+            ${paving ? `
+              // Heights in the probe texture are quantised in half metres.
+              // Reject the sides of tiles and any raised/decorative use.
+              if (tag!=9 && tag!=11) blend=0.;
+              else blend*=smoothstep(.60,.88,vPlane.y)*(1.-smoothstep(.25,.48,aboveGrade));
+            ` : 'blend*=1.-smoothstep(.55,2.75,aboveGrade);'}
             if (blend>.001) {
               float band=floor(coord.y/stride);
               int pavementTile;
@@ -170,33 +167,24 @@ export function irradiance(scene, lighting) {
               light=mix(light,texel.rgb*texel.rgb*.25,blend);
             }
           ` : ''}
-          vec3 indirect = light*reach;
-          ${wall ? wallLight : ''}
-          ${fixed ? `
-            reflectedLight.indirectDiffuse = material.diffuseColor*bakedAmbient(n);
-            reflectedLight.directDiffuse = material.diffuseColor*bakedDirect(n)*fixedVisibility;
-            ${leaf ? `
-              reflectedLight.indirectDiffuse += leafT*bakedAmbient(-n);
-              reflectedLight.directDiffuse += leafT*bakedDirect(-n)*fixedVisibility;
-            ` : ''}
-            if (length(vViewPosition)<340.) {
-              vec3 electric=vec3(0.);
-              if (afterDark>.5 || (abs(p.x-50.5)<9. && abs(p.z+57.5)<12. && solarD.y<.4))
-                electric=bakedLampLight(p,n,material.diffuseColor);
-              if (afterDark>.5) electric+=bakedLens(p,n);
-              reflectedLight.directDiffuse+=electric*(1.-smoothstep(235.,340.,length(vViewPosition)));
+          ${paving ? `
+            if (receiverActive>.5 && vReceiver.z>.9999 && vPlane.y>.94 && length(vViewPosition)<44.) {
+              vec4 receiver=texture2D(receiverMap,vReceiver.xy);
+              float weight=1.-smoothstep(32.,44.,length(vViewPosition));
+              access=mix(access,mix(1.,.08+.92*receiver.a,reach),weight);
+              light=mix(light,receiver.rgb*receiver.rgb*.25,weight);
             }
           ` : ''}
+          vec3 indirect = light*reach;
+          ${wall ? wallLight : ''}
           reflectedLight.indirectDiffuse *= access;
           reflectedLight.indirectSpecular *= mix(1.,access,.48);
           reflectedLight.indirectDiffuse += material.diffuseColor*campusBounce*indirect;
-          ${fixed ? '' : `
           if (afterDark>.5 && length(vViewPosition)<340.) {
             vec3 lens;
             vec3 energy=streetLight(p,n,material.diffuseColor,lens);
             reflectedLight.directDiffuse += (energy+lens)*(1.-smoothstep(235.,340.,length(vViewPosition)));
           }
-          `}
         }
       `).replace('#include <opaque_fragment>', `
         // A degenerate imported vertex normal or UV derivative can yield
@@ -212,7 +200,20 @@ export function irradiance(scene, lighting) {
   }
   return {
     enabled(value) { uniforms.bakeAmount.value=value ? 1 : 0; },
-    select:pages.select,update:pages.update,stream:pages.stream,
+    async select(key,point) {
+      const id=++revision;
+      const field=await pages.select(key,point);
+      if (id===revision) receivers.select(key,point);
+      return field;
+    },
+    update(point) {
+      receivers.near(point);
+      return pages.update(point);
+    },
+    stream(camera,distant) {
+      const changed=receivers.stream(camera.position);
+      return pages.stream(camera,distant) || changed;
+    },
     setSun(sun,range=1) {
       uniforms.campusBounce.value.copy(sun.color).multiplyScalar(sun.intensity*range/Math.PI);
     },

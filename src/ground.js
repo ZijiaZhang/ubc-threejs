@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mobile } from './device.js'
+import { paverWear } from './paver-edges.js'
 import { createTurf } from '../tools/groundTurf.js'
 import { json, texture, refine, scan as layered } from './assets.js'
 import { terrainCells } from './terrain-cells.js'
@@ -141,7 +142,7 @@ async function groundMaterial(renderer, oakUniforms) {
   jobs.push(scan('roadCondition', 'Condition.png', false, true))
   jobs.push(scan('roadRepairs', 'Repairs.png', false, true))
   // Share this non-colour wear field with the Blender paving materials.
-  const [wear] = await Promise.all([texture('./ground/PaverWear.png'), ...jobs])
+  const [wear] = await Promise.all([paverWear(renderer), ...jobs])
 
   // Reserve samplers for tree roots and streetlights on 16-unit GPUs.
   // Batch three equal-format detail maps as independent layers, retaining
@@ -180,13 +181,11 @@ async function groundMaterial(renderer, oakUniforms) {
     return detail
   }
   const detail=combine(layers)
-  if (mobile) wear.image=null
   original.grassDetail=original.asphaltDetail=original.gritDetail=refine(async priority=>{
     // On iOS all final layers are the 512 px mips already combined above.
     if (mobile) return
     const maps=await Promise.all(['grass','asphalt','grit'].map(id=>texture('./ground/'+id+'-detail.jpg',priority)))
     const next=combine(maps)
-    wear.image=null
     textures.surfaceDetail.value.dispose()
     textures.surfaceDetail.value=next
   })

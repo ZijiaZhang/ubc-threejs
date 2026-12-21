@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { paverEdges, paverWear } from './paver-edges.js';
+import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { json, unpack, geometry as decode, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
@@ -17,23 +19,26 @@ function scans(name, renderer) {
 // Coordinates stay in metres across the separate wings of a building.
 // The fourth byte selects glass, metal, roof, masonry, timber or granite.
 async function facade(renderer, reflection) {
-  const [base, normal, means] = await Promise.all([
-    scans('base', renderer), scans('normal', renderer), json(finishes + 'scans.json')
+  const [base, normal, means, wear] = await Promise.all([
+    scans('base', renderer), scans('normal', renderer), json(finishes + 'scans.json'), paverWear(renderer)
   ]);
   const material = new T.MeshStandardMaterial({ side:T.DoubleSide, roughness:.79 });
   material.onBeforeCompile = function(shader) {
+    this.defaultAttributeValues={paverEdge:[0,0,0,0]};
     Object.assign(shader.uniforms, {
+      paverWear:{value:wear},
       albedoScans:{value:base}, detailScans:{value:normal},
       averages:{value:means.map(c => new T.Vector3(...c))},
       ...reflection.uniforms,
       evening:reflection.evening, nightMode:reflection.night ?? {value:0},
       barber:{value:!!this.userData.barber},
     });
-    const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish;\n';
-    shader.vertexShader = vary + 'attribute vec4 finish; uniform float nightMode;\n' + shader.vertexShader.replace(
+    const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish, vPaverEdge;\n';
+    shader.vertexShader = vary + 'attribute vec4 finish, paverEdge; uniform float nightMode;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
       vCampus = (modelMatrix * vec4(position,1.)).xyz;
+      vPaverEdge = paverEdge*.0001;
       vLocal = position;
       vFace = normal;
       // Decode the night-only flag before the sill and head values interpolate.
@@ -44,6 +49,7 @@ async function facade(renderer, reflection) {
     shader.fragmentShader = vary + `
       uniform sampler2D albedoScans[4], detailScans[4];
       uniform vec3 averages[4];
+      ${paverShader}
       ${reflectionShader}
       uniform float evening, nightMode;
       uniform bool barber;
@@ -168,6 +174,9 @@ async function facade(renderer, reflection) {
           totalEmissiveRadiance += nightGlass(vCampus,N,normalize(cameraPosition-vCampus),
                                              distanceM,opacity<1.)*(1.-vestibule);
         }
+      } else if(kind==11 && N.y>.88) {
+        weatherPaver(vCampus,vPaverEdge,albedoScans[0],detailScans[0],averages[0],
+                     diffuseColor.rgb,normal,roughnessFactor);
       } else if(kind == 2) {
         metalnessFactor = .54;
         roughnessFactor = .315;
@@ -302,6 +311,23 @@ export function markChannelGlass(g,code) {
   for (let j=0;j<f.length;j+=4) if (ink.getUint32(j)===key) f[j+3] |= 8;
 }
 
+// These entrance slabs belong to the shell, not the site export. The
+// original material swatches are unique per building on upward faces.
+const pavingInk = {
+  VBL10066:[0x898c8e00], VBL10080:[0x9a989400], VBL10110:[0x8b8c8d00],
+  VBL10148:[0x91897e00,0x69575000,0x6b615a00], VBL10342:[0x8f8f8d00],
+  VBL10079:[0x807e7a00], VBL10098:[0x807e7a00], VBL10121:[0x807e7a00],
+  VBL10122:[0x807e7a00], VBL10215:[0x807e7a00],
+};
+function entrancePaving(g, uid) {
+  const keys=pavingInk[uid];
+  if (!keys) return;
+  const f=g.attributes.finish.array;
+  const ink=new DataView(f.buffer,f.byteOffset,f.byteLength);
+  for(let i=0;i<f.length;i+=4) if (keys.includes(ink.getUint32(i))) f[i+3]=11;
+  paverEdges(g);
+}
+
 function meshFor(row, buffer, material, full) {
   const geometry = decode(buffer);
   // Separate genuine see-through sheets from simulated rooms at both LODs.
@@ -328,6 +354,7 @@ function meshFor(row, buffer, material, full) {
   // stays lit when switching to the proxy or turning on a mobile device.
   markChannelGlass(geometry,row.code);
   markWindows(geometry,row.origin,opaque);
+  if (full) entrancePaving(geometry,row.uid);
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   const mesh = new T.Mesh(geometry, material);
   mesh.name = row.code;
@@ -370,15 +397,15 @@ function stairPatch(rows,x,z,level) {
 
 export async function createBuildings(scene, renderer, reflection, camera) {
   const [rows, material, walls, blocks] = await Promise.all([
-    json(structures+'index.json?v=beaty'), facade(renderer,reflection), json(finishes+'walls.json'),
-    json(structures+'horizon/index.json?v=beaty'),
+    json(structures+'index.json?v=barber'), facade(renderer,reflection), json(finishes+'walls.json'),
+    json(structures+'horizon/index.json?v=barber'),
   ]);
   const cache=new Map();
   async function silhouette(row,priority) {
     const [key,start,end]=blocks[row.uid];
     let pending=cache.get(key);
     if (!pending) {
-      pending=unpack(structures+'horizon/'+key+'.bin'+(key===blocks.VBL10086[0]?'?v=beaty':''),priority)
+      pending=unpack(structures+'horizon/'+key+'.bin'+(key===blocks.VBL10080[0]?'?v=barber':key===blocks.VBL10086[0]?'?v=beaty':''),priority)
         .catch(error=>{ cache.delete(key); throw error; });
       cache.set(key,pending);
       if (cache.size>(mobile ? 4 : 24)) cache.delete(cache.keys().next().value);
@@ -440,7 +467,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       if (!row.wanted || row.mesh && row.full===row.fullTarget) return;
     }
     if (!row.wanted || (full && !row.fullTarget)) return;
-    const task=full ? unpack(structures+row.uid+'.bin'+(row.code==='BETY'?'?v=beaty':''),priority) : silhouette(row,priority);
+    const task=full ? unpack(structures+row.uid+'.bin'+(row.code==='BETY'?'?v=beaty':['IBLC','CLCK'].includes(row.code)?'?v=barber':''),priority) : silhouette(row,priority);
     row.pending=task.then(buffer=>{
       if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
       const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full);

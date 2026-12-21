@@ -80,8 +80,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   document.addEventListener('pointerdown',event=>{
     if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
   });
-  const settings = prefs.querySelectorAll('.switch button:not([data-bake])');
-  const lighting = prefs.querySelectorAll('[data-bake]');
+  const settings = prefs.querySelectorAll('.switch button');
   function quality() {
     syncDisplay(state,display());
     for (const button of settings) {
@@ -93,29 +92,17 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   }
   quality();
   function bakeLabel() {
-    for (const button of lighting) {
-      const active = state.fullBake===(button.dataset.bake==='full');
-      button.classList.toggle('chosen',active);
-      button.setAttribute('aria-pressed',String(active));
-    }
-    $('bake').title=state.fullBake?'关闭间接光并切回混合光照 (B)':'开关间接光 (B)';
     $('bake').textContent=state.baked?'最多 4 次反弹':'已关闭';
     $('bake').classList.toggle('chosen',state.baked);
     $('bake').setAttribute('aria-pressed',String(state.baked));
   }
   bakeLabel();
-  async function setBake(fullBake,baked=true) {
-    if (state.busy || (state.fullBake===fullBake && state.baked===baked)) return;
-    await changeBake(fullBake,baked);
+  $('bake').onclick=()=>{
+    if (state.busy) return;
+    changeBake(!state.baked);
     bakeLabel();
-    if (state.fullBake===fullBake && state.baked===baked)
-      hint(fullBake?'全烘焙':baked?'混合光照':'混合光照 · 间接光已关闭');
-  }
-  for (const button of lighting) button.onclick=()=>{
-    prefs.hidden=true;
-    return setBake(button.dataset.bake==='full');
+    hint(state.baked?'间接光已开启':'间接光已关闭');
   };
-  $('bake').onclick=()=>setBake(false,!state.baked);
   for (const button of settings) button.onclick=async()=>{
     prefs.hidden=true;
     if (button.dataset.range) await changeQuality(state.high,button.dataset.range);
@@ -161,7 +148,6 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (code==='KeyH') hud.hidden=!hud.hidden;
       if (code==='KeyF') $('full').click();
       if (code==='KeyP') $('stats').hidden=!$('stats').hidden;
-      if (code==='KeyL') setBake(!state.fullBake);
       if (code==='KeyB') $('bake').click();
       if (code==='Escape') {prefs.hidden=true;hud.hidden=false;}
       if (code==='Home') go(places[2]);

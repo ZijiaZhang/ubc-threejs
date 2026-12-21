@@ -4,7 +4,7 @@ import windowFinishes from './window-finishes.json' with {type:'json'};
 // The pendant also has a concentric sconce shell. Illuminate it only once.
 const portal = [
   [52.461,91.154,-58.547], [53.104,91.113,-57.299], [51.786,91.113,-59.779],
-  [52.702,90.389,-54.835], [49.518,90.389,-60.823],
+  [50.859,90.389,-53.855], [47.675,90.389,-59.843],
   [54.197,87.371,-50.636], [46.873,87.371,-64.410],
 ];
 
@@ -80,9 +80,6 @@ export const entranceLight = /* glsl */ `
     return strength*edge*edge*beam*max(0.,dot(L,n))/(.22+r2);
   }
   vec3 entranceSpill(vec3 p, vec3 n) {
-    #ifdef FULL_BAKE
-      return vec3(0.);
-    #endif
     if (any(greaterThan(abs(p-vec3(50.5,88.,-57.5)),vec3(8.5,5.,12.)))) return vec3(0.);
     float flux = 0.;
     ${portal.map(([x,y,z],i) => {

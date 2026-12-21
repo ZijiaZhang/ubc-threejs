@@ -2,6 +2,10 @@ import { beatyPoint } from './beaty-walk.js';
 
 // Fixed, walkable cameras shared with the indirect-light comparison page.
 export const lightingViews = {
+  'ikb-pavers': {x:42.662,z:-43.91,yaw:.183,pitch:-.688,name:'Irving K. Barber Learning Centre',zh:'图书馆广场'},
+  'ikb-lamp': {x:47.646572,z:-52.510471,landing:88,yaw:-1.012,pitch:-.062,name:'Irving K. Barber Learning Centre',zh:'巴伯学习中心西门'},
+  'ladner-steps': {x:.41725,z:-38.42132,landing:83.69,yaw:-.3804,pitch:-1.11,name:'Ladner Clock Tower',zh:'拉德纳钟楼'},
+  'ladner-seat': {x:5.490616,z:-55.004874,landing:86.7,yaw:2.52,pitch:-.69,name:'Ladner Clock Tower',zh:'拉德纳钟楼'},
   beaty: {...(globalThis.innerWidth<globalThis.innerHeight
     ? beatyPoint(-3.86,-37.79,0,2.73,.063) : beatyPoint(-4.2,-35.81,0,2.65,.055)),name:'Beaty Biodiversity Museum',zh:'蓝鲸展厅'},
   'beaty-door': {...beatyPoint(3.51,5.8,0,.245),name:'Beaty Biodiversity Museum',zh:'比蒂生物多样性博物馆'},

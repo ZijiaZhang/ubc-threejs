@@ -51,6 +51,29 @@ for(const part of exhibit) {
   assert.equal(statSync(root+'/'+name).size,part.bytes)
   assert(part.triangles>0 && part.vertices>0)
 }
+const charts=JSON.parse(readFileSync('src/receivers.json'))
+for(const key of ['sky','sun','gold','night']) {
+  const path='finishes/receivers/'+key+'.bin'
+  check(path)
+  assert.equal(gunzipSync(readFileSync(root+'/'+path)).length,charts.width*charts.height*(key==='sky'?1:3))
+}
+for(const {rect:[x,y,w,h]} of charts.charts)
+  assert(x>=1 && y>=1 && w>0 && h>0 && x+w<charts.width && y+h<charts.height)
+
+check('props/paving.bin')
+const paving=JSON.parse(gunzipSync(readFileSync(root+'/props/paving.bin')))
+for(const [id,ranges] of Object.entries(paving)) {
+  const path='props/'+(id.split('_').length===4?'cells/':'')+id+'.bin'
+  check(path)
+  const size=gunzipSync(readFileSync(root+'/'+path)).readUInt32LE()
+  assert.equal(ranges[0],size,path)
+  assert(ranges.length%2===1 && ranges.length>1)
+  let end=0
+  for(let j=1;j<ranges.length;j+=2) {
+    end+=ranges[j]+ranges[j+1]
+    assert(ranges[j]>=0 && ranges[j+1]>0 && end<=size,path)
+  }
+}
 const cells=read('props/cells/index.json')
 let casters=0
 for (const [tier,x,y] of read('props/index.json')) {
@@ -99,6 +122,7 @@ for (const model of plants.models) {
 for (const part of oakParts) check('trees/red-oak/model/'+part+'.bin')
 
 const field=read('finishes/field/index.json')
+assert.deepEqual(Object.keys(field.gi.lights).sort(),['gold','night','sun'])
 assert.deepEqual([field.ground.step,field.gi.step,field.gi.stepZ],[.16,1.7,1.9])
 for (const key of ['sun','gold','night','sky']) {
   for (let y=0;y<32;y++) for(let x=0;x<8;x++) {
@@ -121,26 +145,6 @@ check('finishes/lamp-depth.bin')
 assert(lamps.length>0 && lamps.length<=1024)
 assert.equal(gunzipSync(readFileSync(root+'/finishes/lamp-depth.bin')).length,lamps.length*128*128)
 assert.equal(field.gi.nightRange,16)
-function packet(path,size) {
-  check(path)
-  assert.equal(gunzipSync(readFileSync(root+'/'+path)).length,size,path)
-}
-packet('finishes/baked-portal.bin',2277*97*4)
-packet('finishes/baked-lamps.bin',4096*3968*4)
-const solar=read('finishes/solar/index.json')
-assert.deepEqual([solar.tile,solar.border],[512,2])
-for(const key of ['sun','gold','night']) {
-  const path='finishes/solar/'+key+'/'
-  const {base,levels}=solar.lights[key]
-  packet(path+'sky.bin',512*512*2)
-  packet(path+'base.bin',base.width*base.height*2)
-  assert.equal(base.step,1.28)
-  assert.deepEqual(levels.map(l=>l.step),[.32,.1,.05])
-  for(const [i,{tiles}] of levels.entries()) {
-    assert(tiles.length && new Set(tiles.map(t=>t.join('-'))).size===tiles.length)
-    for(const [x,y] of tiles) check(path+i+'-'+x+'-'+y+'.bin')
-  }
-}
 for(const key of ['sun','gold','night']) {
   const prefix='finishes/field/'+key+'-'
   check(prefix+'base.bin')

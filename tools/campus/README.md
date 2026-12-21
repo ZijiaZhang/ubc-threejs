@@ -27,15 +27,19 @@ npm run test:ios
 
 导入先在 `test-results/modular` 生成原始数据、日间、20:15 和 22:30 三套四反弹光照及分包。`lamps.py` 从街具网格中提取灯位，`lamp_depth.py` 预计算每盏灯向下半球的 128 × 128 遮挡深度。更换灯具、建筑或植被后需重新导出并更新相应数据。光照复核命令为 `python tools/campus/bake_light.py --verify`。打包时逐字节检查地面、植被、建筑和无损光照数据。安装前会保留上一次的中间目录。安装时会把原有网页资源移到 `test-results/before-时间戳`，仅切换本次重建的目录和索引。
 
-全烘焙所需的附加资源由导入脚本在装配前生成。保留本次导出的 `test-results/modular/raw` 后，也可以在仓库根目录独立重算。
+运行 `pack-props.mjs` 后，`unit_paving.py` 按 `unit-paving.json` 的 Blender 物体与材质名筛选向上的铺装面，再按量化位置和拆分法线匹配最终分块。`props/paving.bin` 保存各块顶点数及一组跳过长度、选中长度。跨材质共用的边界不会被部分标记。
+
+## 混合光照
+
+网页版只使用混合光照。日间、傍晚和夜间各自加载间接光，太阳阴影和灯光由浏览器实时计算。重新导入时保留 `public/finishes` 下的 `sun.bin`、`gold.bin` 及同名 JSON 天空全景索引。夜空由 `src/night-sky.js` 生成。
 
 - 全校间接光探针的水平间距为 1.7 × 1.9 米。Main Mall 的 16 厘米地面层每像素使用 48 条光线。打包时将平方根编码后的通道值取到最近的 3 的倍数，最大误差为一个色阶。
 - `python -B tools/campus/ground_detail.py` 在同一范围生成 5 厘米近景光照，每时段有效区域为 6,144 × 28,640 像素。每像素追踪 6 条光线，每个 3 × 3 邻域交错采集 54 个方向，使用四次漫反射和空间滤波。加 `--verify` 校验两个像素的相邻边界和三个时段的天空遮挡。
 - `python -B tools/campus/pack_ground_detail.py` 输出 8 × 32 组 WebP 分块到 `test-results/ground-5/packed`。每组包括三套 RGB 辐照度和一套共享天空遮挡。网页只请求当前时段和遮挡，解码后将四个小页写入已有纹理数组。
-- `python -B tools/campus/sun_atlas.py` 为三个时段生成太阳方向的可见性图，检查相邻分块的边界。追加 `--verify` 可只做校验。
-- `node tools/bake-sky.mjs` 按表面朝向预积分天空与方向光照度。默认读取已发布的光照索引。改变时段或亮度时需和 `src/light.js` 一起更新。
-- `python -B tools/campus/bake_lamps.py` 使用地形、路灯位置和遮挡深度生成分层灯光场。入口灯坐标来自 `src/entrances.js`。
-- `assemble.mjs` 分别从 `test-results/sun-atlas/production`、`test-results/baked-sky` 和 `test-results/baked-lamps` 收集已索引的产物。安装后运行 `npm run build` 和 `node tools/verify-site.mjs` 检查网站资源。
+- `bake_receivers.py` 从图书馆花园的台阶和座板原网格取四角，每个采样点追踪 128 条光线，输出共享天空和三个时段的无损包。图集边缘向外复制一个像素。如果改动了这些模型，请复核分块、朝向与角点，用新生成的 `test-results/modular/stage/public/finishes/receivers/index.json` 更新 `src/receivers.json`，再装配。独立复测已发布数据可运行 `python -B tools/campus/measure_receivers.py`。
+- `assemble.mjs` 收集 `finishes/field` 的三个时段、`finishes/ground-detail` 的辐照度和天空遮挡、路灯位置与 `lamp-depth.bin` 遮挡深度。安装后运行 `npm run build` 和 `node tools/verify-site.mjs` 检查网站资源。
+
+原全烘焙工具 `tools/campus/sun_atlas.py`、`tools/bake-sky.mjs` 和 `tools/campus/bake_lamps.py` 仅保留在 Git 源码中，供离线实验。导入流程不再运行这些工具，网站不再部署其太阳可见性图、预积分天空或固定灯光图。
 
 [玻璃清单](../../src/open-glazing.json)按楼栋、材质色和近远景三角面区间指定需要透光的玻璃。区间从零开始，结束编号不包含在内。8 栋楼内的背板与玻璃颜色相同，变更 Blender 拓扑或导出顺序后需重新对照这几栋的原始材质槽。街具层在 `pack_props.py` 根据原始材质名设置 `0x81`，保留碰撞并从遮挡烘焙中排除。运行 `node tools/verify-glazing.mjs public` 可核对透明面、丝印层和 IKB 露台。
 

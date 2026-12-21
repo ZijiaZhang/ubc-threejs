@@ -1,9 +1,9 @@
 """Bake the fixed lamp diffuse field after the terrain and lamp-depth passes.
 
 python -B tools/campus/bake_lamps.py
-Outputs are gzip-compressed RGBA8 atlases for src/baked-lamps.js. Only
-the small west portal chart is needed at dusk. At night the same chart
-shares the street volume's texture and sampler.
+These gzip-compressed RGBA8 atlases are for offline comparisons only.
+The dusk chart covers the west portal. At night the same chart shares
+the street volume's texture.
 """
 import gzip
 import json

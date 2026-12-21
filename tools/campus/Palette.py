@@ -73,12 +73,14 @@ def _source(mat):
             if node.type != 'BSDF_PRINCIPLED':
                 continue
             base = node.inputs.get('Base Color')
-            # MaterialWear.intercept moves the authored colour socket to
-            # the wear group, including its upstream image and tint chain.
-            if base and base.is_linked:
+            # UnitPaving wraps Shared wear on entrance stones. Both preserve
+            # the original colour, including the upstream image and tint.
+            while base and base.is_linked:
                 source = base.links[0].from_node
-                if source.type == 'GROUP' and source.node_tree and source.node_tree.name.startswith('UBC | Shared wear'):
-                    base = source.inputs['Color']
+                if source.type != 'GROUP' or not source.node_tree or not source.node_tree.name.startswith(
+                        ('UBC | Shared wear', 'Paving | Individual stone and brick')):
+                    break
+                base = source.inputs['Color']
             if base:
                 col = tuple(base.default_value[:3])
                 # Image / weather groups often leave the input at Blender
