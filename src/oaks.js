@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { json, unpack, texture, scan } from './assets.js'
 import { unpackOak } from './oak-codec.js'
-import { geometry } from './plant-geometry.js'
+import { geometry, staticPlant } from './plant-geometry.js'
 import { createLitter } from './oak-floor.js'
 import { createRoots } from './oak-roots.js'
 import { leafLighting } from './leaf-light.js'
@@ -170,6 +170,7 @@ export async function createMallOaks(scene,renderer,camera) {
       const geo=geometry(data,surface)
       if(leaf) leafGeometry(geo,i===0?new Int16Array(anchorData):null)
       if(leaf && i===0) curveLowLeaves(geo)
+      staticPlant(geo)
       const uniforms={walkerEye:{value:camera.position},oakTime:time,boundaries:{value:new T.Vector4()}}
       sections.push({
         leaf,tier,first:leaf&&i===0?0:tier,last:tier+1,limits:uniforms.boundaries.value,

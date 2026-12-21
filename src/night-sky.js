@@ -2,8 +2,8 @@ import * as T from 'three'
 
 // A twilight sky in linear radiance. The horizon keeps a narrow trace of
 // western light. Clouds project onto a high layer and wrap across longitude.
-export function twilight() {
-  const w=1536,h=w/2,pi=Math.PI
+export function twilight(w=1536) {
+  const h=w/2,pi=Math.PI
   const pixels=new Uint16Array(w*h*4)
   const half=T.DataUtils.toHalfFloat,one=half(1)
   let seed=20260715

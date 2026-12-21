@@ -4,6 +4,7 @@ import { decodeTerrain } from './terrain-codec.js'
 import { gradeSedgewick } from './sedgewick-grade.js'
 import { edgeIndex, shapeLawn } from './lawn-edge.js'
 import { registerAtlas } from './atlas-uv.js'
+import { mobile } from './device.js'
 
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
@@ -223,6 +224,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       if (cell.x0 < -46 && cell.x1 > -75 && cell.z0 < -16 && cell.z1 > -46) gradeSedgewick(data,cell.name)
       const options = shapeForAtlas(data, margins.get(cell.name))
       cell.mesh = meshFor(cell, data, material, options)
+      if (mobile) cell.lastSeen=performance.now()
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
       if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = sampler(extra.x, extra.z, data)
       scene.add(cell.mesh)
@@ -231,6 +233,15 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       dirty = true
     }).finally(() => { cell.request = null })
     return cell.request
+  }
+
+  function release(cell) {
+    scene.remove(cell.mesh)
+    cell.mesh.geometry.dispose()
+    cell.mesh = cell.sample = null
+    if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = null
+    cell.sector.loaded--
+    dirty = true
   }
 
   async function update({ x, z, yaw, travelYaw = yaw }, distant = true) {
@@ -247,13 +258,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
     const fz = facing ? z - 15 * Math.cos(travelYaw) : z
     const close = []
     for (const cell of cells) {
-      if (cell.mesh && distance(cell, x, z) > radius + 48) {
-        scene.remove(cell.mesh)
-        cell.mesh.geometry.dispose()
-        cell.mesh = cell.sample = null
-        if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = null
-        cell.sector.loaded--
-      }
+      if (cell.mesh && distance(cell, x, z) > radius + 48) release(cell)
       if (!cell.mesh && distance(cell, fx, fz) <= (facing ? 44 : 37)) close.push(cell)
     }
     close.sort((a, b) => distance(a, x, z) - distance(b, x, z))
@@ -270,7 +275,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
   // Keep only a few transfers in the shared scheduler. Each camera refresh
   // replaces the remainder, so a turn outranks stale offscreen prefetch.
   function pump() {
-    while (queued.length && pending < 4 && !waiting) {
+    while (queued.length && pending < (mobile?2:4) && !waiting) {
       // Reserve two slots for a sudden turn. Offscreen transfers also
       // share the global prefetch queue with textures and buildings.
       if (pending >= 2 && queued[queued.length - 1].priority === 2) break
@@ -289,12 +294,20 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
 
   function stream(camera, distant = high, turning = false) {
     if (!eye || waiting) return false
-    const changed = dirty
-    if (changed) refresh()
     const {x, z} = camera.position, now = performance.now()
     queued = []
     for (const cell of cells) {
-      if (cell.mesh || now < cell.retry) continue
+      if (cell.mesh) {
+        // Keep terrain around every possible grass root and footstep.
+        // Revert only distant sectors behind the walker to the base grid.
+        if (mobile) {
+          if (distance(cell,x,z)<=165 || inView(camera,cell.x0,cell.z0,cell.x1,cell.z1,22))
+            cell.lastSeen=now
+          else if (now-cell.lastSeen>1200) release(cell)
+        }
+        continue
+      }
+      if (now < cell.retry) continue
       const d = distance(cell, x, z)
       if (d > (distant ? 790 : 585)) continue
       const visible = inView(camera, cell.x0, cell.z0, cell.x1, cell.z1, 10)
@@ -307,6 +320,8 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       queued.push({ cell, priority, cost: d + (visible ? 0 : d < 68 ? 62 : 850) })
     }
     queued.sort((a, b) => b.cost - a.cost)
+    const changed = dirty
+    if (changed) refresh()
     pump()
     return changed
   }

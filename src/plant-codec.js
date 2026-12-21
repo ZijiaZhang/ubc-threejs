@@ -33,7 +33,8 @@ export function restoreMeshes(data, models, encoded) {
   if (start !== src.length) throw Error('植被网格数据不完整')
 }
 
-export function restoreRows(data, manifest, encoded) {
+// A compact destination keeps the source IDs for LOD seeds and history.
+export function restoreRows(data, manifest, encoded, first) {
   // A 4-byte ID delta, species byte, 3 floats and 9 signed shorts per row.
   const src = new Uint8Array(encoded), n = src.length / 35
   if (!Number.isInteger(n)) throw Error('植被位置数据不完整')
@@ -44,9 +45,10 @@ export function restoreRows(data, manifest, encoded) {
     id += src[i] | src[n+i] << 8 | src[2*n+i] << 16 | src[3*n+i] << 24
     if (id < 0 || id >= manifest.count) throw Error('树位超出清单')
     rows[i] = id
-    dst[manifest.species + id] = src[4*n+i]
-    for (let b = 0; b < 12; b++) dst[manifest.roots + 12*id + b] = src[(5+b)*n + i]
-    for (let b = 0; b < 18; b++) dst[manifest.axes + 18*id + b] = src[(17+b)*n + i]
+    const row = first == null ? id : first + i
+    dst[manifest.species + row] = src[4*n+i]
+    for (let b = 0; b < 12; b++) dst[manifest.roots + 12*row + b] = src[(5+b)*n + i]
+    for (let b = 0; b < 18; b++) dst[manifest.axes + 18*row + b] = src[(17+b)*n + i]
   }
   return rows
 }

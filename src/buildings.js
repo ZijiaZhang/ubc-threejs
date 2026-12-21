@@ -12,6 +12,10 @@ import windowFinishes from './window-finishes.json' with {type:'json'};
 
 const finishes = './finishes/';
 const structures = './buildings/';
+// Large campus shells average 50 bytes per triangle before GPU upload and
+// lighting seams. Keep about 46 MiB of full shells, plus any unavoidable
+// overlap of nearby entrances. Distant silhouettes use their own geometry.
+const mobileTriangles = 960000, entranceRadius = 34;
 
 function scans(name, renderer) {
   return Promise.all([0,1,2,3].map(i=>finishMap(renderer,name+i)));
@@ -509,6 +513,39 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     const {min,max}=row.world;
     return inView(view,min.x,min.z,max.x,max.z,18);
   }
+  function selectMobile(view,now,turning,initial=false) {
+    let left=mobileTriangles;
+    const candidates=[];
+    for (const row of wanted) {
+      row.front=visible(view,row);
+      row.fullTarget=row.d<entranceRadius;
+      if (row.fullTarget) {
+        // Stair collision reads the original triangles even behind the eye.
+        left-=row.triangles;
+        continue;
+      }
+      if (!row.detail) continue;
+      const resident=row.mesh && row.full;
+      if (row.front) {
+        row.lastSeen=now;
+        if (turning) row.visibleSince=null;
+        else row.visibleSince??=now;
+        if (!initial && !resident && (turning || now-row.visibleSince<240)) continue;
+      } else {
+        row.visibleSince=null;
+        if (initial || !resident || now-row.lastSeen>850) continue;
+      }
+      candidates.push(row);
+    }
+    // Spend spare capacity on the last view only after the visible rows.
+    // A stable order keeps the same selection as individual downloads land.
+    candidates.sort((a,b)=>b.front-a.front || a.d-b.d);
+    for (const row of candidates) {
+      if (row.triangles>left) continue;
+      row.fullTarget=true;
+      left-=row.triangles;
+    }
+  }
   async function fetchRow(row,full,priority) {
     if (row.mesh && row.full===full) return;
     if (row.pending) {
@@ -561,19 +598,24 @@ export async function createBuildings(scene, renderer, reflection, camera) {
           if (row.mesh) {remove(row); stairs=null; dirty=true;}
           continue;
         }
-        const front=visible(lens,row);
         row.detail=d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0);
-        row.fullTarget=row.detail && (!mobile || d<34 || front);
-        if (mobile) {
-          row.lastSeen=performance.now();
-          row.visibleSince=front ? row.lastSeen : null;
-        }
+        row.fullTarget=row.detail;
         // On iOS the set of full buildings changes with the view even when
         // stationary. Keep the skyline and all nearby entrances at every yaw.
         if (!mobile && row.mesh && row.full===row.fullTarget) continue;
         wanted.push(row);
+      }
+      if (mobile) {
+        selectMobile(lens,performance.now(),false,true);
+        // Release the old destination before decoding the new one. Keep
+        // its silhouette visible even when the two walking disks overlap.
+        const old=wanted.filter(row=>row.mesh && row.full && !row.fullTarget);
+        await Promise.all(old.map(row=>fetchRow(row,false,0)));
+      }
+      for (const row of wanted) {
         if (row.mesh && row.full===row.fullTarget) continue;
-        const full=row.fullTarget && (d<(mobile ? 34 : 76) || (front && d<128));
+        const d=row.d, front=mobile ? row.front : visible(lens,row);
+        const full=row.fullTarget && (d<(mobile ? entranceRadius : 76) || (front && d<128));
         if (full || (!row.mesh && (front || d<180))) immediate.push({row,full});
       }
       immediate.sort((a,b)=>a.row.d-b.row.d);
@@ -584,33 +626,29 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       dirty=false;
       const now=performance.now();
       const batch=[];
+      if (mobile) selectMobile(view,now,turning);
+      let available=mobileTriangles;
       for (const row of wanted) {
-        const front=visible(view,row);
-        if (mobile && row.detail && row.d>=34) {
-          // Never start multi-megabyte upgrades for a passing glance. A
-          // short grace period keeps the same model during small head turns.
-          if (front) {
-            row.lastSeen=now;
-            if (turning) row.visibleSince=null;
-            else row.visibleSince??=now;
-            if (row.visibleSince!=null && now-row.visibleSince>=240) row.fullTarget=true;
-            if (turning && !row.full) row.fullTarget=false;
-          } else {
-            row.visibleSince=null;
-            if (!row.full || now-row.lastSeen>850) row.fullTarget=false;
-          }
-        }
+        const front=mobile ? row.front : visible(view,row);
+        const resident=mobile && row.mesh && row.full;
+        if (mobile && (resident || row.pending && row.fullTarget)) available-=row.triangles;
         if (row.pending || row.retryAt>now || row.mesh && row.full===row.fullTarget) continue;
-        if (!front && row.d>275 && !(mobile && row.full)) continue;
-        const full=row.fullTarget && (front || row.d<=(mobile ? 34 : 245));
-        const priority=front ? 1 : 2;
+        if (!front && row.d>275 && !resident) continue;
+        const full=row.fullTarget && (front || row.d<=(mobile ? entranceRadius : 245));
+        const priority=resident ? 0 : front ? 1 : 2;
         batch.push({row,full,priority});
       }
       batch.sort((a,b)=>a.priority-b.priority||a.row.d-b.row.d);
       for (const {row,full,priority} of batch) {
         if (running>=(mobile ? 2 : 5)) break;
+        // A downgrade still owns its full geometry until the proxy arrives.
+        // Count those buffers and in-flight upgrades on every turn.
+        if (mobile && full) {
+          if (row.d>=entranceRadius && row.triangles>available) continue;
+          available-=row.triangles;
+        }
         running++;
-        fetchRow(row,full,priority).catch(error=>{
+        fetchRow(row,full,Math.max(1,priority)).catch(error=>{
           row.retryAt=performance.now()+10000;
           console.warn('建筑稍后重试',row.code,error);
         }).finally(()=>running--);

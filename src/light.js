@@ -14,14 +14,18 @@ import { irradiance } from './irradiance.js';
 async function panorama(name, field) {
   if (name==='night') {
     const {elevation,azimuth}=await field;
-    return {texture:twilight(),altitude:elevation,angle:0,bearing:azimuth};
+    return {texture:twilight(mobile ? 1024 : undefined),altitude:elevation,angle:0,bearing:azimuth};
   }
   const src = './finishes/' + name;
   const [{ w,h,u,v,median },buffer, {elevation,azimuth}] = await Promise.all([
     json(src+'.json'),unpack(src+'.bin'),field,
   ]);
   const bytes = new Uint8Array(buffer);
-  const linear = new Uint16Array(bytes.length);
+  // Integrate adjacent samples in linear light on iOS. A single row of
+  // sums avoids allocating the full 2048×1024 half-float panorama.
+  const stride = mobile ? 2 : 1, width = w/stride, height = h/stride;
+  const row = mobile ? new Float32Array(width*3) : null;
+  const linear = new Uint16Array(width*height*4);
   const half = T.DataUtils.toHalfFloat;
   const one = half(1);
   // Move the captured solar disc with the baked sun, keeping the horizon
@@ -41,10 +45,29 @@ async function panorama(name, field) {
       // Compress cloud highlights separately so the solar disc is the
       // primary bloom source. Low-angle light loses more blue in haze.
       const knee=1/(1+Math.max(0,green-.9)*(name==='gold' ? .50:.18));
-      linear[k] = half(Math.min(22,red*knee*(1+.34*dusk)+.18*blend));
-      linear[k+1] = half(Math.min(22,green*knee*(1-.37*dusk)+.195*blend));
-      linear[k+2] = half(Math.min(22,blue*knee*(1-.74*dusk)+.145*blend));
-      linear[k+3] = one;
+      const R=Math.min(22,red*knee*(1+.34*dusk)+.18*blend);
+      const G=Math.min(22,green*knee*(1-.37*dusk)+.195*blend);
+      const B=Math.min(22,blue*knee*(1-.74*dusk)+.145*blend);
+      if (row) {
+        const p=(x>>1)*3;
+        row[p]+=R;
+        row[p+1]+=G;
+        row[p+2]+=B;
+      } else {
+        linear[k] = half(R);
+        linear[k+1] = half(G);
+        linear[k+2] = half(B);
+        linear[k+3] = one;
+      }
+    }
+    if (row && (y&1)) {
+      for (let p=0, i=(y>>1)*width*4; p<row.length; p+=3,i+=4) {
+        linear[i] = half(row[p]*.25);
+        linear[i+1] = half(row[p+1]*.25);
+        linear[i+2] = half(row[p+2]*.25);
+        linear[i+3] = one;
+      }
+      row.fill(0);
     }
   }
   // Tone compression of the cloud layer can move its brightest pixel off
@@ -58,8 +81,9 @@ async function panorama(name, field) {
       for (let x=Math.floor(cx)-24; x<=cx+24; x++) {
         const d=Math.hypot((x-cx)*dx,(y-cy)*dy);
         const disc=1-T.MathUtils.smoothstep(d,radius-.55*dy,radius+.55*dy);
-        const flux=18*disc+1.5*Math.exp(-d/.012);
-        const i=(y*w+x)*4;
+        // Keep the full set of subpixel samples across the small solar disc.
+        const flux=(18*disc+1.5*Math.exp(-d/.012))/(stride*stride);
+        const i=(Math.floor(y/stride)*width+Math.floor(x/stride))*4;
         for (let c=0;c<3;c++) {
           const tint=c===0 ? 1 : c===1 ? .43 : .135;
           linear[i+c]=half(T.DataUtils.fromHalfFloat(linear[i+c])+flux*tint);
@@ -67,7 +91,7 @@ async function panorama(name, field) {
       }
     }
   }
-  const texture = new T.DataTexture(linear,w,h,T.RGBAFormat,T.HalfFloatType);
+  const texture = new T.DataTexture(linear,width,height,T.RGBAFormat,T.HalfFloatType);
   texture.flipY = true;
   texture.mapping = T.EquirectangularReflectionMapping;
   texture.minFilter = texture.magFilter = T.LinearFilter;
@@ -162,9 +186,10 @@ export function daylight(scene, camera, renderer) {
       // second 1024² cubemap, and the source panorama can be released.
       probes.reset();
       if (mobile) {
-        skyTarget?.dispose();
+        // All three mobile skies produce 256² faces. Overwrite the same
+        // cubemap and mip chain to avoid overlapping allocations on a swap.
         const generator = new T.PMREMGenerator(renderer);
-        try { skyTarget = generator.fromEquirectangular(texture); }
+        try { skyTarget = generator.fromEquirectangular(texture,skyTarget); }
         finally { generator.dispose(); texture.dispose(); }
       }
       scene.environment = scene.background = skyTarget?.texture ?? texture;

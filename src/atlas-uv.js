@@ -1,19 +1,28 @@
 import { BufferAttribute, BufferGeometry } from 'three'
 import { loadAtlasUV, hasUV } from './atlas-source.js'
 import { paverEdges } from './paver-edges.js'
+import { mobile } from './device.js'
 
 // A registration belongs to one lifetime of a full-detail stream. A late
 // response must never patch the next copy of a tile after a teleport.
 const live = new Map()
+// The texture pool alone does not bound memory. One page of a large
+// building can require a new index and a copy of every vertex attribute.
+// Bound both the largest mobile rebuild and cumulative extra geometry.
+const vertexLimit=110000, mobileBytes=12*1024*1024
+let used=0
 export function atlasIDs() { return live.keys() }
 
 export function registerAtlas(mesh, id, options = {}) {
   const geometry = mesh.geometry
-  const record = {geometry, options, retry:0}
+  const count=geometry.attributes.position.count
+  if (mobile && Math.max(count,options.count??0)>vertexLimit) return
+  const record = {geometry, options, retry:0, cost:0, estimate:count*12}
   live.set(id, record)
   geometry.addEventListener('dispose', function removed() {
     if (record.replacing) return
     geometry.removeEventListener('dispose', removed)
+    used-=record.cost
     if (live.get(id) === record) live.delete(id)
   })
 }
@@ -21,7 +30,7 @@ export function registerAtlas(mesh, id, options = {}) {
 export function uvStatus(id) {
   const r = live.get(id)
   return !r ? 'absent' : r.ready ? 'ready' : r.pending ? 'loading'
-    : r.retry > performance.now() ? 'failed' : 'cold'
+    : r.retry > performance.now() || (mobile && used+r.estimate>mobileBytes) ? 'failed' : 'cold'
 }
 
 export async function ensureUV(id) {
@@ -38,6 +47,15 @@ export async function ensureUV(id) {
     if (version !== 1 || !n || (!!k !== !!m) || n !== (r.options.count ?? g.attributes.position.count) ||
         data.byteLength !== 16 + 4*(n + 2*m + 6*k) || !(base > 0))
       throw Error('光照 UV 数据与网格版本不符')
+    if (mobile) {
+      // Charge for the UV, extra corners on both CPU and GPU, and any
+      // promotion from a 16-bit to a 32-bit index. One UV job runs at once.
+      const count=g.attributes.position.count
+      const wide=count<65536 && count+m>=65536
+      r.estimate=(count+m)*12+m*80+(wide?g.index.count*4:0)
+      if (count+m>vertexLimit*1.5) r.estimate=Infinity
+      if (used+r.estimate>mobileBytes) return false
+    }
     // Display-only mobile tiles release the CPU arrays on upload. Only
     // reload them for a chart seam that actually requires vertex copies.
     let source = g
@@ -46,6 +64,10 @@ export async function ensureUV(id) {
       if (live.get(id) !== r) return false
     }
     install(r, source, {base,data,n,m,k})
+    if (mobile) {
+      r.cost=r.estimate
+      used+=r.cost
+    }
     r.ready = true
     r.options = null
     return true

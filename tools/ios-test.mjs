@@ -30,7 +30,21 @@ const check=async name=>{
   const info=await page.evaluate(()=>{
     const {renderer,view,light,scene,state}=campus
     const gl=renderer.getContext()
-    return {pos:view.position.toArray(),yaw:view.yaw,display:light.display(),
+    // Count each shared backing buffer once, including inactive instanced
+    // meshes. This excludes GPU storage and browser/decoder overhead.
+    const arrays=new Set()
+    let vertices=0
+    scene.traverse(o=>{
+      if (!o.geometry) return
+      const g=o.geometry
+      vertices+=g.attributes.atlasUV?.count??0
+      for (const attr of [o.instanceMatrix,o.instanceColor,g.index,...Object.values(g.attributes)]) {
+        const buf=attr?.array?.buffer
+        if (buf) arrays.add(buf)
+      }
+    })
+    const geometryMiB=[...arrays].reduce((sum,a)=>sum+a.byteLength,0)/1048576
+    return {pos:view.position.toArray(),yaw:view.yaw,display:light.display(),vertices,geometryMiB,
       shadow:scene.children.find(o=>o.isSunLight).shadow.mapSize.x,far:scene.fog.far,
       indirect:state.baked,shadowEnabled:renderer.shadowMap.enabled,
       high:state.high,light:state.light,gl:gl.getError(),lost:gl.isContextLost(),...renderer.info.memory}
@@ -41,7 +55,8 @@ const check=async name=>{
   assert.equal(info.shadowEnabled,true)
   assert(!info.lost)
   assert.equal(info.shadow,info.high?1536:1024)
-  assert(info.display.width*info.display.height<=(info.high?1310720:2097152))
+  assert(info.display.width*info.display.height<=(info.high?917504:1572864))
+  assert(info.vertices*12<=12*1048576,'mobile atlas UV allocation exceeded its budget')
   assert.deepEqual(errors,[])
   await page.screenshot({path:out+'/'+name+'.jpg',scale:'css',quality:93})
   return info
@@ -109,6 +124,23 @@ try{
     assert.equal(recovered.light,'night')
     assert(Math.abs(recovered.yaw-night.yaw)<.0001)
     assert.deepEqual(recovered.pos,night.pos)
+  }
+  // Stay after the loading screen to include the background upgrades, then
+  // cross between areas with large buildings and reload the original stop.
+  for (const [place,wait,label] of [[2,12000,'mall'],[3,6500,'ikb'],[12,5000,'beaty'],[2,8000,'return']]) {
+    await page.evaluate(i=>campus.go(campus.places[i]),place)
+    await ready()
+    await page.waitForTimeout(wait)
+    const state=await check(label)
+    if (place===2 && !state.high) assert(state.geometryMiB<160,'Main Mall retained too much geometry')
+    const large=await page.evaluate(()=>{
+      const invalid=[]
+      campus.scene.traverse(o=>{
+        if (o.geometry?.attributes.atlasUV?.count>165000) invalid.push(o.name)
+      })
+      return invalid
+    })
+    assert.deepEqual(large,[])
   }
 }finally{
   if (errors.length) console.error(errors)

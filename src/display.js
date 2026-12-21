@@ -47,7 +47,7 @@ export function sizeFor(high,scale,limit=Infinity) {
   const requested=automatic ? normal : devicePixelRatio*Number(scale)/100
   // HDR has several full-frame intermediates. Use the same limit in the
   // preview and in WebGL, including after rotating to landscape.
-  const budget=mobile ? (high ? 1310720 : 2097152) : automatic && !high ? 2457600 : 8294400
+  const budget=mobile ? (high ? 917504 : 1572864) : automatic && !high ? 2457600 : 8294400
   const ratio=Math.min(requested,Math.sqrt(budget/area),limit/Math.max(w,h))
   return {width:Math.max(2,Math.floor(w*ratio)),height:Math.max(2,Math.floor(h*ratio)),
     limited:!automatic && ratio<requested-1e-6}

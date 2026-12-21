@@ -1,4 +1,15 @@
 import * as THREE from 'three'
+import { mobile } from './device.js'
+
+// All instanced batches share these immutable attributes. Cache bounds for
+// every LOD before the first upload, including levels not visible at spawn.
+function release() { this.array = null }
+export function staticPlant(g) {
+  if (!mobile) return
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
+  for (const attr of [g.index, ...Object.values(g.attributes)]) attr.onUpload(release)
+}
 
 // Packed Y-up meshes shared by the campus planting and Main Mall oaks.
 export function geometry(data, s) {

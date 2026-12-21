@@ -11,7 +11,7 @@ const active = [0, 0, 0]
 const tasks = new Map()
 // On iOS decompression, the resulting JS arrays and the WebGL upload
 // share memory. Reserve two slots for the floor and collision geometry.
-const parallel = mobile ? 5 : 12, background = mobile ? 3 : 8
+const parallel = mobile ? 4 : 12, background = mobile ? 2 : 8
 function pump() {
   while (active[0]+active[1]+active[2]<parallel) {
     const rank = queues[0].length ? 0 :

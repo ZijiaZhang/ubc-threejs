@@ -228,6 +228,9 @@ const lead = 10; // The walker requests another batch every 8 metres.
 // The first frame covers a full turn, every collision surface near the
 // walker and the complete 16 m fallback search when entering a destination.
 const initial = [32,26,18];
+// On iOS retain walkable arrays for the spawn search (16 m), plus the
+// next 8 m of movement. Beyond this ring only the GPU needs the mesh.
+const walkRadius=24, fittingBytes=44*1024*1024;
 
 function rangeFor(tile,high) {
   const {tier,density} = tile;
@@ -287,16 +290,21 @@ function siteGeometry(data,tile,options) {
                                 new THREE.Vector3(tile.right,high,tile.bottom));
   g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
   g.setAttribute('siteRange',new THREE.BufferAttribute(new Uint8Array(p.count),1));
-  if (tile.tier===2 && !movable) staticUpload(g);
+  if ((tile.tier===2 && !movable) || tile.displayOnly) staticUpload(g);
   return {g,clear,shrubs};
 }
 
 function siteMesh(data,tile,material,pane) {
+  tile.displayOnly=mobile && tile.tier!==2 && tile.d>walkRadius;
   const options = {
     restore:async()=>siteGeometry(await unpack(tile.url,2),tile).g,
     changed:()=>{ tile.cells=null; }
   };
   const {g,clear,shrubs} = siteGeometry(data,tile,options);
+  if (mobile) {
+    tile.cost=g.index.array.byteLength;
+    for (const a of Object.values(g.attributes)) tile.cost+=a.array.byteLength;
+  }
   const mesh = new THREE.Mesh(g,clear ? [material,pane] : material);
   if (clear) {
     const opaque = g.index.count-clear;
@@ -466,7 +474,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       scene.add(tile.mesh);
       resident.add(tile);
       if (mobile) tile.lastSeen=performance.now();
-      if (tile.tier!==2 && tile.d<=32) nearby.add(tile);
+      if (tile.tier!==2 && !tile.displayOnly && tile.d<=32) nearby.add(tile);
       tile.retryAt=0;
       return true;
     }).finally(()=>{tile.pending=null;});
@@ -489,11 +497,17 @@ export async function createProps(scene,renderer,reflection,attach) {
         if (!parent.wanted && !tile.mesh) continue;
         tile.d = distance(tile,x,z);
         if (parent.wanted) targets.push(tile);
+        // Rehydrate an approaching tile before exposing it to collisions.
+        // The initial ring below always includes this radius for tiers 0/1.
+        if (tile.mesh && tile.displayOnly && tile.d<=walkRadius) {
+          unload(tile);
+          changed=true;
+        }
         if (!tile.mesh) {
           if (tile.d<=initial[tile.tier]) first.push(tile);
           continue;
         }
-        if (tile.d>32 || evict) {
+        if (tile.d>32 || tile.displayOnly || evict) {
           nearby.delete(tile);
           tile.cells=null;
         } else if (tile.tier!==2) nearby.add(tile);
@@ -510,7 +524,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       }
     }
     try {
-      await Promise.all(Array.from({length:Math.min(mobile ? 3 : 5,first.length)},worker));
+      await Promise.all(Array.from({length:Math.min(mobile ? 2 : 5,first.length)},worker));
       return changed;
     } finally {
       if (current===generation) updating=false;
@@ -531,7 +545,9 @@ export async function createProps(scene,renderer,reflection,attach) {
         tile.retryAt=performance.now()+15000;
       }).finally(()=>{
         running--;
-        pump();
+        // Re-evaluate the mobile budget after uploads instead of draining
+        // a whole queue of previously unseen, unpriced meshes in one frame.
+        if (!mobile) pump();
       });
     }
   }
@@ -544,8 +560,14 @@ export async function createProps(scene,renderer,reflection,attach) {
     const sun=scene.children.find(o=>o.isSunLight && o.castShadow)?.position;
     const now=performance.now();
     queue.length=0;
+    const fittings=[];
+    let remaining=fittingBytes;
     for (const tile of targets) {
-      if ((!mobile && tile.mesh) || tile.pending || tile.retryAt>now) continue;
+      if (tile.pending) {
+        if (mobile && tile.tier>0) remaining-=tile.cost??0;
+        continue;
+      }
+      if ((!mobile && tile.mesh) || tile.retryAt>now) continue;
       const d=distance(tile,x,z);
       const {left,top,right,bottom,tier,parent}=tile;
       const front=d<=parent.metres && inView(camera,left,top,right,bottom);
@@ -563,9 +585,21 @@ export async function createProps(scene,renderer,reflection,attach) {
       // if the player spins in place and never crosses the next 8 m ring.
       const wanted=front || shadow || d<=initial[tier]+4 ||
         (d<=parent.metres+lead && inView(camera,left,top,right,bottom,4));
+      if (mobile && tier>0 && wanted) {
+        tile.priority=front || shadow ? 1 : 2;
+        tile.score=d+(front?0:shadow?15:35)+(tier===2?6:0);
+        // Never compete with collision tiles or remove a close detail
+        // because another direction was visible in the previous frame.
+        if (d>initial[tier]+4 && tile.d>initial[tier]) {
+          if (tile.mesh || !turning) fittings.push(tile);
+          continue;
+        }
+        remaining-=tile.cost??0;
+      }
       if (mobile && tile.mesh) {
         if (wanted) tile.lastSeen=now;
-        else if (now-tile.lastSeen>1150) {unload(tile); changed=true;}
+        else if (now-tile.lastSeen>600) {unload(tile); changed=true;}
+        else if (tier>0) remaining-=tile.cost;
         continue;
       }
       if (!wanted || (turning && tier>0 && d>initial[tier]+8)) continue;
@@ -573,6 +607,21 @@ export async function createProps(scene,renderer,reflection,attach) {
       // Bring in silhouettes across the view alongside the closest fittings.
       tile.score=tier===0 ? .18*d : tier===1 ? .58*d+4 : d+8;
       queue.push(tile);
+    }
+    // Tier 0 silhouettes are independent. Fit finer hardware and individual
+    // pavers by their actual decoded cost, retained across evictions. Only
+    // the active downloads may exceed the estimate until the next pass.
+    if (mobile) {
+      fittings.sort((a,b)=>a.score-b.score);
+      for (const tile of fittings) {
+        if (remaining<=(tile.cost??0)) {
+          if (tile.mesh) {unload(tile); changed=true;}
+          continue;
+        }
+        remaining-=tile.cost??0;
+        if (tile.mesh) tile.lastSeen=now;
+        else queue.push(tile);
+      }
     }
     queue.sort((a,b)=>a.priority-b.priority || a.score-b.score);
     pump();

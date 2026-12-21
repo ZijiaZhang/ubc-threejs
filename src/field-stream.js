@@ -14,7 +14,7 @@ export const FLAGS=Math.ceil((chartsStart+24)/4);
 const revisionTag='?layout=ground16-v1';
 // Reserve two low-resolution hemispheres for every camera angle. The other
 // layers store exact, full-resolution bake samples, shared across facades.
-const MOBILE_LAYERS=48;
+const MOBILE_LAYERS=32;
 
 function entries({gi,ground,facades}) {
   const out=[];

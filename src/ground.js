@@ -180,6 +180,9 @@ async function groundMaterial(renderer, oakUniforms) {
     detail.minFilter = THREE.LinearMipmapLinearFilter
     detail.magFilter = THREE.LinearFilter
     detail.generateMipmaps = true
+    // These packed layers are immutable on iOS. They never receive the
+    // dynamic page updates used by the nearby lighting arrays.
+    if (mobile) detail.onUpdate=()=>{ detail.image.data=null }
     detail.needsUpdate = true
     return detail
   }

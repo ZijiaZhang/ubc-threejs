@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js'
 import { json, unpack, texture } from './assets.js'
+import { mobile } from './device.js'
 import { restoreMeshes, restoreRows } from './plant-codec.js'
-import { geometry } from './plant-geometry.js'
+import { geometry, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
 import { leafLighting } from './leaf-light.js'
 
@@ -130,6 +131,7 @@ function closeMaterial(s, model, textures, clock) {
 }
 
 function batch(group, model, geometry, material, count, card) {
+  if (!card) staticPlant(geometry)
   const mesh = new THREE.InstancedMesh(geometry, material, count)
   mesh.name = model.name + (card ? ' • distance' : '')
   mesh.visible = false
@@ -233,10 +235,9 @@ export async function createTrees(scene, renderer, camera) {
     createMallOaks(scene, renderer, camera), MeshoptSimplifier.ready,
   ])
   const { models, trees, count } = manifest
-  // Keep a single sparse copy with the original offsets. Walking and jumping
-  // between destinations never require reallocating or renumbering roots.
-  const data = new ArrayBuffer(manifest.axes + count * 18)
-  restoreRows(data, manifest, trunksData)
+  // The model library precedes the 1.3M planting rows in the desktop export.
+  // On iOS only the trunks and currently reachable cells need transform slots.
+  const data = new ArrayBuffer(mobile ? manifest.species : manifest.axes + count * 18)
   const requests = new Map()
   function once(key, task) {
     if (!requests.has(key)) requests.set(key, task().catch(error => {
@@ -312,12 +313,27 @@ export async function createTrees(scene, renderer, camera) {
   }
   scene.add(group)
 
-  const types = new Uint8Array(data, manifest.species, count)
-  const roots = new Float32Array(data, manifest.roots, 3 * count)
+  let layout, rows, types, roots, axes, ranks, lodScale, ids
+  function allocate(n) {
+    layout = mobile ? {species:0, roots:n, axes:13*n, count} : manifest
+    rows = mobile ? new ArrayBuffer(31*n) : data
+    types = new Uint8Array(rows, layout.species, n)
+    roots = new Float32Array(rows, layout.roots, 3*n)
+    axes = new Int16Array(rows, layout.axes, 9*n)
+    ranks = new Float32Array(n)
+    const scales = new Float32Array(n)
+    if (lodScale) scales.set(lodScale.subarray(0, trees))
+    lodScale = scales
+    const trunks = restoreRows(rows, layout, trunksData)
+    if (mobile) {
+      ids = new Uint32Array(n)
+      ids.set(trunks)
+    }
+  }
+  allocate(mobile ? Math.ceil(trees / 16384)*16384 : count)
+  const sourceID = i => mobile ? ids[i] : i
   mall.place(roots)
-  const axes = new Int16Array(data, manifest.axes, 9 * count)
   const radius2 = new Float32Array(trees)
-  const lodScale = new Float32Array(count)
   const crownRadius = new Float32Array(trees)
   const crownHeight = new Float32Array(trees)
   let collisionReach = 1
@@ -333,8 +349,8 @@ export async function createTrees(scene, renderer, camera) {
     // Rocks and shrubs share render bins but arrive in separate downloads.
     // Preserve the original tie-break order for the triangle budget.
     const bin = grid.get(key)
-    if (!bin.length || bin[bin.length-1] < i) bin.push(i)
-    else bin.splice(bin.findIndex(id => id > i), 0, i)
+    if (!bin.length || sourceID(bin[bin.length-1]) < sourceID(i)) bin.push(i)
+    else bin.splice(bin.findIndex(id => sourceID(id) > sourceID(i)), 0, i)
     if (i < trees) {
       const oakRadius = mall.radii.get(i)
       // tools/trees.py reserves code 127 for the separate avenue renderer.
@@ -367,6 +383,27 @@ export async function createTrees(scene, renderer, camera) {
   }
   for (let i = 0; i < trees; i++) register(i)
 
+  // Rebuild only when crossing a cell boundary. Keep the previous neighbourhood
+  // usable during downloads, then replace all three transform arrays together.
+  let resident = []
+  async function replaceCells(next) {
+    if (next.length === resident.length && next.every((c,i) => c === resident[i])) return
+    const buffers = await Promise.all(next.map(cell => requests.get(cell.name)))
+    for (const cell of resident) if (!next.includes(cell)) requests.delete(cell.name)
+    resident = next
+    const n = trees + buffers.reduce((sum,b) => sum + b.byteLength/35, 0)
+    if (n > types.length) allocate(Math.ceil(n/16384)*16384)
+    lodScale.fill(0, trees, n)
+    beds.clear()
+    herbs.clear()
+    let first = trees
+    for (const buffer of buffers) {
+      const original = restoreRows(rows, layout, buffer, first)
+      ids.set(original, first)
+      for (let end = first + original.length; first < end; first++) register(first)
+    }
+  }
+
   // The next request starts after 8 m of walking. Keep enough extra room
   // for adjacent model tiers, the spawn search and a delayed response.
   const margin = 32
@@ -391,14 +428,17 @@ export async function createTrees(scene, renderer, camera) {
         if (d <= radius) close.add(models[type])
         if (models[type].sheet) cards.add(models[type])
       }
-      if (!cell.loaded) cells.push(once(cell.name, async () => {
+      if (mobile) {
+        cells.push(cell)
+        once(cell.name, () => unpack(plantPath + cell.name + '.bin', d > radius ? 1 : 0))
+      } else if (!cell.loaded) cells.push(once(cell.name, async () => {
         const input = await unpack(plantPath + cell.name + '.bin', d > radius ? 1 : 0)
         for (const id of restoreRows(data, manifest, input)) register(id)
         cell.loaded = true
       }))
     }
     await Promise.all([
-      ...cells,
+      ...(mobile ? [replaceCells(cells)] : cells),
       ...Array.from(close, m => once(m, () => prepareMesh(m))),
       ...Array.from(cards, m => once(m.sheet + ':card', () => prepareCard(m))),
     ])
@@ -447,7 +487,6 @@ export async function createTrees(scene, renderer, camera) {
   const look = new THREE.Vector3(), lastLook = new THREE.Vector3()
   const sun = scene.children.find(o => o.isSunLight)
   const shadow = new THREE.Vector2(), lastShadow = new THREE.Vector2()
-  const ranks = new Float32Array(count)
   const street = models.filter(m => m.kind === 'tree')
   const understorey = models.filter(m => m.kind === 'shrub' || m.kind === 'stone')
   const groundCover = models.filter(m => m.kind === 'herb')
@@ -502,7 +541,7 @@ export async function createTrees(scene, renderer, camera) {
             const dist2 = dx * dx + dz * dz
             if (dist2 > range * range) continue
             const m = modelAt(i), d = Math.sqrt(dist2)
-            const retained = old.has(i)
+            const retained = old.has(sourceID(i))
             if (!m.near.length || d > ranges[m.kind] + (retained ? hold : 0)) {
               // Keep the near surroundings for reflections. Distant shrubs
               // need only a generous guard band around the visible path.
@@ -534,7 +573,7 @@ export async function createTrees(scene, renderer, camera) {
                 continue
               }
               // A stable variation keeps a whole bed from switching at once.
-              priority = d * (0.92 + 0.16 * ((i * 37) % 101) / 100) + Math.max(0, outside)
+              priority = d * (0.92 + 0.16 * ((sourceID(i) * 37) % 101) / 100) + Math.max(0, outside)
               coverage[m.kind] += m.midCost
             }
             ranks[i] = priority - (retained ? hold : 0)
@@ -549,7 +588,7 @@ export async function createTrees(scene, renderer, camera) {
         coverage[kind] = budget[kind] - Math.min(budget[kind] * 0.65, coverage[kind])
       }
       for (const i of candidates) {
-        const m = modelAt(i), lastTier = old.get(i)
+        const m = modelAt(i), lastTier = old.get(sourceID(i))
         const limit = close[m.kind] + (lastTier === 2 ? (treesOnly ? 5 : 2) : 0)
         const mid = m.mid.length && (m.cost > budget[m.kind] ||
           (!treesOnly && m.cost - m.midCost > coverage[m.kind]) ||
@@ -561,7 +600,7 @@ export async function createTrees(scene, renderer, camera) {
           const tier = mid ? 1 : 2
           if (mid) m.trimmed.push(i)
           else m.full.push(i)
-          active.set(i, tier)
+          active.set(sourceID(i), tier)
           if (tier !== lastTier) {
             changed = true
             if (m.near[0].castShadow) dirty = true
@@ -571,7 +610,8 @@ export async function createTrees(scene, renderer, camera) {
       for (const i of old.keys()) {
         if (!active.has(i)) {
           changed = true
-          if (modelAt(i).near[0].castShadow) dirty = true
+          // Old IDs can already be outside the compact row buffer.
+          if (grid !== herbs) dirty = true
         }
       }
       previous.set(grid, active)

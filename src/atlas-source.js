@@ -177,7 +177,10 @@ export async function loadAtlasPage(page,key) {
   if (!tile || channel<1) throw Error('光照分页不存在 · '+page+' '+key)
   const {base,local,counts}=tile
   const get=i=>packet(base+'/'+local+'-'+channels[i]+'-',counts[i],pixels)
-  const [color,sky]=await Promise.all([get(channel),get(0)])
+  // One decoder surface at a time on iOS. Release the first bitmap
+  // before opening the second and keep just its channel bytes.
+  const [color,sky]=mobile ? [await get(channel),await get(0)] :
+    await Promise.all([get(channel),get(0)])
   for (let i=0;i<color.length;i+=4) color[i+3]=sky[i]
   return color
 }

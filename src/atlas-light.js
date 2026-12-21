@@ -4,7 +4,7 @@ import { atlasIndex, loadAtlasPage } from './atlas-source.js'
 import { atlasIDs, ensureUV, uvStatus } from './atlas-uv.js'
 import { mobile } from './device.js'
 
-const slots=mobile?8:32
+const slots=mobile?4:32
 const edge=642, bytes=edge*edge*4
 const table=new Float32Array(slots*2)
 export const atlasUniforms={
@@ -15,7 +15,7 @@ export const atlasUniforms={
 }
 
 // Each pair is [global page, physical layer + fade/2]. Zero IDs sort
-// before the first valid page. Binary search takes 2 or 4 comparisons
+// before the first valid page. Binary search takes 1 or 4 comparisons
 // and leaves the sixteenth fragment sampler free for this one array.
 export const atlasFragment=/* glsl */ `
   varying highp vec3 vAtlasUV;
@@ -62,6 +62,7 @@ export function atlasLight() {
   const retry=new Map(), uvJobs=new Set()
   let key, index, indexing, retryIndex=0, enabled=true, anchor
   let nextPlan=0, nextUpload=0, lastFrame=0, idleSince=0, changed=false
+  let movingUntil=0, lastYaw, decoding=0
 
   function cancel() {
     // The request objects are also generation tokens. A late response
@@ -115,7 +116,7 @@ export function atlasLight() {
         const dx=Math.max(box[0]-x,0,x-box[3]), dz=Math.max(box[2]-z,0,z-box[5])
         const dy=Number.isFinite(y)?Math.max(box[1]-y,0,y-box[4]):0
         const d=Math.sqrt(dx*dx+dy*dy+dz*dz)
-        if (d>115) continue
+        if (d>(mobile?32:115)) continue
         // Retain a disk in every direction. Beyond it, prefetch in front
         // first and bias slightly towards pages in flight or already lit.
         const behind=camera && d>6 && !inView(camera,box[0],box[2],box[3],box[5],3)
@@ -135,6 +136,7 @@ export function atlasLight() {
 
   function request(page) {
     const task=loadAtlasPage(page,key)
+    decoding++
     pending.set(page,task)
     task.then(data=>{
       if (pending.get(page)!==task || !wanted.has(page)) return
@@ -146,11 +148,15 @@ export function atlasLight() {
       nextPlan=0
       console.warn('暂用后备光照',page,error)
     }).finally(()=>{
+      decoding--
       if (pending.get(page)===task) pending.delete(page)
     })
   }
 
   function work() {
+    // Include stale jobs until they actually finish. A cancelled fetch
+    // can still be decoding a pair of 642² images during a teleport.
+    if (mobile && (decoding || uvJobs.size)) return
     for (const [page,{id}] of wanted) {
       // An identical mesh ID can be re-created independently of the
       // texture's residency. Its new BufferGeometry needs fresh UVs.
@@ -162,6 +168,7 @@ export function atlasLight() {
         ensureUV(id).then(ok=>{if (ok) changed=true})
           .catch(error=>console.warn('暂用无图集光照',id,error))
           .finally(()=>uvJobs.delete(id))
+        if (mobile) return
       }
       if (pending.size+ready.size<limit && !pending.has(page) && !ready.has(page)
           && !resident.has(page) && !retry.has(page)) request(page)
@@ -233,18 +240,31 @@ export function atlasLight() {
         retry.clear()
         key=next
       }
+      if (mobile) return
       plan(point,null,performance.now())
       work()
     },
     near(point) {
+      if (mobile) return
       plan(point,null,performance.now())
       work()
     },
     stream(camera) {
       const now=performance.now()
       if (enabled) {
-        if (now>=nextPlan) plan(camera.position,camera,now)
-        work()
+        // The initial frame, sky generation and collision downloads take
+        // priority. During a swipe keep the current lighting resident.
+        if (mobile) {
+          const yaw=camera.rotation.y
+          if (lastYaw==null || Math.abs(yaw-lastYaw)>.10) {
+            lastYaw=yaw
+            movingUntil=now+240
+          }
+        }
+        if (now>=movingUntil) {
+          if (now>=nextPlan) plan(camera.position,camera,now)
+          work()
+        }
         updateTable(now)
       }
       // Avoid allocating a second large array on a sky change. Give a

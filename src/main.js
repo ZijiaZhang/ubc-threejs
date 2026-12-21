@@ -279,7 +279,7 @@ export async function init(options,openMenu) {
   // blocking the main thread so the next frame gets the latest pointer data.
   function backlogged() {
     while (submitted.length) {
-      if (gl.clientWaitSync(submitted[0],0,0)===gl.TIMEOUT_EXPIRED) return submitted.length>=2;
+      if (gl.clientWaitSync(submitted[0],0,0)===gl.TIMEOUT_EXPIRED) return true;
       gl.deleteSync(submitted.shift());
     }
     return false;
@@ -287,7 +287,7 @@ export async function init(options,openMenu) {
   function tick(now) {
     if (state.busy || failed || document.hidden) return;
     // Keep the ambient mix and wind moving when paused at a viewpoint.
-    if (now-time<32 && input.resting() && view.speed<.01) return;
+    if (now-time<(mobile?64:32) && input.resting() && view.speed<.01) return;
     if (mobile && backlogged()) return;
     const dt = Math.min(.085,(now-time)/1000);
     time=now;
