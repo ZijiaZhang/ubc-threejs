@@ -4,6 +4,7 @@ import { mobile } from './device.js'
 import { features } from './features.js'
 import { leafLighting } from './leaf-light.js'
 import { plantBatch, sizePlantBatch } from './trees.js'
+import { sameInstances } from './plant-geometry.js'
 
 const path='./beds/'
 const maxBudget=mobile ? 100000 : 1050000
@@ -77,9 +78,12 @@ function foliage(map,range,transmission) {
 }
 
 const matrix=new T.Matrix4()
+const sourceID=root=>root.id
 function upload(mesh,list) {
+  const visible=mesh.visible
   sizePlantBatch(mesh,list.length)
-  if(!mesh.visible) return
+  if(!mesh.visible) return visible
+  if(sameInstances(mesh,list,sourceID)) return !visible
   for(let i=0;i<mesh.count;i++) {
     const {x,y,z,words,offset:k}=list[i]
     const angle=words[k+4]*Math.PI/32768,c=Math.cos(angle),s=Math.sin(angle)
@@ -91,6 +95,7 @@ function upload(mesh,list) {
   mesh.instanceMatrix.addUpdateRange(0,16*mesh.count)
   mesh.instanceMatrix.needsUpdate=true
   mesh.computeBoundingSphere()
+  return true
 }
 
 export async function createGardenBeds(scene,camera) {
@@ -116,7 +121,7 @@ export async function createGardenBeds(scene,camera) {
   }
   for(const m of models) {m.near=[];m.far=[]}
   const last=new T.Vector3(Infinity,0,0)
-  let roots=[],budget,nearRange,yaw,lens
+  let roots=[],budget,nearRange,yaw,lens,nextID=0
 
   // Stream by position, never by heading. The small packed rows and shared
   // prototype buffers stay cached, but only nearby plants enter the draw lists.
@@ -125,7 +130,11 @@ export async function createGardenBeds(scene,camera) {
     const close=mobile?(high?16:12):(high?26:18)
     const tiles=await Promise.all(cells.map(([name,x,z])=>{
       const d=Math.hypot(Math.max(x-point.x,point.x-x-64,0),Math.max(z-point.z,point.z-z-64,0))
-      if(d<=radius+12) return once(name,data=>({x,z,words:new Uint16Array(data)}))
+      if(d<=radius+12) return once(name,data=>{
+        const first=nextID
+        nextID+=data.byteLength/16
+        return {x,z,first,words:new Uint16Array(data)}
+      })
     }))
     const next=[],near=new Set(),far=new Set()
     for(const tile of tiles) if(tile) {
@@ -136,7 +145,7 @@ export async function createGardenBeds(scene,camera) {
         if(distance>radius+12) continue
         const scale=Math.max(words[k+5],words[k+6],words[k+7])/16384
         const reach=close*Math.min(1,.38+.59*scale)
-        next.push({x,y,z,words,offset:k,model:models[id],reach})
+        next.push({x,y,z,words,offset:k,id:tile.first+k/8,model:models[id],reach})
         far.add(id)
         if(features.plants && distance<=reach+12) near.add(id)
       }
@@ -212,12 +221,13 @@ export async function createGardenBeds(scene,camera) {
       if(root.full) {m.near.push(root);remaining-=extra}
       else m.far.push(root)
     }
+    let changed=false
     for(const m of models) {
-      if(m.full) upload(m.full,m.near)
-      if(m.shadow) upload(m.shadow,m.near)
-      if(m.view) upload(m.view,m.far)
+      if(m.full && upload(m.full,m.near) && m.full.castShadow) changed=true
+      if(m.shadow && upload(m.shadow,m.near)) changed=true
+      if(m.view && upload(m.view,m.far)) changed=true
     }
-    return true
+    return changed
   }
   return {prepare,update}
 }

@@ -4,7 +4,7 @@ import { json, unpack, texture } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { fields, restoreMeshes, restoreRows } from './plant-codec.js'
-import { geometry, staticPlant } from './plant-geometry.js'
+import { geometry, sameInstances, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
 import { leafLighting } from './leaf-light.js'
 
@@ -533,7 +533,7 @@ export async function createTrees(scene, renderer, camera) {
   const pose = new THREE.Matrix4(), tint = new THREE.Color()
   function upload(mesh, indices) {
     sizePlantBatch(mesh, indices.length)
-    if (!mesh.visible) return
+    if (!mesh.visible || sameInstances(mesh, indices, sourceID)) return
     for (let j = 0; j < mesh.count; j++) {
       const i = indices[j], k = i * 9, x = roots[3 * i], z = roots[3 * i + 2]
       pose.set(

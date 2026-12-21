@@ -6,6 +6,7 @@ import { mobile } from './device.js'
 import { onAtlasStep, renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
 import { materialCompression } from './astc-textures.js'
+import { frameTiming } from './frame-timing.js'
 
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const sum=values=>values.reduce((a,b)=>a+b,0)
@@ -13,6 +14,8 @@ const $=id=>document.getElementById(id)
 
 export function monitor(renderer,readMemory,state,camera,display) {
   const stats=$('stats'), button=$('debug')
+  const timing=frameTiming(renderer.getContext())
+  document.addEventListener('visibilitychange',timing.reset)
   let lastWrite=0, fps='–', timer
   let previousBytes=0, previousTime=performance.now(), speed=0
   const label=name=>$('feature-'+name).getAttribute('aria-label')
@@ -25,6 +28,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       if (rate!=null) stats.textContent=frame
       return
     }
+    if (rate!=null) timing.report()
     const value=readMemory(), {width,height,aa,effects,triangles,glassWalls}=display()
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
@@ -43,6 +47,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     const lines=[
       where+' · '+(state.high?'精细':'流畅')+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase(),
       frame,
+      ...timing.lines,
       ...(triangles ? ['主画面 '+(triangles.main/1e6).toFixed(2)+' · 阴影 '+(triangles.shadow/1e6).toFixed(2)+
         ' · 倒影 '+(triangles.reflection/1e6).toFixed(2)+' M'] : []),
       ...(value ? [
@@ -65,6 +70,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     }
   }
   function sync() {
+    timing.reset()
     stats.hidden=!state.debug
     button.textContent=state.debug?'已开启':'已关闭'
     button.classList.toggle('chosen',state.debug)
@@ -78,6 +84,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     if (state.debug) sample(state.busy?'准备载入':null)
   }
   function loading(stage) {
+    timing.reset()
     clearInterval(timer)
     if (!state.debug) return
     fps='–'
@@ -96,5 +103,5 @@ export function monitor(renderer,readMemory,state,camera,display) {
     sync()
   }
   sync()
-  return {sample,sync,loading,done}
+  return {sample,sync,loading,done,timing}
 }

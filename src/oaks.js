@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { json, unpack, texture, scan } from './assets.js'
 import { unpackOak } from './oak-codec.js'
-import { geometry, staticPlant } from './plant-geometry.js'
+import { geometry, sameInstances, staticPlant } from './plant-geometry.js'
 import { createLitter } from './oak-floor.js'
 import { createRoots } from './oak-roots.js'
 import { leafLighting } from './leaf-light.js'
@@ -263,13 +263,14 @@ export async function createMallOaks(scene,renderer,camera) {
           m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*rows.length),3)
           m.instanceColor.setUsage(T.DynamicDrawUsage)
         }
-        levels.push({m,s})
+        levels.push({m,s,active:[]})
         group.add(m)
       }
     }
   }
   const last=new T.Vector3(Infinity,0,0)
   const previousClip=new T.Matrix4()
+  const sourceID=row=>row.index
   let wasHigh
   function update(position,high) {
     time.value=performance.now()*.001
@@ -295,21 +296,26 @@ export async function createMallOaks(scene,renderer,camera) {
         if (moved) row.dist=Math.hypot(row.x-position.x,row.z-position.z)
         if (mobile) row.visible=frustum.intersectsBox(row.bounds)
       }
-      for(const {m,s} of levels) {
+      for(const {m,s,active} of levels) {
         if (!moved && (s.shadowOnly || s.card)) continue
-        let count=0
+        active.length=0
         if ((high||s.tier>0) && s.limits.w>0) for(const row of rows) {
           if (mobile && !s.shadowOnly && !s.card && !row.visible) continue
           const margin=mobile ? .45 : 1.5
           if (row.dist<s.limits.x-margin||row.dist>s.limits.w+margin) continue
-          m.setMatrixAt(count,row.pose)
-          if (m.instanceColor) m.setColorAt(count,row.color)
-          count++
+          active.push(row)
         }
-        m.visible=(m.count=count)>0
-        if (!m.visible) continue
-        m.instanceMatrix.needsUpdate=true
-        if (m.instanceColor) m.instanceColor.needsUpdate=true
+        m.visible=(m.count=active.length)>0
+        if (!m.visible || sameInstances(m,active,sourceID)) continue
+        for(let i=0;i<m.count;i++) {
+          m.setMatrixAt(i,active[i].pose)
+          if (m.instanceColor) m.setColorAt(i,active[i].color)
+        }
+        for(const attr of [m.instanceMatrix,m.instanceColor]) if(attr) {
+          attr.clearUpdateRanges()
+          attr.addUpdateRange(0,m.count*attr.itemSize)
+          attr.needsUpdate=true
+        }
         m.computeBoundingSphere()
         m.boundingSphere.radius+=1
       }
@@ -320,8 +326,9 @@ export async function createMallOaks(scene,renderer,camera) {
   const roots=detailed && createRoots(scene,bark,relief,trunks)
   function floor(position,sample) {
     if (!detailed) return
-    roots(position,sample)
+    const changed=roots(position,sample)
     scatter(position,sample)
+    return changed
   }
   function prepareBark(point) {
     if (detailed && trunks.some(t=>Math.hypot(point.x-t.x,point.z-t.z)<36))

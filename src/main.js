@@ -268,6 +268,7 @@ async function setup(options,openMenu) {
   function pause() {
     if (state.busy) return;
     debug.sample();
+    debug.timing.reset();
     input.reset();
     state.busy=true;
     restoreAudio=sound.enabled;
@@ -305,6 +306,7 @@ async function setup(options,openMenu) {
   function tick(now) {
     // Render every foreground animation callback, including at rest.
     if (state.busy || failed || document.hidden) return;
+    if (state.debug) debug.timing.begin();
     const dt = Math.min(.085,(now-time)/1000);
     time=now;
     input.step(dt);
@@ -324,23 +326,26 @@ async function setup(options,openMenu) {
       const exterior=buildings.stream(camera,state.distant,turning);
       const street=props.stream(camera,state.distant,turning);
       const terrain=ground.stream(camera,state.distant,turning);
-      if (terrain) trees.mall.floor(camera.position,ground.sample);
+      const rootsChanged=terrain && trees.mall.floor(camera.position,ground.sample);
       if (exterior || street || terrain) {
         light.bind();
-        light.invalidate();
+        // Ground and grass receive shadows. Only new casters change the map.
+        if (exterior || street || rootsChanged) light.invalidate();
         if (!probeDue) probeDue=now+1200;
       }
     }
     if (probeDue && now>=probeDue) {
-      // A newly streamed tile is not a camera cut. Keep exposure and TAA.
-      light.invalidate(true,false);
+      // Indirect lighting changes reflections without changing sun occlusion.
+      light.refreshProbes();
       probeDue=0;
     }
     if (trees.update(camera.position,state.distant)) light.invalidate();
     if (beds.update()) light.invalidate();
     horizon.update(camera.position,state.light);
-    draw();
     map.update();
+    if (state.debug) debug.timing.beforeDraw();
+    draw();
+    if (state.debug) debug.timing.end(light.display().shadowUpdated);
     frames++;
     if (now-start>750) {
       const fps=Math.round(1000*frames/(now-start));

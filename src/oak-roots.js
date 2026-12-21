@@ -91,11 +91,13 @@ export function createRoots(scene, bark, relief, sites) {
   group.name = 'Main Mall · oak roots'
   scene.add(group)
   return (position, sampleGround) => {
+    let changed = false
     for (const site of sites) {
       const d2 = (site.x - position.x) ** 2 + (site.z - position.z) ** 2
       let mesh = active.get(site)
       if (d2 > 58*58) {
         if (mesh) {
+          if (mesh.visible) changed = true
           group.remove(mesh)
           mesh.geometry.dispose()
         }
@@ -114,14 +116,18 @@ export function createRoots(scene, bark, relief, sites) {
         mesh.name = 'Oak roots ' + site.id
         mesh.castShadow = mesh.receiveShadow = true
         mesh.position.set(site.x, site.y, site.z)
+        changed = true
         group.add(mesh)
         active.set(site, mesh)
       }
       if (mesh) {
         const sink = T.MathUtils.smoothstep(Math.sqrt(d2), 44, 54)
-        mesh.position.y = site.y - site.radius * 1.15 * sink
+        const y = site.y - site.radius * 1.15 * sink
+        if (mesh.position.y !== y || mesh.visible !== (sink < 1)) changed = true
+        mesh.position.y = y
         mesh.visible = sink < 1
       }
     }
+    return changed
   }
 }

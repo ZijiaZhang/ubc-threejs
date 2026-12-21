@@ -181,6 +181,7 @@ export function daylight(scene, camera, renderer) {
   }
   return {
     reflection, resize, invalidate, configurePost, bind:field.bind, attach:field.attach,
+    refreshProbes:probes.request,
     bake(enabled) {
       field.enabled(enabled);
       invalidate(true);
@@ -269,6 +270,7 @@ export function daylight(scene, camera, renderer) {
     draw(reflect,key) {
       if (features.shadows && (lastPos.distanceToSquared(camera.position)>.81 || lastRotation.angleTo(camera.quaternion)>.07)) invalidate();
       const updatingShadows = renderer.shadowMap.needsUpdate;
+      display.shadowUpdated = updatingShadows;
       if (updatingShadows) {
         lastPos.copy(camera.position);
         lastRotation.copy(camera.quaternion);

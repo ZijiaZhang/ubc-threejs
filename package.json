@@ -16,6 +16,7 @@
     "test:features": "node tools/features-test.mjs",
     "test:ios-webp": "node tools/ios-webp-test.mjs",
     "test:ios-walk": "node tools/ios-buck-walk.mjs",
+    "test:ios-uploads": "node tools/ios-walk-uploads.mjs",
     "test:ios-effects": "node tools/ios-effects-test.mjs",
     "test:ios-triangles": "node tools/ios-triangle-test.mjs",
     "test:cadence": "node tools/frame-cadence-test.mjs",

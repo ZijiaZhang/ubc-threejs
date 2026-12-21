@@ -1,6 +1,31 @@
 import * as THREE from 'three'
 import { mobile } from './device.js'
 
+// Instance poses and colours are fixed by the survey. Reuse the last
+// upload when culling picks the same rows in the same order. Key by the
+// attribute so growing a batch always fills its new storage. Local row
+// offsets can be reassigned when the walker crosses a streaming boundary.
+const batches = new WeakMap()
+export function sameInstances(mesh, rows, sourceID) {
+  if (!mobile) return false
+  const attr = mesh.instanceMatrix
+  let batch = batches.get(attr)
+  if (!batch) {
+    batch = { ids: new Uint32Array(attr.count), count: -1 }
+    batches.set(attr, batch)
+  }
+  let same = batch.count === mesh.count
+  for (let i = 0; i < mesh.count; i++) {
+    const id = sourceID(rows[i])
+    if (batch.ids[i] !== id) {
+      batch.ids[i] = id
+      same = false
+    }
+  }
+  batch.count = mesh.count
+  return same
+}
+
 // All instanced batches share these immutable attributes. Cache bounds for
 // every LOD before the first upload, including levels not visible at spawn.
 function release() { this.array = null }
