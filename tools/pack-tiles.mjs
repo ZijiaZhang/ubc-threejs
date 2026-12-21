@@ -47,12 +47,14 @@ if (isMainThread) {
   assert(process.argv[2], 'Provide the source public directory')
   const source=resolve(process.argv[2])
   assert.notEqual(source,resolve('public'))
-  if (!process.env.SAMPLE) {
+  if (!process.env.SAMPLE && !process.argv.includes('--geometry-only')) {
     for (const name of ['places.json','finishes','ground','trees','compare']) {
       cpSync(join(source,name),join('public',name),{recursive:true})
     }
   }
-  const tiles=['props','buildings'].flatMap(dir=>{
+  const dirs=process.argv.includes('--buildings') ? ['buildings'] :
+    process.argv.includes('--props') ? ['props'] : ['props','buildings']
+  const tiles=dirs.flatMap(dir=>{
     mkdirSync(join('public',dir),{recursive:true})
     return readdirSync(join(source,dir)).filter(f=>f.endsWith('.bin')).map(f=>join(dir,f))
   })
@@ -65,7 +67,7 @@ if (isMainThread) {
     w.on('error',reject)
     w.on('exit',code=>code===0?resolve():reject(new Error('Worker exited '+code)))
   })))
-  for(const dir of ['props','buildings']){
+  for(const dir of dirs){
     const batch=files.filter(f=>f.startsWith(dir))
     const input=batch.reduce((s,f)=>s+sizes.get(f),0)
     const output=batch.reduce((s,f)=>s+statSync(join('public',f)).size,0)

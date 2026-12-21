@@ -2,6 +2,7 @@
 // Consume the existing canopy export. No Blender, Python or external codecs.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 import { fields, restoreMeshes, restoreRows } from '../src/plant-codec.js'
@@ -62,7 +63,8 @@ console.log('Model packs', groups.size, bytes, 'bytes')
 const first = 'fir_sapling_medium_branches_diff.png', second = 'fir_tree_01_bark_diff.png'
 const image = file => {
   const name = file.replace(/\.png$/, '.webp')
-  const path = [join(source, name), join('public/trees', name)].find(existsSync)
+  const path = [join(source, name), join('public/trees', name),
+    fileURLToPath(new URL('../public/trees/' + name, import.meta.url))].find(existsSync)
   return path && readFileSync(path)
 }
 const sapling = image(first), mature = image(second)
@@ -72,7 +74,8 @@ const cells = new Map()
 const xyz = new Float32Array(src.buffer, src.byteOffset + roots, 3 * count)
 // Multiples of the 24 m rendering bins ensure that a bin always loads in
 // original index order, independent of the network completion order.
-const span = 168
+const span = manifest.cellSize ?? 168
+assert(Number.isInteger(span) && span > 0 && span % 24 === 0, 'Invalid planting cell size')
 for (let i = 0; i < count; i++) {
   const type = src[species + i] & 127
   const x = xyz[3*i], z = xyz[3*i+2]

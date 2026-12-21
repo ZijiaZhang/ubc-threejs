@@ -62,7 +62,7 @@ async function facade(renderer, reflection) {
         metalnessFactor = .26;
         diffuseColor.rgb *= vec3(.55,.65,.68);
         normal = normalize(normal + mat3(viewMatrix)*(T*warp.x+B*warp.y)*.004);
-        if(abs(N.y)<.15 && distanceM<95.) {
+        if(opacity==1. && abs(N.y)<.15 && distanceM<95.) {
           // Project through the glass to a recessed shade and a deeper wall.
           // Broad, low-contrast folds avoid imposing synthetic window divisions.
           vec3 eye = normalize(cameraPosition-vCampus);
@@ -157,6 +157,7 @@ async function facade(renderer, reflection) {
         vec3 reflected = textureLod(localReflection, R, 9.5*roughnessFactor).rgb;
         float fresnel = pow(1.-abs(dot(V,normal)),4.);
         outgoingLight = mix(outgoingLight,reflected,.18+.54*fresnel);
+        if(opacity<1.) diffuseColor.a = mix(opacity,.85,fresnel);
       }
       #include <opaque_fragment>`);
   };
@@ -167,12 +168,12 @@ async function facade(renderer, reflection) {
 // free-standing rectangular panes. Leave glass rails, fanlights, roofs and
 // curtain walls spanning several storeys alone. A room keeps its light as
 // tiles stream in and out. No extra GPU attribute or texture is required.
-export function markWindows(g, origin) {
+export function markWindows(g, origin, count=g.index.count) {
   const ids = g.index.array, {position,finish,normal} = g.attributes;
   const p = position.array, f = finish.array;
   const uses = new Uint8Array(position.count);
-  for (let i=0;i<ids.length;i++) uses[ids[i]]++;
-  for (let i=0;i+5<ids.length;i+=3) {
+  for (let i=0;i<count;i++) uses[ids[i]]++;
+  for (let i=0;i+5<count;i+=3) {
     const a=ids[i], b=ids[i+1], c=ids[i+2], d=ids[i+5];
     if (f[4*a+3]!==1 || ids[i+3]!==a || ids[i+4]!==c ||
         uses[a]!==2 || uses[c]!==2 || uses[b]!==1 || uses[d]!==1 || normal.array[3*a+1]!==0) continue;
@@ -202,12 +203,32 @@ export function markWindows(g, origin) {
 
 function meshFor(row, buffer, material, full) {
   const geometry = decode(buffer);
-  if (full) markWindows(geometry,row.origin);
+  // Only KLIB's outer screens and HORT's greenhouse have separate glass
+  // over real interiors. Keep them out of the simulated room lighting.
+  let opaque = geometry.index.count;
+  if (row.glazing) {
+    const counts = row.glazing.map(group => 3*group[full ? 1 : 2]);
+    opaque -= counts.reduce((a,b)=>a+b,0);
+    geometry.addGroup(0,opaque,0);
+    let offset = opaque;
+    counts.forEach((count,i)=>{
+      if (count) geometry.addGroup(offset,count,i+1);
+      offset += count;
+    });
+    material = [material,...row.panes];
+  }
+  if (full) markWindows(geometry,row.origin,opaque);
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   const mesh = new T.Mesh(geometry, material);
   mesh.name = row.code;
   mesh.position.fromArray(row.origin);
   mesh.castShadow = mesh.receiveShadow = true;
+  if (row.glazing) {
+    // The depth pass otherwise turns the entire greenhouse roof opaque.
+    // Only the frames and solids should shadow the benches and plants.
+    mesh.onBeforeShadow = ()=>geometry.setDrawRange(0,opaque);
+    mesh.onAfterShadow = ()=>geometry.setDrawRange(0,Infinity);
+  }
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
   return mesh;
@@ -257,6 +278,16 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   for (const row of rows) {
     row.box = new T.Box3(new T.Vector3().fromArray(row.bounds),new T.Vector3().fromArray(row.bounds,3));
     row.world = row.box.clone().translate(new T.Vector3(...row.origin));
+    if (row.glazing) {
+      row.panes = row.glazing.map(([opacity])=>{
+        const pane = material.clone();
+        pane.onBeforeCompile = material.onBeforeCompile;
+        pane.transparent = true;
+        pane.depthWrite = false;
+        pane.opacity = opacity;
+        return pane;
+      });
+    }
     const chart = walls.faces[row.uid];
     if (chart) {
       // Only the chart transforms vary by building. Share the shader and

@@ -91,7 +91,7 @@ function distance(cell, x, z) {
 // Exact cells are immutable. Only the dense central sectors subdivide.
 // Their measured bounds overlap where a triangle crosses a split line.
 export function terrainCells(scene, rows, material, fallback, turf, growth) {
-  const sectors = new Map(), byName = new Map(), cells = []
+  const sectors = new Map(), byName = new Map(), cells = [], overlaps = new Map()
   for (const [name, tiles] of rows) {
     const [, col, row] = name.split('_')
     const i = +col - 5, j = 12 - row
@@ -102,19 +102,36 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       const cell = { name: name + '.' + index, sector, x0, z0, x1, z1, retry: 0 }
       sector.tiles.push(cell)
       cells.push(cell)
+      // Some finished paths cross a survey sector edge. Index those faces
+      // in the adjacent walking grid too, sharing the one loaded mesh.
+      for (let u = Math.floor(x0 / WIDTH); u * WIDTH < x1; u++) {
+        for (let v = Math.floor(z0 / WIDTH); v * WIDTH < z1; v++) {
+          if (u === i && v === j) continue
+          const id = key(u, v)
+          if (!overlaps.has(id)) overlaps.set(id, [])
+          const extra = { x0, z0, x1, z1, x: u * WIDTH, z: v * WIDTH }
+          overlaps.get(id).push(extra)
+          if (!cell.overlaps) cell.overlaps = []
+          cell.overlaps.push(extra)
+        }
+      }
     }
   }
 
-  function query(x, z) {
-    const sector = sectors.get(key(Math.floor(x / WIDTH), Math.floor(z / WIDTH)))
-    if (!sector) return null
+  function find(tiles, x, z) {
+    if (!tiles) return null
     let best = null
-    for (const cell of sector.tiles) {
+    for (const cell of tiles) {
       if (!cell.sample || x < cell.x0 || z < cell.z0 || x > cell.x1 || z > cell.z1) continue
       const hit = cell.sample(x, z)
       if (hit && (!best || hit.order < best.order)) best = hit
     }
     return best
+  }
+
+  function query(x, z) {
+    const id = key(Math.floor(x / WIDTH), Math.floor(z / WIDTH))
+    return find(sectors.get(id)?.tiles, x, z) ?? find(overlaps.get(id), x, z)
   }
 
   function sample(x, z) {
@@ -167,6 +184,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       if (cell.x0 < -46 && cell.x1 > -75 && cell.z0 < -16 && cell.z1 > -46) gradeSedgewick(data,cell.name)
       cell.mesh = meshFor(cell, data, material)
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
+      if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = sampler(extra.x, extra.z, data)
       scene.add(cell.mesh)
       cell.sector.loaded++
       if (d <= (high ? 144 : 100)) changedLawn = true
@@ -193,6 +211,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
         scene.remove(cell.mesh)
         cell.mesh.geometry.dispose()
         cell.mesh = cell.sample = null
+        if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = null
         cell.sector.loaded--
       }
       if (!cell.mesh && distance(cell, fx, fz) <= (facing ? 44 : 37)) close.push(cell)

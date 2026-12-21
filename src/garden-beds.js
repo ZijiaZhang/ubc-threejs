@@ -1,0 +1,203 @@
+import * as T from 'three'
+import { inView, json, unpack } from './assets.js'
+import { mobile } from './device.js'
+import { leafLighting } from './leaf-light.js'
+
+const path='./beds/'
+const maxBudget=mobile ? 340000 : 1050000
+
+function prototype(buffer,{n,faces}) {
+  const g=new T.BufferGeometry(), start=faces*6
+  g.setIndex(new T.BufferAttribute(new Uint16Array(buffer,0,faces*3),1))
+  g.setAttribute('position',new T.BufferAttribute(new Int16Array(buffer,start,3*n),3,true))
+  g.setAttribute('normal',new T.BufferAttribute(new Int8Array(buffer,start+6*n,3*n),3,true))
+  g.setAttribute('pigment',new T.BufferAttribute(new Uint8Array(buffer,start+9*n,4*n),4,true))
+  return g
+}
+
+// Keep the same footprint from above and from either side of the path.
+// Each projection comes from a different depth pass over the Blender mesh.
+function projections(span) {
+  const g=new T.BufferGeometry(), p=[],uv=[],normals=[],index=[]
+  for(const [i,[u,v,w]] of [[0,1,2],[2,1,0],[0,2,1]].entries()) {
+    for(const [x,y] of [[0,0],[1,0],[1,1],[0,1]]) {
+      const xyz=[0,0,0]
+      xyz[u]=(x-.5)*span
+      xyz[v]=(y-.5)*span
+      p.push(...xyz)
+      xyz[w]=span*.45
+      normals.push(...new T.Vector3(...xyz).normalize().toArray())
+      uv.push(x,(i+y)/3)
+    }
+    const j=i*4
+    // Only XY has positive winding toward the projection axis.
+    if(i===0) index.push(j,j+1,j+2,j,j+2,j+3)
+    else index.push(j,j+2,j+1,j,j+3,j+2)
+  }
+  g.setAttribute('position',new T.Float32BufferAttribute(p,3))
+  g.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  g.setIndex(index)
+  return g
+}
+
+function foliage(map,range,transmission) {
+  const m=new T.MeshLambertMaterial({side:T.DoubleSide,map,alphaTest:map ? .23 : 0})
+  m.customProgramCacheKey=()=>map?'bed-view':'bed-leaf'
+  m.onBeforeCompile=shader=>{
+    shader.fragmentShader=leafLighting(shader.fragmentShader,false)
+    if(map) {
+      shader.uniforms.bedRange=range
+      shader.uniforms.bedTransmission={value:transmission}
+      shader.fragmentShader='uniform float bedRange,bedTransmission;\n'+shader.fragmentShader.replace(
+        '#include <map_fragment>',`
+          vec4 tint=texture2D(map,vMapUv);
+          tint.rgb/=max(tint.a,.001);
+          diffuseColor.rgb*=tint.rgb*tint.rgb;
+          diffuseColor.a*=tint.a;
+          float fade=smoothstep(.84*bedRange,bedRange-1.,length(vViewPosition));
+          if(fade>fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))))) discard;
+        `)
+    } else {
+      // Blender's LeafTint alpha controls transmitted sunlight. Stems are
+      // opaque and must not be discarded when that channel is zero.
+      shader.vertexShader='attribute vec4 pigment; varying vec4 vPigment;\n'+shader.vertexShader
+        .replace('#include <color_vertex>','vPigment=vec4(pigment.rgb*pigment.rgb,pigment.a);')
+      shader.fragmentShader='varying vec4 vPigment;\n'+shader.fragmentShader
+        .replace('#include <color_fragment>','diffuseColor.rgb*=vPigment.rgb;')
+    }
+    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',`
+      leafT=diffuseColor.rgb*${map?'bedTransmission':'vPigment.a'};
+      #include <lights_fragment_begin>
+    `)
+  }
+  return m
+}
+
+const matrix=new T.Matrix4()
+function upload(mesh,list) {
+  mesh.count=list.length
+  mesh.visible=mesh.count>0
+  if(!mesh.visible) return
+  for(let i=0;i<list.length;i++) {
+    const {x,y,z,words,offset:k}=list[i]
+    const angle=words[k+4]*Math.PI/32768,c=Math.cos(angle),s=Math.sin(angle)
+    const a=words[k+5]/16384,b=words[k+6]/16384,d=words[k+7]/16384
+    matrix.set(a*c,0,d*s,x, 0,b,0,y, -a*s,0,d*c,z, 0,0,0,1)
+    mesh.setMatrixAt(i,matrix)
+  }
+  mesh.instanceMatrix.clearUpdateRanges()
+  mesh.instanceMatrix.addUpdateRange(0,16*mesh.count)
+  mesh.instanceMatrix.needsUpdate=true
+  mesh.computeBoundingSphere()
+}
+
+export async function createGardenBeds(scene,camera) {
+  const {models,size,cells}=await json(path+'index.json')
+  const group=new T.Group(), range={value:0}
+  group.name='GardenBeds'
+  scene.add(group)
+  const leaves=foliage(null,range)
+  const resources=new Map()
+  function once(file,decode) {
+    if(!resources.has(file)) resources.set(file,unpack(path+file+'.bin').then(decode)
+      .catch(e=>{resources.delete(file);throw e}))
+    return resources.get(file)
+  }
+  function batch(m,g,material,near) {
+    const capacity=near ? Math.min(m.count,Math.floor(maxBudget/m.faces)) : m.count
+    const mesh=new T.InstancedMesh(g,material,capacity)
+    mesh.name=m.name+(near?'':' • distance')
+    mesh.visible=false
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    mesh.receiveShadow=mesh.castShadow=true
+    group.add(mesh)
+    return mesh
+  }
+  for(const m of models) {m.near=[];m.far=[]}
+  const last=new T.Vector3(Infinity,0,0)
+  let roots=[],budget,nearRange,yaw,lens
+
+  // Stream by position, never by heading. The small packed rows and shared
+  // prototype buffers stay cached, but only nearby plants enter the draw lists.
+  async function prepare(point,distant,high) {
+    const radius=distant?140:92
+    const close=mobile?(high?16:12):(high?26:18)
+    const tiles=await Promise.all(cells.map(([name,x,z])=>{
+      const d=Math.hypot(Math.max(x-point.x,point.x-x-64,0),Math.max(z-point.z,point.z-z-64,0))
+      if(d<=radius+12) return once(name,data=>({x,z,words:new Uint16Array(data)}))
+    }))
+    const next=[],near=new Set(),far=new Set()
+    for(const tile of tiles) if(tile) {
+      const {words}=tile
+      for(let k=0;k<words.length;k+=8) {
+        const id=words[k],x=tile.x+(words[k+1]+.5)/1024,y=words[k+2]/512,z=tile.z+(words[k+3]+.5)/1024
+        const distance=Math.hypot(x-point.x,z-point.z)
+        if(distance>radius+12) continue
+        const scale=Math.max(words[k+5],words[k+6],words[k+7])/16384
+        const reach=close*Math.min(1,.38+.59*scale)
+        next.push({x,y,z,words,offset:k,model:models[id],reach})
+        far.add(id)
+        if(distance<=reach+12) near.add(id)
+      }
+    }
+    await Promise.all([
+      ...Array.from(near,id=>once('m'+id,data=>{
+        const m=models[id]
+        m.full=batch(m,prototype(data,m),leaves,true)
+      })),
+      ...Array.from(far,id=>once('v'+id,data=>{
+        const m=models[id]
+        const map=new T.DataTexture(new Uint8Array(data),size,3*size)
+        map.magFilter=T.LinearFilter
+        map.minFilter=T.LinearMipmapLinearFilter
+        map.generateMipmaps=true
+        map.needsUpdate=true
+        m.view=batch(m,projections(m.span),foliage(map,range,m.transmission),false)
+      })),
+    ])
+    roots=next
+    budget=high ? maxBudget : Math.floor(maxBudget*.62)
+    nearRange=close
+    range.value=radius
+    last.x=Infinity
+  }
+
+  function update() {
+    const eye=camera.position,f=camera.projectionMatrix.elements[0]
+    if(last.distanceToSquared(eye)<.36 && Math.abs(camera.rotation.y-yaw)<.1 && lens===f) return false
+    last.copy(eye)
+    yaw=camera.rotation.y
+    lens=f
+    for(const m of models) m.near.length=m.far.length=0
+    const close=[]
+    for(const root of roots) {
+      const {x,z,model:m}=root
+      const d=Math.hypot(x-eye.x,z-eye.z)
+      if(d>range.value || d>8 && !inView(camera,x,z,x,z,4+.18*d)) continue
+      if(d<nearRange+1 && m.full && d<=root.reach+(root.full?1:0)) {
+        root.rank=d-(root.full ? .75 : 0)
+        close.push(root)
+      } else {
+        root.full=false
+        m.far.push(root)
+      }
+    }
+    // Preserve the entire planted bed when a dense patch exhausts the near
+    // budget. Retain full geometry for the closest plants first.
+    close.sort((a,b)=>a.rank-b.rank)
+    let remaining=budget
+    for(const root of close) {
+      const m=root.model
+      root.full=m.faces<=remaining
+      if(root.full) {m.near.push(root);remaining-=m.faces}
+      else m.far.push(root)
+    }
+    for(const m of models) {
+      if(m.full) upload(m.full,m.near)
+      if(m.view) upload(m.view,m.far)
+    }
+    return true
+  }
+  return {prepare,update}
+}

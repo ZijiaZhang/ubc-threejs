@@ -48,6 +48,13 @@ for (const [tier,x,y] of read('props/index.json')) {
 assert.equal(read('props/cells/heights.json').length,casters)
 for (const [name,tiles] of read('ground/cells/index.json'))
   tiles.forEach((_,i)=>check('ground/cells/'+name+'.'+i+'.bin'))
+const garden=read('beds/index.json')
+assert.equal(garden.models.reduce((n,m)=>n+m.count,0),36388)
+for (const [file] of garden.cells) check('beds/'+file+'.bin')
+for (const i of garden.models.keys()) {
+  check('beds/m'+i+'.bin')
+  check('beds/v'+i+'.bin')
+}
 const plants=read('trees/cells/index.json')
 for (const {name} of plants.cells) check('trees/cells/'+name+'.bin')
 for (const model of plants.models) {

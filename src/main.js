@@ -5,6 +5,7 @@ import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
 import { createProps } from './props.js';
 import { createTrees } from './trees.js';
+import { createGardenBeds } from './garden-beds.js';
 import { Soundscape } from './sound.js';
 import { walker, footprints } from './walk.js';
 import { json, traffic, streamScans } from './assets.js';
@@ -84,9 +85,10 @@ export async function init(options,openMenu) {
       first[key]=T.MathUtils.degToRad(T.MathUtils.clamp(degrees,-limit,limit));
   }
   if (options.pose) Object.assign(first,options.pose);
-  const [ground,props,buildings,trees] = await Promise.all([
+  const [ground,props,buildings,trees,beds] = await Promise.all([
     createGround(scene,renderer),createProps(scene,renderer,light.reflection,light.attach),
     createBuildings(scene,renderer,light.reflection,camera),createTrees(scene,renderer,camera),
+    createGardenBeds(scene,camera),
     light.setSky(state.gold,first,state.distant)
   ]);
   ground.setOaks(trees.mall.trunks);
@@ -135,6 +137,7 @@ export async function init(options,openMenu) {
     pending = Promise.all([
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
+      beds.prepare(point,state.distant,state.high),
     ]).then(()=>{
       trees.mall.floor(point,ground.sample);
       scanDirty=true;
@@ -152,6 +155,7 @@ export async function init(options,openMenu) {
   }
   function reveal() {
     if (failed) return;
+    beds.update();
     horizon.update(camera.position,state.gold);
     light.invalidate(true);
     props.reflect(camera,state.high,state.gold);
@@ -288,6 +292,7 @@ export async function init(options,openMenu) {
       probeDue=0;
     }
     if (trees.update(camera.position,state.distant)) light.invalidate();
+    if (beds.update()) light.invalidate();
     horizon.update(camera.position,state.gold);
     props.reflect(camera,state.high,state.gold);
     light.draw();

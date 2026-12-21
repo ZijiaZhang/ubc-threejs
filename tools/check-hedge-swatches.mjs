@@ -1,4 +1,4 @@
-// Run from the repo root. Pass the Blender Build/Post/Three/Props directory
+// Run from the repo root. Pass test-results/modular/props-cache
 // for a per-material comparison with the evaluated site.json/site.raw export.
 import assert from 'node:assert/strict'
 import { readFileSync, openSync, readSync, closeSync } from 'node:fs'
@@ -61,14 +61,21 @@ for (const [group, set] of Object.entries({ hedgeSwatches, leafSwatches })) {
   console.log(group, set.size, 'signatures,', faces, 'triangles')
 }
 console.log('Checked',total,'triangles in',packs,'packs',{crowns,blades,touched})
-assert.equal(crowns,37981)
+// Many of the old masses have been replaced by individual shrub meshes
+// and 96 authored beds. Exercise the remaining instanced crown topology.
+assert.equal(crowns,5279)
+const garden=read('public/beds/index.json')
+assert.equal(garden.models.length,37)
+assert.equal(garden.models.reduce((n,m)=>n+m.count,0),36388)
+assert.equal(garden.models.reduce((n,m)=>n+m.count*m.faces,0),25460480)
 assert.equal(blades,1442)
 assert.equal(counts.get(0x425e280a),88820)
 
 // Mirror the colour and family assignments in props_pack.py.
 function swatch([name, r, g, b, family]) {
   const label = name.toLowerCase().split(' | ').at(-1)
-  if (/^(pond|water|reflected sky|reflecting water|olive water|riffle|water glint|eye)$/.test(label)) family = 6
+  if (name==='Nursery | Broadleaf shrubs') family=8
+  else if (/^(pond|water|reflected sky|reflecting water|olive water|riffle|water glint|eye)$/.test(label)) family = 6
   else if (/^(water spray|aerated crests|spray|drops)$/.test(label)) family = 7
   else if (label === 'weathered plaza units') family = 9
   else if (/leaf|leaves|hedge|flower|grass|evergreen|foliage|sprays?|salal|fern|ivy|sedge|turf/.test(label)) family = 8
@@ -80,6 +87,8 @@ function swatch([name, r, g, b, family]) {
 const dir = process.argv[2]
 if (dir) {
   const { materials, objects } = read(join(dir, 'site.json'))
+  const tintedPlants = new Set(['Wells | Summer foliage','Entrance | Grass verge',
+    'Glasshouse | Foliage','Bosque | Sedge leaves','Scarfe lane | Leaves','Nursery | Broadleaf shrubs'])
   const keys = materials.map(swatch)
   const source = new Map([...selected].map(k => [k, 0]))
   const fd = openSync(join(dir, 'site.raw'), 'r')
@@ -113,7 +122,7 @@ if (dir) {
       for (let j = 0; j < m; j++) {
         const rgb = tint(3*j), key = rgb*256 + (keys[ids[j]] & 255)
         if (!selected.has(key) || tint(3*j+1) !== rgb || tint(3*j+2) !== rgb) continue
-        assert.equal(materials[ids[j]][0], 'Wells | Summer foliage')
+        assert(tintedPlants.has(materials[ids[j]][0]), 'Unexpected foliage alias: '+materials[ids[j]][0])
         source.set(key, source.get(key) + 1)
         summer++
       }

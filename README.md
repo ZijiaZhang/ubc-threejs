@@ -10,7 +10,7 @@
 
 ## 傍晚漫步
 
-[玫瑰园黄杨近景](https://zijiazhang.github.io/ubc-threejs/?view=boxwood&light=gold) · [巴伯学习中心西入口](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=gold) · [Orchard Commons 台阶](https://zijiazhang.github.io/ubc-threejs/?view=steps&light=gold)
+[Scarfe 前的 Main Mall 步道](https://zijiazhang.github.io/ubc-threejs/?view=scarfe&light=gold) · [玫瑰园黄杨近景](https://zijiazhang.github.io/ubc-threejs/?view=boxwood&light=gold) · [巴伯学习中心西入口](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=gold) · [Orchard Commons 台阶](https://zijiazhang.github.io/ubc-threejs/?view=steps&light=gold)
 
 傍晚档沿用 Blender 的 2026 年 7 月 15 日温哥华时间 20:15。太阳真方位约 294.31°，高度 7.55°。场景网格方位为 294.50°。天空亮斑、实时投影和四次反弹的地面、墙面及间接光使用同一方向。部分门廊和室内有暖光，西入口的局部投光采用无阴影近似。
 
@@ -65,7 +65,7 @@ npm run dev
 
 ## 按位置加载
 
-以 1440 × 860 桌面浏览器、默认 Main Mall 日间出生点为例，本地构建从开始到可以行走约需 50 MiB，此前约 192 MiB。这里按浏览器报告的资源响应体字节数统计。原地停留时，当前视野内的远处细节、投影以及周围的高清材质仍会继续下载。停留约 4 秒后的本地累计值约 112 MiB。实际用量取决于视角、路线、网络和缓存。
+以 1440 × 860 桌面浏览器、默认 Main Mall 日间出生点为例，本地构建从开始到可以行走约需 50 MiB，此前约 192 MiB。这里按浏览器报告的资源响应体字节数统计。原地停留时，当前视野内的远处细节、投影以及周围的高清材质仍会继续下载。停留约 4 秒后的本地累计值约 114 MiB。实际用量取决于视角、路线、网络和缓存。
 
 - 地形、街具、植被和两套烘焙光照分开索引。移动每 8 米更新附近的资源，转身时优先加载新视野。地图跳转会优先准备目的地的碰撞和地面数据。
 - 透光叶片、法线和脚下的地面使用原始贴图。远处表面先使用从原图提取的纹理层级，靠近时加载原分辨率。大图被切成不超过 960 KiB 的分片，按顺序拼回原文件再解码。
@@ -75,7 +75,9 @@ npm run dev
 
 主菜单的 44 张昼夜预览来自真实场景。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄，完成后再次构建。
 
-`public/` 包含运行所需的模型、纹理、地形和两套烘焙光照。建筑和街具按区块加载，浏览器使用 `src/tile-codec.js` 无损还原网格。开发和部署无需 Blender 或 Unreal Engine。仓库已包含分包结果。若要重建这些资源，可使用[分包前的素材版本](https://github.com/ZijiaZhang/ubc-threejs/tree/96e8c1f/public)，并按照 `tools/pack-*.mjs` 的输入路径生成各类小包。旧版输入不含上述傍晚光和绿篱更新。重建时，先用源工程中的 `Three/tools/bake_evening.py` 生成傍晚数据，再与日间和深度数据一起交给 `tools/pack-field.mjs`。绿篱使用 `Scripts/Export_Boxwood.py` 输出的 body.bin，在街具分包后执行 `node tools/pack-boxwood.mjs <body.bin>`。运行 `node tools/check-hedge-swatches.mjs` 可校验植被分包和细分结果。
+网页从模块化 Blender 主场景读取 434 栋建筑、266 个地块、街具、树位以及 96 处花坛。Main Mall 沿用 UE5 红橡网格，位置、树高和朝向来自新版测绘数据。网页复用原有扫描贴图和天空全景。建筑与街具分区后，浏览器使用 `src/tile-codec.js` 无损还原网格。
+
+`public/` 已包含全部运行资源。仅在重新导入场景时才需要源工程及专用模型，参见[导入、烘焙和校验](tools/campus/README.md)。
 
 推送到 `main` 会触发 [GitHub Pages 工作流](.github/workflows/pages.yml)。Ubuntu 构建任务检查关键文件和站点体积后发布 `dist/`。也可以在 Actions 中手动运行。
 

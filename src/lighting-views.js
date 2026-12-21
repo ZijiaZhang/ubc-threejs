@@ -1,5 +1,6 @@
 // Fixed, walkable cameras shared with the indirect-light comparison page.
 export const lightingViews = {
+  scarfe: {x:116.93,z:332.71,yaw:.04633,pitch:-.09846,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},
   boxwood: {x:-194.9413,z:-287.0452,yaw:-1.47,pitch:-.485,name:'Rose Garden',zh:'玫瑰园'},
   steps: {x:131.23,z:704.89,yaw:.065,pitch:-.58,name:'Orchard Commons',zh:'果园宿舍'},
   portal: {x:42,z:-53,yaw:-1.08,pitch:.17,name:'Irving K. Barber Learning Centre',zh:'巴伯学习中心'},

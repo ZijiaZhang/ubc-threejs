@@ -222,7 +222,10 @@ export function daylight(scene, camera, renderer) {
       if (renderer.shadowMap.type!==type) {
         // Switching between comparison and regular depth samplers also
         // changes the shader defines for materials already in the scene.
-        scene.traverse(o=>{if(o.material) o.material.needsUpdate=true;});
+        scene.traverse(({material})=>{
+          if (Array.isArray(material)) material.forEach(m=>{m.needsUpdate=true;});
+          else if (material) material.needsUpdate=true;
+        });
       }
       renderer.shadowMap.type = type;
       sun.shadow.mapSize.set(size,size);

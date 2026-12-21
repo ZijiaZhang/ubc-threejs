@@ -1,0 +1,219 @@
+"""Bake two hemispheres of multi-bounce irradiance. Requires embreex, numpy, scipy, Pillow."""
+from concurrent.futures import ThreadPoolExecutor
+from itertools import chain
+from pathlib import Path
+from time import perf_counter
+import os
+import gzip
+import json
+import struct
+
+import numpy as np
+from embreex.mesh_construction import TriangleMesh
+from embreex.rtcore_scene import EmbreeScene
+from scipy.ndimage import gaussian_filter, distance_transform_edt
+from scipy.spatial import ConvexHull
+
+ROOT = Path(__file__).resolve().parents[2]
+RAW = Path(os.environ.get('CAMPUS_RAW', ROOT / 'test-results/modular/raw')).resolve()
+W, H, STEP = 1536, 1792, 2
+X0, Z0 = -896, -768
+# Three azimuth runs east to south. July 15 2026, 20:15 PDT at UBC:
+# grid bearing 294.50202 minus 90 degrees, see the Blender July evening preset.
+LIGHTS = {'sun': (159, 32), 'gold': (204.50202, 7.54718)}
+BOUNCES = 4
+START = perf_counter()
+
+
+def log(*args):
+    print(f'{perf_counter()-START:.1f}s', *args, flush=True)
+
+
+def unpack(path, ground=False):
+    data = gzip.decompress(path.read_bytes())
+    n, count = struct.unpack_from('<II', data)
+    vertices = np.frombuffer(data, '<f4', 3*n, 12 if ground else 8).reshape(-1, 3)
+    offset = (12 + 12*n) if ground else (8 + 16*n + (3*n+3)//4*4)
+    faces = np.frombuffer(data, '<u2' if n < 65536 else '<u4', count, offset).reshape(-1, 3)
+    if ground:
+        ids = np.frombuffer(data, 'u1', n*2, len(data)-2*n)[::2][faces[:, 0]]
+        table = np.full((256, 3), [149, 137, 126], 'u1')
+        table[[0, 2, 3, 4, 5, 7, 8]] = [102, 125, 64]
+        table[[11, 13, 14, 15, 21, 22, 23]] = [84, 82, 81]
+        table[[18, 19]] = [48, 68, 72]
+        table[16] = [154, 119, 97]
+        color = table[ids]
+    else:
+        finish = np.frombuffer(data, 'u1', 4*n, 8+12*n).reshape(-1, 4)[faces[:, 0]]
+        color = finish[:, :3].copy()
+        # Diffuse reflectance only. The separate environment pass handles specular return.
+        color[finish[:, 3] == 1] = [55, 69, 78]
+        metal = finish[:, 3] == 2
+        color[metal] = np.round(color[metal]*.69).astype('u1')
+    return vertices, faces, color
+
+
+def terrain():
+    folder = RAW / 'ground'
+    for tile in json.loads((folder / 'tiles.json').read_bytes()):
+        yield unpack(folder / (tile+'.ubg'), True)
+
+
+def detailed_facade(b):
+    x, _, z = b['origin']
+    return (-410 < z < 850 and abs(x - .532*z + 50) < 85) or b['code'] in ('IBLC','NEST')
+
+
+def opaque_building(b, detailed=True):
+    """The last index groups are transmissive panels, in front of solid geometry."""
+    suffix = '.bin' if detailed else '-far.bin'
+    v, f, c = unpack(RAW / 'buildings' / (b['uid'] + suffix))
+    transparent = sum(row[1 if detailed else 2] for row in b.get('glazing', []))
+    if transparent:
+        if transparent >= len(f):
+            raise ValueError("No opaque geometry left for " + b['uid'])
+        f, c = f[:-transparent], c[:-transparent]
+    return v, f, c
+
+
+def occluders():
+    folder = RAW / 'buildings'
+    for b in json.loads((folder / 'index.json').read_bytes()):
+        # Preserve recesses, window frames and overhangs around Main Mall.
+        detailed = detailed_facade(b)
+        v, f, c = opaque_building(b, detailed)
+        yield v + np.float32(b['origin']), f, c
+    folder = RAW / 'props'
+    for tier, i, j, *_ in json.loads((folder / 'index.json').read_bytes()):
+        if tier == 0:
+            yield unpack(folder / f'0_{i}_{j}.bin')
+    # Use the same inventory, heights and scales as src/trees.js. The
+    # modular Blender export has no separate Tree_Inventory.csv.
+    if __package__:
+        from .oak_occluders import mall_meshes, planting
+    else:
+        from oak_occluders import mall_meshes, planting
+    sites, roots, proxies = planting(RAW / 'trees')
+    yield from mall_meshes(sites, roots)
+    if not len(proxies):
+        return
+    # Trace a reduced ellipsoid around each remaining crown's dense core.
+    x, floor, z, h, w = proxies.T
+    center = np.stack([x, floor+h*.665, z], 1)
+    radius = np.stack([w*.405, h*.302, w*.405], 1)
+    i = np.arange(30)
+    a, b = 2.399963*i, (i+.5)/len(i)*2-1
+    unit = np.stack([np.cos(a)*np.sqrt(1-b*b), b, np.sin(a)*np.sqrt(1-b*b)], 1)
+    v = center[:,None,:] + radius[:,None,:]*unit
+    f = ConvexHull(unit).simplices + np.arange(len(x))[:,None,None]*len(unit)
+    yield v.reshape(-1,3), f.reshape(-1,3), np.full((f.size//3,3), [83,110,47], 'u1')
+
+
+def mesh(scene, items):
+    pos, idx, colors, offset = [], [], [], 0
+    for v, f, c in items:
+        if c.shape not in ((len(f), 3), (len(f), 6)) or c.dtype != np.uint8:
+            raise ValueError('Expected one uint8 RGB or RGB + transmittance per triangle')
+        pos.append(v)
+        idx.append(f.astype('i4') + offset)
+        colors.append(c)
+        offset += len(v)
+    log('Building BVH', offset, 'vertices')
+    geom = TriangleMesh(scene, np.ascontiguousarray(np.concatenate(pos), 'f4'), np.concatenate(idx))
+    if all(c.shape[1] == 3 for c in colors):
+        return geom, np.concatenate(colors)
+    # Keep Embree's face order. Buildings, ground and bark without explicit
+    # diffuse transmittance have zeroes in the last three channels.
+    palette = np.zeros((sum(map(len, colors)), 6), dtype='u1')
+    row = 0
+    for c in colors:
+        palette[row:row+len(c), :c.shape[1]] = c
+        row += len(c)
+    return geom, palette
+
+
+def sunlight(azimuth, elevation):
+    a, b = np.deg2rad([azimuth, elevation])
+    return np.float32([[np.cos(a)*np.cos(b), np.sin(b), np.sin(a)*np.cos(b)]])
+
+
+def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
+    if __package__:
+        from .transport import DiffuseTransport
+    else:
+        from transport import DiffuseTransport
+    scene = EmbreeScene()
+    ground, tint0 = mesh(scene, terrain())
+    zz, xx = np.mgrid[:H,:W]
+    origins = np.stack([X0+(xx+.5)*STEP, np.full_like(xx, 220), Z0+(zz+.5)*STEP], -1)
+    origins = origins.astype('f4').reshape(-1, 3)
+    floor = 220-scene.run(origins, np.float32([[0,-1,0]]), query='DISTANCE')
+    probes = np.flatnonzero(floor > -5)
+    origins[:, 1] = floor + 1.65
+    # Embree scenes through this binding are immutable after first use.
+    world = EmbreeScene()
+    geometry, palette = mesh(world, chain(terrain(),occluders()))
+    world.run(origins[probes[:1]], np.float32([[0,1,0]]))
+    log(len(probes), 'probes', len(palette), 'triangles')
+    suns = [sunlight(*p) for p in LIGHTS.values()]
+    tracer = DiffuseTransport(world,palette,suns,bounces=bounces,gold_only=gold_only)
+    # RGB irradiance integrated over the upper/lower hemisphere for each sky.
+    result = np.zeros((H*W, 14), 'f4')
+    nup, ndown = 72, 40
+    n = nup + ndown
+    theta = np.float32(np.arange(n)*2.399963)
+    elev = np.float32(np.r_[(np.arange(nup)+.5)/nup, -(np.arange(ndown)+.5)/ndown])
+    # Integrate each hemisphere with a blend of cosine and uniform weights.
+    # A wall also uses both lobes, so retain some near-horizontal radiance.
+    weights = .35 + 1.3 * np.abs(elev)
+
+    def trace(ids):
+        rng = np.random.default_rng(ids[0])
+        az = theta + rng.random((len(ids),1), dtype='f4') * 6.283185
+        y = elev + (rng.random((len(ids), n), dtype='f4')-.5) * np.float32(np.where(elev>0,1/nup,1/ndown))
+        radial = np.sqrt(np.maximum(0,1-y*y))
+        d = np.stack([np.cos(az)*radial, y, np.sin(az)*radial],-1)
+        rays = d.reshape(-1,3)
+        start = np.repeat(origins[ids], n, axis=0)
+        r, energy = tracer.trace(start,rays,rng,far=105.)
+        sky = (r>=105.).reshape(-1,n)[:, :nup]
+        result[ids,0] = (sky*weights[:nup]).mean(1)
+        # Eliminate indoor probes so building walls don't sample black values.
+        result[ids,1] = (sky.mean(1)>.035)
+        weighted = energy.reshape(-1,n,2,3)
+        weighted *= weights[None,:,None,None]
+        result[ids,2:] = np.stack((weighted[:,:nup].mean(1),weighted[:,nup:].mean(1)),axis=2).reshape(-1,12)
+
+    with ThreadPoolExecutor(8) as pool:
+        blocks = np.array_split(probes, len(probes)//2048+1)
+        for i,_ in enumerate(pool.map(trace, blocks)):
+            if i%50 == 0:
+                log('tracing', i, '/', len(blocks))
+
+    field = result.reshape(H,W,-1)
+    good = field[:,:,1] > 0
+    nearest = tuple(distance_transform_edt(~good, return_distances=False, return_indices=True))
+    # Diffuse convolution across probe cells. Fill solid interiors before filtering.
+    for i in range(field.shape[2]):
+        field[:,:,i] = gaussian_filter(field[:,:,i][nearest], .55 if i==0 else .82)
+    heights = floor.reshape(H,W)[nearest]
+    for k, (key, angles) in enumerate(LIGHTS.items()):
+        if gold_only and key != 'gold':
+            continue
+        planes = np.empty((2,H,W,4),'f4')
+        planes[0,:,:,:3] = field[:,:,2+6*k:5+6*k]
+        planes[1,:,:,:3] = field[:,:,5+6*k:8+6*k]
+        planes[:,:,:,:3] = np.sqrt(planes[:,:,:,:3]*2)
+        planes[0,:,:,3] = field[:,:,0]
+        planes[1,:,:,3] = (heights+8)/127.5
+        raw = np.round(planes.clip(0,1)*255).astype('u1').tobytes()
+        data = gzip.compress(raw, compresslevel=6, mtime=0)
+        (dest / (key+'-gi.bin')).write_bytes(data)
+        log(key, len(data), 'bytes')
+    info = dict(width=W, height=H, step=STEP, origin=[X0,Z0], lights=LIGHTS,
+                bounces=bounces, samples=[nup,ndown])
+    (dest/'gi.json').write_text(json.dumps(info)+'\n')
+
+
+if __name__ == '__main__':
+    bake()
