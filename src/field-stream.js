@@ -17,6 +17,9 @@ const revisionTag='?layout=ground16-v1';
 // Reserve two low-resolution hemispheres for every camera angle. The other
 // layers store exact, full-resolution bake samples, shared across facades.
 const MOBILE_LAYERS=32;
+// Node materials reserve one layer before the optional fine-ground ring
+// for the local receiver chart, leaving the final slots to groundDetail.
+export const receiverLayer=mobile ? MOBILE_LAYERS : BASE+2;
 
 function entries({gi,ground,facades}) {
   const out=[];
@@ -119,16 +122,16 @@ function mobilePool(pages,data) {
   return {slots,slot,choose};
 }
 
-function bank(key,meta,reuse,scratch,copy) {
+function bank(key,meta,reuse,scratch,copy,local=false) {
   // Fine ground tiles occupy only the tail of the texture. Omitting it
   // leaves all 16 cm, facade and sky fallback addresses unchanged.
-  const extra=features.groundLight ? detailLayers : 0;
+  const extra=(features.groundLight ? detailLayers : 0)+Number(local);
   const depth=MOBILE_LAYERS+extra;
   const data=copy ? null : reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*depth) : allocate(extra));
   const tex=reuse ?? new T.DataArrayTexture(data,W+2,H+2,mobile?depth:data.length/PAGE);
   tex.minFilter=tex.magFilter=T.LinearFilter;
   const pages=entries(meta);
-  const fine=extra ? groundDetail(key,tex,meta.ground.origin,copy,scratch) : null;
+  const fine=features.groundLight ? groundDetail(key,tex,meta.ground.origin,copy,scratch) : null;
   const pool=mobile ? mobilePool(pages,data) : null;
   const walls=copy ? wallCache(scratch,(id,pixels)=>copy(tex,pool.slot(id),pixels)) : null;
   const dirty=copy ? (layer,pixels)=>copy(tex,layer,pixels) : layer=>tex.addLayerUpdate(layer);
@@ -247,7 +250,12 @@ function bank(key,meta,reuse,scratch,copy) {
 
 export function fieldStream(uniforms,renderer) {
   const cache={},charts=new Map();
-  const copy=lightUpload(renderer,W+2,H+2);
+  // Both node backends upload changed layers of a DataArrayTexture. Their
+  // copyTextureToTexture expects a GPU source, unlike the WebGLRenderer
+  // path which accepts a temporary CPU view. Keep the node binding stable
+  // and recycle its array on sky changes, including on desktop.
+  const nodes=!!renderer?.isWebGPURenderer;
+  const copy=nodes ? null : lightUpload(renderer,W+2,H+2);
   // Decoding and layer uploads are synchronous. GI and fine ground can
   // share one two-page workspace even across changes of sky.
   const scratch=mobile ? new Uint8Array(2*PAGE) : undefined;
@@ -272,7 +280,7 @@ export function fieldStream(uniforms,renderer) {
     async select(key,point=home) {
       const id=++revision;
       const meta=await metadata;
-      const field=mobile ? (pending?.key===key ? pending : bank(key,meta,pending?.retire(),scratch,copy))
+      const field=mobile || nodes ? (pending?.key===key ? pending : bank(key,meta,pending?.retire(),scratch,copy,nodes))
                          : (cache[key]??=bank(key,meta));
       pending=field;
       await field.near(point);

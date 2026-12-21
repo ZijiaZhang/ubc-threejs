@@ -67,7 +67,6 @@
 .fallback {margin:4px 0 0}
 .extra-row,.toggle,.detail-actions {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .extra-row {margin-top:12px;border-top:1px solid #fff3;padding-top:7px;font-size:14px}
-#advanced[hidden]+.toggle {width:100%}
 #advanced,.extra-row .toggle {min-height:40px;gap:8px}
 #advanced svg {width:17px}
 #advanced i {width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}

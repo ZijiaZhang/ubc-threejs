@@ -4,12 +4,13 @@ import { atlasStep } from './capture-budget.js'
 import { paverEdges } from './paver-edges.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { gpuMode } from './gpu-mode.js'
 
 // A registration belongs to one lifetime of a full-detail stream. A late
 // response must never patch the next copy of a tile after a teleport.
 const live = new Map()
-// iOS keeps the original geometry and adds only three unnormalized
-// unsigned shorts per vertex. Bound this independently of the page pool.
+// iOS keeps the original geometry and adds only three unsigned shorts
+// per vertex. WebGPU pads the stride to a multiple of four bytes.
 const vertexLimit=110000, mobileBytes=6*1024*1024
 let used=0
 export function atlasIDs() { return live.keys() }
@@ -19,7 +20,8 @@ export function registerAtlas(mesh, id, options = {}) {
   const geometry = mesh.geometry
   const count=geometry.attributes.position.count
   if (mobile && Math.max(count,options.count??0)>vertexLimit) return
-  const record = {geometry, options, retry:0, cost:0, estimate:count*6}
+  const record = {geometry, options, retry:0, cost:0, estimate:count*(gpuMode?8:6)}
+  if (gpuMode) record.mesh=mesh
   live.set(id, record)
   geometry.addEventListener('dispose', function removed() {
     if (record.replacing) return
@@ -62,6 +64,13 @@ export async function ensureUV(id,mesh) {
       const source=m && !g.index.array ? await r.options.restore() : g
       if (live.get(id)!==r) return false
       install(r,source,{base,data,n,m,k})
+    }
+    // Trigger the node renderer's geometry layout check when a streamed
+    // UV attribute arrives after the material was first rendered.
+    if (r.mesh) {
+      const material=r.mesh.material
+      for (const m of Array.isArray(material)?material:[material]) m.needsUpdate=true
+      r.mesh=null
     }
     r.ready = true
     r.options = null
@@ -109,7 +118,9 @@ function installMobile({geometry:g,options:{removed}}, {base,data,n,m,k}) {
     const patches=new Uint32Array(data,16+4*(size+m),6*k)
     maskSeams(uv,n,map,copies,patches)
   }
-  g.setAttribute('atlasUV',new BufferAttribute(uv,3).onUpload(function(){this.array=null}))
+  // Normalization keeps WebGPU from widening ushort data to uint32.
+  // gpu-atlas recovers the integer values before interpolation.
+  g.setAttribute('atlasUV',new BufferAttribute(uv,3,gpuMode).onUpload(function(){this.array=null}))
 }
 
 // A shared corner cannot sample two charts without duplicating the vertex.

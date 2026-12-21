@@ -2,7 +2,7 @@ import * as T from 'three';
 
 // A distant, illustrative North Shore outside the survey boundary. Bearings
 // run clockwise from north. Heights are angular slopes, not campus elevations.
-function ridgelines() {
+export function ridgelines() {
   const width = 4096;
   const pixels = new Uint8Array(width * 4);
   const hash = n => {

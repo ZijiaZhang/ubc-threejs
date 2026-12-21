@@ -1,6 +1,7 @@
 import { bakedReflections } from './features.js';
 import * as T from 'three';
 import { mobile } from './device.js';
+import { gpuMode } from './gpu-mode.js';
 import { renderCapture } from './atlas-light.js';
 
 // Eight corners of the actual water face in props/0_0_-1.bin, in campus metres.
@@ -13,9 +14,9 @@ const bounds = new T.Box3().setFromPoints(rim);
 const center = bounds.getCenter(new T.Vector3());
 const mirrorReach = 78;
 
-export function createFountain(scene,renderer) {
-  if (bakedReflections) return {uniforms:{basinHeight:{value:height}}};
-  const supported = renderer.extensions.has('EXT_color_buffer_float');
+export function createFountain(scene,renderer,drawMirror) {
+  if (bakedReflections || (gpuMode && !drawMirror)) return {uniforms:{basinHeight:{value:height}}};
+  const supported = drawMirror || renderer.extensions.has('EXT_color_buffer_float');
   const mirror = new T.PerspectiveCamera();
   const frustum = new T.Frustum(), viewProjection = new T.Matrix4();
   const eye = new T.Vector3(), point = new T.Vector3(), last = new T.Vector3();
@@ -28,6 +29,8 @@ export function createFountain(scene,renderer) {
   const lastRotation = new T.Quaternion();
 
   function frame(camera) {
+    mirror.coordinateSystem=camera.coordinateSystem;
+    const gpuDepth=mirror.coordinateSystem===T.WebGPUCoordinateSystem;
     mirror.position.copy(eye);
     mirror.position.y = 2*height-eye.y;
     mirror.up.setFromMatrixColumn(camera.matrixWorld,1);
@@ -50,7 +53,7 @@ export function createFountain(scene,renderer) {
     let l=1, r=-1, b=1, t=-1;
     for (const p of rim) {
       point.copy(p).applyMatrix4(viewProjection);
-      if (point.z < -1 || point.z > 1) {
+      if (point.z < (gpuDepth?0:-1) || point.z > 1) {
         // At the lip the near plane can pass through the octagon.
         l=b=-1; r=t=1;
         break;
@@ -71,14 +74,16 @@ export function createFountain(scene,renderer) {
     corner.set(Math.sign(clip.x),Math.sign(clip.y),1,1).applyMatrix4(inverse);
     const denom = clip.dot(corner);
     if (denom < .0001) return false;
-    clip.multiplyScalar(2/denom);
-    m[2]=clip.x; m[6]=clip.y; m[10]=clip.z+1; m[14]=clip.w;
+    // The near plane is z=0 on WebGPU, z=-w on WebGL.
+    clip.multiplyScalar((gpuDepth?1:2)/denom);
+    m[2]=clip.x; m[6]=clip.y; m[10]=clip.z+(gpuDepth?0:1); m[14]=clip.w;
     inverse.copy(projection).invert();
     return true;
   }
 
   function capture() {
-    target ??= new T.WebGLRenderTarget(mobile?384:576,mobile?192:288,{
+    const Target=drawMirror?T.RenderTarget:T.WebGLRenderTarget;
+    target ??= new Target(mobile?384:576,mobile?192:288,{
       type:T.HalfFloatType, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter
     });
     const prior = renderer.getRenderTarget();
@@ -94,7 +99,8 @@ export function createFountain(scene,renderer) {
       shadows.autoUpdate = shadows.needsUpdate = false;
       renderer.autoClear = true;
       renderer.setRenderTarget(target);
-      renderCapture(renderer,scene,mirror);
+      if (drawMirror) drawMirror(mirror);
+      else renderCapture(renderer,scene,mirror);
     } finally {
       renderer.setRenderTarget(prior,face,level);
       renderer.autoClear = autoClear;

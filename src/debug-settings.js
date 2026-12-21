@@ -18,7 +18,8 @@ export function showLastSample() {
     const data=JSON.parse(localStorage.getItem(sampleKey))
     if (typeof data?.text!=='string' || !Number.isFinite(data.time)) return
     item.querySelector('summary').textContent='上次调试记录 · '+new Date(data.time).toLocaleTimeString('zh-CN',{hour12:false})
-    item.querySelector('pre').textContent=data.text+'\n仅估算 WebGL 资源，不含浏览器和解码内存。'
+    item.querySelector('pre').textContent=data.text+(data.text.includes('WebGL 估算') ?
+      '\n仅估算 WebGL 资源，不含浏览器和解码内存。' : '')
     item.open=false
     item.hidden=false
   } catch {}

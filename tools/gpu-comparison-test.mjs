@@ -30,7 +30,7 @@ async function test(mode){
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   url.searchParams.delete('menu')
   const params={place:2,view:'mall-crossing',light:'sun',quality:'high',range:'long',aa:'off',
-    scale:100,debug:1,inspect:1,reflection:'baked',renderer:mode}
+    scale:100,debug:1,inspect:1,reflection:'baked',bake:'on',off:'',on:'',renderer:mode}
   for(const [key,value] of Object.entries(params))url.searchParams.set(key,value)
   const page=await browser.newPage({
     viewport:{width:440,height:796},deviceScaleFactor:3,isMobile:true,hasTouch:true,
@@ -49,6 +49,8 @@ async function test(mode){
   })
   await page.addInitScript(monitor)
   async function sample(stage){
+    if(stage==='still')await page.waitForFunction(
+      ()=>campus.renderStats().pages>0 && campus.light.display().glassWalls>0,null,{timeout:60000})
     // Give the same visible set a chance to reach its final LOD on both
     // backends. An uploaded preview during network activity skews the result.
     await page.evaluate(async()=>{
@@ -82,12 +84,14 @@ async function test(mode){
       const {x,z}=view?.position??camera.position
       return {backend:backend.isWebGPUBackend?'webgpu':backend.isWebGLBackend?'webgl2':'unknown',
         triangles,calls,fps:Math.round(frames*10000/(now-start))/10,x,z,yaw:view?.yaw??camera.rotation.y,
+        pages:campus.renderStats().pages,walls:campus.light.display().glassWalls,
         contextLost:backend.gl?.isContextLost(),error:backend.gl?.getError()}
     })
     console.log(mode,stage,JSON.stringify(row))
     await page.screenshot({path:out+'/'+mode+'-'+stage+'.png'})
     assert.deepEqual(errors,[])
     assert.equal(row.backend,mode,'Unexpected renderer fallback')
+    if(stage==='still')assert(row.pages>0&&row.walls>0,'Missing surface lighting or wall probes at Main Mall')
     assert(!row.contextLost&&!row.error&&row.triangles>0&&row.calls>0&&row.fps>0,'No valid rendered frames')
     return row
   }

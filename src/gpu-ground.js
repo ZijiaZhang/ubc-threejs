@@ -16,17 +16,107 @@ const between = (x,a,b) => x.greaterThan(a).and(x.lessThan(b))
 const slopeOf = scan => scan.xy.mul(2).sub(1)
 const fade = (a,b,x) => smoothstep(a,b,x).oneMinus()
 
-function hash(p) {
-  const h = fract(p.xyx.mul(vec3(.1031,.11369,.13787))).toVar()
-  h.addAssign(dot(h,h.yzx.add(19.19)))
+function hash(p,site=false) {
+  const seed = site ? vec3(.1031,.1030,.0973) : vec3(.1031,.11369,.13787)
+  const h = fract(p.xyx.mul(seed)).toVar()
+  h.addAssign(dot(h,h.yzx.add(site ? 33.33 : 19.19)))
   return fract(h.xx.add(h.yz).mul(h.zy))
 }
 
-function noise(p) {
+function noise(p,site=false) {
   const cell = floor(p).toVar(), f = fract(p).toVar()
   const t = f.mul(f, vec2(3).sub(f.mul(2)))
-  return mix(mix(hash(cell).x,hash(cell.add(vec2(1,0))).x,t.x),
-    mix(hash(cell.add(vec2(0,1))).x,hash(cell.add(1)).x,t.x),t.y)
+  return mix(mix(hash(cell,site).x,hash(cell.add(vec2(1,0)),site).x,t.x),
+    mix(hash(cell.add(vec2(0,1)),site).x,hash(cell.add(1),site).x,t.x),t.y)
+}
+
+// Individually modelled slabs sit above the terrain grid in Main Mall and
+// the library courts. Match weatherPaver in paver-finish.js. The original
+// four edge distances survive clipping at the streaming tile boundaries.
+export function gpuPaver({paver,base,n,edges,stone,stoneN,stoneMean,wearMap}) {
+  const bump = property('vec3','slabRelief'), rough = property('float','slabRoughness')
+  const color = Fn(()=>{
+    const result = base.toVar()
+    const p = positionWorld, g = garden(p.xz.mul(vec2(1,-1)).sub(vec2(10.44009164,55.54872128)))
+    const px = p.dFdx().toVar(), py = p.dFdy().toVar()
+    const gx = garden(px.xz.mul(vec2(1,-1))), gy = garden(py.xz.mul(vec2(1,-1)))
+    const edge = edges ? attribute('paverEdge','vec4').mul(65535*.0001) : null
+    const dx = edge?.xz.dFdx().toVar(), dy = edge?.xz.dFdy().toVar()
+    // Use the triangle plane, not the smooth normals interpolated across
+    // a whole stone from the bevel vertices. Keep the underside double sided.
+    const cross = px.cross(py)
+    const face = cross.mul(inverseSqrt(max(1e-20,dot(cross,cross))))
+    bump.assign(face.mul(faceDirection).sub(n))
+    rough.assign(.86)
+    If(paver.greaterThan(.5),()=>{
+      If(abs(face.y).lessThan(.24),()=>{
+        result.mulAssign(vec3(.74,.68,.61))
+      }).Else(()=>{
+        const pixel = max(length(gx),length(gy))
+        const close = fade(.0035,.016,pixel), near = fade(.016,.075,pixel)
+        const wear = wearMap ? texture(wearMap,g.div(5.83)).grad(gx.div(5.83),gy.div(5.83)).rgb.toVar() : vec3(0)
+        const run = noise(g.mul(.36),true), soil = noise(g.mul(2.57),true)
+        const grit = float(.5).toVar(), sand = float(.5).toVar()
+        If(near.greaterThan(0),()=>{ grit.assign(mix(.5,noise(g.mul(31.7),true),near)) })
+        If(close.greaterThan(0),()=>{ sand.assign(mix(.5,noise(g.mul(168),true),close)) })
+        const sediment = smoothstep(.31,.86,wear.g.add(run.sub(.5).mul(.22),soil.sub(.5).mul(.14)))
+        const fissure = wear.b.mul(close,soil.mul(.36).add(.79))
+        const fine = grit.sub(.5).mul(.39).add(sand.sub(.5).mul(.73))
+        const batch = sin(vec2(dot(base,vec3(54,178,39)),dot(base,vec3(132,31,106)))).mul(.5).add(.5)
+        const deposit = float(0).toVar(), damage = float(0).toVar()
+        const bevel = float(0).toVar(), tilt = vec3(0).toVar()
+        if (edges) {
+          const size = edge.xz.add(edge.yw), short = min(size.x,size.y)
+          const det = dx.x.mul(dy.y).sub(dy.x.mul(dx.y))
+          If(short.greaterThan(.028).and(abs(det).greaterThan(1e-12)),()=>{
+            const a = px.mul(dy.y).sub(py.mul(dx.y)).mul(sign(det)).normalize()
+            const b = py.mul(dx.x).sub(px.mul(dy.x)).mul(sign(det)).normalize()
+            const width = clamp(short.mul(.025),.0027,.0044)
+            const loss = wear.r.mul(wear.r,clamp(short.mul(.12),.014,.032),batch.x.mul(.64).add(.36),close)
+            const aa = max(vec2(.0005),abs(dx).add(abs(dy)).mul(.5))
+            const d = max(vec2(0),min(edge.xz,edge.yw).add(fine.mul(.0024)))
+            const side = sign(edge.xz.sub(edge.yw))
+            const chip = fade(vec2(loss).sub(aa),vec2(loss.add(.002)).add(aa),d)
+            damage.assign(max(chip.x,chip.y).mul(smoothstep(.0002,.004,loss)))
+            const r = fade(vec2(loss).sub(aa),vec2(loss.add(width)).add(aa),d)
+              .mul(smoothstep(vec2(loss.sub(width)).sub(aa),vec2(loss).add(aa),d),
+                min(vec2(1),vec2(width).div(aa.mul(2))),close)
+            bevel.assign(max(r.x,r.y))
+            tilt.assign(a.mul(side.x,r.x).add(b.mul(side.y,r.y)).mul(damage.mul(-.09).add(.33)))
+            const dust = fade(vec2(loss),vec2(loss.add(.021)).add(aa),d)
+            deposit.assign(max(dust.x,dust.y).mul(near))
+          })
+        }
+
+        // Vary the cut of the concrete scan per stone. Remove wall form
+        // marks from both channels so they cannot masquerade as joints.
+        const uv = rotate(g).mul(.76).add(batch.mul(.8))
+        const sx = rotate(gx).mul(.76), sy = rotate(gy).mul(.76)
+        const scan = stone && stoneMean
+          ? texture(stone,uv).grad(sx,sy).rgb.div(vec3(stoneMean.x,stoneMean.y,stoneMean.z)) : vec3(1)
+        const detail = stoneN ? texture(stoneN,uv).grad(sx,sy).rg.sub(.5) : vec2(0)
+        const spacing = vec2(.25,.5)
+        const marks = abs(fract(uv.sub(vec2(.014,.211)).div(spacing).add(.5)).sub(.5)).mul(spacing)
+        const skin = smoothstep(.004,.022,min(marks.x,marks.y))
+        const flake = skin.mul(clamp(dot(scan.sub(1),vec3(.31,.52,.17)),-.28,.32))
+        const aggregate = clamp(flake.mul(1.29).add(fine.mul(.74)),-.39,.48)
+        const dirt = run.mul(.16).add(soil.mul(.18),sediment.mul(.58),deposit.mul(grit.mul(.26).add(.14))).saturate()
+        const damp = max(deposit,damage).mul(smoothstep(.34,.95,sediment.mul(.73).add(soil.mul(.37))))
+        result.mulAssign(near.mul(aggregate.add(batch.x.sub(.5).mul(.115))).add(1,soil.sub(.5).mul(.22)))
+        result.mulAssign(mix(vec3(1.08,1.08,1.07),vec3(.54,.46,.39),dirt))
+        const exposed = vec3(.112,.098,.084).mul(grit.mul(.37).add(.91,aggregate.mul(1.3)))
+        result.assign(mix(result,exposed,damage).mul(vec3(.55,.61,.67).mul(fissure).oneMinus()))
+        result.mulAssign(damp.mul(-.26).add(1,bevel.mul(.052)))
+        const slope = unGarden(unRotate(detail.mul(skin))).mul(damage.mul(.93).add(1.95),near)
+          .add(unGarden(vec2(sand,grit).sub(.5)).mul(.175))
+        bump.addAssign(tilt.add(vec3(slope.x,0,slope.y.negate())).mul(faceDirection))
+        rough.assign(clamp(aggregate.mul(.24).add(.69,batch.y.sub(.5).mul(.12),deposit.mul(.10),
+          damage.mul(.16),fissure.mul(.097),damp.mul(-.24),sediment.mul(-.065),bevel.mul(-.063)),.37,.94))
+      })
+    })
+    return result
+  })()
+  return {color,bump,rough}
 }
 
 // Integrate both lips and the visible bed of the recessed joint over the

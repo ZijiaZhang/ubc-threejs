@@ -732,7 +732,8 @@ export async function createProps(scene,renderer,reflection,attach) {
     dirty=false;
     if (updating || quality!==high) return changed;
     const {x,z}=camera.position;
-    const sun=scene.children.find(o=>o.isSunLight && o.castShadow)?.position;
+    const light=scene.children.find(o=>o.castShadow && (o.isSunLight || o.userData.campusDirection));
+    const sun=light?.userData.campusDirection ?? light?.position;
     const now=performance.now();
     queue.length=0;
     const fittings=[];

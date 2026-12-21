@@ -22,7 +22,15 @@ export function monitor(renderer,readMemory,state,camera,display) {
   let lastWrite=0, fps='–', timer
   let previousBytes=0, previousTime=performance.now(), speed=0
   const label=name=>$('feature-'+name).getAttribute('aria-label')
-  const off=comparison ? [] : disabled(state.features).map(label)
+  const off=disabled(state.features).map(label)
+  function record(now,rate,effects,lastFrame) {
+    if (rate!=null && now-lastWrite<700) return
+    lastWrite=now
+    const inactive=enabledEffects(state.features).filter(name=>!effects?.[name])
+    saveSample(stats.textContent+(lastFrame?'\n最近的光照或反射操作 · '+lastFrame:'')+
+      (off.length?'\n已关 '+off.join('、'):'\n细节选项全部开启')+
+      (inactive.length?'\n已选但未生效 '+inactive.map(label).join('、'):''))
+  }
   function sample(stage,rate) {
     if (rate!=null) fps=rate
     const {render,memory}=renderer.info
@@ -48,21 +56,26 @@ export function monitor(renderer,readMemory,state,camera,display) {
     const resources='几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张'
     const network='加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s'
     const position='X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')
+    const {water,glass,waterMap,glassMap,pages,phase,lastFrame}=renderStats()
+    const atlas=state.features.atlas && state.baked ? (phase || '等待')+' '+pages+' 页' : '关'
+    const map=(feature,loaded)=>!state.high || !state.features[feature]?'关':loaded?'预制':'待命'
+    const reflection=bakedReflections ? '玻璃'+map('glass',glassMap)+' · 水面'+map('water',waterMap)
+      : '实时 · 玻璃 '+glass+' 面 · 水面 '+water+' 帧'
+    const lighting='WebP '+atlas+' · '+reflection+(glassWalls?' · 墙 '+glassWalls:'')
     if (comparison) {
       const backend=renderer.backend
       const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'初始化中'
       const lines=[api+' · 对照版',view,frame]
       if (timing.lines.length) lines.push(timing.lines[0])
       if (timing.lines[3]) lines.push(timing.lines[3])
-      stats.textContent=[...lines,resources,network,position].join('\n')
+      const bake=state.baked?'间接光开':'间接光关'
+      const extra=mobile ? enabledEffects(effects??{}).map(label).join('、') : effects?.ao?'高级后期':''
+      const shading=[position,bake,state.features.shadows?'阴影开':'阴影关']
+      stats.textContent=[...lines,resources,network,lighting,shading.join(' · '),extra].filter(Boolean).join('\n')
+      record(now,rate,effects,lastFrame)
       return
     }
     const value=readMemory()
-    const {water,glass,waterMap,glassMap,pages,phase,lastFrame}=renderStats()
-    const atlas=state.features.atlas && state.baked ? (phase || '等待')+' '+pages+' 页' : '关'
-    const map=(feature,loaded)=>!state.high || !state.features[feature]?'关':loaded?'预制':'待命'
-    const reflection=bakedReflections ? '玻璃'+map('glass',glassMap)+' · 水面'+map('water',waterMap)
-      : '实时 · 玻璃 '+glass+' 面 · 水面 '+water+' 帧'
     const lines=[
       view,
       frame,
@@ -75,18 +88,12 @@ export function monitor(renderer,readMemory,state,camera,display) {
       ] : ['WebGL 占用不可用']),
       resources+' · '+materialCompression(),
       network,
-      'WebP '+atlas+' · '+reflection+(glassWalls?' · 墙 '+glassWalls:''),
+      lighting,
       position+' · 间接光'+(state.baked?'开':'关'),
     ]
     if (mobile) lines.push('高级效果 · '+(enabledEffects(effects??{}).map(label).join('、') || '未启用'))
     stats.textContent=lines.join('\n')
-    if (rate==null || now-lastWrite>=700) {
-      lastWrite=now
-      const inactive=enabledEffects(state.features).filter(name=>!effects?.[name])
-      saveSample(stats.textContent+(lastFrame?'\n最近的光照或反射操作 · '+lastFrame:'')+
-        (off.length?'\n已关 '+off.join('、'):'\n细节选项全部开启')+
-        (inactive.length?'\n已选但未生效 '+inactive.map(label).join('、'):''))
-    }
+    record(now,rate,effects,lastFrame)
   }
   function sync() {
     timing.reset()
@@ -99,7 +106,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     speed=0
     // If iOS terminates the tab before the next FPS sample, keep the last
     // UV, decode or upload that was about to run. Never write per frame.
-    onAtlasStep(state.debug ? ()=>sample() : null)
+    onAtlasStep(state.debug && !comparison ? ()=>sample() : null)
     if (state.debug) sample(state.busy?'准备载入':null)
   }
   function loading(stage) {
@@ -118,7 +125,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     if (state.busy) return
     state.debug=!state.debug
     $('preferences').hidden=true
-    if (!comparison) saveDebug(state.debug)
+    saveDebug(state.debug)
     sync()
   }
   sync()

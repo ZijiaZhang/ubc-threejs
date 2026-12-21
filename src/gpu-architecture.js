@@ -1,4 +1,6 @@
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { gpuPaver } from './gpu-ground.js'
+import { gpuMuseum } from './gpu-museum.js'
 import {
   attribute, cameraPosition, cameraViewMatrix, faceDirection, float, fract, fwidth,
   interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, screenCoordinate,
@@ -32,32 +34,6 @@ function standard(source) {
   return m
 }
 
-function museum(source,type) {
-  const m=standard(source)
-  const proxy=type==='Proxy', lamp=type==='Lamp', glass=type==='Glass'
-  const ink=proxy ? vec4(.20,.23,.26,1) : attribute('finish','vec4')
-  const base=ink.rgb.pow(2.2)
-  const night=level(source.uniforms?.night)
-  if (glass || proxy) {
-    m.colorNode=proxy ? mix(vec3(.023,.035,.045),vec3(.115,.078,.044),night) : base.mul(.11)
-    m.metalness=proxy ? .37 : .06
-    m.roughness=.085
-    if (glass) m.opacityNode=mix(.105,.81,facing(attribute('normal','vec3').normalize()).oneMinus().pow(5))
-  } else if (lamp) {
-    m.colorNode=vec3(0)
-    m.emissiveNode=base.mul(mix(3.6,1.85,night))
-  } else {
-    // The alpha channel here stores skylight access, not a finish tag.
-    const access=mix(.24,1,ink.a)
-    const lower=smoothstep(-2.2,.5,positionLocal.y).oneMinus()
-    m.colorNode=base.mul(access)
-    m.emissiveNode=base.mul(vec3(1,.775,.58)).mul(access).mul(mix(.23,.58,lower))
-    m.metalness=type==='Alloy' ? .62 : 0
-    m.roughness=type==='Alloy' ? .32 : type==='Bone' ? .73 : .85
-  }
-  return m
-}
-
 function ring(point,x,z,phase) {
   const delta=point.sub(vec2(x,z)), r=delta.length()
   const angle=r.mul(28.5).sub(time.mul(8.2)).add(phase)
@@ -79,7 +55,7 @@ function siteWater(m,raw,water,bump) {
   return bump.add(vec3(ripples.x,0,ripples.y).mul(water))
 }
 
-function campus(source,u,site,edges) {
+function campus(source,u,site,edges,reflections) {
   const m=standard(source)
   const ink=attribute('finish','vec4'), raw=ink.a.mul(255), tag=raw.round()
   const evening=level(u.evening)
@@ -103,6 +79,7 @@ function campus(source,u,site,edges) {
     m.opacityNode=mix(source.opacity,.85,grazing)
     m.roughness=.072
     m.emissiveNode=vec3(.027,.032,.04).mul(night)
+    reflections?.apply(m,n,float(1),null,!site)
     return m
   }
   const metal=is(kind,2), cedar=is(kind,5)
@@ -124,10 +101,18 @@ function campus(source,u,site,edges) {
   let texel=mix(detail(stoneN,uv),detail(woodN,grain),cedar)
   let strength=site ? mix(.61,.23,is(kind,0)) : float(.41)
   if (!site) {
+    // Masonry and granite share a sampler. A higher-resolution scan can
+    // replace the backing array between frames, including on a cached LOD.
+    const pair=u.pairedScans, colors=u.pairedColors
     for (const [id,layer,scale] of [[4,1,3.55],[6,3,2.65]]) {
       const mask=is(kind,id), coord=st.div(scale)
-      tint=mix(tint,scan(u.albedoScans?.value[layer],coord,u.averages?.value[layer]),mask)
-      texel=mix(texel,detail(u.normalScans?.value[layer],coord),mask)
+      const mean=u.averages.value[layer]
+      const albedo=texture(colors.value,coord).depth(layer>>1).onRenderUpdate(()=>colors.value)
+      tint=mix(tint,albedo.rgb.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4),mask)
+      if (pair) {
+        const relief=texture(pair.value,coord).depth(layer>>1).onRenderUpdate(()=>pair.value)
+        texel=mix(texel,relief.rgb,mask)
+      }
       strength=mix(strength,layer===1 ? .81 : .66,mask)
     }
   }
@@ -173,54 +158,41 @@ function campus(source,u,site,edges) {
     }
   }
 
-  // Existing joint distances survive the mesh conversion. No synthetic
-  // grid is introduced across cut stones or split paving cells.
-  const court=vec2(P.x.mul(.88294759).sub(P.z.mul(.46947156)),P.x.mul(-.46947156).sub(P.z.mul(.88294759)))
-  const wear=u.paverWear?.value ? texture(u.paverWear.value,court.div(5.83)).rgb : vec3(0)
-  const stoneUV=court.mul(.76)
-  const sediment=smoothstep(.31,.86,wear.g)
-  let dirt=sediment.mul(.38).add(wear.b.mul(.49))
-  if (edges) {
-    const edge=attribute('paverEdge','vec4').mul(65535*.0001)
-    const size=min(edge.x.add(edge.y),edge.z.add(edge.w))
-    const margin=min(min(edge.x,edge.y),min(edge.z,edge.w))
-    const cut=wear.r.pow(2).mul(.014).add(.003)
-    const near=smoothstep(.002,.03,fwidth(margin)).oneMinus().mul(step(.028,size))
-    dirt=dirt.add(smoothstep(cut,cut.add(.012),margin).oneMinus().mul(.53).mul(near))
-  }
-  const slab=base.mul(mix(vec3(1),scan(stone,stoneUV,stoneMean),.57))
-    .mul(mix(vec3(1.08,1.08,1.07),vec3(.46,.42,.36),dirt.saturate()))
-  color=mix(color,slab,paver)
-  const sand=detail(stoneN,stoneUV).rg.sub(.5).mul(.83)
-  bump=bump.add(vec3(sand.x,0,sand.y).mul(paver))
-  rough=mix(rough,dirt.mul(.19).add(.67),paver)
+  const slab=gpuPaver({paver,base,n,edges,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
+  color=mix(color,slab.color,paver)
+  bump=mix(bump,slab.bump,paver)
+  rough=mix(rough,slab.rough,paver)
   const pane=vec2(T.dot(positionLocal),B.dot(positionLocal))
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
   bump=bump.add(T.mul(warp.x).add(B.mul(warp.y)).mul(glass).mul(.004))
   color=mix(color,base.mul(vec3(.50,.61,.65)),glass)
   m.colorNode=color
-  m.normalNode=cameraViewMatrix.mul(vec4(n.add(bump).normalize(),0)).xyz.mul(faceDirection)
+  const normal=n.add(bump).normalize()
+  m.normalNode=cameraViewMatrix.mul(vec4(normal,0)).xyz.mul(faceDirection)
   m.emissiveNode=emission
   m.roughnessNode=mix(mix(rough,.32,metal),.113,glass).clamp(.065,1)
   m.metalnessNode=metallic
+  reflections?.apply(m,normal,glass,site?water:null,!site)
   return m
 }
 
-export function gpuArchitecture() {
+export function gpuArchitecture(reflections,atlas,field) {
   const cache=new Map(), uniforms=new Map()
+  const museum=gpuMuseum(reflections,atlas,field)
   return function convert(mesh,material) {
     const a=mesh.geometry?.attributes
     const beaty=material.name?.match(/^Beaty (Glass|Proxy|Lamp|Alloy|Bone|Surface)$/)?.[1]
-    if (!beaty && a?.finish?.itemSize!==4) return null
+    if (beaty) return museum(material,beaty)
+    if (a?.finish?.itemSize!==4) return null
     // Native unorm16x4 preserves the 0.1 mm scale without widening each
     // distance to a 32-bit integer when the WebGPU backend uploads it.
     if (a?.paverEdge) a.paverEdge.normalized=true
     const site=!!a?.siteRange || material.userData?.surfaceLight==='paving'
-    const family=beaty || (site?'site':'facade')
+    const family=site?'site':'facade'
     const key=[family,material.side,material.transparent,material.opacity,material.depthWrite,!!a?.paverEdge].join(':')
     if (!cache.has(key)) {
-      if (!beaty && !uniforms.has(family)) uniforms.set(family,bindings(material))
-      const m=beaty ? museum(material,beaty) : campus(material,uniforms.get(family),site,!!a.paverEdge)
+      if (!uniforms.has(family)) uniforms.set(family,bindings(material))
+      const m=campus(material,uniforms.get(family),site,!!a.paverEdge,reflections)
       m.name='GPU '+family
       cache.set(key,m)
     }

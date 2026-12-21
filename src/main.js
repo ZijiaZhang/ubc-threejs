@@ -194,13 +194,18 @@ async function setup(options,openMenu) {
       if (!state.busy) map.locate(insideMuseum ? lightingViews.beaty : door);
     }
   }
-  function reveal() {
+  async function reveal() {
     museumLocation();
     if (failed) return;
     beaty.setSky(state.light);
     beds.update();
     horizon?.update(camera.position,state.light);
     light.invalidate(true);
+    if (comparison) {
+      progress(92,'准备材质与光照')
+      await light.compile(props.reflect,state.light)
+      if (failed) return
+    }
     debug.sample('绘制首帧');
     walkingStream(true);
     draw();
@@ -234,7 +239,7 @@ async function setup(options,openMenu) {
         map.locate(place);
       }
       trees.update(camera.position,state.distant);
-      reveal();
+      await reveal();
     } catch(error) { fail(error); }
   }
   async function changeQuality(high,range=state.range) {
@@ -249,7 +254,7 @@ async function setup(options,openMenu) {
       light.quality(high,state.distant);
       await loadAround(view.position.clone());
       trees.update(camera.position,state.distant);
-      reveal();
+      await reveal();
     } catch (error) { fail(error); }
   }
   function changeBake(enabled) {
@@ -264,7 +269,7 @@ async function setup(options,openMenu) {
       await pending;
       await light.setSky(state.light,{x:view.position.x,y:view.position.y,z:view.position.z,yaw:view.yaw},state.distant);
       trees.update(camera.position,state.distant);
-      reveal();
+      await reveal();
     } catch(error) { fail(error); }
   }
   let restoreAudio=false;

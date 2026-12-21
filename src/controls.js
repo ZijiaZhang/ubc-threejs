@@ -1,6 +1,5 @@
 import { displayInputs, periods, savePreferences } from './display.js';
 import { effects, features, saveEffects } from './features.js';
-import { gpuMode } from './gpu-mode.js';
 const $ = id => document.getElementById(id);
 const icon = (id,symbol,title) => {
   const el = $(id);
@@ -71,10 +70,8 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   document.addEventListener('fullscreenchange',()=>document.fullscreenElement ?
     icon('full','shrink','退出全屏') : icon('full','expand','全屏'));
   const panel=$('walk-effects');
-  panel.hidden=gpuMode || !effects.length;
-  $('antialias').closest('.row').hidden=gpuMode;
-  $('bake').closest('.row').hidden=gpuMode;
-  for (const name of gpuMode ? [] : effects) {
+  panel.hidden=!effects.length;
+  for (const name of effects) {
     const button=document.createElement('button');
     button.id='effect-'+name;
     button.textContent=$('feature-'+name).getAttribute('aria-label');
@@ -104,8 +101,8 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   $('home').onclick=()=>{prefs.hidden=true;menu();};
   const syncDisplay=displayInputs($('antialias'),$('resolution'),$('render-size'),(aa,scale)=>{
     if (!state.busy) {
-      changeDisplay(gpuMode?'off':aa,scale);
-      if (!gpuMode) savePreferences(state);
+      changeDisplay(aa,scale);
+      savePreferences(state);
     }
     syncDisplay(state,display());
   });
@@ -131,7 +128,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   }
   bakeLabel();
   $('bake').onclick=()=>{
-    if (gpuMode || state.busy) return;
+    if (state.busy) return;
     changeBake(!state.baked);
     bakeLabel();
     hint(state.baked?'间接光已开启':'间接光已关闭');
@@ -140,7 +137,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     prefs.hidden=true;
     if (button.dataset.range) await changeQuality(state.high,button.dataset.range);
     else await changeQuality(button.id==='high');
-    if (!gpuMode) savePreferences(state);
+    savePreferences(state);
     quality();
   };
   $('tips').onclick=()=>{
@@ -181,7 +178,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (code==='KeyH') hud.hidden=!hud.hidden;
       if (code==='KeyF') $('full').click();
       if (code==='KeyP') $('debug').click();
-      if (code==='KeyB' && !gpuMode) $('bake').click();
+      if (code==='KeyB') $('bake').click();
       if (code==='Escape') {prefs.hidden=true;hud.hidden=false;}
       if (code==='Home') go(places[2]);
       if (/^Digit[1-9]$/.test(code)) go(places[Number(code.slice(-1))-1]);

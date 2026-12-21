@@ -14,11 +14,13 @@
 
 ## WebGPU 性能对照
 
-主菜单默认使用原版 WebGL。另有 [WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&scale=100&debug=1) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&scale=100&debug=1)。这两个链接从 Main Mall 同一机位开始，使用 Three.js WebGPURenderer 的两个后端。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
+主菜单默认使用原版 WebGL。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射、关闭抗锯齿和移动端可选后期。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
 
-两种对照模式共用 TSL 材质、校园分块、视距、天空、日照、雾和实时阴影。反射取自天空，未启用原版间接光烘焙、逐墙或水面倒影、后期处理和抗锯齿。对照模式使用独立的画质设置，首次启动才下载对应的渲染模块。
+三种模式共享画质设置。两种对照模式共用 TSL 材质和光照，使用原版的间接光探针、5 cm 地面细节、WebP 表面光照、逐墙反射、喷泉倒影、路灯和博物馆室内灯光数据。精细档可选预制或实时倒影。抗锯齿、分辨率、后期和细节开关遵循各平台的画质规则。移动端可单独开启体积光、辉光、环境遮蔽和自动曝光。
 
-等待「加载」与「排队」归零后观察 FPS 和帧间毫秒数，走动后也可打开设置点「原位对照」，在同一位置和方向重新载入另一后端。重载会清空渲染资源，比较持续掉帧时请用两个后端各走一遍相同路线。运行 `npm run build` 和 `npm run test:gpu` 可用 Chrome 验证实际后端、相机移动与触屏转向。
+对照版使用单张跟随相机的 76 米阴影图、屏幕空间光束与环境遮蔽、基于相机运动的 TAA，阴影范围和后期细节与原版有差异。原版移动端的 ASTC 纹理压缩、顶点位置压缩和三角形动态预算尚未移植。对照版显示几何体、纹理和光照页数，仅原版提供 WebGL 内存估算。
+
+等待「加载」与「排队」归零、WebP 光照就绪后观察 FPS 和帧间毫秒数。走动后也可打开设置点「原位对照」，在同一位置和方向、相同画质下重新载入另一后端。重载会清空渲染资源，比较持续掉帧时请用两个后端各走一遍相同路线。运行 `npm run build` 后，用 `npm run test:gpu` 验证实际后端、固定机位绘制量、光照页、墙面反射和触屏转向，用 `npm run test:gpu-settings` 验证设置和原位切换。两项测试使用 Chrome。
 
 ## 调试与内存
 

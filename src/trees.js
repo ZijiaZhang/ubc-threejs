@@ -563,7 +563,8 @@ export async function createTrees(scene, renderer, camera) {
 
   const last = new THREE.Vector3(Infinity, 0, 0)
   const look = new THREE.Vector3(), lastLook = new THREE.Vector3()
-  const sun = scene.children.find(o => o.isSunLight)
+  const sun = scene.children.find(o => o.isSunLight || o.userData.campusDirection)
+  const sunlight = sun?.userData.campusDirection ?? sun?.position
   const shadow = new THREE.Vector2(), lastShadow = new THREE.Vector2()
   const street = models.filter(m => m.kind === 'tree')
   const understorey = models.filter(m => m.kind === 'shrub' || m.kind === 'stone')
@@ -580,7 +581,7 @@ export async function createTrees(scene, renderer, camera) {
     look.y = 0
     look.normalize()
     const lens = camera.projectionMatrix.elements[0]
-    if (sun) shadow.set(-sun.position.x, -sun.position.z).divideScalar(Math.max(0.1, sun.position.y))
+    if (sunlight) shadow.set(-sunlight.x, -sunlight.z).divideScalar(Math.max(0.1, sunlight.y))
     const moved = previousQuality !== high || last.distanceToSquared(position) >= 1.44
     if (!moved && lastLook.dot(look) > 0.996 && previousLens === lens && lastShadow.equals(shadow)) return mallDirty
     previousQuality = high
