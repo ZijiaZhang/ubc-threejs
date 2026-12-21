@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { reflectionShader } from './reflections.js';
 import { json, unpack, geometry as decode, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
@@ -24,7 +25,7 @@ async function facade(renderer, reflection) {
     Object.assign(shader.uniforms, {
       albedoScans:{value:base}, detailScans:{value:normal},
       averages:{value:means.map(c => new T.Vector3(...c))},
-      localReflection:reflection.map, hasReflection:reflection.ready,
+      ...reflection.uniforms,
       evening:reflection.evening, nightMode:reflection.night ?? {value:0},
       barber:{value:!!this.userData.barber},
     });
@@ -43,8 +44,7 @@ async function facade(renderer, reflection) {
     shader.fragmentShader = vary + `
       uniform sampler2D albedoScans[4], detailScans[4];
       uniform vec3 averages[4];
-      uniform samplerCube localReflection;
-      uniform float hasReflection;
+      ${reflectionShader}
       uniform float evening, nightMode;
       uniform bool barber;
       ${entranceLight}
@@ -227,18 +227,19 @@ async function facade(renderer, reflection) {
       if (evening>0.) {
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vCampus,(vec4(normal,0.)*viewMatrix).xyz);
       }
-      if(kind==1 && (hasReflection>.5 || nightMode>0. || opacity<1.)){
+      if(kind==1 && (hasReflection>0. || nightMode>0. || opacity<1.)){
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
         // When the cubemap is disabled or being captured, use the same
         // night horizon and dark ground as the sky, including on mobile.
         vec3 reflected;
-        if (hasReflection>.5) reflected = textureLod(localReflection, R, 9.5*roughnessFactor).rgb;
-        else if (nightMode>0.)
+        if (nightMode>0.)
           reflected = mix(vec3(.003,.005,.008),vec3(.015,.032,.07),smoothstep(-.18,.14,R.y));
         else reflected = mix(vec3(.065,.055,.043),mix(vec3(.30,.46,.70),vec3(.58,.36,.21),
                               evening),smoothstep(-.16,.23,R.y));
         float fresnel = pow(max(0.,1.-abs(dot(V,normal))),4.);
+        if (nightMode==0. && opacity>=1.) reflected=outgoingLight;
+        reflected=localEnvironment(R,9.5*roughnessFactor,reflected);
         outgoingLight = mix(outgoingLight,reflected,mix(.18,.067,vision)+.54*fresnel);
         if(opacity<1.) diffuseColor.a = mix(opacity,.85,fresnel);
       }
@@ -369,15 +370,15 @@ function stairPatch(rows,x,z,level) {
 
 export async function createBuildings(scene, renderer, reflection, camera) {
   const [rows, material, walls, blocks] = await Promise.all([
-    json(structures+'index.json'), facade(renderer,reflection), json(finishes+'walls.json'),
-    json(structures+'horizon/index.json'),
+    json(structures+'index.json?v=beaty'), facade(renderer,reflection), json(finishes+'walls.json'),
+    json(structures+'horizon/index.json?v=beaty'),
   ]);
   const cache=new Map();
   async function silhouette(row,priority) {
     const [key,start,end]=blocks[row.uid];
     let pending=cache.get(key);
     if (!pending) {
-      pending=unpack(structures+'horizon/'+key+'.bin',priority)
+      pending=unpack(structures+'horizon/'+key+'.bin'+(key===blocks.VBL10086[0]?'?v=beaty':''),priority)
         .catch(error=>{ cache.delete(key); throw error; });
       cache.set(key,pending);
       if (cache.size>(mobile ? 4 : 24)) cache.delete(cache.keys().next().value);
@@ -439,7 +440,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       if (!row.wanted || row.mesh && row.full===row.fullTarget) return;
     }
     if (!row.wanted || (full && !row.fullTarget)) return;
-    const task=full ? unpack(structures+row.uid+'.bin',priority) : silhouette(row,priority);
+    const task=full ? unpack(structures+row.uid+'.bin'+(row.code==='BETY'?'?v=beaty':''),priority) : silhouette(row,priority);
     row.pending=task.then(buffer=>{
       if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
       const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full);

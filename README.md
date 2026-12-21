@@ -12,6 +12,20 @@
 
 [工程学院纪念碑](https://zijiazhang.github.io/ubc-threejs/?view=cairn&light=sun) 的红色凹刻 E 与白色斜面参考了 [UBC 工程学院的正面照片](https://engineering-academicservices.sites.olt.ubc.ca/files/2025/07/Cairn-1.jpg) 和 [UBC 校友杂志的侧面照片](https://magazine.alumni.ubc.ca/sites/default/files/2020-12/7.jpg)。三面碑的底边与朝向按 [UBC 测绘数据](https://github.com/UBCGeodata/ubc-geospatial-opendata/tree/885732d332a20a59143f655c83fb15e1367ebe4d/ubcv/landscape/geojson) 里的三角混凝土轮廓和草坪开口推定，边长约 2.08 米。高度 1.98 米和字槽深度 2.5 厘米按照片估算。
 
+## 比蒂生物多样性博物馆
+
+从[西侧玻璃幕墙](https://zijiazhang.github.io/ubc-threejs/?view=beaty-window)能看到悬挂的蓝鲸骨架。[正门](https://zijiazhang.github.io/ubc-threejs/?view=beaty-door)内侧第二道门略向左偏。沿玻璃走廊前往展厅另一端，绕过栏杆，沿折返坡道进入地下展厅。靠近博物馆时，可点「进入蓝鲸展厅」或按 **E**，在馆内同样可以回到门外。地图搜索「蓝鲸」或「地下展厅」可直达。
+
+[蓝鲸展厅](https://zijiazhang.github.io/ubc-threejs/?view=beaty) · [地下展厅](https://zijiazhang.github.io/ubc-threejs/?view=beaty-gallery)
+
+展厅沿用 UE 校园工程中的 11 组模型，合计 664,124 个三角面，含蓝鲸骨架、标本柜、灯具和家具。网页靠近时加载约 2.25 MB 的内景，远离后释放。两种室外光照模式都使用独立的室内着色器。室内遮蔽按顶点预计算，照明取自 51 个灯位，每个位置最多计算四个主要光源。
+
+## 室外材质与倒影
+
+[查看路沿](https://zijiazhang.github.io/ubc-threejs/?view=verge&quality=high)时，可以沿草坪边缘走动，观察路侧高差、窄带露土和不规则的草簇。网页和 Blender 共用铺砖磨损贴图，按位置调节边角破损、粗糙度、污渍和细裂纹。石材的缺损由材质表现，不影响通行。
+
+精细画质为玻璃保留两张环境反射图。后台拍完六面，生成完整的纹理层级后才将新倒影混入画面，通常用时约 0.42 秒。快速转向时不会显示只更新了一部分的环境图。
+
 ## 比较光照模式
 
 两种模式都用全校 1.7 × 1.9 米间距的间接光探针。Main Mall 沿线 307.2 × 1,432 米的区域另有两层地面光照。脚边每像素 5 厘米，中远处及分块加载期间每像素 16 厘米。精细层按位置加载，三个时段与共享天空遮挡共 28.8 MB。桌面端从 29 至 47 米平滑过渡到中距离层，移动端从 7 至 15 米过渡。
@@ -79,6 +93,7 @@ npm run dev
 - `npm run preview` 在本地预览构建结果。
 - `npm test` 在构建后检查资源完整性及近远景玻璃分组，随后自动启动临时预览服务，用本机安装的 Chrome 进行漫游测试，截图写入 `test-results/`。
 
+- `npm run test:museum` 验证馆内步行、折返坡道、上下楼层、玻璃反射过渡、快捷进出和卸载资源。支持 `ENGINE=webkit` 与 `BAKE=full`。
 - `npm run test:taa` 固定相机和风，检查八个采样位置与连续 16 帧的明暗变化，同时检测画面细节，覆盖混合和全烘焙模式。
 - `npm run test:ios` 使用桌面 Chrome 模拟 iPhone，检查连续触控转向、横竖屏切换、切换时段和强制中断后的恢复。设置 `ENGINE=webkit` 并安装 Playwright WebKit 后可用桌面 WebKit 复查转向和时段切换。设备模拟无法复现系统内存限制。
 - `npm run test:menu` 检查菜单首屏请求、时段选择、移动端布局、暂停和换地点。

@@ -8,7 +8,8 @@ export const mobile = !!device && (/iPhone|iPad|iPod/.test(device.userAgent) ||
 // A fresh page can discard the old scene without changing saved preferences.
 const key='ubc-walk.retry.v1'
 export function retryAt(place,light,view,fullBake,baked) {
-  const pose=view && {x:view.position.x,z:view.position.z,yaw:view.yaw,pitch:view.pitch}
+  const pose=view && {x:view.position.x,z:view.position.z,yaw:view.yaw,pitch:view.pitch,
+    landing:view.museum ? view.position.y : undefined}
   try { sessionStorage.setItem(key,JSON.stringify({place,light,pose,fullBake,baked})) } catch {}
   location.reload()
 }
@@ -24,6 +25,7 @@ export function recovery() {
     if (typeof fullBake!=='boolean' || (baked!==undefined && typeof baked!=='boolean')) return
     if (!['sun','gold','night'].includes(light)) return
     if (pose && ![pose.x,pose.z,pose.yaw,pose.pitch].every(Number.isFinite)) return
+    if (pose?.landing!==undefined && !Number.isFinite(pose.landing)) return
     return {place,light,pose,fullBake,baked,high:false,aa:'off',scale:'auto',range:'standard'}
   } catch {}
 }

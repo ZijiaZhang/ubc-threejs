@@ -107,7 +107,10 @@ function makePatch(nursery, { cell, roots, layers }, quality) {
     geometry.setIndex(new THREE.BufferAttribute(geometry.index.array.slice(0, count), 1))
   }
   const side = roots[quality]
-  return { geometry, cuts, cell, side, poses: new Float32Array(side * side * 16) }
+  // Reserve space in the nearest layer only. The edge tufts share the
+  // same nursery blades, materials, draw calls and angle-dependent LOD.
+  const fringe = cell === 4 ? (quality ? 34 : 45) : 0
+  return { geometry, cuts, cell, side, fringe, poses: new Float32Array((side * side + fringe * fringe) * 16) }
 }
 
 export async function createTurf(scene) {
@@ -122,22 +125,35 @@ export async function createTurf(scene) {
   const pose = new THREE.Object3D()
   let pending
 
-  function plant(cx, cz, { geometry, cuts, cell, side, poses }, sample, growth) {
+  function plant(cx, cz, { geometry, cuts, cell, side, fringe, poses }, sample, growth) {
     // Use the same seed on each visit, independent of which tiles loaded first.
     let seed = Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ Math.imul(cell, 83492791)
     const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
     bounds.makeEmpty()
-    let count = 0
+    let count = 0, border = false
+    function place(x,z,hit,ny,span,height,turn) {
+      pose.scale.set(span, height, span)
+      pose.position.set(x, hit.y, z)
+      pose.quaternion.setFromUnitVectors(up, normal.set(hit.nx, ny, hit.nz))
+        .multiply(yaw.setFromAxisAngle(up, turn * Math.PI * 2))
+      pose.updateMatrix()
+      pose.matrix.toArray(poses, count++ * 16)
+      bounds.expandByPoint(pose.position)
+    }
     for (let i = 0; i < side * side; i++) {
       const x = (cx + (i % side + random()) / side) * cell
       const z = (cz + (Math.floor(i / side) + random()) / side) * cell
       const hit = sample(x, z)
-      if (hit?.kind !== 5 || hit.verge > 0.8) continue
+      if (hit?.kind !== 5) continue
+      if (hit.edgeDistance < .20) border = true
+      // The authored verge signal can extend metres into a long survey
+      // triangle. Use the measured margin for the near tufts on those faces.
+      const edge = fringe && hit.edgeDistance != null ? Math.max(0, 1 - hit.edgeDistance / .20) : hit.verge
+      if (edge > .8) continue
       const { nx, nz } = hit
       const ny = Math.sqrt(Math.max(0, 1 - nx * nx - nz * nz))
       if (ny < 0.79) continue
       // A narrow, slightly taller fringe before the cut edge of each path.
-      const edge = hit.verge
       const width = (1 - edge) * (0.9 + 0.32 * random())
       const height = (1 + 1.25 * edge - 2.5 * edge * edge) * (0.77 + 0.49 * random())
       const turn = random()
@@ -146,13 +162,29 @@ export async function createTurf(scene) {
       const density = growth?.(x, z) ?? 1
       if ((turn * 23) % 1 >= density) continue
       const span = width * (.40 + .60 * density)
-      pose.scale.set(span, height * (.56 + .44 * density), span)
-      pose.position.set(x, hit.y, z)
-      pose.quaternion.setFromUnitVectors(up, normal.set(nx, ny, nz))
-        .multiply(yaw.setFromAxisAngle(up, turn * Math.PI * 2))
-      pose.updateMatrix()
-      pose.matrix.toArray(poses, count++ * 16)
-      bounds.expandByPoint(pose.position)
+      place(x,z,hit,ny,span,height * (.56 + .44 * density),turn)
+    }
+    // Keep the mown lawn's seed sequence intact. A second, finer scatter
+    // follows the lowered soil, leaving intermittent bare patches by the lip.
+    if (border && fringe) {
+      seed = Math.imul(cx, 19062227) ^ Math.imul(cz, 38441773) ^ 0x9aba125d
+      for (let i = 0; i < fringe * fringe; i++) {
+        const x = (cx + (i % fringe + random()) / fringe) * cell
+        const z = (cz + (Math.floor(i / fringe) + random()) / fringe) * cell
+        const hit = sample(x,z)
+        if (hit?.kind !== 5 || !(hit.edgeDistance < .174)) continue
+        const d = hit.edgeDistance
+        const patch = .53 + .31 * Math.sin(x * 4.87 + z * 3.73)
+          + .16 * Math.sin(15.64 * x - 9.85 * z)
+        const inner = .055 - .049 * patch
+        if (d < inner || random() > (.12 + .98 * patch) * (growth?.(x,z) ?? 1)) continue
+        const ny = Math.sqrt(Math.max(0, 1 - hit.nx * hit.nx - hit.nz * hit.nz))
+        if (ny < .79) continue
+        // Let the tips of a few clumps break the otherwise ruler-straight silhouette.
+        const span = Math.min(.84, d * 6 + .34 * patch) * (.71 + .35 * random())
+        const height = (.78 + .54 * random()) * (.80 + .60 * patch)
+        place(x,z,hit,ny,span,height,random())
+      }
     }
     if (!count) return null
     const mesh = new THREE.InstancedMesh(geometry, material, count)

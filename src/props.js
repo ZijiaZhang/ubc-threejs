@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { reflectionShader } from './reflections.js';
 import { geometry, json, unpack, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
 import { createFountain } from './fountain.js';
@@ -28,7 +29,7 @@ async function siteMaterial(renderer, reflection, fountain) {
     Object.assign(shader.uniforms, fountain.uniforms, {
       stone, wood, stoneN, woodN, seconds:now, boxwood, evening:reflection.evening,
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
-      siteProbe:reflection?.map ?? {value:null}, probeReady:reflection?.ready ?? {value:0}
+      ...reflection.uniforms
     });
     const vary = 'varying vec4 vSurface; varying vec3 vSite; varying vec3 vPlane; varying float vSiteRange; uniform float seconds;\n';
     shader.vertexShader = vary + 'attribute vec4 finish; attribute float siteRange;\n' + shader.vertexShader.replace(
@@ -51,8 +52,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       ${entranceLight}
       ${nightGlazing}
       uniform vec3 stoneMean, woodMean;
-      uniform samplerCube siteProbe;
-      uniform float probeReady;
+      ${reflectionShader}
       uniform sampler2D basinMap;
       uniform mat4 basinView;
       uniform float basinHeight, basinWeight;
@@ -176,19 +176,19 @@ async function siteMaterial(renderer, reflection, fountain) {
                                       length(vViewPosition),(tag & 128)!=0);
         }
         vec3 reflected;
-        if (probeReady>.5) reflected = textureLod(siteProbe,R,9.5*roughnessFactor).rgb;
-        else if (afterDark>.5)
+        if (afterDark>.5)
           reflected = mix(vec3(.003,.005,.008),vec3(.015,.032,.07),smoothstep(-.18,.14,R.y));
         else reflected = mix(vec3(.065,.055,.043),mix(vec3(.30,.46,.70),vec3(.58,.36,.21),
                              evening),smoothstep(-.16,.23,R.y));
+        reflected=localEnvironment(R,9.5*roughnessFactor,reflected);
         outgoingLight = mix(outgoingLight,reflected,.18+.54*fresnel);
         if ((tag & 128) != 0) diffuseColor.a = mix(opacity,.85,fresnel);
       } else if (finishId == 6) {
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
         float grazing = clamp(1.-abs(dot(V,normal)),0.,1.);
-        if (probeReady > .5) {
-          outgoingLight = mix(outgoingLight,textureLod(siteProbe,R,1.).rgb,.11+.73*pow(grazing,4.));
+        if (hasReflection>0.) {
+          outgoingLight = mix(outgoingLight,localEnvironment(R,1.,outgoingLight),.11+.73*pow(grazing,4.));
         }
         if (inBasin && basinWeight>0.) {
           // Project a world point through the previous reflected view. Bending

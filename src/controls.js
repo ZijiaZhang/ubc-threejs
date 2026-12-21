@@ -157,6 +157,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (!event.repeat) {listen();hideTips();lastInput=performance.now();}
     } else if (!event.repeat) {
       if (code==='KeyM') open();
+      if (code==='KeyE' && !$('museum').hidden) $('museum').click();
       if (code==='KeyH') hud.hidden=!hud.hidden;
       if (code==='KeyF') $('full').click();
       if (code==='KeyP') $('stats').hidden=!$('stats').hidden;

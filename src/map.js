@@ -1,4 +1,5 @@
 import { inside } from './walk.js';
+import { lightingViews } from './lighting-views.js';
 import { suggested } from './destinations.js';
 
 const $ = id=>document.getElementById(id);
@@ -168,7 +169,8 @@ export function atlas(data,view,walls,go) {
     list.replaceChildren();
     let q=search.value.toLowerCase().trim();
     if (q==='ikb') q='iblc';
-    const matches=q ? [...places,...buildings].filter(p=>
+    // Keep the default list of starts compact. The exhibits are searchable.
+    const matches=q ? [...places,lightingViews.beaty,lightingViews['beaty-gallery'],...buildings].filter(p=>
       [p.zh,p.code,p.name].some(s=>s?.toLowerCase().includes(q))) : places;
     current=matches[0];
     if (!matches.length) list.textContent='没有匹配的地点';

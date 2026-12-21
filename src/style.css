@@ -43,6 +43,9 @@ header{top:var(--edge);right:var(--edge);display:flex;align-items:center;justify
 #maplink svg{width:16px;height:16px}
 kbd{display:inline-grid;place-items:center;font:600 12px/1 "Segoe UI",sans-serif;min-width:22px;height:22px;padding:0 5px;border:1px solid #fff9;background:#ffffff0e;border-radius:5px}
 #maplink kbd{margin-left:2px;min-width:17px;height:17px;font-size:10px}
+#museum{position:absolute;bottom:calc(var(--edge) + 66px);right:var(--edge);padding:11px 17px;gap:10px;border-radius:28px;font-size:14px}
+#museum:hover{background:var(--sea)}
+#museum svg{width:18px;height:18px;color:var(--mint)}
 #guide{position:absolute;bottom:var(--edge);right:var(--edge);display:flex;align-items:center;gap:20px;font-size:13px;padding:13px 19px;border-radius:30px;transition:opacity .55s}
 #guide span{display:flex;align-items:center;gap:3px}
 #note{position:absolute;top:17%;left:50%;transform:translateX(-50%);padding:11px 18px;border-radius:24px;font-size:14px}
@@ -79,6 +82,7 @@ h1{font-weight:600;font-size:24px;margin:0}
 @media (pointer:coarse),(max-width:760px){
 .desktop,#maplink kbd{display:none!important}
 .touch{display:block!important}
+#museum{bottom:calc(var(--edge) + 117px)}
 #guide{font-size:12px;bottom:auto;right:50%;transform:translateX(50%);top:calc(var(--edge) + 66px);width:max-content}
 #where{gap:14px;max-width:90%}
 #mini{width:85px}

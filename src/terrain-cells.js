@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { inView, unpack } from './assets.js'
 import { decodeTerrain } from './terrain-codec.js'
 import { gradeSedgewick } from './sedgewick-grade.js'
+import { edgeIndex, shapeLawn } from './lawn-edge.js'
 
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
@@ -31,7 +32,7 @@ function bins(x, z, pitch, xyz, index, count, parent) {
   return grid
 }
 
-function sampler(ox, oz, {xyz, ns, finish, index, paint, sources}) {
+function sampler(ox, oz, {xyz, ns, finish, index, paint, sources, grassMargin}) {
   const count = index.length - paint
   let blocks
   const cells = []
@@ -56,9 +57,11 @@ function sampler(ox, oz, {xyz, ns, finish, index, paint, sources}) {
       const wa = 1 - wb - wc
       if (wc < -1e-6 || wa < -1e-6) continue
       const kind = finish[2 * index[t]]
+      const border = grassMargin[index[t]]*wa + grassMargin[index[t+1]]*wb + grassMargin[index[t+2]]*wc
       return {
         y: xyz[a+1]*wa + xyz[b+1]*wb + xyz[c+1]*wc,
         surface: surfaces[kind], kind, order: sources ? sources[t / 3] : t / 3,
+        edgeDistance: border > 0 ? Math.max(0, .20 * (1 - border)) : Infinity,
         verge: (finish[2*index[t]+1]*wa + finish[2*index[t+1]+1]*wb + finish[2*index[t+2]+1]*wc) / 255,
         nx: (ns[a]*wa + ns[b]*wb + ns[c]*wc) / 127,
         nz: (ns[a+2]*wa + ns[b+2]*wb + ns[c+2]*wc) / 127,
@@ -73,6 +76,7 @@ function meshFor(cell, data, material) {
   geometry.setAttribute('position', new THREE.BufferAttribute(data.xyz, 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(data.ns, 3, true))
   geometry.setAttribute('finish', new THREE.BufferAttribute(data.finish, 2))
+  geometry.setAttribute('grassMargin', new THREE.BufferAttribute(data.grassMargin, 1))
   geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
   geometry.computeBoundingSphere()
   const mesh = new THREE.Mesh(geometry, material)
@@ -91,6 +95,7 @@ function distance(cell, x, z) {
 // Exact cells are immutable. Only the dense central sectors subdivide.
 // Their measured bounds overlap where a triangle crosses a split line.
 export function terrainCells(scene, rows, material, fallback, turf, growth) {
+  let edges
   const sectors = new Map(), byName = new Map(), cells = [], overlaps = new Map()
   for (const [name, tiles] of rows) {
     const [, col, row] = name.split('_')
@@ -167,7 +172,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
   }
 
   function load(cell, priority) {
-    const version = cell.name.startsWith('SEC_005_010.') ? '?v=cairn' : ''
+    const version = cell.name.startsWith('SEC_005_011.') ? '?v=beaty' : cell.name.startsWith('SEC_005_010.') ? '?v=cairn' : ''
     const path = './ground/cells/' + cell.name + '.bin' + version
     if (cell.request) {
       // assets.js promotes a queued prefetch when it becomes a footstep.
@@ -178,11 +183,16 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       return cell.request
     }
     cell.priority = priority
-    cell.request = unpack(path, priority).then(bytes => {
+    edges ??= unpack('./ground/cells/lawn-edge.bin', 0).then(edgeIndex).catch(error => {
+      edges = null
+      throw error
+    })
+    cell.request = Promise.all([unpack(path, priority), edges]).then(([bytes, margins]) => {
       const d = distance(cell, eye.x, eye.z)
       if (d > radius + 48) return // Completed after a jump.
       const data = decodeTerrain(bytes)
       if (cell.x0 < -46 && cell.x1 > -75 && cell.z0 < -16 && cell.z1 > -46) gradeSedgewick(data,cell.name)
+      shapeLawn(data, margins.get(cell.name))
       cell.mesh = meshFor(cell, data, material)
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
       if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = sampler(extra.x, extra.z, data)

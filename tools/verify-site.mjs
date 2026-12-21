@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { gunzipSync } from 'node:zlib'
 import { scanParts } from '../src/scan-parts.js'
 import { mobileMaps, mobileParts } from '../src/mobile-maps.js'
+import { edgeIndex } from '../src/lawn-edge.js'
 import { oakParts } from '../src/oak-codec.js'
 import { GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES } from '../src/field-pages.js'
 
@@ -28,9 +29,9 @@ function image(path) {
 }
 
 for (const path of Object.values(mobileMaps)) (mobileParts[path] ?? [path]).forEach(check)
-for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/Fescue.glb',
+for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/Fescue.glb','ground/PaverWear.png',
   'trees/cells/trunks.bin','trees/mall.json','trees/red-oak/oak.json','trees/red-oak/anchors.bin',
-  'ground/cells/base.bin','finishes/scans.json','finishes/walls.json']) check(path)
+  'ground/cells/base.bin','ground/cells/lawn-edge.bin','finishes/scans.json','finishes/walls.json']) check(path)
 const starts=JSON.parse(readFileSync('src/starts.json'))
 assert.deepEqual(starts,read('places.json').places.map(p=>[p.name,p.zh]))
 for(const i of starts.keys()) for(const light of ['sun','gold','night']) check('menu/'+light+'-'+i+'.webp')
@@ -38,6 +39,17 @@ const buildings=read('buildings/horizon/index.json')
 for (const {uid} of read('buildings/index.json')) {
   check('buildings/'+uid+'.bin')
   check('buildings/horizon/'+buildings[uid][0]+'.bin')
+}
+const {meshes:exhibit,lights:beatyLights}=read('beaty/index.json')
+assert.equal(beatyLights.length,51)
+assert.equal(exhibit.reduce((n,m)=>n+m.triangles,0),664124)
+assert.equal(exhibit.find(part=>part.name==='Bones')?.triangles,96544)
+assert.equal(new Set(exhibit.map(part=>part.file)).size,11)
+for(const part of exhibit) {
+  const name='beaty/'+part.file
+  check(name)
+  assert.equal(statSync(root+'/'+name).size,part.bytes)
+  assert(part.triangles>0 && part.vertices>0)
 }
 const cells=read('props/cells/index.json')
 let casters=0
@@ -48,8 +60,28 @@ for (const [tier,x,y] of read('props/index.json')) {
   if (tier<2) casters+=cells[key]?.length??1
 }
 assert.equal(read('props/cells/heights.json').length,casters)
-for (const [name,tiles] of read('ground/cells/index.json'))
-  tiles.forEach((_,i)=>check('ground/cells/'+name+'.'+i+'.bin'))
+const edgeBytes=gunzipSync(readFileSync(root+'/ground/cells/lawn-edge.bin'))
+const edges=edgeIndex(edgeBytes.buffer.slice(edgeBytes.byteOffset,edgeBytes.byteOffset+edgeBytes.byteLength))
+for (const [name,tiles] of read('ground/cells/index.json')) {
+  for (const i of tiles.keys()) {
+    const id=name+'.'+i, path='ground/cells/'+id+'.bin'
+    check(path)
+    const terrain=gunzipSync(readFileSync(root+'/'+path))
+    const vertices=terrain.readUInt32LE(0), faces=(terrain.readUInt32LE(4)-terrain.readUInt32LE(8))/3
+    const records=edges.get(id)
+    assert(records && records.length>=vertices && (records.length-vertices)%8===0,
+      'Mismatched lawn metadata for '+id)
+    const corners=new DataView(records.buffer,records.byteOffset+vertices,records.length-vertices)
+    let previous=-1
+    for (let j=0;j<corners.byteLength;j+=8) {
+      const face=corners.getUint32(j,true)
+      assert(face>previous && face<faces && corners.getUint8(j+7)>0,'Invalid lawn corner in '+id)
+      previous=face
+    }
+    edges.delete(id)
+  }
+}
+assert.equal(edges.size,0)
 const garden=read('beds/index.json')
 assert.equal(garden.models.reduce((n,m)=>n+m.count,0),36388)
 for (const [file] of garden.cells) check('beds/'+file+'.bin')

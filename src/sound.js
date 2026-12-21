@@ -109,20 +109,22 @@ export class Soundscape {
     const reflected = ctx.createBiquadFilter();
     reflected.frequency.value = 3200;
     this.events.connect(reflected);
+    this.echo = gain(this.master, 1);
+    this.outdoors = gain(this.master, 1);
     for (const [t, pan, level] of [[0.046, -0.6, 0.14], [0.083, 0.55, 0.094], [0.147, 0.2, 0.05]]) {
       const delay = ctx.createDelay();
       delay.delayTime.value = t;
-      reflected.connect(delay).connect(stereo(gain(this.master, level), pan));
+      reflected.connect(delay).connect(stereo(gain(this.echo, level), pan));
     }
 
     this.wind = [-0.81, 0.81].map(pan => {
-      const layer = gain(stereo(this.master, pan), 0);
+      const layer = gain(stereo(this.outdoors, pan), 0);
       this.noise(gain(layer, 0.15), 114, 0.7);
       this.noise(gain(layer, 0.043), 508, 0.85);
       this.noise(gain(layer, 0.011), 2340, 0.77);
       return layer;
     });
-    this.traffic = stereo(this.master);
+    this.traffic = stereo(this.outdoors);
     this.road = gain(this.traffic, 0);
     this.noise(gain(this.road, 0.31), 87, 1.05);
     this.noise(gain(this.road, 0.062), 645, 1.1);
@@ -203,7 +205,7 @@ export class Soundscape {
     this.nextCall = at + rand(2.2, 8.4);
   }
 
-  update(dt, x, z, yaw, speed, surface) {
+  update(dt, x, z, yaw, speed, surface, indoors=false) {
     if (!this.enabled || document.hidden || this.ctx?.state !== 'running') return;
     const t = this.ctx.currentTime;
     if (speed < 0.12) {
@@ -218,6 +220,11 @@ export class Soundscape {
 
     if (t < this.nextMix) return;
     this.nextMix = t + 0.055;
+    if (this.indoors!==indoors) {
+      this.indoors=indoors;
+      this.outdoors.gain.setTargetAtTime(indoors ? .13 : 1,t,.28);
+      this.echo.gain.setTargetAtTime(indoors ? 1.85 : 1,t,.18);
+    }
     const pan = (node, sx, sz) => {
       const dx = sx - x, dz = sz - z;
       const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
@@ -252,11 +259,11 @@ export class Soundscape {
     pan(this.bell, 10.44, -55.55);
     this.tower.gain.setTargetAtTime(falloff(towerDistance, 134), t, 0.16);
     if (t >= this.nextBell && towerDistance < 430) this.chime(t);
-    if (t >= this.nextCall) this.sing(t, x, z);
+    if (!indoors && t >= this.nextCall) this.sing(t, x, z);
     if (this.perchX !== undefined) {
       pan(this.perch, this.perchX, this.perchZ);
       const distance = Math.hypot(x - this.perchX, z - this.perchZ);
-      this.bird.gain.setTargetAtTime(1.45 * falloff(distance, 24), t, 0.065);
+      this.bird.gain.setTargetAtTime(indoors ? 0 : 1.45 * falloff(distance, 24), t, 0.065);
     }
   }
 }

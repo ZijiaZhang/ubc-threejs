@@ -5,8 +5,11 @@
 默认把三个目录放在同一层级。
 
 - `ubc-blender/UBC_Campus/Blender/Modular/Campus.blend` 及其链接库包含现役校园。导出器在后台读求值后的网格和物体材质槽，不保存场景。
+- `ubc-blender/UBC_Campus/Blender/Modules/BeatyInterior.blend` 是校园主场景链接的博物馆内景。重新导出时 `export_beaty.py` 按单独的资源包处理它，`export_props.py` 跳过这些物件。与内景一起保留已开洞的 BETY 外壳与 SEC_005_011 地形，防止旧幕墙和草坪遮挡展柜。
 - `ubc-threejs/` 是本仓库。保留已发布的扫描材质、天空全景、植被模型库、UE5 红橡树包及其叶片散布。树木清单和种植变换重新读取 Blender 数据。
 - `ubc-web-source/UBC_Campus/Scripts/Export_Boxwood.py` 及其 RoseGarden 依赖提供精细黄杨。离线源文件和创作软件无须部署。烘焙环境使用 `ubc-web-source/.venv` 中的 Python 3.12，可用 pip 安装 `numpy scipy Pillow shapely>=2.1 embreex`。
+
+网页地形使用 `pack-lawn-edge.mjs` 从原始分块里识别铺装收边和草地，输出 `ground/cells/lawn-edge.bin`。改变地形后应和分块同步打包。铺砖磨损贴图 `public/ground/PaverWear.png` 保留在仓库中，需要重建时运行 `python -B tools/campus/paver_wear.py`，再同步到 Blender。红、绿、蓝三个通道分别控制边缘缺损、沉积物和裂纹。
 
 在网站根目录用 PowerShell 7 运行。可以用 `-Campus`、`-Source`、`-Blender` 和 `-Python` 指定路径。
 
@@ -32,7 +35,7 @@ npm run test:ios
 - `python -B tools/campus/sun_atlas.py` 为三个时段生成太阳方向的可见性图，检查相邻分块的边界。追加 `--verify` 可只做校验。
 - `node tools/bake-sky.mjs` 按表面朝向预积分天空与方向光照度。默认读取已发布的光照索引。改变时段或亮度时需和 `src/light.js` 一起更新。
 - `python -B tools/campus/bake_lamps.py` 使用地形、路灯位置和遮挡深度生成分层灯光场。入口灯坐标来自 `src/entrances.js`。
-- `assemble.mjs` 分别从 `test-results/sun-atlas/production`、`test-results/baked-sky` 和 `test-results/baked-lamps` 收集已索引的产物。安装后运行 `node tools/verify-site.mjs public` 检查网站资源。
+- `assemble.mjs` 分别从 `test-results/sun-atlas/production`、`test-results/baked-sky` 和 `test-results/baked-lamps` 收集已索引的产物。安装后运行 `npm run build` 和 `node tools/verify-site.mjs` 检查网站资源。
 
 [玻璃清单](../../src/open-glazing.json)按楼栋、材质色和近远景三角面区间指定需要透光的玻璃。区间从零开始，结束编号不包含在内。8 栋楼内的背板与玻璃颜色相同，变更 Blender 拓扑或导出顺序后需重新对照这几栋的原始材质槽。街具层在 `pack_props.py` 根据原始材质名设置 `0x81`，保留碰撞并从遮挡烘焙中排除。运行 `node tools/verify-glazing.mjs public` 可核对透明面、丝印层和 IKB 露台。
 

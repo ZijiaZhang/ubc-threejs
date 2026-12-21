@@ -87,7 +87,7 @@ export async function createGround(scene, renderer) {
   const oaks = oakBeds()
   const surface = groundMaterial(renderer, oaks.uniforms)
   const [rows, material, turf, fallback] = await Promise.all([
-    json('./ground/cells/index.json?v=cairn'), surface, createTurf(scene), createFallback(scene, surface),
+    json('./ground/cells/index.json?v=beaty'), surface, createTurf(scene), createFallback(scene, surface),
   ])
   const { update, sample, stream, lawn } = terrainCells(scene, rows, material, fallback, turf, oaks.growth)
   function setOaks(sites) {
@@ -140,7 +140,8 @@ async function groundMaterial(renderer, oakUniforms) {
   }
   jobs.push(scan('roadCondition', 'Condition.png', false, true))
   jobs.push(scan('roadRepairs', 'Repairs.png', false, true))
-  await Promise.all(jobs)
+  // Share this non-colour wear field with the Blender paving materials.
+  const [wear] = await Promise.all([texture('./ground/PaverWear.png'), ...jobs])
 
   // Reserve samplers for tree roots and streetlights on 16-unit GPUs.
   // Batch three equal-format detail maps as independent layers, retaining
@@ -156,10 +157,16 @@ async function groundMaterial(renderer, oakUniforms) {
     const ctx = canvas.getContext('2d', { willReadFrequently:true })
     // DataArrayTexture is uploaded without the TextureLoader Y flip.
     ctx.setTransform(1, 0, 0, -1, 0, height)
+    // Keep all original detail RGB values and reuse the three spare alpha
+    // lanes. The mask follows the same mip chain without another sampler.
+    ctx.drawImage(wear.image, 0, 0, width, height)
+    const damage = ctx.getImageData(0, 0, width, height).data
     layers.forEach(({image}, i) => {
       if (image.width !== width || image.height !== height) throw Error('地表细节层尺寸不一致')
       ctx.drawImage(image, 0, 0)
       pixels.set(ctx.getImageData(0, 0, width, height).data, i * layer)
+      for (let c = 0, a = i * layer + 3; c < layer; c += 4, a += 4)
+        pixels[a] = damage[c + i]
     })
     // Release the temporary canvas backing store before uploading the array.
     canvas.width = canvas.height = 0
@@ -173,11 +180,13 @@ async function groundMaterial(renderer, oakUniforms) {
     return detail
   }
   const detail=combine(layers)
+  if (mobile) wear.image=null
   original.grassDetail=original.asphaltDetail=original.gritDetail=refine(async priority=>{
     // On iOS all final layers are the 512 px mips already combined above.
     if (mobile) return
     const maps=await Promise.all(['grass','asphalt','grit'].map(id=>texture('./ground/'+id+'-detail.jpg',priority)))
     const next=combine(maps)
+    wear.image=null
     textures.surfaceDetail.value.dispose()
     textures.surfaceDetail.value=next
   })
@@ -189,23 +198,34 @@ async function groundMaterial(renderer, oakUniforms) {
   const time = { value: 0 }
   const material = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })
   material.near=(id,priority)=>Promise.all([original[id+'Color'](priority),original[id+'Detail'](priority)])
+  // The coarsest survey mesh has no surveyed grass-edge strip.
+  material.defaultAttributeValues = { grassMargin:[0] }
   material.userData.surfaceLight = true
   material.onBeforeRender = () => { time.value = performance.now() * .001 }
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, textures, oakUniforms, { waterTime: time })
     shader.vertexShader = `
       attribute vec2 finish;
+      attribute float grassMargin;
+      varying float vMargin;
       varying vec4 vGround;
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vGround = vec4(position.x, -position.z, finish);
+      vMargin = grassMargin;
     `)
     shader.fragmentShader = groundShader + shader.fragmentShader.replace(
       '#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
       vec2 slope = vec2(0.);
-      groundFinish(diffuseColor.rgb, roughnessFactor, slope);
-      normal = normalize(normal + mat3(viewMatrix) * vec3(slope.x, 0., -slope.y));
+      groundFinish(diffuseColor.rgb, roughnessFactor, slope, dot(vViewPosition,viewMatrix[1].xyz));
+      // The narrow dressed arris above the lawn catches sky light, even
+      // when the exposed vertical return faces away from the sun.
+      float up = 0.;
+      if (int(vGround.z + .5) == 20 && vMargin > .99) {
+        up = .29 + 2.18 * (1. - smoothstep(.0, .52, vGround.w / 255.));
+      }
+      normal = normalize(normal + mat3(viewMatrix) * vec3(slope.x, up, -slope.y));
     `)
   }
   return material
@@ -216,6 +236,7 @@ async function groundMaterial(renderer, oakUniforms) {
 // mip level even in a grazing view. Detail scans hold GL normal XY + roughness.
 const groundShader = /* glsl */ `
 varying vec4 vGround;
+varying float vMargin;
 uniform sampler2D grassColor, mulchColor, mulchDetail;
 uniform highp sampler2DArray surfaceDetail;
 uniform sampler2D pavingColor, pavingDetail, gritColor;
@@ -286,28 +307,47 @@ void oakSoil(vec2 p, vec2 g, vec2 dx, vec2 dy, float grain, float medium,
 
 // Integrate the recessed joint and both faces of the chamfer over a pixel.
 // Keep the two course directions independent at a shallow viewing angle.
-float pavingEdges(vec2 unit, vec2 pitch, vec2 footprint, float width, float chip,
-                  out vec2 rim, out float deposit) {
+float pavingEdges(vec2 unit, vec2 pitch, vec2 footprint, bool bond, float chip,
+                  float loss, vec2 rake, out vec2 rim, out float deposit,
+                  out float damage, out float wall) {
+  float width = bond ? .0023 : .0032;
   vec2 d = max(vec2(0.), min(unit, 1. - unit) * pitch - chip);
   vec2 aa = max(vec2(.00055), footprint * .50);
   vec2 resolve = 1. - smoothstep(vec2(.21), vec2(.64), footprint / pitch);
   vec2 cover = max(vec2(0.), min(d + aa, vec2(width)) - max(d - aa, vec2(-width)));
   cover *= resolve / (2. * aa);
-  float bevel = width * 1.84;
-  vec2 upper = clamp((d + aa - width) / bevel, 0., 1.);
-  vec2 lower = clamp((abs(d - aa) - width) / bevel, 0., 1.);
+  // Only the visible part of the recessed floor shifts with parallax.
+  // Integrate the intersection of the top slot with its projected bed;
+  // the rest is the exposed vertical lip facing the observer.
+  vec2 shift = rake * (bond ? .005 : .0075);
+  vec2 at = sign(.5 - unit) * d;
+  vec2 l = max(at - aa, max(shift, vec2(0.)) - width);
+  vec2 r = min(at + aa, min(shift, vec2(0.)) + width);
+  vec2 throat = max(vec2(0.), r - l) * resolve / (2. * aa);
+  vec2 face = max(cover - throat, vec2(0.));
+  wall = max(face.x, face.y);
+  float bevel = bond ? .0032 : .0044;
+  float edge = width + loss;
+  vec2 upper = clamp((d + aa - edge) / bevel, 0., 1.);
+  vec2 lower = clamp((abs(d - aa) - edge) / bevel, 0., 1.);
   // Integrated curved lip, steep at the recessed joint and tangent to the
   // face at the top. A broad pixel spanning both sides cancels their tilt.
   rim = sign(unit - .5) * (upper - lower) * (2. - upper - lower)
-      * (bevel * .48) * resolve / (2. * aa);
-  vec2 dust = (1. - smoothstep(vec2(width), vec2(width * 7.) + aa, d)) * resolve;
+      * (bevel * .55) * resolve / (2. * aa) + .51 * sign(shift) * face;
+  vec2 broken = (1. - smoothstep(vec2(edge) - aa, vec2(edge + .003) + aa, d)) * resolve;
+  damage = max(broken.x, broken.y) * smoothstep(.0001, .004, loss);
+  vec2 dust = (1. - smoothstep(vec2(edge), vec2(edge + width * 7.) + aa, d)) * resolve;
   deposit = max(dust.x, dust.y);
   return 1. - (1. - cover.x) * (1. - cover.y);
 }
 
-void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope) {
+void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, float eyeLift) {
   int k = int(vGround.z + .5);
   float verge = vGround.w / 255.;
+  // Interpolate the signed 20 cm verge field before clipping it. Clamping at
+  // vertices would stretch the border across large triangles in the lawn.
+  float margin = clamp(vMargin, 0., 1.);
+  vec2 dh = vec2(dFdx(eyeLift),dFdy(eyeLift));
   vec2 p = vGround.xy;
   vec2 dx = dFdx(p), dy = dFdy(p);
   float pixel = max(length(dx), length(dy));
@@ -361,6 +401,23 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope) {
     albedo = mix(albedo, vec3(.071, .042, .019), bank * .71);
     slope = bladeSlope * (.55 + .16 * closeUp);
     finishRoughness = mix(.89, bladeRoughness, .46 + .22 * closeUp);
+    if (margin > 0.) {
+      // A narrow, uneven scar left by shoes and edging tools. The compressed
+      // soil is darkest directly beneath the stone and breaks up into thatch.
+      vec2 rootUV = p * .94;
+      vec3 earth = textureGrad(mulchColor, rootUV, dx*.94, dy*.94).rgb;
+      vec3 bark = textureGrad(mulchDetail, rootUV, dx*.94, dy*.94).rgb;
+      float grit = smoothstep(.085, .251, earth.r);
+      float cut = margin + .34*(grain-.5) + .20*(medium-.5) - .17*(grit-.5);
+      float scuff = smoothstep(.20,.78,margin) * (.23 + .56*grain);
+      float soil = smoothstep(.63,.98,cut) * smoothstep(.08,.68,margin);
+      float occlusion = smoothstep(.74,1.,margin) * (.44 - .23*grain);
+      vec3 roots = mix(vec3(.026,.015,.008),earth*vec3(.64,.68,.58),.84);
+      albedo *= mix(vec3(1.),vec3(1.15,.87,.73),scuff);
+      albedo = mix(albedo,roots,soil) * (1. - occlusion);
+      slope = mix(slope, (bark.xy*2.-1.)*.81,soil);
+      finishRoughness = mix(finishRoughness,.81+.13*grit,soil);
+    }
     if (k <= 7) oakSoil(p, g, dx, dy, grain, medium, albedo, finishRoughness, slope);
   } else if (k == 12 || k == 16 || k == 17) {
     // Main Mall's half-bond walk and larger crosswalk panel modules.
@@ -405,10 +462,34 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope) {
     vec2 grainSlope = (sand.xy * 2. - 1.) * closeUp;
     float pebble = smoothstep(.042, .142, fines + .35 * (sand.z - .769)) * closeUp;
     vec2 rim;
-    float deposit;
+    float deposit, damage, wall;
+    // UV in surveyed metres, independent of the 36 scan variants. Blend
+    // the periodic field with larger-scale noise for local variation.
+    vec2 wearUV = g / 5.83, wx = gx / 5.83, wy = gy / 5.83;
+    float silt = textureGrad(surfaceDetail, vec3(wearUV,1.), wx, wy).a;
+    float fracture = 0., loss = 0.;
+    vec2 fissure = vec2(0.);
+    if (closeUp > 0.) {
+      float spall = textureGrad(surfaceDetail, vec3(wearUV,0.), wx, wy).a;
+      loss = spall * spall * (bond ? .014 : .032) * (.36 + .64*pick.x) * closeUp;
+      float gap = textureGrad(surfaceDetail, vec3(wearUV,2.), wx, wy).a;
+      fracture = gap * closeUp * (.75 + .5 * medium);
+      if (fracture > .03) {
+        vec2 e = vec2(.001,0.);
+        fissure.x = textureGrad(surfaceDetail, vec3(wearUV+e,2.), wx, wy).a
+                  - textureGrad(surfaceDetail, vec3(wearUV-e,2.), wx, wy).a;
+        fissure.y = textureGrad(surfaceDetail, vec3(wearUV+e.yx,2.), wx, wy).a
+                  - textureGrad(surfaceDetail, vec3(wearUV-e.yx,2.), wx, wy).a;
+        fissure *= .24 * smoothstep(.03, .33, fracture);
+      }
+    }
+    float sediment = smoothstep(.33, .80, silt + .28 * (age - .5) - .27*fines);
+    vec2 rake = garden * (cameraPosition.xz * vec2(1., -1.) - p) / max(eyeLift, .12);
     float chip = clamp(fines * -.011 + .0016 * (grain - .5)
         + .0012 * dot(grainSlope, grainSlope), -.0012, .0023);
-    float joint = pavingEdges(unit, pitch, abs(gx) + abs(gy), bond ? .0023 : .0032, chip, rim, deposit);
+    float joint = pavingEdges(unit, pitch, abs(gx) + abs(gy), bond, chip, loss,
+                              rake * closeUp, rim, deposit, damage, wall);
+    damage *= 1. - joint;
     float nearView = 1. - smoothstep(.065, .55, pixel / pitch.y);
     float stain = smoothstep(.46, .81, age + .21 * (grain-.5) - .36 * fines);
     float traffic = bond ? 1. - smoothstep(.78, 3.85, abs(g.x + 79.63)) : .39;
@@ -417,22 +498,30 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope) {
     float polish = polishedFace * (1. + closeUp * (.31 * stone.x + .22 * (grain - .5)));
     float lip = min(1., length(rim) * 1.5);
     // Dampness is confined to the spots where silt collects in the joint.
-    float damp = deposit * smoothstep(.42, .94, stain + bank * .61);
-    float dirt = clamp(.54*stain + deposit*(.07 + .31*grain) + .64*bank, 0., 1.);
-    albedo *= 1. + (batch.x-.5) * .27 * nearView + .21*(medium-.5) + clamp(fines*1.45, -.22, .23);
+    float tracked = smoothstep(.68,.985,margin + .16*(grain-.5)) * (.42 + .52*sediment);
+    float damp = max(deposit,damage) * smoothstep(.36, .97, .6*stain + .6*sediment + bank*.54);
+    float dirt = clamp(.33*stain + deposit*(.18 + .29*grain) + .55*bank + .65*sediment, 0., 1.);
+    albedo *= 1. + (batch.x-.5) * .34 * nearView + .21*(medium-.5) + clamp(fines*1.56, -.25, .25);
+    albedo *= 1. + vec3(.15,.042,-.072) * (batch.y - .5) * nearView;
     albedo *= mix(vec3(1.), vec3(.49,.43,.36), dirt * (1. - .38*polish));
     albedo *= bond ? vec3(.76,.62,.54) : vec3(.94);
     albedo *= 1. + .085 * pebble + .065 * lip;
-    albedo = mix(albedo, vec3(.046,.038,.028) * (.65 + .71*grain + .39*pebble), joint);
-    albedo *= 1. - .29*damp;
+    vec3 exposed = vec3(.104,.094,.082) * (.77 + .36*grain + clamp(3.*fines,-.43,.72) + .38*pebble);
+    albedo = mix(albedo, exposed, damage);
+    albedo *= 1. - vec3(.56,.61,.66) * fracture;
+    vec3 dust = vec3(.037,.030,.023) * (.67 + .71*grain + .39*pebble);
+    albedo = mix(albedo, dust, joint) + (exposed*.76-dust) * wall;
+    albedo *= 1. - .31*damp;
+    albedo *= mix(vec3(1.), vec3(.53,.46,.38), tracked);
     vec2 relief = (detail.xy * 2. - 1.) * mirror * (.81 + .085*closeUp)
                 + transpose(rotateUV) * grit * (.34 + .09*closeUp);
     relief = relief * (1. - .78 * joint) + grainSlope * (.22 + .18 * joint);
-    relief += .055 * stone * nearView;
-    slope = transpose(garden) * (relief * (1. - .38*polish - .52*damp) + rim);
+    relief += .055 * stone * nearView + grainSlope * damage * .58;
+    slope = transpose(garden) * (relief * (1. - .38*polish - .52*damp) + rim + fissure);
     float microRough = .69*(aggregate.z-.769) + .44*(sand.z-.769) - .046*pebble;
     finishRoughness = clamp(.667 + 1.21*(detail.z-.78) + .17*stone.y*nearView
       - .136*polish + .132*joint - .29*damp + .26*fines
+      + .14*damage + .095*fracture - .095*sediment + .13*tracked
       + closeUp * (microRough - .093 * lip), .345, .92);
   } else if (k == 11 || k == 13 || k == 14 || k == 15 || k >= 21) {
     vec2 uv = (p + vec2(coarse, medium)*.128) / 2.1;
@@ -470,6 +559,17 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope) {
       slope *= .72;
       finishRoughness = mix(.69, finishRoughness, loss);
     }
+  } else if (k == 20 && margin > .99) {
+    // Vertical return of a paved edge. Use height instead of plan area to
+    // preserve the stone grain on the cut face. Verge marks depth down it.
+    bool east = abs(dx.x) + abs(dy.x) > abs(dx.y) + abs(dy.y);
+    vec2 uv = vec2(east ? p.x : p.y, cameraPosition.y - eyeLift) * .68;
+    vec2 sx = vec2(east ? dx.x : dx.y, -dh.x) * .68;
+    vec2 sy = vec2(east ? dy.x : dy.y, -dh.y) * .68;
+    vec3 side = textureGrad(gritColor,uv,sx,sy).rgb;
+    float lower = smoothstep(.08, 1., verge + .22*(grain-.5));
+    albedo = side * mix(vec3(1.16,1.11,1.08),vec3(.53,.44,.29),lower) * (.82+.32*medium);
+    finishRoughness = .72 + .17*lower;
   } else if (k == 18 || k == 19) {
     // Ponds and open water reflect the same HDR sky as the glazing.
     vec2 uv = p * .57;

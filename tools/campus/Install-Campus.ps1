@@ -4,7 +4,7 @@ $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $public = Join-Path $root 'public'
 $stage = Join-Path $root 'test-results/modular/release'
 $backup = Join-Path $root ('test-results/before-' + (Get-Date -Format yyyyMMdd-HHmmss))
-$parts = @('buildings','props','ground/cells','trees/cells','trees/mall.json','beds',
+$parts = @('buildings','beaty','props','ground/cells','trees/cells','trees/mall.json','beds',
            'finishes/solar','finishes/baked-portal.bin','finishes/baked-lamps.bin',
            'finishes/field','finishes/ground-detail','finishes/street-lamps.json','finishes/lamp-depth.bin',
            'finishes/walls.json','finishes/gi.json','finishes/surface.json')

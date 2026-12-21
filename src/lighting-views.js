@@ -1,5 +1,13 @@
+import { beatyPoint } from './beaty-walk.js';
+
 // Fixed, walkable cameras shared with the indirect-light comparison page.
 export const lightingViews = {
+  beaty: {...(globalThis.innerWidth<globalThis.innerHeight
+    ? beatyPoint(-3.86,-37.79,0,2.73,.063) : beatyPoint(-4.2,-35.81,0,2.65,.055)),name:'Beaty Biodiversity Museum',zh:'蓝鲸展厅'},
+  'beaty-door': {...beatyPoint(3.51,5.8,0,.245),name:'Beaty Biodiversity Museum',zh:'比蒂生物多样性博物馆'},
+  'beaty-window': {x:188.1418,z:412.8529,yaw:-1.0821,pitch:.124,name:'Beaty Biodiversity Museum',zh:'比蒂生物多样性博物馆'},
+  'beaty-gallery': {...beatyPoint(.22,-16.64,-4.1,-.002,.271),name:'Beaty Biodiversity Museum',zh:'地下展厅'},
+  verge: {x:110.42,z:338.63,yaw:.84,pitch:-.795,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},
   cairn: {x:224.03,z:522.60,yaw:-.423,pitch:-.11,name:'Engineering Cairn',zh:'工程学院纪念碑'},
   scarfe: {x:116.93,z:332.71,yaw:.04633,pitch:-.09846,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},
   boxwood: {x:-194.9413,z:-287.0452,yaw:-1.47,pitch:-.485,name:'Rose Garden',zh:'玫瑰园'},

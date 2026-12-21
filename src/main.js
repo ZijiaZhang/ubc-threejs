@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { mobile, retryAt } from './device.js';
 import { makeRenderer, daylight } from './light.js';
+import { createBeaty } from './beaty.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
 import { createProps } from './props.js';
@@ -85,13 +86,14 @@ export async function init(options,openMenu) {
     if (!params.has('menu') && params.has(key) && Number.isFinite(degrees))
       first[key]=T.MathUtils.degToRad(T.MathUtils.clamp(degrees,-limit,limit));
   }
-  if (options.pose) Object.assign(first,options.pose);
+  if (options.pose) Object.assign(first,{landing:undefined},options.pose);
   const [ground,props,buildings,trees,beds] = await Promise.all([
     createGround(scene,renderer),createProps(scene,renderer,light.reflection,light.attach),
     createBuildings(scene,renderer,light.reflection,camera),createTrees(scene,renderer,camera),
     createGardenBeds(scene,camera),
     light.setSky(state.light,first,state.distant,state.fullBake)
   ]);
+  const beaty = createBeaty(scene,state,light.reflection);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
   view = walker(camera,{ground,props,buildings,trees},walls);
@@ -138,7 +140,7 @@ export async function init(options,openMenu) {
     pending = Promise.all([
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
-      beds.prepare(point,state.distant,state.high),
+      beds.prepare(point,state.distant,state.high),beaty.update(point),
     ]).then(()=>{
       trees.mall.floor(point,ground.sample);
       scanDirty=true;
@@ -154,8 +156,27 @@ export async function init(options,openMenu) {
     $('loading').classList.remove('fade');
     progress(46,text);
   }
+  const museumButton=$('museum');
+  let insideMuseum=false;
+  museumButton.onclick=()=>{
+    $('preferences').hidden=true;
+    go(insideMuseum ? lightingViews['beaty-door'] : lightingViews.beaty);
+  };
+  function museumLocation() {
+    const {x,z}=view.position;
+    const door=lightingViews['beaty-door'], facade=lightingViews['beaty-window'];
+    const nearby=view.museum || Math.hypot(x-door.x,z-door.z)<27 || Math.hypot(x-facade.x,z-facade.z)<23;
+    if (nearby===museumButton.hidden) museumButton.hidden=!nearby;
+    if (insideMuseum!==view.museum) {
+      insideMuseum=view.museum;
+      museumButton.querySelector('span').textContent=insideMuseum?'回到馆外':'进入蓝鲸展厅';
+      if (!state.busy) map.locate(insideMuseum ? lightingViews.beaty : door);
+    }
+  }
   function reveal() {
+    museumLocation();
     if (failed) return;
+    beaty.setSky(state.light);
     beds.update();
     horizon.update(camera.position,state.light);
     light.invalidate(true);
@@ -292,7 +313,8 @@ export async function init(options,openMenu) {
     time=now;
     input.step(dt);
     const {x,z} = view.position;
-    sound.update(dt,x,z,view.yaw,view.speed,view.surface);
+    museumLocation();
+    sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.museum);
     if (!pending && Math.hypot(last.x-x,last.z-z)>8) loadAround(view.position.clone()).catch(fail);
     if (scanDirty) warmMaterials();
     const fieldChanged=light.stream(camera,state.distant);
@@ -336,7 +358,7 @@ export async function init(options,openMenu) {
     }
   }
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic};
+    window.campus = {beaty,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic};
   }
 
   await go(first,true);

@@ -48,6 +48,9 @@ try {
         Invoke-CampusTool $Blender ($start + @($Campus) + $script +
             @("tools/campus/$($step[0])",'--',$step[1],"$temp/$($step[2])"))
     }
+    $museum = Join-Path (Split-Path -Parent $Campus) '../Modules/BeatyInterior.blend'
+    Invoke-CampusTool $Blender ($start + @($museum) + $script +
+        @('tools/campus/export_beaty.py','--','--out',"$temp/stage/public/beaty",'--python',$Python))
     Invoke-CampusTool $Python @('-B','-u','tools/campus/pack_props.py')
     Invoke-CampusTool $Python @('-B','-u','tools/campus/lamps.py')
     Invoke-CampusTool $Python @('-B','-u','tools/campus/lamp_depth.py')
@@ -60,6 +63,7 @@ try {
         Invoke-CampusTool node @("$tools/pack-tiles.mjs",'../raw','--geometry-only')
         Invoke-CampusTool node @("$tools/pack-horizon.mjs")
         Invoke-CampusTool node @("$tools/pack-terrain.mjs",'../raw/ground')
+        Invoke-CampusTool node @("$tools/pack-lawn-edge.mjs")
         Invoke-CampusTool node @("$tools/pack-props.mjs")
         Invoke-CampusTool node @("$tools/pack-plants.mjs",'../raw/trees')
         Invoke-CampusTool node @("$tools/campus/pack-beds.mjs",'../props-cache/garden.json')

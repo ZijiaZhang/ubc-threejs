@@ -22,7 +22,7 @@ import Palette
 # Blender east, north, up to the web viewer's east, up, south (metres).
 FRAME = np.array([[1., 0., 0.], [0., 0., 1.], [0., -1., 0.]])
 # Other streams own the regional ground, road paint, shells and understorey.
-EXCLUDE = ("ENV_", "VEG_", "Trees |", "Street trees", "Lawn |", "Leaf litter |",
+EXCLUDE = ("SM_Beaty_", "ENV_", "VEG_", "Trees |", "Street trees", "Lawn |", "Leaf litter |",
            "Planting | Shrubs and low planting", "Road markings |")
 SKIP_LAYERS = ("06 |", "06b |", "Campus | Individual buildings")
 

@@ -1,4 +1,5 @@
 import {MathUtils, Vector2, Vector3} from 'three';
+import { beatyFloor } from './beaty-walk.js';
 
 const eye = 1.66;
 const radius = .26;
@@ -44,8 +45,10 @@ export function walker(camera, world, walls) {
   const velocity = new Vector2(), wish = new Vector2();
   let phase = 0, swing = 0, floorY = 0, surface = 'stone';
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const view = {position, yaw:0, pitch:0, speed:0, surface};
+  const view = {position, yaw:0, pitch:0, speed:0, surface, museum:false};
   function floor(x,z,previous) {
+    const museum = beatyFloor(x,z,previous,radius);
+    if (museum!==undefined) return museum===null ? undefined : {y:museum,surface:'stone',museum:true};
     if (walls(x,z) || trees.blocked(x,z)) return;
     const hit = ground.sample(x,z);
     if (hit?.surface === 'water') return;
@@ -53,15 +56,16 @@ export function walker(camera, world, walls) {
     const base = paving ?? hit?.y;
     const y = buildings.step(x,z,base,previous) ?? base;
     if (!Number.isFinite(y) || props.blocked(x,z,y)) return;
-    if (previous != null && (y-previous>.36 || previous-y>.54)) return;
     return {y,surface:hit && y-hit.y<.04 ? hit.surface : 'stone'};
   }
   function move(x,z,spawn,landing) {
     // Elevated entrances have paving above the surveyed terrain. Use
     // the landing height as a search hint, still requiring a walkable hit.
-    const underfoot = floor(x,z,spawn ? landing : floorY);
-    if (!underfoot) return false;
+    const previous=spawn ? landing : floorY;
+    const underfoot = floor(x,z,previous);
+    if (!underfoot || previous!=null && (underfoot.y-previous>.36 || previous-underfoot.y>.54)) return false;
     floorY = underfoot.y;
+    view.museum = !!underfoot.museum;
     surface = underfoot.surface;
     position.set(x,spawn ? floorY : position.y,z);
     return true;

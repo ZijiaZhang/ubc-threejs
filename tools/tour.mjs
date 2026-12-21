@@ -204,6 +204,21 @@ try {
     console.log('Main Mall overlook',terrace);
     assert(terrace.distance>8.9);
     assert(terrace.min>89.33999 && terrace.max<89.34001);
+    await page.evaluate(place=>campus.go(place),lightingViews.verge);
+    await ready();
+    await capture('verge');
+    const verge=await page.evaluate(()=>{
+      // Normal to the pavement at a corner where all three original
+      // grass vertices were within 2 mm of a path, but the centre was not.
+      const sample=d=>campus.ground.sample(108.914+.885*d,335.444-.466*d);
+      const stone=sample(-.012),soil=sample(.012),grass=sample(.46);
+      return {kinds:[stone.kind,soil.kind,grass.kind],rise:stone.y-soil.y,
+        edge:soil.edgeDistance,bare:grass.edgeDistance<.20};
+    });
+    console.log('Pavement and lawn corner',verge);
+    assert.deepEqual(verge.kinds,[17,5,5]);
+    assert(verge.rise>.018 && verge.rise<.037);
+    assert(verge.edge<.045 && !verge.bare);
   }
   assert.equal(errors,0);
 } finally { await browser.close(); if (server) await server.close(); }

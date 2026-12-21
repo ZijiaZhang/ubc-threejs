@@ -33,6 +33,8 @@ for(const {uid,sizes} of read('buildings/index.json')) {
   blocks.add(horizon[uid][0])
 }
 for(const key of blocks) save('buildings/horizon/'+key+'.bin')
+save('beaty/index.json')
+for(const part of read('beaty/index.json').meshes) save('beaty/'+part.file,part.bytes)
 const split=read('props/cells/index.json')
 save('props/index.json')
 save('props/cells/index.json')
@@ -43,6 +45,7 @@ for(const row of read('props/index.json')){
   else save('props/'+key+'.bin',row[8])
 }
 save('ground/cells/base.bin')
+save('ground/cells/lawn-edge.bin')
 save('ground/cells/index.json')
 for(const [key,cells] of read('ground/cells/index.json'))
   cells.forEach((box,i)=>save('ground/cells/'+key+'.'+i+'.bin',box.at(-1)))

@@ -8,6 +8,7 @@ import { twilight } from './night-sky.js';
 import { streetLighting } from './street-light.js';
 import { solarBank, solarUniforms } from './solar-field.js';
 import { loadBakedLamps } from './baked-lamps.js';
+import { reflectionBank } from './reflections.js';
 import { irradiance } from './irradiance.js';
 
 // Normalize the sky separately from the solar disc. Direct sunlight is
@@ -110,46 +111,11 @@ export function daylight(scene, camera, renderer) {
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
   const floating = renderer.extensions.has('EXT_color_buffer_float');
   const post=postProcessing(renderer,scene,camera,sun,floating);
-  const probe = new T.WebGLCubeRenderTarget(mobile ? 128 : 256, {
-    type:floating ? T.HalfFloatType : T.UnsignedByteType, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter,
-  });
-  const cube = new T.CubeCamera(1,275,probe);
-  const reflection = {map:{value:null},ready:{value:0},evening:{value:0},night:lamps.uniforms.afterDark};
-  let refreshProbe = true, face = 0;
-  if (mobile) {
-    cube.coordinateSystem = renderer.coordinateSystem;
-    cube.updateCoordinateSystem();
-  }
-  // Keep the same capture point for all six faces. On iOS render one face
-  // per spare frame and generate mipmaps only after finishing the cube.
-  function captureProbe() {
-    const previous = reflection.map.value;
-    reflection.map.value = null;
-    reflection.ready.value = 0;
-    if (!face) {
-      cube.position.copy(camera.position);
-      refreshProbe = false;
-    }
-    if (mobile) {
-      if (!face) cube.updateMatrixWorld();
-      const prior = renderer.getRenderTarget();
-      const side = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
-      try {
-        probe.texture.mipmapsAutoUpdate = face === 5;
-        renderer.setRenderTarget(probe,face);
-        renderer.render(scene,cube.children[face]);
-        face = (face + 1) % 6;
-      } finally {
-        probe.texture.mipmapsAutoUpdate = true;
-        renderer.setRenderTarget(prior,side,level);
-      }
-    } else cube.update(renderer,scene);
-    reflection.map.value = face ? previous : probe.texture;
-    reflection.ready.value = reflection.map.value ? 1 : 0;
-  }
+  const probes=reflectionBank(renderer,scene,camera,floating);
+  const reflection = {uniforms:probes.uniforms,evening:{value:0},night:lamps.uniforms.afterDark};
   function invalidate(probeToo = false, resetHistory = probeToo) {
     renderer.shadowMap.needsUpdate = !fixed;
-    if (probeToo) refreshProbe = true;
+    if (probeToo) probes.request();
     if (resetHistory) post.reset();
   }
   async function mode(key,point,full) {
@@ -246,14 +212,12 @@ export function daylight(scene, camera, renderer) {
       scene.fog.color.set(night ? 0x243651 : gold ? 0xeabda1 : 0xb8d1dd);
       // PMREM mip zero is the sharp HDR sky in r187. Sharing it avoids a
       // second 1024² cubemap, and the source panorama can be released.
+      probes.reset();
       if (mobile) {
         skyTarget?.dispose();
         const generator = new T.PMREMGenerator(renderer);
         try { skyTarget = generator.fromEquirectangular(texture); }
         finally { generator.dispose(); texture.dispose(); }
-        face = 0;
-        reflection.map.value = null;
-        reflection.ready.value = 0;
       }
       scene.environment = scene.background = skyTarget?.texture ?? texture;
       scene.backgroundIntensity = night ? .048 : gold ? .59 : .69;
@@ -296,12 +260,7 @@ export function daylight(scene, camera, renderer) {
       }
       renderer.shadowMap.type = type;
       sun.shadow.mapSize.set(size,size);
-      if (mobile && !high) {
-        face = 0;
-        reflection.map.value = null;
-        reflection.ready.value = 0;
-        probe.dispose();
-      }
+      if (!high) probes.reset(true);
       resize();
       invalidate(true);
     },
@@ -316,9 +275,7 @@ export function daylight(scene, camera, renderer) {
       post.draw();
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.
-      if (!high) reflection.ready.value = 0;
-      else if (!(mobile && updatingShadows) &&
-        (face || refreshProbe || cube.position.distanceToSquared(camera.position)>22*22)) captureProbe();
+      if (high) probes.update(updatingShadows);
     },
   };
 }
