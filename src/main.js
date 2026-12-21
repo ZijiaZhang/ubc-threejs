@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { mobile, retryAt } from './device.js';
 import { makeRenderer, daylight } from './light.js';
+import { gpuMode } from './gpu-mode.js';
 import { createBeaty } from './beaty.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
@@ -55,12 +56,13 @@ async function setup(options,openMenu) {
     if(totalBytes) meter.textContent='已读取 '+(totalBytes/1048576).toFixed(1)+' MiB';
   });
   observer.observe({entryTypes:['resource']});
-  const renderer = makeRenderer(canvas);
-  configureASTC(renderer);
-  const readMemory = trackMemory(renderer.getContext());
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62,1,.11,900);
-  const light = daylight(scene,camera,renderer);
-  const horizon = createHorizon(scene);
+  const comparison = gpuMode ? await (await import('./gpu-renderer.js')).comparisonView(canvas,scene,camera,fail) : null;
+  const renderer = comparison?.renderer ?? makeRenderer(canvas);
+  if (!comparison) configureASTC(renderer);
+  const readMemory = comparison ? () => null : trackMemory(renderer.getContext());
+  const light = comparison?.light ?? daylight(scene,camera,renderer);
+  const horizon = comparison ? null : createHorizon(scene);
   const sound = new Soundscape();
   const state = {
     ...options, busy:true, baked:options.baked ?? params.get('bake')!=='off',
@@ -113,6 +115,7 @@ async function setup(options,openMenu) {
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
   view = walker(camera,{ground,props,buildings,trees},walls);
+  comparison?.enableSwap(state,view,first,params);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
     display:light.display,changeDisplay,changeEffects:light.configurePost,menu:pause});
@@ -196,7 +199,7 @@ async function setup(options,openMenu) {
     if (failed) return;
     beaty.setSky(state.light);
     beds.update();
-    horizon.update(camera.position,state.light);
+    horizon?.update(camera.position,state.light);
     light.invalidate(true);
     debug.sample('绘制首帧');
     walkingStream(true);
@@ -220,7 +223,7 @@ async function setup(options,openMenu) {
     try {
       await pending;
       await loadAround(new T.Vector3(place.x,0,place.z),place.yaw);
-      progress(85,'计算光影与环境反射');
+      progress(85,gpuMode ? '准备对照场景和着色器' : '计算光影与环境反射');
       if (!view.enter(place)) {
         if (initial) throw new Error('起点缺少可行走地面');
         await loadAround(view.position.clone());
@@ -341,7 +344,7 @@ async function setup(options,openMenu) {
     }
     if (trees.update(camera.position,state.distant)) light.invalidate();
     if (beds.update()) light.invalidate();
-    horizon.update(camera.position,state.light);
+    horizon?.update(camera.position,state.light);
     map.update();
     if (state.debug) debug.timing.beforeDraw();
     draw();
@@ -360,6 +363,6 @@ async function setup(options,openMenu) {
   await go(first,true);
   observer.disconnect();
   meter.textContent='';
-  if (!failed) renderer.setAnimationLoop(tick);
+  if (!failed) await renderer.setAnimationLoop(tick);
   return restart;
 }

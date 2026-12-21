@@ -120,7 +120,7 @@ export function createFountain(scene,renderer) {
     const distance = eye.distanceTo(center);
     if (distance>mirrorReach || eye.y<=height+.1) return;
     viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    if (!frustum.setFromProjectionMatrix(viewProjection).intersectsBox(bounds)) return;
+    if (!frustum.setFromProjectionMatrix(viewProjection,camera.coordinateSystem,camera.reversedDepth).intersectsBox(bounds)) return;
     // The first main draw owns creation of the sun's shadow atlas.
     if (!target && scene.children.some(o => o.isSunLight && o.castShadow && !o.shadow.map)) return;
     const now = performance.now(), age = now-lastTime;

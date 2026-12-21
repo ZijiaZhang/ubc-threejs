@@ -14,22 +14,27 @@ const $=id=>document.getElementById(id)
 
 export function monitor(renderer,readMemory,state,camera,display) {
   const stats=$('stats'), button=$('debug')
-  const timing=frameTiming(renderer.getContext())
+  // The comparison renderer owns its context. Reuse the CPU timers without
+  // probing WebGL fences, even when Three falls back to its WebGL 2 backend.
+  const comparison=!!renderer.backend
+  const timing=frameTiming(comparison ? {} : renderer.getContext())
   document.addEventListener('visibilitychange',timing.reset)
   let lastWrite=0, fps='–', timer
   let previousBytes=0, previousTime=performance.now(), speed=0
   const label=name=>$('feature-'+name).getAttribute('aria-label')
-  const off=disabled(state.features).map(label)
+  const off=comparison ? [] : disabled(state.features).map(label)
   function sample(stage,rate) {
     if (rate!=null) fps=rate
     const {render,memory}=renderer.info
-    const frame=fps+' fps · '+(render.triangles/1e6).toFixed(2)+' M △ · '+render.calls+' calls'
+    // WebGPURenderer's render.calls accumulates across frames.
+    const calls=comparison ? render.drawCalls : render.calls
+    const frame=fps+' fps · '+(render.triangles/1e6).toFixed(2)+' M △ · '+calls+' calls'
     if (!state.debug) {
       if (rate!=null) stats.textContent=frame
       return
     }
     if (rate!=null) timing.report()
-    const value=readMemory(), {width,height,aa,effects,triangles,glassWalls}=display()
+    const {width,height,aa,effects,triangles,glassWalls}=display()
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
     const now=performance.now()
@@ -39,13 +44,27 @@ export function monitor(renderer,readMemory,state,camera,display) {
       previousBytes=decoded
     }
     const where=stage || $('local').textContent || '漫步'
+    const view=where+' · '+(state.high?'精细':'流畅')+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase()
+    const resources='几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张'
+    const network='加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s'
+    const position='X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')
+    if (comparison) {
+      const backend=renderer.backend
+      const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'初始化中'
+      const lines=[api+' · 对照版',view,frame]
+      if (timing.lines.length) lines.push(timing.lines[0])
+      if (timing.lines[3]) lines.push(timing.lines[3])
+      stats.textContent=[...lines,resources,network,position].join('\n')
+      return
+    }
+    const value=readMemory()
     const {water,glass,waterMap,glassMap,pages,phase,lastFrame}=renderStats()
     const atlas=state.features.atlas && state.baked ? (phase || '等待')+' '+pages+' 页' : '关'
     const map=(feature,loaded)=>!state.high || !state.features[feature]?'关':loaded?'预制':'待命'
     const reflection=bakedReflections ? '玻璃'+map('glass',glassMap)+' · 水面'+map('water',waterMap)
       : '实时 · 玻璃 '+glass+' 面 · 水面 '+water+' 帧'
     const lines=[
-      where+' · '+(state.high?'精细':'流畅')+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase(),
+      view,
       frame,
       ...timing.lines,
       ...(triangles ? ['主画面 '+(triangles.main/1e6).toFixed(2)+' · 阴影 '+(triangles.shadow/1e6).toFixed(2)+
@@ -54,10 +73,10 @@ export function monitor(renderer,readMemory,state,camera,display) {
         'WebGL 估算 '+mib(value.total)+' MiB · 峰值 '+mib(value.peak),
         '模型 '+mib(value.buffers)+' · 纹理 '+mib(value.textures)+' · 渲染缓冲 '+mib(value.renderbuffers),
       ] : ['WebGL 占用不可用']),
-      '几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张 · '+materialCompression(),
-      '加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s',
+      resources+' · '+materialCompression(),
+      network,
       'WebP '+atlas+' · '+reflection+(glassWalls?' · 墙 '+glassWalls:''),
-      'X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')+' · 间接光'+(state.baked?'开':'关'),
+      position+' · 间接光'+(state.baked?'开':'关'),
     ]
     if (mobile) lines.push('高级效果 · '+(enabledEffects(effects??{}).map(label).join('、') || '未启用'))
     stats.textContent=lines.join('\n')
@@ -99,7 +118,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     if (state.busy) return
     state.debug=!state.debug
     $('preferences').hidden=true
-    saveDebug(state.debug)
+    if (!comparison) saveDebug(state.debug)
     sync()
   }
   sync()

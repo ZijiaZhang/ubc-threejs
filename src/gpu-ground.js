@@ -1,0 +1,346 @@
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import {
+  Fn, If, Loop, Break, property, attribute, cameraPosition, cameraViewMatrix,
+  positionWorld, normalViewGeometry, faceDirection, time, texture, uniform,
+  vec2, vec3, ivec2, float, int, mat3, abs, atan, clamp, dot, floor,
+  fract, inverseSqrt, length, max, min, mix, select, sign, sin, smoothstep, step,
+} from 'three/tsl'
+
+// Use the survey's east/north frame and the same grid origins as ground.js.
+// The derivatives belong to the continuous surface, before any tile lookup.
+const garden = p => vec2(dot(p, vec2(.88294759,.46947156)), dot(p, vec2(-.46947156,.88294759)))
+const unGarden = p => vec2(dot(p, vec2(.88294759,-.46947156)), dot(p, vec2(.46947156,.88294759)))
+const rotate = p => vec2(dot(p, vec2(.6,-.8)), dot(p, vec2(.8,.6)))
+const unRotate = p => vec2(dot(p, vec2(.6,.8)), dot(p, vec2(-.8,.6)))
+const between = (x,a,b) => x.greaterThan(a).and(x.lessThan(b))
+const slopeOf = scan => scan.xy.mul(2).sub(1)
+const fade = (a,b,x) => smoothstep(a,b,x).oneMinus()
+
+function hash(p) {
+  const h = fract(p.xyx.mul(vec3(.1031,.11369,.13787))).toVar()
+  h.addAssign(dot(h,h.yzx.add(19.19)))
+  return fract(h.xx.add(h.yz).mul(h.zy))
+}
+
+function noise(p) {
+  const cell = floor(p).toVar(), f = fract(p).toVar()
+  const t = f.mul(f, vec2(3).sub(f.mul(2)))
+  return mix(mix(hash(cell).x,hash(cell.add(vec2(1,0))).x,t.x),
+    mix(hash(cell.add(vec2(0,1))).x,hash(cell.add(1)).x,t.x),t.y)
+}
+
+// Integrate both lips and the visible bed of the recessed joint over the
+// footprint of a pixel. The parallax shift exposes one side of the joint.
+function pavingEdges(unit,pitch,footprint,bond,chip,loss,rake) {
+  const width = select(bond,.0023,.0032)
+  const d = max(vec2(0),min(unit,unit.oneMinus()).mul(pitch).sub(chip))
+  const aa = max(vec2(.00055),footprint.mul(.5))
+  const resolve = fade(vec2(.21),vec2(.64),footprint.div(pitch))
+  const scale = resolve.div(aa.mul(2))
+  const cover = max(vec2(0),min(d.add(aa),vec2(width)).sub(max(d.sub(aa),vec2(width.negate())))).mul(scale)
+  const shift = rake.mul(select(bond,.005,.0075))
+  const at = sign(unit.oneMinus().sub(.5)).mul(d)
+  const left = max(at.sub(aa),max(shift,vec2(0)).sub(width))
+  const right = min(at.add(aa),min(shift,vec2(0)).add(width))
+  const face = max(cover.sub(max(vec2(0),right.sub(left)).mul(scale)),vec2(0))
+  const bevel = select(bond,.0032,.0044), edge = width.add(loss)
+  const upper = d.add(aa).sub(edge).div(bevel).saturate()
+  const lower = abs(d.sub(aa)).sub(edge).div(bevel).saturate()
+  const rim = sign(unit.sub(.5)).mul(upper.sub(lower),vec2(2).sub(upper).sub(lower),bevel,.55,scale)
+    .add(sign(shift).mul(face,.51))
+  const broken = fade(vec2(edge).sub(aa),vec2(edge.add(.003)).add(aa),d).mul(resolve)
+  const dust = fade(vec2(edge),vec2(edge.add(width.mul(7))).add(aa),d).mul(resolve)
+  const joint = cover.x.oneMinus().mul(cover.y.oneMinus()).oneMinus()
+  return {joint, rim, wall:max(face.x,face.y), deposit:max(dust.x,dust.y),
+    damage:max(broken.x,broken.y).mul(smoothstep(.0001,.004,loss),joint.oneMinus())}
+}
+
+function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye,eyeLift,
+  sample,detail,color,slope,rough}) {
+  const bond = k.equal(17).and(between(g.x,-83.96,-75.30))
+    .and(between(g.y,26.77,104).or(between(g.y,-94.55,-65.60)))
+  const walk = k.equal(17).and(between(g.y,27,39.2).and(between(g.x,-75.275,-57.38))
+    .or(between(g.y,-65.6,-62.17).and(between(g.x,-82.56,-55.42))))
+  const pitch = select(bond,vec2(.28,.14),vec2(select(k.equal(16),1.8,select(walk,1.72,.6))))
+  const grid = select(bond.or(walk),g,g.sub(vec2(12.25,-17.95))).div(pitch).toVar()
+  If(bond,()=>{grid.x.addAssign(floor(grid.y).mul(.5))})
+  const tile = floor(grid), unit = fract(grid)
+  const pick = hash(tile), batch = hash(tile.add(134))
+  const mirror = step(vec2(.5),batch).mul(2).sub(1)
+  const local = unit.sub(.5).mul(mirror,pitch).div(pitch.x).add(.5)
+  const sx = gx.mul(mirror).div(pitch.x), sy = gy.mul(mirror).div(pitch.x)
+  const face = vec3(0).toVar()
+  If(k.equal(16),()=>{
+    const uv = local.mul(.812).add(pick)
+    color.assign(sample('gritColor',uv,sx.mul(.812),sy.mul(.812)).rgb.mul(vec3(1.04,1.12,1.22)))
+    face.assign(detail(2,uv,sx.mul(.812),sy.mul(.812)).rgb)
+  }).Else(()=>{
+    const uv = floor(pick.mul(6)).add(.053,local.mul(.894)).div(6)
+    color.assign(sample('pavingColor',uv,sx.mul(.149),sy.mul(.149)).rgb.mul(vec3(1.095,1.16,1.30)))
+    face.assign(sample('pavingDetail',uv,sx.mul(.149),sy.mul(.149)).rgb)
+  })
+  const uv = rotate(g).mul(.242).add(vec2(coarse,medium).mul(.11))
+  const ax = rotate(gx).mul(.242), ay = rotate(gy).mul(.242)
+  const fines = sample('gritColor',uv,ax,ay).g.sub(.199)
+  const aggregate = detail(2,uv,ax,ay)
+  const wearUV = g.div(5.83), wx = gx.div(5.83), wy = gy.div(5.83)
+  const wear = (layer,offset=vec2(0))=>detail(layer,wearUV.add(offset),wx,wy).a
+  const sand = vec3(.5,.5,.769).toVar()
+  const loss = float(0).toVar(), fracture = float(0).toVar(), fissure = vec2(0).toVar()
+  If(closeUp.greaterThan(0),()=>{
+    sand.assign(detail(2,g.mul(.713).add(.27),gx.mul(.713),gy.mul(.713)).rgb)
+    const spall = wear(0)
+    loss.assign(spall.mul(spall,select(bond,.014,.032),pick.x.mul(.64).add(.36),closeUp))
+    fracture.assign(wear(2).mul(closeUp,medium.mul(.5).add(.75)))
+    If(fracture.greaterThan(.03),()=>{
+      const e = vec2(.001,0)
+      fissure.assign(vec2(wear(2,e).sub(wear(2,e.negate())),wear(2,e.yx).sub(wear(2,e.yx.negate())))
+        .mul(.24,smoothstep(.03,.33,fracture)))
+    })
+  })
+  const grainSlope = slopeOf(sand).mul(closeUp)
+  const pebble = smoothstep(.042,.142,fines.add(sand.z.sub(.769).mul(.35))).mul(closeUp)
+  const sediment = smoothstep(.33,.8,wear(1).add(age.sub(.5).mul(.28)).sub(fines.mul(.27)))
+  const rake = garden(toEye).div(max(eyeLift,.12)).mul(closeUp)
+  const chip = clamp(fines.mul(-.011).add(grain.sub(.5).mul(.0016),dot(grainSlope,grainSlope).mul(.0012)),-.0012,.0023)
+  const {joint,rim,deposit,damage,wall} = pavingEdges(unit,pitch,abs(gx).add(abs(gy)),bond,chip,loss,rake)
+  const near = fade(.065,.55,pixel.div(pitch.y))
+  const stain = smoothstep(.46,.81,age.add(grain.sub(.5).mul(.21)).sub(fines.mul(.36)))
+  const traffic = select(bond,fade(.78,3.85,abs(g.x.add(79.63))),.39)
+  const stone = hash(tile.add(vec2(47,-61))).sub(.5)
+  const polish = traffic.mul(deposit.oneMinus(),bank.oneMinus(),
+    closeUp.mul(stone.x.mul(.31).add(grain.sub(.5).mul(.22))).add(1))
+  const lip = min(1,length(rim).mul(1.5))
+  const tracked = smoothstep(.68,.985,margin.add(grain.sub(.5).mul(.16))).mul(sediment.mul(.52).add(.42))
+  const damp = max(deposit,damage).mul(smoothstep(.36,.97,stain.mul(.6).add(sediment.mul(.6),bank.mul(.54))))
+  const dirt = stain.mul(.33).add(deposit.mul(grain.mul(.29).add(.18)),bank.mul(.55),sediment.mul(.65)).saturate()
+  color.mulAssign(batch.x.sub(.5).mul(.34,near).add(1,medium.sub(.5).mul(.21),clamp(fines.mul(1.56),-.25,.25)))
+  color.mulAssign(vec3(.15,.042,-.072).mul(batch.y.sub(.5),near).add(1))
+  color.mulAssign(mix(vec3(1),vec3(.49,.43,.36),dirt.mul(polish.mul(.38).oneMinus())))
+  color.mulAssign(select(bond,vec3(.76,.62,.54),vec3(.94)))
+  color.mulAssign(pebble.mul(.085).add(1,lip.mul(.065)))
+  const exposed = vec3(.104,.094,.082).mul(grain.mul(.36).add(.77,clamp(fines.mul(3),-.43,.72),pebble.mul(.38)))
+  color.assign(mix(color,exposed,damage).mul(vec3(.56,.61,.66).mul(fracture).oneMinus()))
+  const dust = vec3(.037,.030,.023).mul(grain.mul(.71).add(.67,pebble.mul(.39)))
+  color.assign(mix(color,dust,joint).add(exposed.mul(.76).sub(dust).mul(wall)))
+  color.mulAssign(damp.mul(.31).oneMinus().mul(mix(vec3(1),vec3(.53,.46,.38),tracked)))
+  const relief = slopeOf(face).mul(mirror,closeUp.mul(.085).add(.81))
+    .add(unRotate(slopeOf(aggregate)).mul(closeUp.mul(.09).add(.34)))
+    .mul(joint.mul(.78).oneMinus()).add(grainSlope.mul(joint.mul(.18).add(.22)),stone.mul(.055,near),grainSlope.mul(damage,.58))
+  slope.assign(unGarden(relief.mul(polish.mul(.38).add(damp.mul(.52)).oneMinus()).add(rim,fissure)))
+  const micro = aggregate.z.sub(.769).mul(.69).add(sand.z.sub(.769).mul(.44)).sub(pebble.mul(.046))
+  rough.assign(clamp(face.z.sub(.78).mul(1.21).add(.667,stone.y.mul(.17,near),polish.mul(-.136),
+    joint.mul(.132),damp.mul(-.29),fines.mul(.26),damage.mul(.14),fracture.mul(.095),
+    sediment.mul(-.095),tracked.mul(.13),closeUp.mul(micro.sub(lip.mul(.093)))),.345,.92))
+}
+
+function lawn({k,p,dx,dy,age,medium,grain,bank,margin,closeUp,sample,detail,color,slope,rough}) {
+  const scale = select(k.equal(8),.72,select(k.equal(7),.55,.44))
+  const uv = p.mul(scale), alt = rotate(p).mul(.324).add(.317)
+  const ax = rotate(dx).mul(.324), ay = rotate(dy).mul(.324)
+  const weight = smoothstep(.2,.8,age).mul(.67)
+  const blades = mix(sample('grassColor',uv,dx.mul(scale),dy.mul(scale)).rgb,
+    sample('grassColor',alt,ax,ay).rgb,weight)
+  const scan = detail(0,uv,dx.mul(scale),dy.mul(scale))
+  const tint = select(k.equal(8),vec3(.15,.52,.47),vec3(.263,.56,.246)).toVar()
+  If(k.equal(0).or(k.equal(3)),()=>{tint.assign(vec3(.39,.49,.27))})
+  If(k.equal(4).or(k.equal(2)),()=>{tint.assign(vec3(.195,.45,.20))})
+  const dry = smoothstep(.44,.82,age.add(grain.mul(.115)))
+  const moisture = mix(vec3(.74,.89,.91),vec3(1.64,1.06,1.24),dry)
+  const blend = weight.mul(closeUp)
+  const altScan = detail(0,alt,ax,ay)
+  const gain = inverseSqrt(blend.mul(2,blend.oneMinus()).oneMinus())
+  slope.assign(mix(slopeOf(scan),unRotate(slopeOf(altScan)),blend).mul(gain,closeUp.mul(.16).add(.55)))
+  rough.assign(mix(.89,mix(scan.z,altScan.z,blend),closeUp.mul(.22).add(.46)))
+  const thatch = smoothstep(.055,.23,blades.r.sub(blades.g)).mul(dry,closeUp)
+  tint.mulAssign(mix(vec3(1),vec3(1.27,.96,.92),thatch))
+  const shade = closeUp.mul(.14,fade(.065,.2,blades.g)).oneMinus()
+  color.assign(mix(blades.mul(tint,moisture,shade,grain.mul(.35).add(.82)),vec3(.071,.042,.019),bank.mul(.71)))
+  If(margin.greaterThan(0),()=>{
+    const earth = sample('mulchColor',p.mul(.94),dx.mul(.94),dy.mul(.94)).rgb
+    const bark = sample('mulchDetail',p.mul(.94),dx.mul(.94),dy.mul(.94)).rgb
+    const grit = smoothstep(.085,.251,earth.r)
+    const cut = margin.add(grain.sub(.5).mul(.34),medium.sub(.5).mul(.20),grit.sub(.5).mul(-.17))
+    const scuff = smoothstep(.2,.78,margin).mul(grain.mul(.56).add(.23))
+    const soil = smoothstep(.63,.98,cut).mul(smoothstep(.08,.68,margin))
+    const occlusion = smoothstep(.74,1,margin).mul(grain.mul(-.23).add(.44))
+    const roots = mix(vec3(.026,.015,.008),earth.mul(vec3(.64,.68,.58)),.84)
+    color.mulAssign(mix(vec3(1),vec3(1.15,.87,.73),scuff))
+    color.assign(mix(color,roots,soil).mul(occlusion.oneMinus()))
+    slope.assign(mix(slope,slopeOf(bark).mul(.81),soil))
+    rough.assign(mix(rough,grit.mul(.13).add(.81),soil))
+  })
+}
+
+// The same sparse set of two-metre cells excludes grass around Main Mall's
+// oaks. Follow overflow entries to blend the soil underneath adjacent trees.
+function oakSoil({k,p,g,dx,dy,toEye,grain,medium,sample,color,slope,rough},plot,rect) {
+  const tile = floor(g.mul(.5)).sub(rect.xy)
+  const inside = tile.x.greaterThanEqual(0).and(tile.y.greaterThanEqual(0))
+    .and(tile.x.lessThan(rect.z)).and(tile.y.lessThan(rect.w))
+  const near = fade(19,31,length(toEye))
+  If(k.lessThanEqual(7).and(inside).and(near.greaterThan(0)),()=>{
+    const tree = plot.load(ivec2(tile)).toVar()
+    If(tree.z.greaterThan(0),()=>{
+      const uv = p.mul(.74), ax = dx.mul(.74), ay = dy.mul(.74)
+      const chips = sample('mulchColor',uv,ax,ay).rgb
+      const fleck = smoothstep(.145,.238,chips.r.add(grain.sub(.5).mul(.04)))
+      const cover = float(0).toVar(), contact = float(0).toVar()
+      Loop(tree.z.greaterThan(0),()=>{
+        const delta = p.sub(tree.xy), d = length(delta)
+        If(d.lessThan(2.1),()=>{
+          const phase = dot(tree.xy,vec2(.714,-1.439))
+          const angle = atan(delta.y,delta.x.add(.000001))
+          const bend = sin(angle.mul(3).sub(phase))
+          const a = max(0,sin(angle.mul(5).add(phase,bend.mul(.87))))
+          const flare = a.mul(a,a)
+          const gap = d.sub(tree.z).div(tree.z.mul(.7).add(.22))
+          const edge = gap.add(bend.mul(-.14),flare.mul(-.38),grain.sub(.5).mul(.48),
+            medium.sub(.5).mul(.22),sin(angle.mul(7).add(phase)).mul(.10))
+          const mask = fade(.31,1.24,edge.sub(fleck.mul(.25)))
+          cover.assign(max(cover,mask.mul(fade(1.78,2.1,d))))
+          contact.assign(max(contact,fade(-.08,.54,gap.sub(flare.mul(.13)).add(grain.sub(.5).mul(.10)))))
+        })
+        If(tree.w.equal(0),()=>{Break()})
+        const row = floor(tree.w.div(rect.z))
+        tree.assign(plot.load(ivec2(tree.w.sub(row.mul(rect.z)),row)))
+      })
+      const amount = cover.mul(near)
+      const scan = sample('mulchDetail',uv,ax,ay)
+      const soil = chips.mul(mix(vec3(.46,.55,.63),vec3(.97,.85,.71),fleck),
+        medium.mul(.23).add(.89),contact.mul(.38).oneMinus())
+      color.assign(mix(color,soil,amount))
+      rough.assign(mix(rough,clamp(scan.z.sub(.88).mul(.37).add(.93,contact.mul(-.09)),.72,.96),amount))
+      slope.assign(mix(slope,slopeOf(scan).mul(.78),amount))
+    })
+  })
+}
+
+function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample,detail,color,slope,rough,maps}) {
+  const uv = p.add(vec2(coarse,medium).mul(.128)).div(2.1)
+  const tone = sample('asphaltColor',uv,dx.div(2.1),dy.div(2.1)).rgb
+  const scan = detail(1,uv,dx.div(2.1),dy.div(2.1))
+  const alt = rotate(p).mul(.337).add(.127)
+  const ax = rotate(dx).mul(.337), ay = rotate(dy).mul(.337)
+  const altTone = sample('asphaltColor',alt,ax,ay).rgb, altScan = detail(1,alt,ax,ay)
+  const m = vec2(1,-1).div(4096), scale = vec2(1,-1).div(24)
+  const {width,height} = maps.roadMasks.value.image
+  const border = vec2(.5/width,.5/height)
+  const survey = clamp(p.mul(m).add(.25),border,border.oneMinus())
+  const wear = sample('roadMasks',survey,dx.mul(m),dy.mul(m),0)
+  const repair = sample('roadMasks',garden(p).mul(scale).add(vec2(.2,.6)),gx.mul(scale),gy.mul(scale),1)
+  const patch = repair.rg.mul(wear.g.mul(.67).add(.33))
+  const chip = mix(.5,noise(p.mul(113.7)),fade(.003,.012,pixel))
+  const blend = smoothstep(.18,.8,age.add(grain.sub(.5).mul(.21)))
+  const gain = inverseSqrt(blend.mul(2,blend.oneMinus()).oneMinus())
+  const asphalt = dot(mix(tone,altTone,blend),vec3(.22,.70,.08))
+  const stone = clamp(asphalt.sub(.085).mul(1.83,gain).add(.076,chip.sub(.5).mul(.061)),.016,.24)
+  const exposed = smoothstep(.098,.158,stone).mul(closeUp)
+  const pits = fade(.033,.074,stone).mul(smoothstep(.32,.76,age.add(bank.mul(.23))))
+  const low = fade(.24,.48,repair.b).mul(wear.g)
+  const shade = dot(patch,vec2(.29,.52)).add(bank.mul(.19),low.mul(.26),pits.mul(.12)).oneMinus()
+  color.assign(vec3(.975,1,1.04).mul(stone,wear.r.mul(.86).add(.46,age.mul(.31)),max(.23,shade)))
+  slope.assign(mix(slopeOf(scan),unRotate(slopeOf(altScan)),blend).mul(gain,closeUp.mul(.10).add(.98,pits.mul(-.34))))
+  rough.assign(clamp(mix(scan.z,altScan.z,blend).sub(.66).mul(1.17).add(.62,wear.r.sub(.4).mul(.17),
+    grain.sub(.5).mul(.091),patch.r.mul(-.11),low.mul(-.21),pits.mul(-.12),exposed.mul(-.064)),.37,.9))
+  If(k.greaterThanEqual(21),()=>{
+    const paint = select(k.equal(22),vec3(.61,.379,.068),select(k.equal(23),vec3(.057,.162,.316),vec3(.58,.568,.52)))
+    const scuff = smoothstep(.73,.94,grain.add(wear.b.sub(.32).mul(.27),chip.sub(.5).mul(.29)))
+    const loss = wear.b.mul(.21).add(.06,scuff.mul(.73),patch.g.mul(.71)).saturate()
+    color.assign(mix(paint.mul(medium.mul(.19).add(.86)),color,loss))
+    slope.mulAssign(.72)
+    rough.assign(mix(.69,rough,loss))
+  })
+}
+
+function groundNode(source,hasMargin) {
+  const { textures, oakUniforms } = source.groundInputs
+  const maps = Object.fromEntries(Object.entries(textures).map(([id,t])=>[id,texture(t.value,vec2(0))]))
+  const plot = oakUniforms?.oakPlot.value && texture(oakUniforms.oakPlot.value,ivec2(0))
+  const rect = plot && uniform(oakUniforms.oakRect.value)
+  const sample = (name,uv,dx,dy,layer) => {
+    const tex = maps[name].sample(uv).grad(dx,dy)
+    return layer == null ? tex : tex.depth(layer)
+  }
+  const detail = (layer,uv,dx,dy)=>sample('surfaceDetail',uv,dx,dy,layer)
+  const mat = new MeshStandardNodeMaterial({
+    side:source.side, polygonOffset:source.polygonOffset,
+    polygonOffsetFactor:source.polygonOffsetFactor, polygonOffsetUnits:source.polygonOffsetUnits,
+  })
+  mat.name = hasMargin ? 'Campus terrain' : 'Campus terrain base'
+  const rough = property('float','surveyRoughness')
+  const offset = property('vec3','surveyRelief')
+  mat.colorNode = Fn(()=>{
+    const finish = attribute('finish','vec2')
+    const k = int(finish.x.add(.5)), verge = finish.y.div(255)
+    const margin = hasMargin ? attribute('grassMargin','float').saturate() : float(0)
+    const p = positionWorld.xz.mul(vec2(1,-1)).toVar()
+    const toEye = cameraPosition.xz.mul(vec2(1,-1)).sub(p)
+    const eyeLift = cameraPosition.y.sub(positionWorld.y)
+    const axes = vec3(p,positionWorld.y)
+    const xGrad = axes.dFdx().toVar(), yGrad = axes.dFdy().toVar()
+    const dx = xGrad.xy, dy = yGrad.xy
+    const pixel = max(length(dx),length(dy))
+    const closeUp = fade(.0028,.014,pixel)
+    const g = garden(p.sub(vec2(10.44009164,55.54872128)))
+    const gx = garden(dx), gy = garden(dy)
+    const coarse = noise(g.mul(.219)), medium = noise(rotate(g).mul(1.153))
+    const age = coarse.mul(.60).add(medium.mul(.40))
+    const grain = mix(.5,noise(g.mul(9.481)),fade(.035,.22,pixel))
+    const bank = verge.mul(grain.mul(.68).add(.27))
+    const color = vec3(0).toVar(), slope = vec2(0).toVar(), up = float(0).toVar()
+    rough.assign(.88)
+    const surface = { k,p,dx,dy,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,
+      toEye,eyeLift,sample,detail,color,slope,rough,maps }
+    If(k.equal(1).or(k.equal(6)),()=>{
+      const uv = p.div(2.13), ax = dx.div(2.13), ay = dy.div(2.13)
+      const chip = sample('mulchDetail',uv,ax,ay)
+      color.assign(sample('mulchColor',uv,ax,ay).rgb.mul(vec3(.49,.65,.63),age.mul(.48).add(.68,bank.mul(-.18))))
+      slope.assign(slopeOf(chip).mul(.76))
+      rough.assign(min(.95,chip.z))
+    }).ElseIf(k.lessThanEqual(8),()=>{
+      lawn(surface)
+      if (plot) oakSoil(surface,plot,rect)
+    }).ElseIf(k.equal(12).or(k.equal(16)).or(k.equal(17)),()=>{
+      pave(surface)
+    }).ElseIf(k.equal(11).or(k.greaterThanEqual(13).and(k.lessThanEqual(15))).or(k.greaterThanEqual(21)),()=>{
+      road(surface)
+    }).ElseIf(k.equal(20).and(margin.greaterThan(.99)),()=>{
+      const east = abs(dx.x).add(abs(dy.x)).greaterThan(abs(dx.y).add(abs(dy.y)))
+      const uv = vec2(select(east,p.x,p.y),positionWorld.y).mul(.68)
+      const sx = vec2(select(east,dx.x,dx.y),xGrad.z).mul(.68)
+      const sy = vec2(select(east,dy.x,dy.y),yGrad.z).mul(.68)
+      const lower = smoothstep(.08,1,verge.add(grain.sub(.5).mul(.22)))
+      color.assign(sample('gritColor',uv,sx,sy).rgb.mul(mix(vec3(1.16,1.11,1.08),vec3(.53,.44,.29),lower),medium.mul(.32).add(.82)))
+      rough.assign(lower.mul(.17).add(.72))
+      up.assign(fade(0,.52,verge).mul(2.18).add(.29))
+    }).ElseIf(k.equal(18).or(k.equal(19)),()=>{
+      const uv = p.mul(.57)
+      const roll = detail(2,uv.add(time.mul(vec2(.021,.014))),dx.mul(.57),dy.mul(.57)).xy
+      const wind = detail(2,uv.mul(.63).sub(time.mul(vec2(.013,.018))),dx.mul(.36),dy.mul(.36)).xy
+      slope.assign(roll.add(wind).sub(1).mul(.13).add(sin(p.mul(2).add(time)).mul(.021)))
+      color.assign(select(k.equal(18),vec3(.024,.081,.076),vec3(.014,.058,.084)))
+      rough.assign(.16)
+    }).Else(()=>{
+      const uv = p.div(1.51), ax = dx.div(1.51), ay = dy.div(1.51)
+      const tint = select(k.equal(9),vec3(1.82,1.84,1.66),vec3(.84,.78,.66))
+      color.assign(sample('gritColor',uv,ax,ay).rgb.mul(tint,age.mul(.28).add(.88,bank.mul(-.23)),select(k.equal(20),.48,1)))
+      slope.assign(slopeOf(detail(2,uv,ax,ay)).mul(.63))
+    })
+    offset.assign(vec3(slope.x,up,slope.y.negate()))
+    return color
+  })()
+  mat.roughnessNode = rough
+  mat.normalNode = normalViewGeometry.mul(faceDirection).add(mat3(cameraViewMatrix).mul(offset)).normalize()
+  return mat
+}
+
+export function gpuGround() {
+  const cache = new WeakMap()
+  return function convert(mesh, material) {
+    const attrs = mesh.geometry?.attributes
+    if (attrs?.finish?.itemSize !== 2 || !material?.groundInputs) return null
+    if (!cache.has(material)) cache.set(material,groundNode(material,!!attrs.grassMargin))
+    return cache.get(material)
+  }
+}

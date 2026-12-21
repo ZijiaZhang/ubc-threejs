@@ -2,6 +2,7 @@ import * as T from 'three'
 import { inView, json, unpack } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { gpuMode } from './gpu-mode.js'
 import { leafLighting } from './leaf-light.js'
 import { plantBatch, sizePlantBatch } from './trees.js'
 import { sameInstances } from './plant-geometry.js'
@@ -46,6 +47,7 @@ function projections(span) {
 
 function foliage(map,range,transmission) {
   const m=new T.MeshLambertMaterial({side:T.DoubleSide,map,alphaTest:map ? .23 : 0})
+  if (gpuMode) m.userData.bed={range,transmission}
   m.customProgramCacheKey=()=>map?'bed-view':'bed-leaf'
   m.onBeforeCompile=shader=>{
     shader.fragmentShader=leafLighting(shader.fragmentShader,false)

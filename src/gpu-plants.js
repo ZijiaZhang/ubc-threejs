@@ -1,0 +1,299 @@
+import * as T from 'three/webgpu'
+import {
+  atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cameraWorldMatrix,
+  diffuseColor, float, instanceIndex, interleavedGradientNoise, mix, normalMap, normalView,
+  normalViewGeometry, normalWorld, positionGeometry, positionView, positionViewDirection, referenceAttribute,
+  screenCoordinate, select, smoothstep, sRGBTransferEOTF, texture, time, uniform, uv, varying,
+  vec2, vec3, vec4,
+} from 'three/tsl'
+
+// NodeMaterial evaluates positionNode after applying instanceMatrix. Build from
+// the original vertex, transforming it exactly once, even during shadow passes.
+const matrix = referenceAttribute('instanceMatrix','mat4')
+const bx = matrix.element(0).xyz, by = matrix.element(1).xyz, bz = matrix.element(2).xyz
+const root = matrix.element(3).xyz, p = positionGeometry
+const pose = xyz => matrix.mul(vec4(xyz,1)).xyz
+const noise = interleavedGradientNoise(screenCoordinate.xy)
+const rangeValue = ref => uniform(ref.value).onRenderUpdate(()=>ref.value)
+const bend = (xz,y) => vec3(xz.x,y,xz.y)
+
+function materialFor(source) {
+  const NodeMaterial = source.isMeshStandardMaterial ? T.MeshStandardNodeMaterial : T.MeshLambertNodeMaterial
+  const m = new NodeMaterial()
+  m.color.copy(source.color)
+  m.side = source.side
+  m.shadowSide = source.shadowSide
+  m.vertexColors = source.vertexColors
+  m.alphaTest = source.alphaTest
+  m.transparent = source.transparent
+  m.opacity = source.opacity
+  m.depthWrite = source.depthWrite
+  m.flatShading = source.flatShading
+  if (source.isMeshStandardMaterial) {
+    m.roughness = source.roughness
+    m.metalness = source.metalness
+    m.normalMap = source.normalMap
+    m.normalScale.copy(source.normalScale)
+  }
+  return m
+}
+
+// Add the shadowed back-light and wax lobe of leaf-light.js to Lambert.
+// Pigment alpha in the flower beds specifies transmission, not coverage.
+class LeafLight extends T.PhongLightingModel {
+  constructor(sky,thickness,pass) {
+    super(false)
+    this.sky = sky
+    this.thickness = thickness
+    this.pass = pass
+  }
+  transmission() {
+    const c = diffuseColor.rgb
+    if (this.pass) return c.mul(this.pass)
+    if (this.thickness) return c.mul(vec3(.7,.78,.43))
+      .mul(float(.42).sub(this.thickness).mul(2.8).exp2()).min(vec3(.24,.38,.12))
+    return c.mul(vec3(.63,.72,.37)).mul(mix(.77,1.14,smoothstep(.02,.28,c.g))).min(vec3(.19,.32,.11))
+  }
+  direct({lightDirection:L,lightColor,reflectedLight}) {
+    const V=positionViewDirection, N=normalView
+    const nl=N.dot(L), front=nl.saturate(), nv=N.dot(V).saturate()
+    const forward=V.dot(L).negate().saturate().pow4()
+    const through=this.transmission().mul(nl.negate().max(0)).mul(forward.mul(.68).add(.82))
+    const halfway=L.add(V)
+    const H=halfway.div(halfway.dot(halfway).max(.000001).sqrt())
+    const nh=N.dot(H).saturate(), vh=V.dot(H).saturate()
+    const rough=this.thickness
+      ? this.thickness.mul(.19).add(.405).add(smoothstep(4,38,positionView.length()).mul(.12))
+        .add(smoothstep(-.26,.26,N.dot(cameraViewMatrix.element(1).xyz).negate()).mul(.09)).clamp(.42,.80)
+      : smoothstep(3,34,positionView.length()).mul(.10).add(.57)
+    const a2=rough.pow4()
+    const D=a2.div(a2.sub(1).mul(nh.mul(nh)).add(1).pow2())
+    const smith=z=>a2.add(a2.oneMinus().mul(z.mul(z))).sqrt()
+    const G=float(.5).div(front.mul(smith(nv)).add(nv.mul(smith(front))).max(.0001))
+    const F=vh.oneMinus().pow(5).mul(.973).add(.027)
+    const wax=D.mul(G).mul(F).mul(front).mul(smoothstep(0,.18,nv))
+    const reflected=diffuseColor.rgb.mul(front).mul(.973)
+    reflectedLight.directDiffuse.addAssign(reflected.add(through).add(wax).mul(lightColor).mul(1/Math.PI))
+  }
+  indirect(builder) {
+    const {irradiance,ambientOcclusion,reflectedLight}=builder.context
+    // The opposite face sees the ground where the front receives skylight.
+    const hemi=builder.lightsNode.getLightNodes(builder).find(node=>node.light?.isHemisphereLight)
+    let diffuse=diffuseColor.rgb.mul(irradiance)
+    if (hemi) {
+      const side=normalWorld.dot(hemi.lightDirectionNode).mul(.5).add(.5)
+      const back=mix(hemi.colorNode,hemi.groundColorNode,side)
+      diffuse=diffuse.add(this.transmission().mul(back))
+    }
+    reflectedLight.indirectDiffuse.addAssign(diffuse.mul(ambientOcclusion).mul(this.sky).mul(1/Math.PI))
+  }
+}
+
+function sampleColour(m,map,coords,bias,balance=vec3(1)) {
+  const texel = texture(map,coords).bias(bias)
+  const rgb = map.premultiplyAlpha ? sRGBTransferEOTF(texel.rgb.div(texel.a.max(.001))) : texel.rgb
+  // Keep .map unset. Three's shadow override multiplies map.a and colorNode.a
+  // otherwise, which would sample the wrong atlas cell and cut out twice.
+  m.colorNode = vec4(rgb.mul(vec3(m.color.r,m.color.g,m.color.b)).mul(balance),texel.a)
+}
+
+function card(m,source,oak) {
+  // Orthographic shadow views face the sun. Perspective views face the eye.
+  const direction = select(cameraProjectionMatrix.element(3).w.greaterThan(.5),
+    cameraWorldMatrix.element(2).xz,cameraPosition.xz.sub(root.xz))
+  const front = direction.add(vec2(.00001,0)).normalize()
+  const right = vec2(front.y,front.x.negate())
+  const angle = atan(front.dot(bx.xz.normalize()),front.dot(bz.xz.normalize()))
+  const index = angle.mul(4/Math.PI).add(.5).floor().add(8).mod(8)
+  const cell = vec2(index.mod(2),index.mul(.5).floor().mod(2))
+  const st = vec2(select(index.greaterThanEqual(4),uv().x.oneMinus(),uv().x),uv().y.oneMinus())
+  const coords = varying(cell.add(st).mul(.5))
+  let tint
+  if (source.defines?.BROAD_CROWN) {
+    const frame = index.mod(4)
+    tint = varying(select(frame.lessThan(.5),vec3(1.08),
+      select(frame.lessThan(1.5),vec3(.97),select(frame.lessThan(2.5),
+        vec3(1.36,1.30,1.24),vec3(.48,.66,.81)))))
+  }
+  sampleColour(m,source.map,coords,oak ? -.55 : -.58,tint)
+  const offset = right.mul(p.x).mul(bx.length())
+  m.positionNode = root.add(bend(offset,p.y.mul(by.length())))
+  const lateral = right.mul(uv().x.sub(.5).mul(1.7)).add(front.mul(oak ? .58 : .64))
+  const height = uv().y.sub(oak ? .43 : .46).mul(oak ? 1.85 : 1.9)
+  m.normalNode = varying(cameraViewMatrix.mul(vec4(bend(lateral,height),0)).xyz).normalize()
+}
+
+function flutter() {
+  const world=pose(p)
+  const gust=world.xz.dot(vec2(.32,.24)).add(time.mul(1.53)).sin()
+  const flicker=world.y.mul(3.1).add(world.x.mul(1.84)).add(time.mul(3.1)).sin()
+  return {gust,flicker}
+}
+
+function oakTree(m,source,refs,isCard,leaf) {
+  const eye=uniform(refs.eye)
+  const limits=uniform(refs.limits)
+  const d=eye.xz.sub(root.xz).length()
+  const fade=varying(vec2(smoothstep(limits.x,limits.y,d),smoothstep(limits.z,limits.w,d)))
+  m.maskNode=noise.lessThan(fade.x).and(noise.greaterThanEqual(fade.y))
+  if (isCard) return card(m,source,true)
+
+  const phase=root.xz.dot(vec2(.714,1.439))
+  const lift=smoothstep(1.8,9.7,p.y)
+  const branch=vec2(phase.cos(),phase.mul(.7).sin()).mul(.21)
+    .mul(smoothstep(0,3,p.y)).mul(lift.oneMinus())
+  const crown=vec2(p.y.mul(.75).add(phase).sin(),phase.mul(.5).cos()).mul(.26).mul(lift)
+  const h=p.y.add(p.xz.dot(vec2(phase.sin(),phase.cos())).mul(.042).mul(lift.oneMinus()))
+  let xz=p.xz
+  if (!leaf) {
+    const stem=smoothstep(.23,.65,p.xz.length()).oneMinus().mul(smoothstep(2.6,4.3,p.y).oneMinus())
+    const base=smoothstep(-.1,1.15,p.y).oneMinus()
+    const ridge=atan(p.z,p.x.add(.000001)).mul(5).add(phase).sin()
+    const flare=phase.cos().mul(.10).add(.34).add(base.mul(ridge.mul(.23).add(.72)))
+    xz=xz.mul(stem.mul(flare).add(1))
+    const near=smoothstep(2,10,positionView.length()).oneMinus()
+    const pores=texture(source.map,uv().mul(3.19).add(vec2(.21,.76))).rgb
+    const grain=pores.dot(vec3(.24,.65,.11)).sub(.19).clamp(-.18,.35).mul(near)
+    const bark=texture(source.map).rgb.mul(varying(base.mul(.38).oneMinus())).mul(grain.mul(.68).add(1))
+    m.colorNode=vec4(bark,1)
+    m.roughnessNode=float(.89).sub(grain.mul(.65)).clamp(.63,.97)
+  }
+  const resting=bend(xz.add(branch).add(crown),h)
+  m.positionNode=pose(resting)
+  if (!leaf) return
+  const st=varying(uv().add(attribute('leafCell','vec2')).mul(.5))
+  sampleColour(m,source.map,st,-.35)
+  let thickness
+  if (source.normalMap) {
+    const detail=texture(source.normalMap,st).bias(-.35)
+    thickness=detail.b
+    m.normalNode=normalMap(detail.rgb,vec2(1))
+    m.normalNode.unpackNormalMode=T.NormalRGPacking
+  }
+  m.setupLightingModel=()=>new LeafLight(1.54,thickness)
+  const {gust,flicker}=flutter()
+  const tip=uv().y.oneMinus()
+  const breeze=gust.add(flicker.mul(.44)).mul(lift.add(.53)).mul(tip)
+  m.castShadowPositionNode=m.positionNode
+  m.positionNode=pose(resting.add(bend(vec2(.012,.006).mul(breeze),flicker.mul(.005).mul(tip))))
+}
+
+function street(m,source,isCard) {
+  const {fade,foliage} = source.userData
+  if (fade) {
+    const scale=bx.length().max(by.length())
+    const reach=rangeValue(fade.range).mul(fade.span ? scale.mul(fade.span*.62).clamp(.56,1) : 1)
+    const d=cameraPosition.xz.sub(root.xz).length()
+    m.maskNode=noise.greaterThanEqual(varying(smoothstep(reach.mul(.80),reach.sub(1.3),d)))
+    // Shadow cameras are not the walking camera.
+    m.maskShadowNode=float(1).greaterThan(0)
+  }
+  if (isCard) return card(m,source,false)
+  if (!foliage) {
+    m.map=source.map
+    return
+  }
+  if (source.map) sampleColour(m,source.map,uv(),-.42)
+  const {gust,flicker}=flutter()
+  const sway=gust.add(flicker.mul(.38)).mul(smoothstep(0,4,p.y))
+  m.positionNode=pose(p.add(vec3(.018,0,.008).mul(sway)))
+  m.castShadowPositionNode=pose(p)
+  const {kind,width,height}=foliage
+  let sky=float(kind==='tree' ? 1.7 : 1.34).mul(.64)
+  if (width>0 && height>0) {
+    const openness=p.y.div(height).add(p.xz.dot(p.xz).mul(1.65/(width*width)))
+    sky=sky.mul(mix(.58,1.06,smoothstep(.45,1,openness)))
+  }
+  const gain=varying(sky)
+  m.setupLightingModel=()=>new LeafLight(gain)
+}
+
+function bed(m,source) {
+  const {range,transmission}=source.userData.bed
+  let pass
+  if (source.map) {
+    const tint=texture(source.map)
+    m.colorNode=vec4(tint.rgb.div(tint.a.max(.001)).pow2(),tint.a)
+    const reach=rangeValue(range)
+    m.maskNode=noise.greaterThanEqual(smoothstep(reach.mul(.84),reach.sub(1),positionView.length()))
+    m.maskShadowNode=float(1).greaterThan(0)
+    pass=float(transmission)
+  } else {
+    const pigment=attribute('pigment','vec4')
+    m.colorNode=vec4(varying(pigment.rgb.pow2()),1)
+    pass=varying(pigment.a)
+  }
+  m.setupLightingModel=()=>new LeafLight(1,null,pass)
+}
+
+function lawn(m) {
+  const d=root.xz.sub(cameraPosition.xz).length()
+  const reach=attribute('reach','float').mul(root.xz.dot(vec2(5.412,7.831)).fract().mul(.12).add(.88))
+  const fade=smoothstep(reach.mul(.66),reach,d).oneMinus()
+  const tip=smoothstep(0,.056,p.y)
+  const moisture=root.xz.dot(vec2(1.47,.86)).add(root.z.mul(2.34).sin()).sin()
+  const gust=time.mul(1.78).sub(root.xz.dot(vec2(.83,.42))).sin().mul(.38)
+    .add(time.mul(3.26).sub(root.x.mul(2.4)).add(root.z).add(moisture).sin().mul(.19)).add(.53)
+  const wind=vec3(.86,0,.51)
+  const bendTip=vec2(wind.dot(bx),wind.dot(bz)).mul(.009).mul(tip.pow2()).mul(gust)
+    .mul(smoothstep(9,34,d).oneMinus())
+  const spread=attribute('spread','vec2').mul(d.sub(6).mul(.00034).clamp(0,.022))
+  const xz=p.xz.add(bendTip).add(spread).mul(smoothstep(0,.42,fade))
+  m.positionNode=pose(bend(xz,p.y.add(.008).mul(fade).sub(.008)))
+  const shade=vec3(moisture.mul(.16).add(.90),moisture.mul(-.05).add(1.10),1.05)
+  const blade=attribute('color','vec3').mul(shade).mul(mix(.71,1.13,tip))
+  m.vertexColors=false
+  m.colorNode=vec4(varying(mix(blade,vec3(.085,.133,.026),smoothstep(14,74,d).mul(.81))),1)
+  m.normalNode=normalViewGeometry
+}
+
+function litter(m,source) {
+  if (!source.map) {
+    // The footprint was an unlit, translucent stain below each blade.
+    m.emissive.copy(source.color)
+    m.color.setRGB(0,0,0)
+    const stain=uv().sub(vec2(.5,.46)).mul(2)
+    m.opacityNode=smoothstep(.07,.90,stain.dot(stain)).oneMinus().mul(source.opacity)
+    return
+  }
+  const i=float(instanceIndex).mod(4)
+  const st=varying(uv().add(vec2(i.mod(2),i.mul(.5).floor())).mul(.5))
+  const leaf=texture(source.map,st)
+  const natural=leaf.rgb.div(leaf.a.max(.02))
+  const veins=natural.dot(vec3(.30,.64,.06))
+  m.colorNode=vec4(mix(vec3(1),natural.mul(2),.18).mul(veins.pow2()).mul(4.6),leaf.a)
+}
+
+export function gpuPlants() {
+  const cache=new WeakMap()
+  return function convert(mesh,source) {
+    const group=mesh.parent?.name, oak=mesh.userData.oak
+    // Mobile shadow-only oaks reuse the visible material, but have a
+    // distinct fade interval. Blocks within one interval can share nodes.
+    const key=oak?.limits??source
+    if (cache.has(key)) return cache.get(key)
+    const card=mesh.name.endsWith(' • distance') || mesh.name.endsWith(' • sun')
+    let m
+    if (oak) {
+      m=materialFor(source)
+      oakTree(m,source,oak,mesh.name.startsWith('Red oak crown '),!!mesh.geometry.attributes.leafCell)
+    } else if (source.userData.bed) {
+      m=materialFor(source)
+      bed(m,source)
+    } else if (group==='Campus planting' || source.userData.foliage || mesh.userData.instanceLimit) {
+      m=materialFor(source)
+      street(m,source,card)
+    } else if (mesh.name==='Lawn') {
+      m=materialFor(source)
+      lawn(m)
+    } else if (group==='Main Mall · fallen leaves') {
+      m=materialFor(source)
+      litter(m,source)
+    } else if (mesh.name.startsWith('Oak roots ')) {
+      m=materialFor(source)
+      m.map=source.map
+    } else return null
+    cache.set(key,m)
+    return m
+  }
+}

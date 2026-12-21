@@ -1,5 +1,10 @@
 import * as THREE from 'three'
 import { mobile } from './device.js'
+import { gpuMode } from './gpu-mode.js'
+
+// The common renderer reuploads DynamicDrawUsage buffers even when the
+// instance list is unchanged. Both backends honour explicit version bumps.
+export const plantUsage = gpuMode ? THREE.StaticDrawUsage : THREE.DynamicDrawUsage
 
 // Instance poses and colours are fixed by the survey. Reuse the last
 // upload when culling picks the same rows in the same order. Key by the
@@ -7,7 +12,7 @@ import { mobile } from './device.js'
 // offsets can be reassigned when the walker crosses a streaming boundary.
 const batches = new WeakMap()
 export function sameInstances(mesh, rows, sourceID) {
-  if (!mobile) return false
+  if (!mobile && !gpuMode) return false
   const attr = mesh.instanceMatrix
   let batch = batches.get(attr)
   if (!batch) {
@@ -33,7 +38,7 @@ export function staticPlant(g) {
   if (!mobile) return
   g.computeBoundingBox()
   g.computeBoundingSphere()
-  for (const attr of [g.index, ...Object.values(g.attributes)]) attr.onUpload(release)
+  if (!gpuMode) for (const attr of [g.index, ...Object.values(g.attributes)]) attr.onUpload(release)
 }
 
 // Packed Y-up meshes shared by the campus planting and Main Mall oaks.
@@ -45,7 +50,12 @@ export function geometry(data, s) {
   g.setAttribute('position', new THREE.BufferAttribute(position, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(data, s.norm, 3 * s.n), 3, true))
   g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(data, s.rgb, 3 * s.n), 3, true))
-  g.setAttribute('uv', new THREE.Float16BufferAttribute(new Uint16Array(data, s.uv, 2 * s.n), 2))
+  // r187 WebGPU widens raw Uint16 arrays before selecting the half-float
+  // vertex format. Decode once and give both comparison backends the same UVs.
+  const uv = new Uint16Array(data, s.uv, 2 * s.n)
+  g.setAttribute('uv', gpuMode
+    ? new THREE.BufferAttribute(Float32Array.from(uv, THREE.DataUtils.fromHalfFloat), 2)
+    : new THREE.Float16BufferAttribute(uv, 2))
   const Index = s.n < 65536 ? Uint16Array : Uint32Array
   g.setIndex(new THREE.BufferAttribute(new Index(data, s.idx, s.count), 1))
   return g

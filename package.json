@@ -10,6 +10,7 @@
     "test": "node tools/verify-site.mjs && node tools/verify-glazing.mjs && node tools/tour.mjs",
     "measure": "node tools/measure-stream.mjs",
     "test:display": "node tools/display-test.mjs",
+    "test:gpu": "node tools/gpu-comparison-test.mjs",
     "test:taa": "node tools/temporal-test.mjs",
     "test:museum": "node tools/beaty-walk-test.mjs && node tools/museum-test.mjs",
     "test:menu": "node tools/menu-test.mjs",

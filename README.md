@@ -12,6 +12,14 @@
 
 [工程学院纪念碑](https://zijiazhang.github.io/ubc-threejs/?view=cairn&light=sun) 的红色凹刻 E 与白色斜面参考了 [UBC 工程学院的正面照片](https://engineering-academicservices.sites.olt.ubc.ca/files/2025/07/Cairn-1.jpg) 和 [UBC 校友杂志的侧面照片](https://magazine.alumni.ubc.ca/sites/default/files/2020-12/7.jpg)。三面碑的底边与朝向按 [UBC 测绘数据](https://github.com/UBCGeodata/ubc-geospatial-opendata/tree/885732d332a20a59143f655c83fb15e1367ebe4d/ubcv/landscape/geojson) 里的三角混凝土轮廓和草坪开口推定，边长约 2.08 米。高度 1.98 米和字槽深度 2.5 厘米按照片估算。
 
+## WebGPU 性能对照
+
+主菜单默认使用原版 WebGL。另有 [WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&scale=100&debug=1) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&scale=100&debug=1)。这两个链接从 Main Mall 同一机位开始，使用 Three.js WebGPURenderer 的两个后端。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
+
+两种对照模式共用 TSL 材质、校园分块、视距、天空、日照、雾和实时阴影。反射取自天空，未启用原版间接光烘焙、逐墙或水面倒影、后期处理和抗锯齿。对照模式使用独立的画质设置，首次启动才下载对应的渲染模块。
+
+等待「加载」与「排队」归零后观察 FPS 和帧间毫秒数，走动后也可打开设置点「原位对照」，在同一位置和方向重新载入另一后端。重载会清空渲染资源，比较持续掉帧时请用两个后端各走一遍相同路线。运行 `npm run build` 和 `npm run test:gpu` 可用 Chrome 验证实际后端、相机移动与触屏转向。
+
 ## 调试与内存
 
 在[主菜单](https://zijiazhang.github.io/ubc-threejs/?menu=1&debug=1)开启「调试信息」，也可以在漫步设置中开关或按 **P**。左上角显示帧率、绘制量、WebGL 资源估算、分块加载队列、解压速率和当前位置。峰值从本次页面创建渲染器起算。模型、纹理和渲染缓冲以 MiB 计，不含 CPU 副本、解码临时内存、画布和驱动开销。解压速率表示每秒解出的数据量。调试开启时，最近一次采样会定期覆盖保存在本机。网页意外退出后，可从主菜单展开「上次调试记录」查看最后成功保存的读数。

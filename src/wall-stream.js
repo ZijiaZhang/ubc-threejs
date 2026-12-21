@@ -86,7 +86,7 @@ export function wallStream(renderer,camera,uniforms) {
   function plan(rows,now) {
     nextPlan=now+220
     camera.updateMatrixWorld()
-    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth)
     const eye=camera.position, candidates=[]
     for (const row of rows) {
       const walls=index[row.uid]

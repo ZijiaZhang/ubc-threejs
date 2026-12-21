@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { json, unpack, texture, scan } from './assets.js'
 import { unpackOak } from './oak-codec.js'
-import { geometry, sameInstances, staticPlant } from './plant-geometry.js'
+import { geometry, plantUsage, sameInstances, staticPlant } from './plant-geometry.js'
 import { createLitter } from './oak-floor.js'
 import { createRoots } from './oak-roots.js'
 import { leafLighting } from './leaf-light.js'
@@ -9,6 +9,7 @@ import { curveLowLeaves } from './leaf-curve.js'
 import { distantOak } from './oak-distance.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { gpuMode } from './gpu-mode.js'
 
 const source = './trees/red-oak/'
 const quality = {
@@ -288,16 +289,17 @@ export async function createMallOaks(scene,renderer,camera) {
     for(const {rows,levels} of batches.values()) {
       for(const s of sections) {
         const m=new T.InstancedMesh(s.geometry,s.material,rows.length)
+        if (gpuMode) m.userData.oak={limits:s.limits,eye:camera.position}
         m.name='Red oak '+(s.card?'crown ':s.leaf?'leaves ':'branches ')+s.tier
         if (s.shadowOnly) m.layers.set(1)
         m.castShadow=mobile ? !!s.shadowOnly : s.tier<3
         m.receiveShadow=!s.shadowOnly
         m.visible=false
         if (s.depth) m.customDepthMaterial=s.depth
-        m.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        m.instanceMatrix.setUsage(plantUsage)
         if (!s.shadowOnly) {
           m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*rows.length),3)
-          m.instanceColor.setUsage(T.DynamicDrawUsage)
+          m.instanceColor.setUsage(plantUsage)
         }
         levels.push({m,s,active:[]})
         group.add(m)
@@ -317,7 +319,7 @@ export async function createMallOaks(scene,renderer,camera) {
       clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
       if (!moved && previousClip.equals(clip)) return false
       previousClip.copy(clip)
-      frustum.setFromProjectionMatrix(clip)
+      frustum.setFromProjectionMatrix(clip,camera.coordinateSystem,camera.reversedDepth)
     } else if (!moved) return false
     wasHigh=high
     if (moved) last.copy(position)
@@ -346,7 +348,7 @@ export async function createMallOaks(scene,renderer,camera) {
           if (s.strips) {
             if (!row.tested) {
               row.local??=new T.Frustum()
-              row.local.setFromProjectionMatrix(localClip.multiplyMatrices(clip,row.pose))
+              row.local.setFromProjectionMatrix(localClip.multiplyMatrices(clip,row.pose),camera.coordinateSystem,camera.reversedDepth)
               row.tested=true
             }
             if (outsideOak(row.local,s.strips)) continue

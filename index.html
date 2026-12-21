@@ -48,13 +48,19 @@
       <button type="button" data-light="night" title="夜晚 22:30"><svg><use href="#night"/></svg>夜晚</button>
     </div></div>
     <div class="menu-graphics">
+      <div class="row"><label for="renderer">渲染器</label><span class="select-box"><select id="renderer" aria-describedby="comparison-note">
+        <option value="original">WebGL 原版</option>
+        <option value="webgpu">WebGPU 对照</option>
+        <option value="webgl2">WebGL 2 对照</option>
+      </select></span></div>
+      <p id="comparison-note" hidden>两种对照模式使用相同的简化材质，保留日照、雾和实时阴影。</p>
       <div class="row"><b>画质</b><div class="pills" role="group" aria-label="画质">
         <button type="button" data-quality="low">流畅</button><button type="button" data-quality="high">精细</button>
       </div></div>
       <div class="row"><b>视距</b><div class="pills" role="group" aria-label="视距">
         <button type="button" data-distance="auto">随画质</button><button type="button" data-distance="standard">标准</button><button type="button" data-distance="long">远景</button>
       </div></div>
-      <div class="row"><b>倒影方式<small>仅精细</small></b><div class="pills" role="group" aria-label="倒影方式（仅精细）">
+      <div class="row" id="reflection-row"><b>倒影方式<small>仅精细</small></b><div class="pills" role="group" aria-label="倒影方式（仅精细）">
         <button type="button" data-reflection="baked">预制</button><button type="button" data-reflection="live">实时</button>
       </div></div>
     <div class="display">
@@ -100,6 +106,7 @@
     </div>
   </header>
   <section id="preferences" class="glass" hidden>
+    <div class="row" hidden><b>原位对照</b><button id="swap-renderer"></button></div>
     <div class="row"><b>画质</b><div class="switch"><button id="low">流畅</button><button id="high">精细</button></div></div>
     <div class="row"><b>视距</b><div class="switch" role="group" aria-label="场景细节距离">
       <button data-range="auto" title="精细画质使用远景，流畅画质使用标准">随画质</button>
@@ -154,6 +161,7 @@
     <div id="track"><div></div></div><p id="status">正在载入校园</p>
     <p id="transfer" aria-live="off"></p>
     <button id="retry" hidden>重新载入</button>
+    <button id="try-webgl2" hidden>改用 WebGL 2 对照</button>
   </div>
 </div>
 <script type="module" src="./src/entry.js"></script>

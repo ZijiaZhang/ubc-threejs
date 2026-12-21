@@ -213,7 +213,12 @@ async function groundMaterial(renderer, oakUniforms) {
     const maps=await Promise.all(['grass','asphalt','grit'].map(id=>texture('./ground/'+id+'-detail.jpg',priority)))
     const next=combine(maps)
     textures.surfaceDetail.value.dispose()
-    textures.surfaceDetail.value=next
+    // Node materials bind a texture object directly, including on the
+    // WebGL backend. Promote its image without invalidating that binding.
+    if (renderer.isWebGPURenderer) {
+      detail.image=next.image
+      detail.needsUpdate=true
+    } else textures.surfaceDetail.value=next
   })
   delete textures.grassDetail
   delete textures.gritDetail
@@ -222,6 +227,8 @@ async function groundMaterial(renderer, oakUniforms) {
 
   const time = { value: 0 }
   const material = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })
+  // Keep live references so both renderers see the same promoted scans.
+  material.groundInputs = { textures, oakUniforms }
   material.near=(id,priority)=>Promise.all([original[id+'Color'](priority),original[id+'Detail'](priority)])
   // The coarsest survey mesh has no surveyed grass-edge strip.
   material.defaultAttributeValues = { grassMargin:[0] }

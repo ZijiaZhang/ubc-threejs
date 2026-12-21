@@ -51,6 +51,8 @@
 .pills button:hover,.select-box:hover {background:#ffffff21}
 .pills button[aria-pressed=true] {background:var(--mint);color:#103534;font-weight:600}
 .menu-graphics {border-top:1px solid #fff3;margin-top:20px;padding-top:20px}
+#comparison-note {margin:0 0 14px;color:#c1d6d5;font-size:13px;line-height:1.55}
+#try-webgl2 {margin:auto;padding:10px 20px;border-radius:20px;background:var(--mint);color:#0a322f}
 .select-box {width:var(--field);position:relative;display:block;min-width:0;flex-shrink:1}
 .select-box:after {content:"";position:absolute;right:15px;top:calc(50% - 5px);width:6px;height:6px;
   transform:rotate(45deg);border-right:1.5px solid;border-bottom:1.5px solid;pointer-events:none;color:#dcece9}
@@ -65,6 +67,7 @@
 .fallback {margin:4px 0 0}
 .extra-row,.toggle,.detail-actions {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .extra-row {margin-top:12px;border-top:1px solid #fff3;padding-top:7px;font-size:14px}
+#advanced[hidden]+.toggle {width:100%}
 #advanced,.extra-row .toggle {min-height:40px;gap:8px}
 #advanced svg {width:17px}
 #advanced i {width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
@@ -134,7 +137,7 @@
   #vista img {position:absolute}
   #vista:after {content:"";position:absolute;inset:0;background:linear-gradient(#05242e22,transparent 38%,#061e2966 55%,#112e32 97%)}
   #menu:before {background:linear-gradient(90deg,#041f242b,transparent 90%)}
-  .intro {padding:0 8px 6px;min-height:clamp(130px,100svh - 685px,50svh);flex:1}
+  .intro {padding:0 8px 6px;min-height:clamp(130px,100svh - 730px,50svh);flex:1}
   .mast {gap:12px}
   .mast strong {font-size:30px}
   .mast span {font-size:10px;letter-spacing:2.7px;padding-left:12px}

@@ -134,6 +134,7 @@ export async function createFallback(scene, material) {
   const kinds = mobile ? data.slice(4 + size * 4) : data.subarray(4 + size * 4)
   material = await material
   const surface = material.clone()
+  surface.groundInputs = material.groundInputs
   surface.onBeforeCompile = material.onBeforeCompile
   surface.onBeforeRender = material.onBeforeRender
   surface.polygonOffset = true

@@ -1,20 +1,29 @@
 import places from './starts.json'
 import { suggested } from './destinations.js'
 import { mobile, recovery } from './device.js'
+import { engine, gpuMode } from './gpu-mode.js'
 import { displayInputs, periods, preferences, savePreferences } from './display.js'
-import { features, featureSettings, disabled, enabledEffects, saveFeatures,
+import { features, featureDefaults, featureSettings, disabled, enabledEffects, saveFeatures,
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
 import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
 import './menu.css'
 
 const $=id=>document.getElementById(id)
-const menu=$('menu'), spawn=$('spawn'), vista=$('vista')
+const menu=$('menu'), spawn=$('spawn'), vista=$('vista'), renderer=$('renderer')
 const params=new URLSearchParams(location.search)
-const initial={...preferences(params),features:featureSettings(params),
-  reflection:reflectionSetting(params),debug:debugEnabled(params)}
+const settings=p=>({...preferences(p),features:featureSettings(p),
+  reflection:reflectionSetting(p),debug:debugEnabled(p)})
+const initial=settings(params)
+if (gpuMode) initial.debug=params.get('debug')!=='0'
+// Both comparison backends draw the same scene. Apply this after URL and
+// recovery settings so a deep link cannot re-enable original-only passes.
+function comparison(options) {
+  return {...options,aa:'off',baked:false,reflection:'baked',
+    features:{...featureDefaults,atlas:false,groundLight:false,post:false,glass:false,water:false}}
+}
 const choices=menu.querySelectorAll('.pills button')
-let draft, session, picture, resume, starting=false
+let draft, alternate, session, picture, resume, starting=false
 
 // Only UI, location names and the selected still are needed before launch.
 const stops=places.flatMap(([name],i)=>suggested(name) ? [i] : [])
@@ -23,8 +32,22 @@ const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('st
   Object.assign(draft,{aa,scale})
   syncDisplay(draft)
 })
-const needsReload=()=>session && ((draft.reflection==='baked')!==bakedReflections ||
+const needsReload=()=>draft.renderer!==engine || session && ((draft.reflection==='baked')!==bakedReflections ||
   disabled(draft.features).join(',')!==disabled(features).join(','))
+renderer.onchange=()=>{
+  const next=renderer.value
+  if ((next==='original')!==(draft.renderer==='original')) {
+    // Keep the original controls and the comparison presets independent.
+    // Switching back during menu editing restores the unsubmitted choices.
+    const {place,light}=draft
+    const other=alternate ?? (next==='original' ? settings(new URLSearchParams()) :
+      comparison({...draft,debug:true}))
+    alternate=draft
+    draft={...other,place,light}
+  }
+  draft.renderer=next
+  update()
+}
 detailMenu(()=>draft,update)
 $('start-debug').onchange=e=>{draft.debug=e.target.checked}
 $('last-debug').ontoggle=e=>{
@@ -33,6 +56,12 @@ $('last-debug').ontoggle=e=>{
 function update() {
   const {light,high,range,place}=draft
   const name=places[place][0]
+  const compare=draft.renderer!=='original'
+  renderer.value=draft.renderer
+  $('comparison-note').hidden=!compare
+  $('reflection-row').hidden=compare
+  $('start-antialias').closest('.row').hidden=compare
+  $('advanced').hidden=compare
   spawn.value=String(place)
   $('start-name').textContent=name
   $('start-name').classList.toggle('long-name',name.length>20)
@@ -78,8 +107,10 @@ for (const button of choices) button.onclick=()=>{
 }
 function openMenu(options,back) {
   const {high,range,light,aa,scale,place}=options
-  draft={high,range,light,aa,scale,place:stops.includes(place)?place:2,
+  alternate=null
+  draft={renderer:engine,high,range,light,aa,scale,place:stops.includes(place)?place:2,
     features:{...options.features},reflection:options.reflection,debug:options.debug}
+  if (gpuMode) draft=comparison(draft)
   resume=back
   $('resume').hidden=!back
   $('hud').hidden=true
@@ -113,6 +144,7 @@ window.addEventListener('resize',()=>{if (!menu.hidden) syncDisplay(draft)})
 async function launch(options) {
   if (starting) return
   starting=true
+  if (gpuMode) options=comparison(options)
   closeMenu()
   $('loading').hidden=false
   $('loading').classList.remove('fade')
@@ -120,28 +152,48 @@ async function launch(options) {
     Object.assign(features,options.features)
     if (!session) {
       setReflection(options.reflection)
-      saveDebug(options.debug)
+      if (!gpuMode) saveDebug(options.debug)
       const {init}=await import('./main.js')
       session=await init(options,openMenu)
     } else await session(options)
   } catch(error) {
     console.error(error)
-    $('status').textContent='载入失败 · '+error.message
+    $('status').textContent=(engine==='webgpu'?'WebGPU 载入失败':'载入失败')+' · '+error.message
     $('retry').hidden=false
     $('retry').onclick=()=>location.reload()
-  } finally {starting=false}
+  } finally {
+    starting=false
+    if (engine==='webgpu' && !$('retry').hidden) {
+      const fallback=$('try-webgl2')
+      fallback.hidden=false
+      fallback.onclick=()=>{
+        // Keep an explicit benchmark's camera, orientation and inspect flag.
+        const query=new URLSearchParams(params)
+        if (query.has('menu')) for (const key of ['menu','view','yaw','pitch']) query.delete(key)
+        for (const [key,value] of startParams(options,'webgl2')) query.set(key,value)
+        location.replace('?'+query)
+      }
+    }
+  }
+}
+function startParams({place,light,high,range,scale,debug},renderer) {
+  return new URLSearchParams({renderer,place,light,quality:high?'high':'low',range,scale,debug:Number(debug)})
 }
 $('launch').onsubmit=e=>{
   e.preventDefault()
-  savePreferences(draft)
-  saveFeatures(draft.features)
-  saveReflection(draft.reflection)
-  saveDebug(draft.debug)
+  if (draft.renderer==='original') {
+    savePreferences(draft)
+    saveFeatures(draft.features)
+    saveReflection(draft.reflection)
+    saveDebug(draft.debug)
+  }
   // Release the old GL context and module caches before changing asset sets.
   if (needsReload()) {
-    const {place,light,high,aa,range,scale,debug,reflection}=draft
-    const query=new URLSearchParams({place,light,quality:high?'high':'low',aa,range,scale,reflection,
-      off:disabled(draft.features).join(','),debug:Number(debug),restart:1})
+    const query=startParams(draft,draft.renderer)
+    query.set('restart','1')
+    query.set('aa',draft.aa)
+    query.set('reflection',draft.reflection)
+    query.set('off',disabled(draft.features).join(','))
     if (mobile) query.set('on',enabledEffects(draft.features).join(','))
     for (const key of ['inspect','bake','v']) if (params.has(key)) query.set(key,params.get(key))
     location.replace('?'+query)
@@ -158,7 +210,10 @@ const retry=recovery()
 const repeated=mobile && history.state?.campusDirect
 const direct=!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))
 if (params.has('restart')) {
-  const clean=new URLSearchParams({menu:1,place:initial.place,light:initial.light})
+  // Only the original saves graphics preferences to local storage.
+  const clean=gpuMode ? startParams(initial,engine) :
+    new URLSearchParams({renderer:engine,place:initial.place,light:initial.light})
+  clean.set('menu','1')
   for (const key of ['inspect','bake','v']) if (params.has(key)) clean.set(key,params.get(key))
   history.replaceState(null,'','?'+clean)
 } else if (mobile && direct && !repeated) {

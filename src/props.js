@@ -303,7 +303,7 @@ function mobilePropViews(sun) {
       const f=projection.elements[i];
       projection.elements[i]=1/Math.tan(Math.atan(1/f)+.08);
     }
-    close.setFromProjectionMatrix(projection.multiply(camera.matrixWorldInverse));
+    close.setFromProjectionMatrix(projection.multiply(camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth);
     far.copy(close);
     const a=camera.near,b=Math.min(camera.far,sun.shadow.camera.far);
     const split=(a+b)*.25+Math.sqrt(a*b)*.5;

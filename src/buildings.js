@@ -8,6 +8,7 @@ import { json, unpack, unpackMesh, geometry as decode, finishMap, inView, static
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
+import { gpuMode } from './gpu-mode.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels } from './glazing.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
@@ -75,14 +76,17 @@ async function facade(renderer, reflection) {
   const [base, normal, means, wear] = await Promise.all([
     scans('base', renderer), scans('normal', renderer), json(finishes + 'scans.json'), paverWear(renderer)
   ]);
-  const paired=pairedNormals(normal[1],normal[3]);
+  // The node renderer can bind the original scans directly. Their identities
+  // survive a preview upgrade, whereas pairedNormals replaces its array.
+  const paired=gpuMode ? null : pairedNormals(normal[1],normal[3]);
   const material = new T.MeshStandardMaterial({ side:T.DoubleSide, roughness:.79 });
   material.userData.atlasLight = true;
   material.onBeforeCompile = function(shader) {
     this.defaultAttributeValues={...this.defaultAttributeValues,paverEdge:[0,0,0,0],positionBits:[0]};
     Object.assign(shader.uniforms, {
       paverWear:{value:wear},
-      albedoScans:{value:base}, detailScans:{value:[normal[0],normal[2]]}, pairedScans:paired,
+      albedoScans:{value:base}, detailScans:{value:[normal[0],normal[2]]},
+      ...(gpuMode ? {normalScans:{value:normal}} : {pairedScans:paired}),
       averages:{value:means.map(c => new T.Vector3(...c))},
       ...reflection.uniforms,
       ...reflection.walls?.uniforms,

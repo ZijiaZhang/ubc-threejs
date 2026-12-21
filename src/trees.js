@@ -3,8 +3,9 @@ import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.j
 import { json, unpack, texture } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { gpuMode } from './gpu-mode.js'
 import { fields, restoreMeshes, restoreRows } from './plant-codec.js'
-import { geometry, sameInstances, staticPlant } from './plant-geometry.js'
+import { geometry, plantUsage, sameInstances, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
 import { leafLighting } from './leaf-light.js'
 
@@ -118,6 +119,7 @@ function closeMaterial(s, model, textures, clock) {
     side: THREE.DoubleSide, vertexColors: true, alphaTest: s.cut ? (model.kind === 'tree' ? 0.45 : 0.27) : 0,
   })
   if (leaf) {
+    if (gpuMode) m.userData.foliage = {kind:model.kind, width:model.width, height:model.height}
     m.onBeforeCompile = leafShader(clock, model)
     if (m.map?.premultiplyAlpha) m.defines = { LEAF_COVERAGE: 1 }
     if (model.kind === 'tree') {
@@ -138,9 +140,9 @@ export function plantBatch(geometry, material, limit, colored = false) {
   const mesh = new THREE.InstancedMesh(geometry, material, size)
   mesh.userData.instanceLimit = limit
   mesh.visible = false
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  mesh.instanceMatrix.setUsage(plantUsage)
   if (colored) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * size), 3)
-    .setUsage(THREE.DynamicDrawUsage)
+    .setUsage(plantUsage)
   return mesh
 }
 
@@ -156,7 +158,7 @@ export function sizePlantBatch(mesh, count) {
   const next = Math.min(limit, Math.max(size * 2, 128, 16 * Math.ceil(mesh.count * 1.5 / 16)))
   if (size) mesh.dispose()
   const dynamic = n => new THREE.InstancedBufferAttribute(new Float32Array(n * next), n)
-    .setUsage(THREE.DynamicDrawUsage)
+    .setUsage(plantUsage)
   mesh.instanceMatrix = dynamic(16)
   if (mesh.instanceColor) mesh.instanceColor = dynamic(3)
 }
@@ -215,6 +217,7 @@ function billboard(group, model, textures, jacaranda) {
 // At the outer edge of the planting beds, thin out the last few pixels of
 // each plant over several metres before releasing the instance.
 function fadeAtDistance(material, range, span = 0) {
+  if (gpuMode) material.userData.fade = {range,span}
   const compile = material.onBeforeCompile
   const key = material.customProgramCacheKey()
   material.customProgramCacheKey = () => key + '-plant-fade'

@@ -15,7 +15,7 @@ import { wallReflections } from './wall-reflections.js';
 
 // Normalize the sky separately from the solar disc. Direct sunlight is
 // integrated by the shadowed light, not a second time by the environment.
-async function panorama(name, field) {
+export async function panorama(name, field) {
   if (name==='night') {
     const {elevation,azimuth}=await field;
     return {texture:twilight(mobile ? 1024 : undefined),altitude:elevation,angle:0,bearing:azimuth};

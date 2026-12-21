@@ -1,5 +1,6 @@
 import { InterleavedBuffer, InterleavedBufferAttribute, MeshDepthMaterial, MeshDistanceMaterial } from 'three'
 import { mobile } from './device.js'
+import { gpuMode } from './gpu-mode.js'
 
 // The exporter uses a 1/8192 m grid. Four unsigned shorts hold three
 // 20-bit magnitudes, their signs and a marker. An absent fourth component
@@ -11,6 +12,9 @@ function encode(value) {
 
 let depth, distance
 export function packPositions(mesh) {
+  // The node renderer does not run the GLSL decoder on either backend.
+  // Keep the original Float32 positions before writing through their buffer.
+  if (gpuMode) return
   const g=mesh.geometry, position=g.attributes.position, p=position.array
   // Validate the entire packet before writing through its Float32 view.
   // Edited meshes and out-of-range coordinates must stay at source precision.
@@ -40,7 +44,7 @@ export function packPositions(mesh) {
 }
 
 export function decodePosition(shader) {
-  if (!mobile) return
+  if (!mobile || gpuMode) return
   shader.vertexShader='attribute highp float positionBits;\n'+shader.vertexShader.replace(
     '#include <begin_vertex>',`
     #include <begin_vertex>
