@@ -1,7 +1,7 @@
 import { traffic } from './assets.js'
 import { periods } from './display.js'
 import { saveDebug, saveSample } from './debug-settings.js'
-import { disabled } from './features.js'
+import { bakedReflections, disabled } from './features.js'
 import { onAtlasStep, renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
 
@@ -32,8 +32,11 @@ export function monitor(renderer,readMemory,state,camera,display) {
       previousBytes=decoded
     }
     const where=stage || $('local').textContent || '漫步'
-    const {water,glass,pages,phase,lastFrame}=renderStats()
+    const {water,glass,waterMap,glassMap,pages,phase,lastFrame}=renderStats()
     const atlas=state.features.atlas && state.baked ? (phase || '等待')+' '+pages+' 页' : '关'
+    const map=(feature,loaded)=>!state.high || !state.features[feature]?'关':loaded?'预制':'待命'
+    const reflection=bakedReflections ? '玻璃'+map('glass',glassMap)+' · 水面'+map('water',waterMap)
+      : '实时 · 玻璃 '+glass+' 面 · 水面 '+water+' 帧'
     const lines=[
       where+' · '+(state.high?'精细':'流畅')+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase(),
       frame,
@@ -43,7 +46,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       ] : ['WebGL 占用不可用']),
       '几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张',
       '加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s',
-      'WebP '+atlas+' · 玻璃 '+glass+' 面 · 水面 '+water+' 帧',
+      'WebP '+atlas+' · '+reflection,
       'X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')+' · 间接光'+(state.baked?'开':'关'),
     ]
     stats.textContent=lines.join('\n')

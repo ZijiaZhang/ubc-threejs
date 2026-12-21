@@ -6,7 +6,7 @@ import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { geometry, json, unpack, unpackMesh, promoteMesh, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
-import { features } from './features.js';
+import { features, bakedReflections } from './features.js';
 import { createFountain } from './fountain.js';
 import { tagEntrances, entranceLight } from './entrances.js';
 import { boxwoodMap } from './boxwood-map.js';
@@ -62,8 +62,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       uniform vec3 stoneMean, woodMean;
       ${reflectionShader}
       ${paverShader}
-      uniform sampler2D basinMap;
-      uniform mat4 basinView;
+      ${bakedReflections?'':'uniform sampler2D basinMap; uniform mat4 basinView;'}
       uniform float basinHeight, basinWeight;
       vec2 fountainRing(vec2 delta, float phase) {
         float radius = length(delta);
@@ -191,10 +190,20 @@ async function siteMaterial(renderer, reflection, fountain) {
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
         float grazing = clamp(1.-abs(dot(V,normal)),0.,1.);
-        if (hasReflection>0.) {
+        if (hasReflection>0. ${bakedReflections || !features.water?'&& !inBasin':''}) {
           outgoingLight = mix(outgoingLight,localEnvironment(R,1.,outgoingLight),.11+.73*pow(grazing,4.));
         }
         if (inBasin && basinWeight>0.) {
+          ${bakedReflections ? `
+          // Keep the measured ripples, view direction and Fresnel term.
+          // Approximate the nearby facade with a 30 m radius around the
+          // bake origin. Sky rays remain parallel across the entire basin.
+          vec3 offset = vec3(vSite.x-29.683,0.,vSite.z+45.451);
+          vec3 ray = normalize(vec3(R.x,max(R.y,.01),R.z) +
+                               offset*((1.-smoothstep(.15,.65,R.y))/30.));
+          vec3 mirrored = panoramaRadiance(ray,.7);
+          float fade = 1.;
+          ` : `
           // Project a world point through the previous reflected view. Bending
           // the ray in world space keeps distortion aligned when looking down.
           vec3 smoothRay = reflect(normalize(vSite-cameraPosition),vec3(0.,1.,0.));
@@ -205,6 +214,7 @@ async function siteMaterial(renderer, reflection, fountain) {
           vec2 edge = min(uv,1.-uv);
           float fade = smoothstep(.0,.055,min(edge.x,edge.y));
           vec3 mirrored = textureLod(basinMap,uv,.7).rgb;
+          `}
           float fresnel = .021+.979*pow(grazing,5.);
           vec3 surface = mix(totalDiffuse,mirrored,fresnel) + reflectedLight.directSpecular;
           outgoingLight = mix(outgoingLight,surface,fade*basinWeight);
@@ -479,7 +489,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
       if (mesh.userData.shrubs.length) updateShoots(mesh,camera.position,shoots);
     }
-    return fountain.reflect(camera,high,gold,defer);
+    return fountain.reflect?.(camera,high,gold,defer);
   }
 
   let generation=0, quality, updating=false, dirty=false;

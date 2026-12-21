@@ -15,8 +15,8 @@ const groups=[
     ['groundLight','地面光照 · 5 cm','关闭后使用 16 厘米基础光照'],
     ['atlas','表面光照 · WebP','分块载入附近模型的独立光照图和坐标'],
     ['shadows','实时阴影','建筑、树木和街具投下的动态阴影'],
-    ['glass','玻璃环境反射','采集周围建筑和天空的倒影',true],
-    ['water','喷泉水面倒影','随视角更新水中的建筑倒影',true],
+    ['glass','玻璃环境反射',{baked:'按地点和时段读取预制环境图',live:'实时采集周围建筑和天空的倒影'},true],
+    ['water','喷泉水面倒影',{baked:'预制倒影随视角和实时波纹变化',live:'随视角实时更新水中的建筑倒影'},true],
     ...(mobile ? [] : [['post','高级后期','环境遮蔽、辉光、体积光与 TAA 支持',true]]),
   ]],
 ]
@@ -25,6 +25,7 @@ export function detailMenu(getDraft,refresh) {
   const dialog=document.getElementById('detail-settings')
   const list=document.getElementById('detail-list')
   const inputs=new Map()
+  const reflectionHints=new Map()
   for (const [heading,rows] of groups) {
     const section=document.createElement('section')
     const title=document.createElement('h2')
@@ -42,7 +43,8 @@ export function detailMenu(getDraft,refresh) {
         copy.append(badge)
       }
       const hint=document.createElement('small')
-      hint.textContent=note
+      if (typeof note==='string') hint.textContent=note
+      else reflectionHints.set(hint,note)
       copy.append(hint)
       const input=document.createElement('input')
       input.type='checkbox'
@@ -58,6 +60,7 @@ export function detailMenu(getDraft,refresh) {
   document.getElementById('advanced').onclick=()=>{
     const draft=getDraft()
     for (const [name,input] of inputs) input.checked=draft.features[name]
+    for (const [hint,notes] of reflectionHints) hint.textContent=notes[draft.reflection]
     document.getElementById('details-note').textContent=
       '重新开始漫步后生效。'+(draft.high?'关闭选项可减少载入或绘制。':'标有「仅精细」的效果在流畅档下不启用。')
     dialog.showModal()

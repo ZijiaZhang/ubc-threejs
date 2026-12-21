@@ -3,7 +3,7 @@ import { reflectionShader } from './reflections.js'
 import { json, unpack } from './assets.js'
 import { mobile } from './device.js'
 import { registerAtlas } from './atlas-uv.js'
-import { atlasUniforms, atlasFragment } from './atlas-light.js'
+import { atlasUniforms, atlasFragment, atlasVertex } from './atlas-light.js'
 
 const root='./beaty/'
 const pivot=new T.Vector3(193.6621117,93.106,379.1004846)
@@ -89,8 +89,7 @@ const vertexShader=/* glsl */ `
   void main(){
     tint=finish;
     #ifdef LIGHT_COUNT
-      vAtlasUV=vec3(atlasUV.xy,step(.5,atlasUV.z));
-      vAtlasBase=atlasUV.z;
+      ${atlasVertex}
     #endif
     point=position;
     face=normal;

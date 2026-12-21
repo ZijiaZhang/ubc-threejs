@@ -1,3 +1,4 @@
+import { bakedReflections } from './features.js';
 import * as T from 'three';
 import { mobile } from './device.js';
 import { renderCapture } from './atlas-light.js';
@@ -13,6 +14,7 @@ const center = bounds.getCenter(new T.Vector3());
 const mirrorReach = 78;
 
 export function createFountain(scene,renderer) {
+  if (bakedReflections) return {uniforms:{basinHeight:{value:height}}};
   const supported = renderer.extensions.has('EXT_color_buffer_float');
   const mirror = new T.PerspectiveCamera();
   const frustum = new T.Frustum(), viewProjection = new T.Matrix4();

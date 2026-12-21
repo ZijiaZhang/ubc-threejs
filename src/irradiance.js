@@ -5,7 +5,7 @@ import { patchSun } from './penumbra.js';
 import { streetShader } from './street-light.js';
 import { groundDetailShader } from './ground-detail.js';
 import { receiverLight } from './receiver-light.js';
-import { atlasLight, atlasFragment, atlasUniforms } from './atlas-light.js';
+import { atlasLight, atlasFragment, atlasVertex, atlasUniforms } from './atlas-light.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
 
@@ -85,8 +85,7 @@ export function irradiance(scene, lighting, renderer) {
           flat varying highp float vAtlasBase;
         `+shader.vertexShader.replace('#include <begin_vertex>',`
           #include <begin_vertex>
-          vAtlasUV=vec3(atlasUV.xy,step(.5,atlasUV.z));
-          vAtlasBase=atlasUV.z;
+          ${atlasVertex}
         `);
         shader.fragmentShader=atlasFragment+shader.fragmentShader;
       }

@@ -8,10 +8,9 @@ import { features } from './features.js'
 // A registration belongs to one lifetime of a full-detail stream. A late
 // response must never patch the next copy of a tile after a teleport.
 const live = new Map()
-// The texture pool alone does not bound memory. One page of a large
-// building can require a new index and a copy of every vertex attribute.
-// Bound both the largest mobile rebuild and cumulative extra geometry.
-const vertexLimit=110000, mobileBytes=12*1024*1024
+// iOS keeps the original geometry and adds only three unnormalized
+// unsigned shorts per vertex. Bound this independently of the page pool.
+const vertexLimit=110000, mobileBytes=6*1024*1024
 let used=0
 export function atlasIDs() { return live.keys() }
 
@@ -20,7 +19,7 @@ export function registerAtlas(mesh, id, options = {}) {
   const geometry = mesh.geometry
   const count=geometry.attributes.position.count
   if (mobile && Math.max(count,options.count??0)>vertexLimit) return
-  const record = {geometry, options, retry:0, cost:0, estimate:count*12}
+  const record = {geometry, options, retry:0, cost:0, estimate:count*6}
   live.set(id, record)
   geometry.addEventListener('dispose', function removed() {
     if (record.replacing) return
@@ -41,7 +40,7 @@ export async function ensureUV(id,mesh) {
   if (!r) return false
   if (r.ready) return true
   if (r.pending) return r.pending
-  if (r.retry > performance.now() || !mesh) return false
+  if (r.retry > performance.now() || !mesh || (mobile && used+r.estimate>mobileBytes)) return false
   r.pending = loadAtlasUV(mesh).then(async packet => {
     if (!packet || live.get(id) !== r) return false
     const {base, data} = packet
@@ -51,30 +50,18 @@ export async function ensureUV(id,mesh) {
         data.byteLength !== 16 + 4*(n + 2*m + 6*k) || !(base > 0))
       throw Error('光照 UV 数据与网格版本不符')
     if (mobile) {
-      // Charge for the UV, extra corners on both CPU and GPU, and any
-      // promotion from a 16-bit to a 32-bit index. One UV job runs at once.
-      const count=g.attributes.position.count
-      const wide=count<65536 && count+m>=65536
-      r.estimate=(count+m)*12+m*80+(wide?g.index.count*4:0)
-      if (count+m>vertexLimit*1.5) r.estimate=Infinity
-      if (used+r.estimate>mobileBytes) return false
-    }
-    // Display-only mobile tiles release the CPU arrays on upload. Only
-    // reload them for a chart seam that actually requires vertex copies.
-    // Never hold a capture slot across a network wait. Check the arrays
-    // inside the slot, since a draw can drop them while we are queued.
-    const apply=source=>atlasStep('更新接缝',()=>{
+      const installed=await atlasStep('写入光照坐标',()=>{
+        if (live.get(id)!==r || used+r.estimate>mobileBytes) return false
+        installMobile(r,{base,data,n,m,k})
+        r.cost=r.estimate
+        used+=r.cost
+        return true
+      })
+      if (!installed || live.get(id)!==r) return false
+    } else {
+      const source=m && !g.index.array ? await r.options.restore() : g
       if (live.get(id)!==r) return false
-      if (m && !source.index.array) return null
-      install(r, source, {base,data,n,m,k})
-      return true
-    })
-    let installed=await apply(g)
-    if (installed===null && live.get(id)===r) installed=await apply(await r.options.restore())
-    if (!installed || live.get(id)!==r) return false
-    if (mobile) {
-      r.cost=r.estimate
-      used+=r.cost
+      install(r,source,{base,data,n,m,k})
     }
     r.ready = true
     r.options = null
@@ -87,6 +74,77 @@ export async function ensureUV(id,mesh) {
     return false
   }).finally(() => { r.pending = null })
   return r.pending
+}
+
+// The v1 stream already stores quarter-texel UVs. Each mesh owns 416
+// consecutive pages, so a one-based slot also fits exactly in a ushort.
+// Zero selects the ordinary irradiance for unmapped or generated vertices.
+function installMobile({geometry:g,options:{removed}}, {base,data,n,m,k}) {
+  const count=g.attributes.position.count, slot=(base-1)/416+1
+  if (!Number.isInteger(slot) || slot>65535) throw Error('光照分页基址无效')
+  if (removed && (!(removed instanceof Uint8Array) || removed.length!==Math.ceil(n/8) ||
+      (n%8 && removed[removed.length-1]>>(n%8)))) throw Error('光照顶点掩码无效')
+  const map=removed && k ? new Int32Array(n) : null
+  const uv=new Uint16Array(3*count)
+  const size=n+m, bytes=new Uint8Array(data,16,4*size)
+  let ul=0, uh=0, vl=0, vh=0, kept=0
+  for (let i=0;i<n;i++) {
+    ul=(ul+bytes[i])&255
+    uh=(uh+bytes[i+size])&255
+    vl=(vl+bytes[i+2*size])&255
+    vh=(vh+bytes[i+3*size])&255
+    const dst=removed && (removed[i>>3] & (1<<(i&7))) ? -1 : kept++
+    if (map) map[i]=dst
+    if (dst<0) continue
+    if (dst>=count) throw Error('光照顶点映射越界')
+    const u=ul+256*uh, v=vl+256*vh
+    if (u===65535 && v===65535) continue
+    uv[3*dst]=u
+    uv[3*dst+1]=v
+    uv[3*dst+2]=slot
+  }
+  if (removed && kept!==g.userData.crownStart) throw Error('光照顶点映射与植被不匹配')
+  if (k) {
+    const copies=new Uint32Array(data,16+4*size,m)
+    const patches=new Uint32Array(data,16+4*(size+m),6*k)
+    maskSeams(uv,n,map,copies,patches)
+  }
+  g.setAttribute('atlasUV',new BufferAttribute(uv,3).onUpload(function(){this.array=null}))
+}
+
+// A shared corner cannot sample two charts without duplicating the vertex.
+// Cover each affected triangle with a single invalid corner, preferring one
+// shared by several patches. No CPU index or previously uploaded attributes
+// are needed. Any already masked triangle requires no further change.
+function maskSeams(uv,n,map,copies,patches) {
+  const hits=new Uint16Array(n)
+  for (let i=0;i<copies.length;i++) {
+    if (copies[i]>=n) throw Error('光照 UV 顶点越界')
+  }
+  for (let i=0;i<patches.length;i+=6) {
+    let changed=false
+    for (let j=i;j<i+3;j++) {
+      const src=patches[j], dst=patches[j+3]
+      if (src>=n || src!==(dst<n ? dst : copies[dst-n])) throw Error('光照 UV 接缝顶点不匹配')
+      if (dst>=n) {
+        changed=true
+        if (hits[src]<65535) hits[src]++
+      }
+    }
+    if (!changed) throw Error('光照 UV 接缝缺少复制顶点')
+  }
+  for (let i=0;i<patches.length;i+=6) {
+    let winner=-1, best=0
+    for (let j=i;j<i+3;j++) {
+      const src=patches[j], dst=map ? map[src] : src
+      if (dst<0 || !uv[3*dst+2]) { winner=-1; break }
+      if (patches[j+3]>=n && hits[src]>best) {
+        best=hits[src]
+        winner=dst
+      }
+    }
+    if (winner>=0) uv[3*winner+2]=0
+  }
 }
 
 function install(r, source, {base,data,n,m,k}) {

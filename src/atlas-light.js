@@ -17,6 +17,16 @@ export const atlasUniforms={
   atlasBounce:{value:new T.Color()}
 }
 
+// The mobile attribute stores quarter texels and a one-based mesh number.
+// Each mesh reserves 16 x 26 pages. Zero is the missing-coordinate sentinel.
+export const atlasVertex=mobile ? /* glsl */ `
+  vAtlasUV=vec3(atlasUV.xy*.25,step(.5,atlasUV.z));
+  vAtlasBase=(atlasUV.z-1.)*416.+1.;
+` : /* glsl */ `
+  vAtlasUV=vec3(atlasUV.xy,step(.5,atlasUV.z));
+  vAtlasBase=atlasUV.z;
+`
+
 // Secondary cameras on iOS only render landscape, building shells and tree
 // cards. Use their base irradiance there. Keep the high-resolution pages
 // and fades on the walking camera, without rebinding the atlas for mirrors.
@@ -78,7 +88,7 @@ export function atlasLight(renderer) {
   const retry=new Map(), uvJobs=new Set()
   let key, index, area, indexing, retryIndex=0, enabled=true, anchor
   let nextPlan=0, nextUpload=0, lastFrame=0, idleSince=0, changed=false
-  let movingUntil=0, lastYaw, decoding=0
+  let movingUntil=0, lastYaw, lastPitch, decoding=0
 
   function cancel() {
     // The request objects are also generation tokens. A late response
@@ -202,7 +212,7 @@ export function atlasLight(renderer) {
   }
 
   function upload(now) {
-    if (now<nextUpload || !ready.size) return
+    if (now<nextUpload || now<movingUntil || !ready.size) return
     const slot=physical.indexOf(null)
     if (slot<0) return
     for (const [page,{id}] of wanted) {
@@ -281,17 +291,16 @@ export function atlasLight(renderer) {
     },
     stream(camera) {
       const now=performance.now()
-      advanceAtlas()
-      if (enabled) {
-        // The initial frame, sky generation and collision downloads take
-        // priority. During a swipe keep the current lighting resident.
-        if (mobile) {
-          const yaw=camera.rotation.y
-          if (lastYaw==null || Math.abs(yaw-lastYaw)>.10) {
-            movingUntil=Math.max(movingUntil,now+(lastYaw==null?1600:240))
-            lastYaw=yaw
-          }
+      if (mobile && enabled) {
+        const {x:pitch,y:yaw}=camera.rotation
+        if (lastYaw==null || Math.abs(yaw-lastYaw)+Math.abs(pitch-lastPitch)>.012) {
+          movingUntil=Math.max(movingUntil,now+(lastYaw==null?1600:320))
+          lastYaw=yaw
+          lastPitch=pitch
         }
+      }
+      advanceAtlas(enabled && now<movingUntil)
+      if (enabled) {
         if (now>=movingUntil) {
           if (now>=nextPlan) plan(camera.position,camera,now)
           work()

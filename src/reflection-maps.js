@@ -1,0 +1,103 @@
+import * as T from 'three'
+import { unpack } from './assets.js'
+import { features } from './features.js'
+import { holdCapture, setReflectionMaps } from './capture-budget.js'
+
+// One local panorama serves both the glazing and the pool. The bake is
+// linear radiance encoded as sqrt(L/(1+L)), south pole first.
+export const panoramaShader = /* glsl */ `
+  uniform highp sampler2D reflectionMap;
+  uniform float hasReflection;
+  vec3 panoramaRadiance(vec3 ray, float lod) {
+    vec2 uv = vec2(atan(ray.z,ray.x)*.1591549431, asin(clamp(ray.y,-1.,1.))*.3183098862)+.5;
+    vec3 q = textureLod(reflectionMap,uv,lod).rgb;
+    return q*q/max(vec3(.0078),vec3(1.)-q*q);
+  }
+  vec3 localEnvironment(vec3 ray, float lod, vec3 fallback) {
+    if (hasReflection<=0.) return fallback;
+    return mix(fallback,panoramaRadiance(ray,lod),hasReflection);
+  }
+`
+
+// Select on position only. A turn or new geometry arriving at the same
+// location must not invalidate the map or start a new scene capture.
+export function panoramaBank(camera) {
+  const reflectionMap={value:null}, hasReflection={value:0}, basinWeight={value:0}
+  const uniforms={reflectionMap,hasReflection,basinWeight}
+  let current=-1, wanted=-1, queued, loading=false, generation=0
+  let last=0, fade=0, retry=0
+  function reset() {
+    generation++
+    current=wanted=-1
+    queued=null
+    retry=fade=last=hasReflection.value=basinWeight.value=0
+    reflectionMap.value?.dispose()
+    reflectionMap.value=null
+    setReflectionMaps(false,false)
+  }
+  async function read(id,key) {
+    const ticket=generation
+    loading=true
+    try {
+      const bytes=await unpack('./finishes/reflections/'+id+'-'+key+'.bin',1)
+      if (ticket!==generation || id!==wanted) return
+      const width=id===1?1024:512
+      if (bytes.byteLength!==width*width*3/2) throw Error('反射贴图尺寸错误')
+      queued={id,width,bytes}
+    } catch(error) {
+      if (ticket===generation && id===wanted) {
+        console.warn('暂用天空反射',error)
+        retry=performance.now()+15000
+      }
+    } finally {loading=false}
+  }
+  function updateMaps(key,places) {
+    const {x,z}=camera.position, now=performance.now()
+    const pool=Math.hypot(x-29.683,z+45.451)
+    let nearest=-1, distance=240
+    if (features.glass) for (let i=0;i<places.length;i++) {
+      const p=places[i], d=Math.hypot(x-p.x,z-p.z)
+      if (d-(i===wanted?10:0)<distance) {
+        nearest=i
+        distance=d-(i===wanted?10:0)
+      }
+    }
+    // Stay on the exact pool probe throughout the visible water footprint.
+    if (features.water && pool<78) nearest=1
+    if (nearest!==wanted) {
+      wanted=nearest
+      queued=null
+      retry=0
+    }
+    const step=Math.min(.18,(now-last)/320)
+    last=now
+    if (current!==wanted) {
+      if (wanted>=0 && !queued && !loading && now>=retry) read(wanted,key)
+      // Fade through the base environment before freeing the old GPU image.
+      fade=Math.max(0,fade-step)
+      if (!fade && (queued || wanted<0) && !holdCapture()) {
+        reflectionMap.value?.dispose()
+        reflectionMap.value=null
+        current=wanted
+        if (queued) {
+          const {width,bytes}=queued
+          const tex=new T.DataTexture(new Uint8Array(bytes),width,width/2,T.RGBFormat)
+          tex.internalFormat='RGB8'
+          tex.wrapS=T.RepeatWrapping
+          tex.minFilter=T.LinearMipmapLinearFilter
+          tex.magFilter=T.LinearFilter
+          tex.generateMipmaps=true
+          tex.onUpdate=()=>{tex.image.data=null}
+          tex.needsUpdate=true
+          reflectionMap.value=tex
+          queued=null
+        }
+      }
+    } else if (current>=0) fade=Math.min(1,fade+step)
+    const weight=T.MathUtils.smoothstep(fade,0,1)
+    hasReflection.value=features.glass ? weight*(1-T.MathUtils.smoothstep(distance,135,230)) : 0
+    basinWeight.value=features.water && current===1 ? weight*(1-T.MathUtils.smoothstep(pool,48,78)) : 0
+    setReflectionMaps(hasReflection.value>0,basinWeight.value>0)
+  }
+  return {uniforms,reset,updateMaps,request(){}}
+}

@@ -91,6 +91,7 @@ async function setup(options,openMenu) {
   progress(10,'读取地形与植被');
   const data=await json('./places.json');
   const places=data.places;
+  light.reflection.places=places;
   const first = {...(places[state.place] ?? places[2])};
   const preset = params.has('menu') ? null : params.get('view');
   if (Object.hasOwn(lightingViews,preset)) Object.assign(first,lightingViews[preset]);

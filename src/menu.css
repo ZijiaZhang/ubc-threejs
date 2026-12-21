@@ -46,7 +46,7 @@
 #menu .pills {display:flex;gap:2px;width:var(--field);padding:3px}
 .pills button {flex:1;gap:6px;min-height:33px;white-space:nowrap;border-radius:9px;font-size:13px;color:#dfebe8}
 .pills svg {height:16px;width:16px}
-#start-time:not(:empty) {display:block;color:#c1d6d5;font-size:12px;font-variant-numeric:tabular-nums}
+#start-time:not(:empty),#launch .row b small {display:block;color:#c1d6d5;font-size:12px;font-variant-numeric:tabular-nums}
 .pills button[data-light] {gap:4px;min-height:36px}
 .pills button:hover,.select-box:hover {background:#ffffff21}
 .pills button[aria-pressed=true] {background:var(--mint);color:#103534;font-weight:600}
@@ -129,7 +129,7 @@
   #vista img {position:absolute}
   #vista:after {content:"";position:absolute;inset:0;background:linear-gradient(#05242e22,transparent 38%,#061e2966 55%,#112e32 97%)}
   #menu:before {background:linear-gradient(90deg,#041f242b,transparent 90%)}
-  .intro {padding:0 8px 6px;min-height:clamp(142px,100svh - 638px,50svh);flex:1}
+  .intro {padding:0 8px 6px;min-height:clamp(130px,100svh - 685px,50svh);flex:1}
   .mast {gap:12px}
   .mast strong {font-size:30px}
   .mast span {font-size:10px;letter-spacing:2.7px;padding-left:12px}

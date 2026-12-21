@@ -2,7 +2,8 @@ import places from './starts.json'
 import { suggested } from './destinations.js'
 import { mobile, recovery } from './device.js'
 import { displayInputs, periods, preferences, savePreferences } from './display.js'
-import { features, featureSettings, disabled, saveFeatures } from './features.js'
+import { features, featureSettings, disabled, saveFeatures,
+  bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
 import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
 import './menu.css'
@@ -10,7 +11,8 @@ import './menu.css'
 const $=id=>document.getElementById(id)
 const menu=$('menu'), spawn=$('spawn'), vista=$('vista')
 const params=new URLSearchParams(location.search)
-const initial={...preferences(params),features:featureSettings(params),debug:debugEnabled(params)}
+const initial={...preferences(params),features:featureSettings(params),
+  reflection:reflectionSetting(params),debug:debugEnabled(params)}
 const choices=menu.querySelectorAll('.pills button')
 let draft, session, picture, resume, starting=false
 
@@ -21,7 +23,8 @@ const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('st
   Object.assign(draft,{aa,scale})
   syncDisplay(draft)
 })
-const needsReload=()=>session && disabled(draft.features).join(',')!==disabled(features).join(',')
+const needsReload=()=>session && ((draft.reflection==='baked')!==bakedReflections ||
+  disabled(draft.features).join(',')!==disabled(features).join(','))
 detailMenu(()=>draft,update)
 $('start-debug').onchange=e=>{draft.debug=e.target.checked}
 $('last-debug').ontoggle=e=>{
@@ -41,8 +44,8 @@ function update() {
   $('detail-count').textContent=count ? '关 '+count : ''
   $('start-walk').querySelector('span').textContent=needsReload()?'重新载入并漫步':'开始漫步'
   for (const button of choices) {
-    const {light:time,quality,distance}=button.dataset
-    const selected=time===light || quality===(high?'high':'low') || distance===range
+    const {light:time,quality,distance,reflection}=button.dataset
+    const selected=time===light || quality===(high?'high':'low') || distance===range || reflection===draft.reflection
     button.setAttribute('aria-pressed',String(selected))
   }
   syncDisplay(draft)
@@ -66,16 +69,17 @@ $('next-place').onclick=()=>changePlace(stops.indexOf(draft.place)+1)
 $('prev-place').onclick=()=>changePlace(stops.indexOf(draft.place)-1)
 spawn.onchange=()=>changePlace(spawn.selectedIndex)
 for (const button of choices) button.onclick=()=>{
-  const {light,quality,distance}=button.dataset
+  const {light,quality,distance,reflection}=button.dataset
   if (light) draft.light=light
   if (quality) draft.high=quality==='high'
   if (distance) draft.range=distance
+  if (reflection) draft.reflection=reflection
   update()
 }
 function openMenu(options,back) {
   const {high,range,light,aa,scale,place}=options
   draft={high,range,light,aa,scale,place:stops.includes(place)?place:2,
-    features:{...options.features},debug:options.debug}
+    features:{...options.features},reflection:options.reflection,debug:options.debug}
   resume=back
   $('resume').hidden=!back
   $('hud').hidden=true
@@ -115,6 +119,7 @@ async function launch(options) {
   try {
     if (!session) {
       Object.assign(features,options.features)
+      setReflection(options.reflection)
       saveDebug(options.debug)
       const {init}=await import('./main.js')
       session=await init(options,openMenu)
@@ -130,11 +135,12 @@ $('launch').onsubmit=e=>{
   e.preventDefault()
   savePreferences(draft)
   saveFeatures(draft.features)
+  saveReflection(draft.reflection)
   saveDebug(draft.debug)
   // Release the old GL context and module caches before changing asset sets.
   if (needsReload()) {
-    const {place,light,high,aa,range,scale,debug}=draft
-    const query=new URLSearchParams({place,light,quality:high?'high':'low',aa,range,scale,
+    const {place,light,high,aa,range,scale,debug,reflection}=draft
+    const query=new URLSearchParams({place,light,quality:high?'high':'low',aa,range,scale,reflection,
       off:disabled(draft.features).join(','),debug:Number(debug),restart:1})
     for (const key of ['inspect','bake','v']) if (params.has(key)) query.set(key,params.get(key))
     location.replace('?'+query)

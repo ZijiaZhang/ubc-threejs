@@ -3,7 +3,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js';
 import { postProcessing } from './post.js';
 import { displayMode, sizeFor } from './display.js';
 import { mobile } from './device.js';
-import { features } from './features.js';
+import { features, bakedReflections } from './features.js';
 import { json, unpack } from './assets.js';
 import { twilight } from './night-sky.js';
 import { streetLighting } from './street-light.js';
@@ -140,6 +140,8 @@ export function daylight(scene, camera, renderer) {
   const floating = renderer.extensions.has('EXT_color_buffer_float');
   const post=postProcessing(renderer,scene,camera,sun,floating);
   const probes=reflectionBank(renderer,scene,camera,floating);
+  const liveView=mobile && !bakedReflections ? new T.Quaternion() : null;
+  let resumeCapture=0;
   const reflection = {uniforms:probes.uniforms,evening:{value:0},night:lamps.uniforms.afterDark};
   function invalidate(probeToo = false, resetHistory = probeToo) {
     renderer.shadowMap.needsUpdate = features.shadows;
@@ -195,6 +197,7 @@ export function daylight(scene, camera, renderer) {
       // PMREM mip zero is the sharp HDR sky in r187. Sharing it avoids a
       // second 1024² cubemap, and the source panorama can be released.
       probes.reset();
+      resumeCapture=0;
       if (mobile) {
         // All three mobile skies produce 256² faces. Overwrite the same
         // cubemap and mip chain to avoid overlapping allocations on a swap.
@@ -257,13 +260,23 @@ export function daylight(scene, camera, renderer) {
       // Decide whether shadows are due before scheduling any secondary
       // view. On iOS allow only one expensive capture in the same frame.
       renderer.info.reset();
-      const defer=holdCapture();
+      if (bakedReflections && high && (features.glass || features.water)) probes.updateMaps(key,reflection.places);
+      let defer=holdCapture();
+      if (liveView) {
+        const now=performance.now();
+        // Keep mirrors out of the first draw and fast swipes even with
+        // WebP and real-time shadows switched off.
+        if (!resumeCapture) resumeCapture=now+1200;
+        if (liveView.angleTo(camera.quaternion)>.045) resumeCapture=Math.max(resumeCapture,now+170);
+        liveView.copy(camera.quaternion);
+        defer ||= now<resumeCapture;
+      }
       const water=reflect?.(camera,high && features.water,key,defer);
       if (water) captured('water');
       post.draw();
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.
-      if (high && features.glass && !(mobile && water) && probes.update(updatingShadows || defer)) captured('glass');
+      if (!bakedReflections && high && features.glass && !(mobile && water) && probes.update(updatingShadows || defer)) captured('glass');
     },
   };
 }

@@ -36,7 +36,13 @@ for (const path of ['index.html','credits.html','compare/index.html','places.jso
   'ground/cells/base.bin','ground/cells/lawn-edge.bin','finishes/scans.json','finishes/walls.json']) check(path)
 const starts=JSON.parse(readFileSync('src/starts.json'))
 assert.deepEqual(starts,read('places.json').places.map(p=>[p.name,p.zh]))
-for(const i of starts.keys()) for(const light of ['sun','gold','night']) check('menu/'+light+'-'+i+'.webp')
+for(const i of starts.keys()) for(const light of ['sun','gold','night']) {
+  check('menu/'+light+'-'+i+'.webp')
+  const path='finishes/reflections/'+i+'-'+light+'.bin'
+  check(path)
+  const width=i===1 ? 1024 : 512
+  assert.equal(gunzipSync(readFileSync(root+'/'+path)).length,width*width*3/2,path)
+}
 const buildings=read('buildings/horizon/index.json')
 for (const {uid} of read('buildings/index.json')) {
   check('buildings/'+uid+'.bin')

@@ -1,11 +1,17 @@
 import { mobile } from './device.js'
 
 // The iOS tick calls advanceAtlas after the previous GPU fence signals.
-// Network requests never take a frame slot. Decode, mesh replacement and
-// texture upload each get a turn before another reflection can start.
+// Decode and UV writes wait for a steady view. Network transfers continue
+// in the background and the last complete maps stay visible.
 const waiting=[]
 let busy=false, reserved=false, phase='', pages=0, lastFrame='', water=0, glass=0, overlap=0
 let next=0, checkpoint
+let glassMap=false, waterMap=false
+
+export function setReflectionMaps(glazing,basin) {
+  glassMap=glazing
+  waterMap=basin
+}
 
 export function onAtlasStep(callback) {
   checkpoint=callback
@@ -22,9 +28,9 @@ export function reserveAtlas(label) {
   next=performance.now()+85
   checkpoint?.()
 }
-export function advanceAtlas() {
+export function advanceAtlas(turning) {
   reserved=false
-  if (!mobile || busy || !waiting.length || performance.now()<next) return
+  if (!mobile || turning || busy || !waiting.length || performance.now()<next) return
   const {label,run,resolve,reject}=waiting.shift()
   reserveAtlas(label)
   busy=true
@@ -53,5 +59,5 @@ export function captured(kind) {
   lastFrame=kind==='glass'?'玻璃反射':'水面倒影'
 }
 export function renderStats() {
-  return {water,glass,overlap,pages,phase,lastFrame}
+  return {water,glass,glassMap,waterMap,overlap,pages,phase,lastFrame}
 }

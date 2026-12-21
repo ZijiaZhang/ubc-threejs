@@ -15,6 +15,7 @@
     "test:menu": "node tools/menu-test.mjs",
     "test:features": "node tools/features-test.mjs",
     "test:ios-webp": "node tools/ios-webp-test.mjs",
+    "test:reflections": "node tools/reflection-mode-test.mjs",
     "test:ios": "node tools/ios-test.mjs"
   },
   "dependencies": {

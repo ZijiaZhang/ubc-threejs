@@ -1,10 +1,12 @@
+import { bakedReflections } from './features.js'
+import { panoramaBank, panoramaShader } from './reflection-maps.js'
 import * as T from 'three'
 import { mobile } from './device.js'
 import { renderCapture } from './atlas-light.js'
 
 // A single complete probe stays visible while all six faces of the next one
 // are captured. Only glass and polished surfaces need the second sampler.
-export const reflectionShader = /* glsl */ `
+export const reflectionShader = bakedReflections ? panoramaShader : /* glsl */ `
   uniform samplerCube localReflection, priorReflection;
   uniform float hasReflection, probeMix;
   vec3 localEnvironment(vec3 ray, float lod, vec3 fallback) {
@@ -19,6 +21,7 @@ export const reflectionShader = /* glsl */ `
 `
 
 export function reflectionBank(renderer,scene,camera,floating) {
+  if (bakedReflections) return panoramaBank(camera)
   const targets=Array.from({length:2},()=>new T.WebGLCubeRenderTarget(mobile ? 128 : 256,{
     type:floating ? T.HalfFloatType : T.UnsignedByteType,
     generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter,

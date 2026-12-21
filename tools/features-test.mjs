@@ -89,7 +89,7 @@ try {
     for(const [key,value] of Object.entries(expected))assert.equal(state.features[key],value,key)
     assert.deepEqual(state.shadows,Array(3).fill(expected.shadows))
     assert.deepEqual(state.unexpected,[])
-    assert.deepEqual(requests.filter(p=>/\/(v1\/index\.bin|finishes\/(ground-detail|ios-atlas)\/|ground\/Fescue\.glb|props\/(cells\/)?2_)/.test(p)),[])
+    assert.deepEqual(requests.filter(p=>/\/(v1\/index\.bin|finishes\/(ground-detail|ios-atlas|reflections)\/|ground\/Fescue\.glb|props\/(cells\/)?2_)/.test(p)),[])
     assert.deepEqual(errors,[])
   }
   await page.goto(url.href,{waitUntil:'domcontentloaded'})

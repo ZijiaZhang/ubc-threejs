@@ -9,6 +9,26 @@ export const features={
 }
 const names=Object.keys(features).filter(key=>!mobile || key!=='post')
 const preference='ubc-walk.details.v1'
+const reflectionKey='ubc-walk.reflection.v1'
+
+// Glass and water can be enabled independently of how their images are made.
+export let bakedReflections=mobile
+
+export function reflectionSetting(params) {
+  const value=params.get('reflection')
+  if (value==='baked' || value==='live') return value
+  let saved
+  try {saved=localStorage.getItem(reflectionKey)} catch {}
+  return saved==='baked' || saved==='live' ? saved : mobile?'baked':'live'
+}
+
+export function setReflection(mode) {
+  bakedReflections=mode==='baked'
+}
+
+export function saveReflection(mode) {
+  try {localStorage.setItem(reflectionKey,mode)} catch {}
+}
 
 export function featureSettings(params) {
   let value=params.get('off')
