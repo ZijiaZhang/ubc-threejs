@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build --base ./",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node tools/verify-site.mjs && node tools/tour.mjs",
+    "test": "node tools/verify-site.mjs && node tools/verify-glazing.mjs && node tools/tour.mjs",
     "measure": "node tools/measure-stream.mjs",
     "test:display": "node tools/display-test.mjs",
     "test:menu": "node tools/menu-test.mjs",

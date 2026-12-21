@@ -7,9 +7,16 @@ const modes = {
 const scales = ['auto','50','75','100','125','150','175','200']
 const key='ubc-walk.display.v1'
 
+export const periods = {
+  sun:   {icon:'sun',     label:'日间', time:'',      next:'gold'},
+  gold:  {icon:'evening', label:'傍晚', time:'20:15', next:'night'},
+  night: {icon:'night',   label:'夜晚', time:'22:30', next:'sun'},
+}
+
 export function preferences(params) {
   let saved
   try {saved=JSON.parse(localStorage.getItem(key))} catch {}
+  const light=params.get('light')
   const option=name=>params.get(name)??saved?.[name]
   const aa=option('aa'), scale=option('scale'), range=option('range'), quality=option('quality')
   return {
@@ -17,7 +24,7 @@ export function preferences(params) {
     range:['standard','long'].includes(range) ? range : 'auto',
     aa:Object.hasOwn(modes,aa) ? aa : 'auto',
     scale:scales.includes(scale) ? scale : 'auto',
-    gold:params.get('light')==='gold',
+    light:Object.hasOwn(periods,light) ? light : 'sun',
     place:Number(params.get('place')??2),
   }
 }

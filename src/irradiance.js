@@ -2,6 +2,7 @@ import * as T from 'three';
 import { fieldStream, FLAGS } from './field-stream.js';
 import { W,H,WIDTH,HEIGHT,BASE } from './field-pages.js';
 import { patchSun } from './penumbra.js';
+import { streetShader } from './street-light.js';
 import { mobile } from './device.js';
 
 const fallback=mobile ? 0 : BASE;
@@ -39,9 +40,10 @@ const wallLight = /* glsl */ `
 `;
 
 // One array sampler holds hemispheres, ground, wall charts and their depths.
-export function irradiance(scene) {
+export function irradiance(scene, lighting) {
   const materials = new WeakSet();
   const uniforms = {
+    ...lighting,
     campusField:{value:null}, fieldCoverage:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:{value:new T.Color()},
     pavementGrid:{value:new T.Vector4()}, bakeAmount:{value:1},
     chartFrame:{value:new T.Vector4()},chartScale:{value:1},
@@ -67,7 +69,7 @@ export function irradiance(scene) {
       // Match the circular streaming footprint, including at wide screen edges.
       shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>',
         T.ShaderChunk.fog_fragment.replaceAll('vFogDepth', 'length(vViewPosition)'));
-      shader.fragmentShader = `
+      shader.fragmentShader = streetShader + `
         uniform highp sampler2DArray campusField;
         uniform vec4 campusGrid, pavementGrid;
         uniform vec3 campusBounce;
@@ -146,6 +148,11 @@ export function irradiance(scene) {
           reflectedLight.indirectDiffuse *= access;
           reflectedLight.indirectSpecular *= mix(1.,access,.48);
           reflectedLight.indirectDiffuse += material.diffuseColor*campusBounce*indirect;
+          if (afterDark>.5 && length(vViewPosition)<340.) {
+            vec3 lens;
+            vec3 energy=streetLight(p,n,material.diffuseColor,lens);
+            reflectedLight.directDiffuse += (energy+lens)*(1.-smoothstep(235.,340.,length(vViewPosition)));
+          }
         }
       `).replace('#include <opaque_fragment>', `
         // A degenerate imported vertex normal or UV derivative can yield
@@ -162,8 +169,8 @@ export function irradiance(scene) {
   return {
     enabled(value) { uniforms.bakeAmount.value=value ? 1 : 0; },
     select:pages.select,update:pages.update,stream:pages.stream,
-    setSun(sun) {
-      uniforms.campusBounce.value.copy(sun.color).multiplyScalar(sun.intensity/Math.PI);
+    setSun(sun,range=1) {
+      uniforms.campusBounce.value.copy(sun.color).multiplyScalar(sun.intensity*range/Math.PI);
     },
     attach,
     bind() {

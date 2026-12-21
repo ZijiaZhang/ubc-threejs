@@ -7,9 +7,9 @@ export const mobile = !!device && (/iPhone|iPad|iPod/.test(device.userAgent) ||
 // Keep a single checkpoint only when the user asks to retry a lost context.
 // A fresh page can discard the old scene without changing saved preferences.
 const key='ubc-walk.retry.v1'
-export function retryAt(place,gold,view) {
+export function retryAt(place,light,view) {
   const pose=view && {x:view.position.x,z:view.position.z,yaw:view.yaw,pitch:view.pitch}
-  try { sessionStorage.setItem(key,JSON.stringify({place,gold,pose})) } catch {}
+  try { sessionStorage.setItem(key,JSON.stringify({place,light,pose})) } catch {}
   location.reload()
 }
 
@@ -19,8 +19,10 @@ export function recovery() {
     const value=sessionStorage.getItem(key)
     if (!value) return
     sessionStorage.removeItem(key)
-    const {place,gold,pose}=JSON.parse(value)
+    // A tab opened before the night preset stored the evening as a boolean.
+    const {place,gold,light=gold?'gold':'sun',pose}=JSON.parse(value)
+    if (!['sun','gold','night'].includes(light)) return
     if (pose && ![pose.x,pose.z,pose.yaw,pose.pitch].every(Number.isFinite)) return
-    return {place,gold,pose,high:false,aa:'off',scale:'auto',range:'standard'}
+    return {place,light,pose,high:false,aa:'off',scale:'auto',range:'standard'}
   } catch {}
 }

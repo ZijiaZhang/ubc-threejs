@@ -19,11 +19,21 @@ LEAVES = re.compile("leaf|leaves|hedge|flower|grass|evergreen|foliage|sprays?|sa
 WATER = {"pond", "water", "reflected sky", "reflecting water", "olive water", "riffle", "water glint", "eye"}
 FOAM = {"water spray", "aerated crests", "spray", "drops"}
 
+# Keep the glass class in the low nibble (collision, reflection and lighting)
+# and flag only exposed panes in the high bit. A tint can otherwise turn a
+# clear balustrade into the same swatch as an opaque panel or a lamp lens.
+CLEAR = {
+    "Entrance | Clear glass", "Arrival | Laminated glass", "Bosque | Patio guard glass",
+    "Lam | Tower clear", "Field | lam north glass", "Shop | Glazing",
+}
+
 
 def swatch(row):
     name, r, g, b, family = row
     finish = name.casefold().split(" | ")[-1]
-    if finish in WATER:
+    if name in CLEAR:
+        family = 0x81
+    elif finish in WATER:
         family = 6
     elif finish in FOAM:
         family = 7

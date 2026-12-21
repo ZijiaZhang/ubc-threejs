@@ -1,5 +1,6 @@
 """Bake two hemispheres of multi-bounce irradiance. Requires embreex, numpy, scipy, Pillow."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from itertools import chain
 from pathlib import Path
 from time import perf_counter
@@ -20,8 +21,19 @@ W, H, STEP = 1536, 1792, 2
 X0, Z0 = -896, -768
 # Three azimuth runs east to south. July 15 2026, 20:15 PDT at UBC:
 # grid bearing 294.50202 minus 90 degrees, see the Blender July evening preset.
-LIGHTS = {'sun': (159, 32), 'gold': (204.50202, 7.54718)}
+# The 22:30 direction is a night sky key, in the same Three axes.
+LIGHTS = {'sun': (159, 32), 'gold': (204.50202, 7.54718), 'night': (212, 41)}
 BOUNCES = 4
+# Irradiance is stored relative to the directional key. After dark the
+# sky can be much stronger than this key. Keep additional headroom in
+# all three encoders and restore it once in the shader before lighting.
+NIGHT_RANGE = 4
+
+
+def radiance_range(key):
+    return NIGHT_RANGE if key == 'night' else 1
+
+
 START = perf_counter()
 
 
@@ -29,7 +41,7 @@ def log(*args):
     print(f'{perf_counter()-START:.1f}s', *args, flush=True)
 
 
-def unpack(path, ground=False):
+def unpack(path, ground=False, *, props=False, glazing=0, clear=(), ranges=None):
     data = gzip.decompress(path.read_bytes())
     n, count = struct.unpack_from('<II', data)
     vertices = np.frombuffer(data, '<f4', 3*n, 12 if ground else 8).reshape(-1, 3)
@@ -44,7 +56,30 @@ def unpack(path, ground=False):
         table[16] = [154, 119, 97]
         color = table[ids]
     else:
+        # Legacy glazing occupies the final triangle groups. Remove it
+        # before checking exact finish bytes so no panel is counted twice.
+        if glazing:
+            if glazing >= len(faces):
+                raise ValueError(f'No opaque geometry left for {path}')
+            faces = faces[:-glazing]
         finish = np.frombuffer(data, 'u1', 4*n, 8+12*n).reshape(-1, 4)[faces[:, 0]]
+        opaque = None
+        if props:
+            opaque = finish[:, 3] != 0x81
+        elif clear:
+            panels = np.zeros(len(faces), dtype=bool)
+            for swatch in clear:
+                panels |= np.all(finish == [*bytes.fromhex(swatch), 1], axis=1)
+            if ranges is not None:
+                # Some spandrels share the same finish. Ranges refer to the
+                # original triangle order, unaffected by trimming the tail.
+                surveyed = np.zeros(len(faces), dtype=bool)
+                for start, end in ranges:
+                    surveyed[start:end] = True
+                panels &= surveyed
+            opaque = ~panels
+        if opaque is not None and not opaque.all():
+            faces, finish = faces[opaque], finish[opaque]
         color = finish[:, :3].copy()
         # Diffuse reflectance only. The separate environment pass handles specular return.
         color[finish[:, 3] == 1] = [55, 69, 78]
@@ -64,16 +99,19 @@ def detailed_facade(b):
     return (-410 < z < 850 and abs(x - .532*z + 50) < 85) or b['code'] in ('IBLC','NEST')
 
 
+@cache
+def open_glazing():
+    return json.loads((ROOT / 'src/open-glazing.json').read_bytes())
+
+
 def opaque_building(b, detailed=True):
-    """The last index groups are transmissive panels, in front of solid geometry."""
+    """Keep solid walls, frames and simulated rooms at either level of detail."""
     suffix = '.bin' if detailed else '-far.bin'
-    v, f, c = unpack(RAW / 'buildings' / (b['uid'] + suffix))
+    rule = open_glazing().get(b['code'], {})
+    ranges = rule.get('ranges', (None, None))[0 if detailed else 1]
     transparent = sum(row[1 if detailed else 2] for row in b.get('glazing', []))
-    if transparent:
-        if transparent >= len(f):
-            raise ValueError("No opaque geometry left for " + b['uid'])
-        f, c = f[:-transparent], c[:-transparent]
-    return v, f, c
+    return unpack(RAW / 'buildings' / (b['uid'] + suffix), glazing=transparent,
+                  clear=rule.get('colours', ()), ranges=ranges)
 
 
 def occluders():
@@ -86,7 +124,7 @@ def occluders():
     folder = RAW / 'props'
     for tier, i, j, *_ in json.loads((folder / 'index.json').read_bytes()):
         if tier == 0:
-            yield unpack(folder / f'0_{i}_{j}.bin')
+            yield unpack(folder / f'0_{i}_{j}.bin', props=True)
     # Use the same inventory, heights and scales as src/trees.js. The
     # modular Blender export has no separate Tree_Inventory.csv.
     if __package__:
@@ -158,7 +196,7 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
     suns = [sunlight(*p) for p in LIGHTS.values()]
     tracer = DiffuseTransport(world,palette,suns,bounces=bounces,gold_only=gold_only)
     # RGB irradiance integrated over the upper/lower hemisphere for each sky.
-    result = np.zeros((H*W, 14), 'f4')
+    result = np.zeros((H*W, 2+6*len(LIGHTS)), 'f4')
     nup, ndown = 72, 40
     n = nup + ndown
     theta = np.float32(np.arange(n)*2.399963)
@@ -180,9 +218,9 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
         result[ids,0] = (sky*weights[:nup]).mean(1)
         # Eliminate indoor probes so building walls don't sample black values.
         result[ids,1] = (sky.mean(1)>.035)
-        weighted = energy.reshape(-1,n,2,3)
+        weighted = energy.reshape(-1,n,len(LIGHTS),3)
         weighted *= weights[None,:,None,None]
-        result[ids,2:] = np.stack((weighted[:,:nup].mean(1),weighted[:,nup:].mean(1)),axis=2).reshape(-1,12)
+        result[ids,2:] = np.stack((weighted[:,:nup].mean(1),weighted[:,nup:].mean(1)),axis=2).reshape(-1,6*len(LIGHTS))
 
     with ThreadPoolExecutor(8) as pool:
         blocks = np.array_split(probes, len(probes)//2048+1)
@@ -203,7 +241,7 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
         planes = np.empty((2,H,W,4),'f4')
         planes[0,:,:,:3] = field[:,:,2+6*k:5+6*k]
         planes[1,:,:,:3] = field[:,:,5+6*k:8+6*k]
-        planes[:,:,:,:3] = np.sqrt(planes[:,:,:,:3]*2)
+        planes[:,:,:,:3] = np.sqrt(planes[:,:,:,:3]*(2./radiance_range(key)))
         planes[0,:,:,3] = field[:,:,0]
         planes[1,:,:,3] = (heights+8)/127.5
         raw = np.round(planes.clip(0,1)*255).astype('u1').tobytes()
@@ -211,7 +249,7 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
         (dest / (key+'-gi.bin')).write_bytes(data)
         log(key, len(data), 'bytes')
     info = dict(width=W, height=H, step=STEP, origin=[X0,Z0], lights=LIGHTS,
-                bounces=bounces, samples=[nup,ndown])
+                bounces=bounces, nightRange=NIGHT_RANGE, samples=[nup,ndown])
     (dest/'gi.json').write_text(json.dumps(info)+'\n')
 
 

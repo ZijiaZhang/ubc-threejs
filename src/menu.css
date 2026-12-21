@@ -46,6 +46,8 @@
 #menu .pills {display:flex;gap:2px;width:var(--field);padding:3px}
 .pills button {flex:1;gap:6px;min-height:33px;white-space:nowrap;border-radius:9px;font-size:13px;color:#dfebe8}
 .pills svg {height:16px;width:16px}
+#start-time:not(:empty) {display:block;color:#c1d6d5;font-size:12px;font-variant-numeric:tabular-nums}
+.pills button[data-light] {gap:4px;min-height:36px}
 .pills button:hover,.select-box:hover {background:#ffffff21}
 .pills button[aria-pressed=true] {background:var(--mint);color:#103534;font-weight:600}
 .menu-graphics {border-top:1px solid #fff3;margin-top:20px;padding-top:20px}
@@ -116,6 +118,8 @@
 }
 @media (max-width:360px) {
   #launch {padding-inline:15px}
+  .pills button[data-light] {gap:3px}
+  .pills button[data-light] svg {width:15px;height:15px}
   #launch .row :is(b,label) {font-size:13px}
   #preferences {padding:16px}
   #preferences .switch button {padding-inline:7px}

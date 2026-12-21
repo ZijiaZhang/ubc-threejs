@@ -1,10 +1,14 @@
 // Run after npm run build. Rebuild afterwards to publish the new menu views.
+// Pass one time key, e.g. node tools/menu-previews.mjs night, to update only that set.
 import { strict as assert } from 'node:assert';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
+const times = ['sun', 'gold', 'night'];
+const selected = process.argv[2];
+if (selected) assert(times.includes(selected), 'Expected sun, gold or night');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = new URL('../public/menu/', import.meta.url);
 await mkdir(output, { recursive: true });
@@ -30,6 +34,7 @@ try {
   });
   const url = new URL(server.resolvedUrls.local[0]);
   url.search = '?inspect=1&place=2&quality=high&range=long';
+  if (selected) url.searchParams.set('light', selected);
   // Leave a little more sky above the Main Mall banner, keeping the
   // viewpoint and the avenue's vanishing point close to the walking view.
   url.searchParams.set('yaw', '-148.5');
@@ -65,7 +70,7 @@ try {
           line.some((value, j) => j % 4 === 3 && !value))
         throw new Error('Invalid framebuffer at ' + expected.name);
       return {
-        name: expected.name, gold: state.gold, data,
+        name: expected.name, time: state.light, data,
         width: canvas.width, height: canvas.height, count: places.length,
       };
     }, i);
@@ -76,22 +81,27 @@ try {
     const bytes = Buffer.from(frame.data.split(',')[1], 'base64');
     assert.equal(bytes.toString('ascii', 8, 12), 'WEBP');
     assert(bytes.length > 18000, 'Suspiciously small preview for ' + frame.name);
-    const file = (frame.gold ? 'gold-' : 'sun-') + i + '.webp';
+    assert(selected ? frame.time === selected : times.includes(frame.time));
+    const file = frame.time + '-' + i + '.webp';
     await writeFile(new URL(file, output), bytes);
     console.log(file, frame.name, bytes.length, 'bytes');
     total += bytes.length;
-    return frame.gold;
+    return frame.time;
   }
 
-  // Alternate the lighting order so each location needs only one jump
-  // and one sky change. The same loaded exterior is reused by both.
+  // Reuse the loaded geometry for all three light presets. Start each new
+  // location with the previous sky to avoid one extra switch per stop.
   for (const i of [2, 0, 1, ...Array.from({ length: 19 }, (_, n) => n + 3)]) {
     if (i !== 2) await page.evaluate(index => campus.go(campus.places[index]), i);
-    const previous = await capture(i);
-    await page.evaluate(() => document.querySelector('#sky').click());
-    assert.notEqual(await capture(i), previous);
+    const seen = new Set([await capture(i)]);
+    if (selected) continue;
+    for (let j = 1; j < times.length; j++) {
+      await page.evaluate(() => document.querySelector('#sky').click());
+      seen.add(await capture(i));
+    }
+    assert.deepEqual(seen, new Set(times));
   }
-  console.log('44 previews, 1920 × 1080,', total, 'bytes');
+  console.log(22 * (selected ? 1 : times.length), 'previews, 1920 × 1080,', total, 'bytes');
 } finally {
   await browser?.close();
   await server.close();

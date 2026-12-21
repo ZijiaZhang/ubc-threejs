@@ -1,6 +1,6 @@
 // Run from the repository root. The source directory may be a separate
 // copy of public/finishes. No input file is modified or removed.
-// node tools/pack-field.mjs [path/to/finishes]
+// node tools/pack-field.mjs [path/to/finishes] [path/to/output/field]
 import assert from 'node:assert/strict';
 import { readFileSync as read, writeFileSync as write, mkdirSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
@@ -10,11 +10,14 @@ import { W,H,WIDTH,HEIGHT,STRIDE,PAGE,COLS,CELLS,GROUND,WALL,DEPTH,BASE,
          allocate,install,decode } from '../src/field-pages.js';
 
 const input=process.argv[2] || 'public/finishes';
-const output='public/finishes/field';
+const output=process.argv[3] || 'public/finishes/field';
 mkdirSync(output,{recursive:true});
 const load=name=>gunzipSync(read(join(input,name+'.bin')));
 const meta=name=>JSON.parse(read(join(input,name+'.json')));
 const gi=meta('gi'), ground=meta('surface'), walls=meta('walls');
+// Each time of day uses the same lookup geometry and depth layers.
+assert.deepEqual(Object.keys(gi.lights),['sun','gold','night']);
+assert.equal(gi.bounces,4);
 const buildings=JSON.parse(read('public/buildings/index.json'));
 assert.deepEqual([gi.width,gi.height,ground.tiles,walls.tiles],[WIDTH,HEIGHT,4,2]);
 for (const plan of [ground,walls]) {
@@ -119,6 +122,9 @@ for (const key of Object.keys(gi.lights)) {
     install(data,entry,decode(gunzipSync(read(file))));
   }
   const upperLower=load(key+'-gi'), pavement=load(key+'-ground'), sides=load(key+'-wall');
+  assert.equal(upperLower.length,2*plane);
+  assert.equal(pavement.length,ground.tiles*plane);
+  assert.equal(sides.length,walls.tiles*plane);
   const upper=upperLower.subarray(0,plane), lower=upperLower.subarray(plane);
   save({name:'base',page:BASE},Buffer.concat([fallback(upper),fallback(lower)]));
   for (let i=0;i<CELLS;i++)

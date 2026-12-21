@@ -1,7 +1,9 @@
 import * as T from 'three';
 import { json, unpack, geometry as decode, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
-import { entranceLight } from './entrances.js';
+import { entranceLight, vestibuleLight } from './entrances.js';
+import { separatePanels } from './glazing.js';
+import openGlazing from './open-glazing.json' with {type:'json'};
 
 const finishes = './finishes/';
 const structures = './buildings/';
@@ -17,28 +19,34 @@ async function facade(renderer, reflection) {
     scans('base', renderer), scans('normal', renderer), json(finishes + 'scans.json')
   ]);
   const material = new T.MeshStandardMaterial({ side:T.DoubleSide, roughness:.79 });
-  material.onBeforeCompile = shader => {
+  material.onBeforeCompile = function(shader) {
     Object.assign(shader.uniforms, {
       albedoScans:{value:base}, detailScans:{value:normal},
       averages:{value:means.map(c => new T.Vector3(...c))},
       localReflection:reflection.map, hasReflection:reflection.ready,
-      evening:reflection.evening,
+      evening:reflection.evening, nightMode:reflection.night ?? {value:0},
+      barber:{value:!!this.userData.barber},
     });
     const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish;\n';
-    shader.vertexShader = vary + 'attribute vec4 finish;\n' + shader.vertexShader.replace(
+    shader.vertexShader = vary + 'attribute vec4 finish; uniform float nightMode;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
       vCampus = (modelMatrix * vec4(position,1.)).xyz;
       vLocal = position;
       vFace = normal;
-      vFinish = vec4(pow(finish.rgb, vec3(2.2)),finish.a * 255.0);`);
+      // Decode the night-only flag before the sill and head values interpolate.
+      float tag = floor(finish.a*255.+.5);
+      if (tag>15. && mod(tag,16.)==2.) tag = nightMode>0. ? tag-1. : 1.;
+      vFinish = vec4(pow(finish.rgb, vec3(2.2)),tag);`);
     shader.fragmentShader = vary + `
       uniform sampler2D albedoScans[4], detailScans[4];
       uniform vec3 averages[4];
       uniform samplerCube localReflection;
       uniform float hasReflection;
-      uniform float evening;
+      uniform float evening, nightMode;
+      uniform bool barber;
       ${entranceLight}
+      ${vestibuleLight}
       float cell(vec2 a) {
         vec3 p = fract(a.xyx * vec3(.1031,.1030,.0973));
         p += dot(p,p.yzx + 33.33);
@@ -52,17 +60,18 @@ async function facade(renderer, reflection) {
       vec3 B = normalize(cross(N,T));
       vec2 st = vec2(dot(T,vCampus),dot(B,vCampus));
       float distanceM = length(vViewPosition);
+      float vision = 0.;
       diffuseColor.rgb = vFinish.rgb;
       if(kind == 1) {
         // Glazing spans both small individual lights and continuous walls.
         // Keep every actual frame, with a slight rolling distortion in the glass.
         vec2 pane = vec2(dot(T,vLocal),dot(B,vLocal));
         vec2 warp = sin(pane*vec2(3.3,1.9)+.21*sin(pane.yx*3.));
-        roughnessFactor = .117 + .024*warp.x*warp.y;
-        metalnessFactor = .26;
+        roughnessFactor = (opacity<1. ? .072 : .117) + .024*warp.x*warp.y;
+        metalnessFactor = opacity<1. ? 0. : .26;
         diffuseColor.rgb *= vec3(.55,.65,.68);
         normal = normalize(normal + mat3(viewMatrix)*(T*warp.x+B*warp.y)*.004);
-        if(opacity==1. && abs(N.y)<.15 && distanceM<95.) {
+        if(opacity==1. && abs(N.y)<.15 && (distanceM<95. || (nightMode>0. && occupied))) {
           // Project through the glass to a recessed shade and a deeper wall.
           // Broad, low-contrast folds avoid imposing synthetic window divisions.
           vec3 eye = normalize(cameraPosition-vCampus);
@@ -78,6 +87,39 @@ async function facade(renderer, reflection) {
           room = mix(room,vec3(.099,.093,.083)*folds,curtain*.72);
           float transmission = smoothstep(.22,.76,facing)*(1.-smoothstep(42.,95.,distanceM));
           diffuseColor.rgb = mix(diffuseColor.rgb,room,.68*transmission);
+          float vestibule = 0.;
+          if (barber && distanceM<95.) {
+            // The west door has a solid wooden back only centimetres
+            // behind its panes. Project the lobby inside the frame.
+            vec3 lobby = barberLobby(vCampus,eye);
+            float near = 1.-smoothstep(48.,95.,distanceM);
+            vestibule = step(.0001,lobby.r)*near;
+            totalEmissiveRadiance += lobby*vestibule*
+                mix(vec3(.36,.42,.52),vec3(1.),nightMode);
+
+            // The side wings have 3.23 m vision lights on a 4.10 m
+            // pitch. Their dark backing is part of the sealed building
+            // shell. Trace to a recessed ceiling and shelving, keeping
+            // the opaque spandrels between storeys free of room detail.
+            float depth = dot(vCampus.xz-vec2(52.461,-58.547),vec2(.882948,-.469472));
+            float level = mod(vCampus.y-87.22,4.1);
+            float wing = float(depth>8. && depth<12.5 && vCampus.y>87.6 && vCampus.y<103.18)
+                       * smoothstep(.40,.43,level)*(1.-smoothstep(3.64,3.67,level));
+            vision = max(vestibule,wing*near);
+            metalnessFactor *= 1.-vision;
+            if (wing>0.) {
+              float hit = min(4.6,min((3.78-level)/max(.01,-ray.y),level/max(.01,ray.y)));
+              vec2 local = vec2(pane.x,level) - hit*ray;
+              float roof = smoothstep(3.65,3.76,local.y);
+              float desk = (1.-smoothstep(.78,.89,local.y))*smoothstep(.1,.26,local.y);
+              float aisle = smoothstep(.14,.23,abs(fract(local.x*.227)-.5));
+              float shade = mix(.035,.078,aisle)*(1.-.68*desk);
+              float tiles = .17+.09*smoothstep(.14,.26,abs(fract(local.x*.45)-.5));
+              vec3 lining = mix(vec3(1.,.77,.56)*shade,vec3(.91,.94,1.)*tiles,roof);
+              lining = mix(lining,vec3(.13,.129,.116)*folds,curtain*.76);
+              totalEmissiveRadiance += lining*transmission*wing*(1.-nightMode);
+            }
+          }
           if (occupied && evening>0.) {
             // Each pane carries one room choice plus its sill-to-head height.
             // Project the ceiling behind the glass, keeping blinds in front.
@@ -85,11 +127,37 @@ async function facade(renderer, reflection) {
             float height = (vFinish.a-17.-32.*roomId)/16.;
             float ceiling = smoothstep(.74,.98,height-.61*ray.y);
             float phase = fract(roomId*.391+.29);
-            float dimmer = clamp((evening-phase*.43)*1.8,0.,1.)*(.72+phase*.43);
-            vec3 lamp = mix(vec3(1.,.812,.613),vec3(1.,.527,.245),step(3.,roomId));
-            float interior = .045+.062*wall + ceiling*(.05+.117*wall);
-            float light = mix(interior,.024*folds,curtain*.94);
-            totalEmissiveRadiance += lamp*light*dimmer*transmission;
+            if (nightMode>0.) {
+              // Keep the same occupants on the skyline. At street level
+              // trace the eye ray to the ceiling and the back of the room.
+              float bay = fract(roomId*.618+.24);
+              vec3 tone = mix(vec3(1.,.49,.205),vec3(.88,.91,1.),
+                              smoothstep(.23,1.,bay));
+              float farLight = (.104+.095*height)*(.42+phase);
+              float roomLight = farLight;
+              if (distanceM<90.) {
+                float depth = (1.-height)*2.16/max(-ray.y,.015);
+                float along = pane.x-depth*ray.x+bay*3.7;
+                float diffuser = abs(fract(along/3.7)-.5)*3.7;
+                float strip = (1.-smoothstep(.46,.60,diffuser))*
+                              (1.-smoothstep(.115,.22,abs(depth-1.75)))*
+                              smoothstep(.02,.16,-ray.y);
+                float backHeight = height-ray.y;
+                float low = smoothstep(.04,.23,backHeight+.055*sin(back.x*3.2));
+                float shadeLevel = smoothstep(.73,.84,height+.18*phase-.16*ray.y);
+                float shadeMask = max(curtain*.88,shadeLevel*step(.63,bay));
+                float surface = (.053+.16*wall)*(.41+.59*low) + ceiling*(.10+.22*wall);
+                float indoor = mix(surface + .97*strip,.072*folds,shadeMask)*(.48+phase);
+                roomLight = mix(indoor,farLight,smoothstep(34.,90.,distanceM));
+              }
+              totalEmissiveRadiance += tone*roomLight*nightMode*smoothstep(.08,.64,facing)*(1.-vestibule);
+            } else {
+              float dimmer = clamp((evening-phase*.43)*1.8,0.,1.)*(.72+phase*.43);
+              vec3 lamp = mix(vec3(1.,.812,.613),vec3(1.,.527,.245),step(3.,roomId));
+              float interior = .045+.062*wall + ceiling*(.05+.117*wall);
+              float light = mix(interior,.024*folds,curtain*.94);
+              totalEmissiveRadiance += lamp*light*dimmer*transmission;
+            }
           }
         }
       } else if(kind == 2) {
@@ -151,12 +219,19 @@ async function facade(renderer, reflection) {
       if (evening>0.) {
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vCampus,(vec4(normal,0.)*viewMatrix).xyz);
       }
-      if(kind==1 && hasReflection > .5){
+      if(kind==1 && (hasReflection>.5 || nightMode>0. || opacity<1.)){
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
-        vec3 reflected = textureLod(localReflection, R, 9.5*roughnessFactor).rgb;
-        float fresnel = pow(1.-abs(dot(V,normal)),4.);
-        outgoingLight = mix(outgoingLight,reflected,.18+.54*fresnel);
+        // When the cubemap is disabled or being captured, use the same
+        // night horizon and dark ground as the sky, including on mobile.
+        vec3 reflected;
+        if (hasReflection>.5) reflected = textureLod(localReflection, R, 9.5*roughnessFactor).rgb;
+        else if (nightMode>0.)
+          reflected = mix(vec3(.003,.005,.008),vec3(.015,.032,.07),smoothstep(-.18,.14,R.y));
+        else reflected = mix(vec3(.065,.055,.043),mix(vec3(.30,.46,.70),vec3(.58,.36,.21),
+                              evening),smoothstep(-.16,.23,R.y));
+        float fresnel = pow(max(0.,1.-abs(dot(V,normal))),4.);
+        outgoingLight = mix(outgoingLight,reflected,mix(.18,.067,vision)+.54*fresnel);
         if(opacity<1.) diffuseColor.a = mix(opacity,.85,fresnel);
       }
       #include <opaque_fragment>`);
@@ -178,7 +253,10 @@ export function markWindows(g, origin, count=g.index.count) {
     if (f[4*a+3]!==1 || ids[i+3]!==a || ids[i+4]!==c ||
         uses[a]!==2 || uses[c]!==2 || uses[b]!==1 || uses[d]!==1 || normal.array[3*a+1]!==0) continue;
     const h = p[3*c+1]-p[3*a+1];
-    if (Math.abs(h)<1.14 || Math.abs(h)>4.5) continue;
+    // Koerner's reading rooms have 4.55 m lights behind the fritted screen.
+    // Allow these taller single-storey panes at night, leaving dusk unchanged.
+    if (Math.abs(h)<1.14 || Math.abs(h)>4.62) continue;
+    const tall = Math.abs(h)>4.5;
     const near = p[3*b+1]===p[3*a+1] ? d : b, far = near===b ? d : b;
     if (p[3*a]!==p[3*near] || p[3*a+2]!==p[3*near+2] || p[3*near+1]!==p[3*c+1] ||
         p[3*c]!==p[3*far] || p[3*c+2]!==p[3*far+2] || p[3*far+1]!==p[3*a+1]) continue;
@@ -191,10 +269,14 @@ export function markWindows(g, origin, count=g.index.count) {
     const z=Math.floor((origin[2]+.5*(p[3*c+2]+p[3*a+2]))/4.6);
     let seed=Math.imul(x,73856093)^Math.imul(y,19349663)^Math.imul(z,83492791);
     seed = Math.imul(seed^(seed>>>16),0x45d9f3b);
-    if ((seed&3)!==0) continue;
-    // Low nibble stays 1 (glass). Encode seven lamp/dimmer presets and a
-    // linearly interpolated height in the upper nibble of the finish byte.
-    const code=17+32*((seed>>>2)%7);
+    if (tall) {
+      // A five-metre floor pitch repeats the low bit across reading floors.
+      seed = Math.imul(seed^(seed>>>15),0x45d9f3b);
+      if ((seed>>>0)%5>=2) continue;
+    } else if ((seed&3)!==0) continue;
+    // A low nibble of 1 is an evening pane, 2 is night only. Both use the
+    // upper nibble for seven lamp presets and interpolated sill-to-head height.
+    const code=(tall ? 18 : 17)+32*((seed>>>2)%7);
     f[4*a+3]=f[4*far+3]=code+(h<0 ? 16 : 0);
     f[4*c+3]=f[4*near+3]=code+(h<0 ? 0 : 16);
     i+=3;
@@ -203,12 +285,18 @@ export function markWindows(g, origin, count=g.index.count) {
 
 function meshFor(row, buffer, material, full) {
   const geometry = decode(buffer);
-  // Only KLIB's outer screens and HORT's greenhouse have separate glass
-  // over real interiors. Keep them out of the simulated room lighting.
+  // Separate genuine see-through sheets from simulated rooms at both LODs.
   let opaque = geometry.index.count;
-  if (row.glazing) {
-    const counts = row.glazing.map(group => 3*group[full ? 1 : 2]);
+  if (row.panes) {
+    const counts = row.glazing?.map(group => 3*group[full ? 1 : 2]) ?? [];
     opaque -= counts.reduce((a,b)=>a+b,0);
+    if (row.clear) {
+      // Ranges are half-open triangle numbers for this exact LOD. Keep
+      // Koerner's pre-separated frit sheets ahead of the new clear group.
+      const count = separatePanels(geometry,row.clear,opaque,row.ranges?.[full ? 0 : 1]);
+      counts.push(count);
+      opaque -= count;
+    }
     geometry.addGroup(0,opaque,0);
     let offset = opaque;
     counts.forEach((count,i)=>{
@@ -217,13 +305,15 @@ function meshFor(row, buffer, material, full) {
     });
     material = [material,...row.panes];
   }
-  if (full) markWindows(geometry,row.origin,opaque);
+  // The exporter retains pane pairs on distant meshes, so the same room
+  // stays lit when switching to the proxy or turning on a mobile device.
+  markWindows(geometry,row.origin,opaque);
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   const mesh = new T.Mesh(geometry, material);
   mesh.name = row.code;
   mesh.position.fromArray(row.origin);
   mesh.castShadow = mesh.receiveShadow = true;
-  if (row.glazing) {
+  if (row.panes) {
     // The depth pass otherwise turns the entire greenhouse roof opaque.
     // Only the frames and solids should shadow the benches and plants.
     mesh.onBeforeShadow = ()=>geometry.setDrawRange(0,opaque);
@@ -275,16 +365,28 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     }
     return (await pending).slice(start,end);
   }
+  const panes = new Map();
   for (const row of rows) {
     row.box = new T.Box3(new T.Vector3().fromArray(row.bounds),new T.Vector3().fromArray(row.bounds,3));
     row.world = row.box.clone().translate(new T.Vector3(...row.origin));
-    if (row.glazing) {
-      row.panes = row.glazing.map(([opacity])=>{
+    // Limit each swatch to its surveyed building. Several opaque spandrels
+    // share the exact colour of the laminated stair guards elsewhere.
+    const clear = openGlazing[row.code];
+    if (row.glazing || clear) {
+      const opacities = row.glazing?.map(([opacity])=>opacity) ?? [];
+      if (clear) {
+        row.clear = new Set(clear.colours.map(hex=>parseInt(hex,16)));
+        row.ranges = clear.ranges;
+        opacities.push(clear.opacity);
+      }
+      row.panes = opacities.map(opacity=>{
+        if (panes.has(opacity)) return panes.get(opacity);
         const pane = material.clone();
         pane.onBeforeCompile = material.onBeforeCompile;
         pane.transparent = true;
         pane.depthWrite = false;
         pane.opacity = opacity;
+        panes.set(opacity,pane);
         return pane;
       });
     }
@@ -294,6 +396,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       // textures, and keep the proxy mesh on the campus field at long range.
       row.lit = material.clone();
       row.lit.onBeforeCompile = material.onBeforeCompile;
+      row.lit.userData.barber = row.code==='IBLC';
       row.lit.userData.facadeLight = chart.map(rect=>new T.Vector4(...rect));
     }
   }

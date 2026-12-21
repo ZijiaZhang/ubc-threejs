@@ -56,8 +56,10 @@ for(const [key] of garden.cells) save('beds/'+key+'.bin')
 for(const i of garden.models.keys()) for(const kind of ['m','v']) save('beds/'+kind+i+'.bin')
 const field=read('finishes/field/index.json')
 save('finishes/field/index.json')
+save('finishes/street-lamps.json',undefined,join(root,'raw'))
+save('finishes/lamp-depth.bin',undefined,join(root,'raw'))
 for(const meta of ['gi','surface','walls']) save('finishes/'+meta+'.json',undefined,join(root,'raw'))
-for(const time of ['sun','gold']){
+for(const time of Object.keys(field.gi.lights)){
   const savePage=key=>save('finishes/field/'+time+'-'+key+'.bin')
   savePage('base')
   for(let i=0;i<16;i++) savePage('g'+i)

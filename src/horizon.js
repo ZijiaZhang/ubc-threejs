@@ -44,7 +44,7 @@ export function createHorizon(scene) {
     side:T.BackSide, depthWrite:false, blending:T.CustomBlending,
     blendSrc:T.SrcAlphaFactor, blendDst:T.OneMinusSrcAlphaFactor, blendSrcAlpha:T.OneFactor,
     uniforms: {
-      profile:{value:ridgelines()}, dusk:{value:0},
+      profile:{value:ridgelines()}, dusk:{value:0}, night:{value:0},
       haze:{value:scene.fog.color}, observer:{value:new T.Vector3()},
     },
     vertexShader:`
@@ -58,8 +58,25 @@ export function createHorizon(scene) {
     fragmentShader:`
       varying vec3 ray;
       uniform vec3 haze, observer;
-      uniform float dusk;
+      uniform float dusk, night;
       uniform sampler2D profile;
+
+      // A few discontinuous rows of tiny North Shore lights. Use angular
+      // coverage so that the lights soften on a low-resolution display.
+      vec3 settlement(float t, float h, float blur, float density, float seed) {
+        float x = t*990.+seed;
+        float i = floor(x);
+        vec3 r = fract(vec3(i)*vec3(.1031,.1030,.0973));
+        r += dot(r,r.yzx+33.33);
+        r = fract((r.xxy+r.yzz)*r.zyx);
+        float radius = clamp(.15+90.*blur,.24,.48);
+        float core = abs(fract(x)-.5+(r.x-.5)*(.96-2.*radius));
+        float dx = (1.-smoothstep(.0,radius,core))*.30/radius;
+        float dy = (h+(r.y-.5)*.0022)/blur;
+        float coverage = dx*exp2(-1.25*dy*dy)*min(1.,.0011/blur);
+        vec3 lamp = mix(vec3(1.,.52,.20),vec3(.64,.76,1.),smoothstep(.63,.93,r.x));
+        return lamp*coverage*(.14+.42*r.y)*step(r.z,density);
+      }
       void main(){
         vec2 direction = normalize(ray.xz);
         float elevation = ray.y / length(ray.xz);
@@ -70,6 +87,7 @@ export function createHorizon(scene) {
         float h = max(observer.y,0.);
         float blur = max(.00065,fwidth(elevation));
         float shore = -h/10500.;
+        float t = u+lateral/76000.;
         float alpha = span;
         vec3 col;
         if(elevation < shore) {
@@ -78,10 +96,10 @@ export function createHorizon(scene) {
           float surf = .50+.50*smoothstep(.0,.09,shore-elevation);
           float ripple = texture2D(profile,vec2(u*.09+elevation*3.6,.5)).a;
           vec3 water = mix(vec3(.205,.337,.46),vec3(.39,.368,.343),dusk);
+          if (night>0.) water = vec3(.006,.012,.024);
           col = mix(water*(.94+.12*ripple),haze,surf);
           alpha *= 1.-smoothstep(.15,.264,-elevation);
         } else {
-          float t = u+lateral/76000.;
           vec3 crest = texture2D(profile,vec2(t,.5)).rgb*.135;
           crest -= h/vec3(28000.,19000.,12200.);
           vec3 visible = smoothstep(vec3(-blur),vec3(blur),crest-elevation);
@@ -96,9 +114,34 @@ export function createHorizon(scene) {
           vec3 far = mix(vec3(.38,.56,.78),vec3(.64,.562,.547),dusk);
           vec3 mid = mix(vec3(.18,.304,.438),vec3(.349,.305,.318),dusk);
           vec3 near = mix(vec3(.088,.176,.24),vec3(.189,.179,.184),dusk);
+          if (night>0.) {
+            far = vec3(.011,.021,.046);
+            mid = vec3(.006,.012,.026);
+            near = vec3(.003,.007,.015);
+          }
           col = mix(mix(far,mid,visible.y),near,visible.z);
           col *= .80+.40*shade;
           col = mix(col,haze,.48*(1.-smoothstep(shore,.025,elevation)));
+        }
+        if (night>0. && abs(elevation-shore)<.041) {
+          // Gaps between neighbourhoods follow the relief, with the
+          // brightest ribbon at the waterline, below the forested slopes.
+          vec3 ridge = texture2D(profile,vec2(t,.5)).rgb;
+          float city = smoothstep(.35,.51,t)*(1.-smoothstep(.72,.81,t));
+          float district = city*smoothstep(.045,.22,ridge.z);
+          float rise = elevation-shore;
+          float band = min(.017,.058*ridge.z);
+          float glow = exp2(-abs(rise-.004)*148.)*district;
+          col += vec3(.026,.014,.005)*glow;
+          if (rise>=0.) {
+            col += settlement(t,rise-.002,blur,district*.7,0.);
+            col += settlement(t,rise-band,blur,district*.53,37.37);
+            col += settlement(t,rise-band*1.65,blur,district*.21,119.68);
+          } else {
+            float ripple = texture2D(profile,vec2(t+rise*.81,.5)).a;
+            col += settlement(t,0.,blur,district*.7,0.)*
+                   (.06+.20*ripple)*exp2(rise*225.);
+          }
         }
         gl_FragColor = vec4(col,alpha);
         #include <tonemapping_fragment>
@@ -112,9 +155,10 @@ export function createHorizon(scene) {
   horizon.renderOrder = 1000;
   scene.add(horizon);
   return {
-    update(position,gold) {
+    update(position,light) {
       material.uniforms.observer.value.copy(position);
-      material.uniforms.dusk.value = gold ? 1 : 0;
+      material.uniforms.dusk.value = light==='gold' ? 1 : 0;
+      material.uniforms.night.value = light==='night' ? 1 : 0;
     }
   };
 }

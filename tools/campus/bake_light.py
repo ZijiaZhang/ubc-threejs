@@ -4,10 +4,11 @@ Install numpy, scipy, Pillow, shapely >= 2.1 and embreex, and run npm ci
 for the same oak decoder as the browser. The default input is
 test-results/modular/raw, or set CAMPUS_RAW to another raw export.
 Run python tools/campus/bake_light.py --check-only to audit inputs, then
-omit --check-only to bake both times of day. --stage gi, ground and wall
+omit --check-only to bake all three times of day. --stage gi, ground and wall
 are independent and can run concurrently. Use --verify to audit results.
 """
 import argparse
+from pathlib import Path
 import gzip
 import json
 
@@ -73,6 +74,8 @@ def verify(stage, folder):
         raise ValueError(f'Wrong lighting settings for {name}')
     page = bounce.W*bounce.H*4
     if stage == 'gi':
+        if meta.get('nightRange', 1) not in (1, bounce.NIGHT_RANGE):
+            raise ValueError('Incompatible night irradiance range')
         if [meta['width'], meta['height']] != [bounce.W,bounce.H]:
             raise ValueError('Invalid probe grid')
     elif meta['tiles'] != planes:
@@ -98,11 +101,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--check-only', action='store_true', help='read inputs without baking')
     mode.add_argument('--verify', action='store_true', help='verify the output without baking')
+    parser.add_argument('--output', type=Path, default=bounce.RAW/'finishes',
+                        help='separate output folder for all three light states')
     args = parser.parse_args()
     if args.check_only:
         check_inputs()
         return
-    folder = bounce.RAW/'finishes'
+    folder = args.output.resolve()
     if not args.verify:
         check_inputs()
         folder.mkdir(parents=True, exist_ok=True)

@@ -24,7 +24,7 @@ def _cosine(normal, rng):
 
 
 class DiffuseTransport:
-    """Trace one shared set of diffuse paths for the two fixed solar positions.
+    """Trace one shared set of diffuse paths for the daylight, evening and night keys.
 
     Returned energy is incident *radiance* in units of solar irradiance / pi,
     separately per RGB channel. The caller averages over its own directions.
@@ -37,14 +37,13 @@ class DiffuseTransport:
     """
 
     def __init__(self, world, rgb, suns, bounces=4, *, gold_only=False):
-        if bounces < 1 or len(suns) != 2:
-            raise ValueError('Expected positive bounce count and two solar directions')
+        if bounces < 1 or len(suns) not in (2, 3):
+            raise ValueError('Expected positive bounce count and two or three lighting directions')
         self.world = world
         self.suns = [np.ascontiguousarray(s, dtype='f4').reshape(1, 3) for s in suns]
         self.bounces = bounces
-        # Keep the original two-slot return layout while omitting all
-        # daylight shadow queries and daylight energy in an evening pass.
-        self.first_light = 1 if gold_only else 0
+        # Legacy evening-only updates must not query either other key.
+        self.active = slice(1, 2) if gold_only else slice(None)
         if rgb.ndim != 2 or rgb.shape[1] not in (3, 6) or rgb.dtype != np.uint8:
             raise ValueError('Expected an RGB or RGB + transmittance byte palette')
         self.rgb = np.ascontiguousarray(rgb[:, :3])
@@ -57,21 +56,23 @@ class DiffuseTransport:
         # Diffuse sky approximation in the units of src/light.js. Integrate
         # the normalized panorama and the blue upper hemisphere separately;
         # solar disks are accounted for by explicit shadow rays at each hit.
-        # light.js uses a CSS colour for day and linear Blender RGB for
-        # 20:15. Do not apply the sRGB transfer function to that second row.
-        sun_rgb = np.array([_linear([255, 227, 186]), [1., .484, .172]], dtype='f4')
-        sun_e = sun_rgb * np.float32([[6.6], [7.6]])
-        sky_e = (np.float32([[.265], [.17]]) * np.float32(np.pi) +
-                 _linear([177, 215, 255])*np.float32([[.42], [.46]]))
-        self.sky = sky_e / sun_e
+        # Match light.js. Day and hemisphere fill are sRGB swatches,
+        # while both late keys and the night panorama mean are linear.
+        key_rgb = np.float32([_linear([255, 227, 186]), [1., .361, .104], [.38, .60, 1.]])
+        key_e = key_rgb*np.float32([[6.6], [7.6], [.145]])
+        sky_rgb = np.float32([[1., 1., 1.], [1., 1., 1.], [.22, .45, 1.]])
+        fill = _linear([[177, 215, 255], [177, 215, 255], [162, 197, 255]])
+        sky_e = (sky_rgb*np.float32([[.265], [.16], [.057]])*np.float32(np.pi)
+                 + fill*np.float32([[.42], [.425], [.09]]))
+        self.sky = (sky_e / key_e)[:len(suns)]
 
     def trace(self, start, rays, rng, far):
-        """Return first distances (N,) and indirect radiance (N,2,3), float32.
+        """Return first distances (N,) and indirect radiance (N,number_of_keys,3), float32.
 
         The world is a single Embree mesh indexed by rgb. Coordinates are
         metres. Call world.run once before dispatching concurrent workers.
         """
-        energy = np.zeros((len(rays), 2, 3), dtype='f4')
+        energy = np.zeros((len(rays), len(self.suns), 3), dtype='f4')
         if not len(rays):
             return np.empty(0, 'f4'), energy
         ids = np.arange(len(rays), dtype='i4')
@@ -85,7 +86,7 @@ class DiffuseTransport:
                 # Only an actual escape to the upper sky carries radiance.
                 # Do not light a path that hit a distant wall beyond far.
                 escape = (hit['primID'] < 0) & (rays[:, 1] > 0)
-                energy[ids[escape], self.first_light:] += throughput[escape, None, :] * self.sky[self.first_light:]
+                energy[ids[escape], self.active] += throughput[escape, None, :] * self.sky[self.active]
             if depth == self.bounces:
                 break
             keep = np.flatnonzero((hit['primID'] >= 0) & (dist < far))
@@ -117,9 +118,8 @@ class DiffuseTransport:
             if leaves is not None and len(leaves):
                 behind = point[leaves] - offset[leaves]
             point += offset
-            for k, sun in enumerate(self.suns):
-                if k < self.first_light:
-                    continue
+            for k in range(len(self.suns))[self.active]:
+                sun = self.suns[k]
                 cos = np.einsum('ij,j->i', normal, sun[0])
                 lit = np.flatnonzero(cos > 0)
                 if len(lit):

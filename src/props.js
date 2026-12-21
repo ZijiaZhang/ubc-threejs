@@ -5,6 +5,7 @@ import { createFountain } from './fountain.js';
 import { tagEntrances, entranceLight } from './entrances.js';
 import { boxwoodMap } from './boxwood-map.js';
 import { plantSurfaces, shootMaterial, updateShoots } from './hedges.js';
+import { separatePanels } from './glazing.js';
 import { roundCrowns } from './round-crowns.js';
 import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
@@ -118,9 +119,24 @@ async function siteMaterial(renderer, reflection, fountain) {
         float foam = .5+.5*sin(dot(vSite,vec3(13.2,48.,19.))+seconds*25.);
         diffuseColor.rgb = mix(vec3(.09,.18,.21),vec3(.69,.82,.84),foam);
         roughnessFactor = .12+.15*foam;
-      } else if (finishId == 2 || finishId == 1) {
-        metalnessFactor = finishId == 2 ? .57 : .25;
-        roughnessFactor = finishId == 2 ? .34 : .16;
+      } else if (finishId == 1) {
+        // A clear guard has two exposed surfaces. Opaque spandrels and the
+        // flat windows on solid walls get only the reflected layer.
+        bool clearPane = (tag & 128) != 0;
+        roughnessFactor = clearPane ? .072 : .136;
+        metalnessFactor = clearPane ? 0. : .13;
+        if (clearPane) diffuseColor.rgb = vec3(.033,.073,.08);
+        else if (abs(vPlane.y)<.20 && length(vViewPosition)<90.) {
+          vec3 V = normalize(cameraPosition-vSite);
+          vec3 T = normalize(vec3(vPlane.z,0.,-vPlane.x));
+          vec3 rear = vSite - V * (1.85/max(.18,abs(dot(V,vPlane))));
+          float shade = smoothstep(-.4,.6,sin(dot(T,rear)*1.63+.22*sin(rear.y*3.6)));
+          float fade = 1.-smoothstep(50.,90.,length(vViewPosition));
+          diffuseColor.rgb *= mix(1.,.40+.32*shade,fade);
+        }
+      } else if (finishId == 2) {
+        metalnessFactor = .57;
+        roughnessFactor = .34;
       } else if (finishId == 0 || finishId == 4 || finishId == 5 || finishId == 9) {
         vec3 N = normalize(vPlane);
         vec3 T = abs(N.y) > .85 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
@@ -145,11 +161,23 @@ async function siteMaterial(renderer, reflection, fountain) {
       if (evening>0. && tag<64)
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vSite,(vec4(normal,0.)*viewMatrix).xyz);
       if (plant == 3) {
-        outgoingLight += diffuseColor.rgb*vec3(.24,.21,.16);
+        outgoingLight += diffuseColor.rgb*vec3(.24,.21,.16)*(1.-.97*afterDark);
       } else if (plant != 0) {
-        outgoingLight += diffuseColor.rgb * vec3(.21,.24,.16);
+        outgoingLight += diffuseColor.rgb * vec3(.21,.24,.16)*(1.-.97*afterDark);
       } else if ((tag & 64) != 0) {
         outgoingLight += evening * vec3(2.4,1.44,.65);
+      } else if (finishId == 1) {
+        vec3 V = normalize(vViewPosition);
+        vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
+        float fresnel = pow(clamp(1.-abs(dot(V,normal)),0.,1.),4.);
+        vec3 reflected;
+        if (probeReady>.5) reflected = textureLod(siteProbe,R,9.5*roughnessFactor).rgb;
+        else if (afterDark>.5)
+          reflected = mix(vec3(.003,.005,.008),vec3(.015,.032,.07),smoothstep(-.18,.14,R.y));
+        else reflected = mix(vec3(.065,.055,.043),mix(vec3(.30,.46,.70),vec3(.58,.36,.21),
+                             evening),smoothstep(-.16,.23,R.y));
+        outgoingLight = mix(outgoingLight,reflected,.18+.54*fresnel);
+        if ((tag & 128) != 0) diffuseColor.a = mix(opacity,.85,fresnel);
       } else if (finishId == 6) {
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
@@ -216,12 +244,12 @@ function configure(tile,high) {
   range.needsUpdate = true;
 }
 
-function siteMesh(data,tile,material) {
+function siteMesh(data,tile,material,pane) {
   const g = geometry(data);
   if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
   roundCrowns(g);
   const shrubs=plantSurfaces(g);
-  tagEntrances(g);
+  const clear = tagEntrances(g) ? separatePanels(g) : 0;
   const movable=tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48;
   if (movable) settleSedgewick(g);
   const p = g.attributes.position;
@@ -236,7 +264,14 @@ function siteMesh(data,tile,material) {
   g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
   g.setAttribute('siteRange',new THREE.BufferAttribute(new Uint8Array(p.count),1));
   if (tile.tier===2 && !movable) staticUpload(g);
-  const mesh = new THREE.Mesh(g,material);
+  const mesh = new THREE.Mesh(g,clear ? [material,pane] : material);
+  if (clear) {
+    const opaque = g.index.count-clear;
+    if (opaque) g.addGroup(0,opaque,0);
+    g.addGroup(opaque,clear,1);
+    mesh.onBeforeShadow = () => g.setDrawRange(0,opaque);
+    mesh.onAfterShadow = () => g.setDrawRange(0,Infinity);
+  }
   mesh.name = tile.url;
   mesh.userData.shrubs=shrubs;
   mesh.receiveShadow = true;
@@ -327,6 +362,12 @@ export async function createProps(scene,renderer,reflection,attach) {
     json('./props/index.json'), json('./props/cells/index.json'), json('./props/cells/heights.json'),
     siteMaterial(renderer,reflection,fountain)
   ]);
+  const pane = material.clone();
+  pane.onBeforeCompile = material.onBeforeCompile;
+  pane.transparent = true;
+  pane.opacity = .105;
+  pane.depthWrite = false;
+  pane.forceSinglePass = true;
   // A split only changes what we transfer together. The original bounding
   // box and density still determine visibility, shadow casting and retention.
   let heightIndex=0;
@@ -379,7 +420,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     tile.pending = unpack(tile.url,priority).then(data=>{
       // Another update may have teleported or changed quality during I/O.
       if (!tile.parent.wanted) return false;
-      tile.mesh=siteMesh(data,tile,material);
+      tile.mesh=siteMesh(data,tile,material,pane);
       configure(tile,quality);
       scene.add(tile.mesh);
       resident.add(tile);

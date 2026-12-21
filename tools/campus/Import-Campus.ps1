@@ -49,6 +49,8 @@ try {
             @("tools/campus/$($step[0])",'--',$step[1],"$temp/$($step[2])"))
     }
     Invoke-CampusTool $Python @('-B','-u','tools/campus/pack_props.py')
+    Invoke-CampusTool $Python @('-B','-u','tools/campus/lamps.py')
+    Invoke-CampusTool $Python @('-B','-u','tools/campus/lamp_depth.py')
     Invoke-CampusTool $Python @('-B','-u','tools/campus/bake_light.py')
     Push-Location "$temp/stage"
     try {

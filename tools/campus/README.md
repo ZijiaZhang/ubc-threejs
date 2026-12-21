@@ -22,6 +22,8 @@ npm run test:display
 npm run test:ios
 ```
 
-导入先在 `test-results/modular` 生成原始数据、日间和 20:15 两套四反弹光照及分包。光照复核命令为 `python tools/campus/bake_light.py --verify`。打包时逐字节检查地面、植被、建筑和光照。安装前会保留上一次的中间目录。安装时会把原有网页资源移到 `test-results/before-时间戳`，仅切换本次重建的目录和索引。
+导入先在 `test-results/modular` 生成原始数据、日间、20:15 和 22:30 三套四反弹光照及分包。`lamps.py` 从街具网格中提取灯位，`lamp_depth.py` 预计算每盏灯向下半球的 128 × 128 遮挡深度。更换灯具、建筑或植被后需重新导出并更新相应数据。光照复核命令为 `python tools/campus/bake_light.py --verify`。打包时逐字节检查地面、植被、建筑和光照。安装前会保留上一次的中间目录。安装时会把原有网页资源移到 `test-results/before-时间戳`，仅切换本次重建的目录和索引。
+
+[玻璃清单](../../src/open-glazing.json)按楼栋、材质色和近远景三角面区间指定需要透光的玻璃。区间从零开始，结束编号不包含在内。8 栋楼内的背板与玻璃颜色相同，变更 Blender 拓扑或导出顺序后需重新对照这几栋的原始材质槽。街具层在 `pack_props.py` 根据原始材质名设置 `0x81`，保留碰撞并从遮挡烘焙中排除。运行 `node tools/verify-glazing.mjs public` 可核对透明面、丝印层和 IKB 露台。
 
 建筑玻璃使用分组透明混合。花坛近景用实例模型，远景用原网格的多方向投影。细草由网页按距离生成，远区部分草本使用固定种子抽样。玻璃投影辅助面、路缘和农场的部分程序化细节未展开。普通树使用简化遮挡体烘焙，Main Mall 红橡单独进行树叶透射采样。

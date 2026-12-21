@@ -17,7 +17,7 @@ const rays = /* glsl */`
   uniform mat4 unproject;
   uniform vec3 eye, sunDir;
   uniform sampler2D sceneZ;
-  uniform float late;
+  uniform float late, dark;
   vec3 toSurface(vec2 uv){
     vec4 p = unproject * vec4(uv*2.-1.,texture2D(sceneZ,uv).x*2.-1.,1.);
     return p.xyz/p.w;
@@ -34,6 +34,7 @@ const air = rays + /* glsl */`
   void main() {
     vec3 v = toSurface(uv0);
     float distanceToSurface = length(v);
+    if (dark>.5) { gl_FragColor=vec4(0.,0.,0.,distanceToSurface); return; }
     vec3 ray = v / distanceToSurface;
     float crossover = cascadeEnd / max(.01,dot(viewForward,ray));
     float distanceInAir = min(65.,distanceToSurface);
@@ -50,7 +51,7 @@ const air = rays + /* glsl */`
     }
     float mu=max(dot(ray,sunDir),0.);
     float forward=.12+.26*mu*mu+1.5*pow(mu,9.)+2.8*pow(mu,55.);
-    vec3 tint=mix(vec3(1.,.84,.62),vec3(1.,.58,.26),late);
+    vec3 tint=mix(vec3(1.,.84,.62),vec3(1.,.415,.129),late);
     vec3 inscatter=integral*stepSize*forward*tint*mix(.00162,.0036,late);
     gl_FragColor=vec4(inscatter,distanceToSurface);
   }
@@ -94,7 +95,7 @@ const temporal = rays + /* glsl */`
     float towards=max(0.,dot(v/d,sunDir));
     // A small intense source, only where the ray reaches the HDR sky.
     float depth=texture2D(sceneZ,uv0).r;
-    if (depth>=.9999999) L+=vec3(1.,.84,.56)*(
+    if (dark<.5 && depth>=.9999999) L+=mix(vec3(1.,.84,.56),vec3(1.,.41,.128),late)*(
       9.*smoothstep(.999974,.999993,towards)+1.25*pow(towards,420.));
     vec3 c=radianceAt(uv0);
     vec3 now=c+L;
@@ -164,7 +165,7 @@ export class Atmosphere extends Pass {
       nearAtlas:{value:sun.shadow.getMatrix(0)},farAtlas:{value:sun.shadow.getMatrix(1)},
       unproject:{value:new T.Matrix4()}, previous:{value:new T.Matrix4()},
       invSize:{value:new T.Vector2()},atmosphere:{value:this.fog.texture},
-      phase:{value:0},dt:{value:0},late:{value:0},valid:{value:0},historyValid:{value:0},
+      phase:{value:0},dt:{value:0},late:{value:0},dark:{value:0},valid:{value:0},historyValid:{value:0},
       depthRange:{value:new T.Vector2(1/camera.near,1/camera.far)},jitterDelta:{value:new T.Vector2()},
     });
     this.air=program(u,air);
@@ -228,6 +229,7 @@ export class Atmosphere extends Pass {
     u.hdr.value=read.texture;
     u.sceneZ.value=this.ao.beautyRenderTarget.depthTexture;
     u.solarDepth.value=this.sun.shadow.map.depthTexture;
+    u.dark.value=this.sun.userData.night ? 1 : 0;
     u.late.value=this.sun.position.y<.4 ? 1:0;
     u.dt.value=Math.min(.12,dt);
     u.history.value=this.history[0].texture;

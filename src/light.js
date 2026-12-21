@@ -4,11 +4,17 @@ import { postProcessing } from './post.js';
 import { displayMode, sizeFor } from './display.js';
 import { mobile } from './device.js';
 import { json, unpack } from './assets.js';
+import { twilight } from './night-sky.js';
+import { streetLighting } from './street-light.js';
 import { irradiance } from './irradiance.js';
 
 // Normalize the sky separately from the solar disc. Direct sunlight is
 // integrated by the shadowed light, not a second time by the environment.
 async function panorama(name, field) {
+  if (name==='night') {
+    const {elevation,azimuth}=await field;
+    return {texture:twilight(),altitude:elevation,angle:0,bearing:azimuth};
+  }
   const src = './finishes/' + name;
   const [{ w,h,u,v,median },buffer, {elevation,azimuth}] = await Promise.all([
     json(src+'.json'),unpack(src+'.bin'),field,
@@ -34,9 +40,9 @@ async function panorama(name, field) {
       // Compress cloud highlights separately so the solar disc is the
       // primary bloom source. Low-angle light loses more blue in haze.
       const knee=1/(1+Math.max(0,green-.9)*(name==='gold' ? .50:.18));
-      linear[k] = half(Math.min(22,red*knee*(1+.17*dusk)+.18*blend));
-      linear[k+1] = half(Math.min(22,green*knee*(1-.16*dusk)+.195*blend));
-      linear[k+2] = half(Math.min(22,blue*knee*(1-.52*dusk)+.145*blend));
+      linear[k] = half(Math.min(22,red*knee*(1+.34*dusk)+.18*blend));
+      linear[k+1] = half(Math.min(22,green*knee*(1-.37*dusk)+.195*blend));
+      linear[k+2] = half(Math.min(22,blue*knee*(1-.74*dusk)+.145*blend));
       linear[k+3] = one;
     }
   }
@@ -54,7 +60,7 @@ async function panorama(name, field) {
         const flux=18*disc+1.5*Math.exp(-d/.012);
         const i=(y*w+x)*4;
         for (let c=0;c<3;c++) {
-          const tint=c===0 ? 1 : c===1 ? .63 : .29;
+          const tint=c===0 ? 1 : c===1 ? .43 : .135;
           linear[i+c]=half(T.DataUtils.fromHalfFloat(linear[i+c])+flux*tint);
         }
       }
@@ -80,7 +86,8 @@ export function makeRenderer(canvas) {
 }
 
 export function daylight(scene, camera, renderer) {
-  const field = irradiance(scene);
+  const lamps = streetLighting(scene);
+  const field = irradiance(scene,lamps.uniforms);
   const sun = new SunLight();
   sun.castShadow = true;
   sun.shadow.normalBias = .034;
@@ -102,7 +109,7 @@ export function daylight(scene, camera, renderer) {
     type:floating ? T.HalfFloatType : T.UnsignedByteType, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter,
   });
   const cube = new T.CubeCamera(1,275,probe);
-  const reflection = {map:{value:null},ready:{value:0},evening:{value:0}};
+  const reflection = {map:{value:null},ready:{value:0},evening:{value:0},night:lamps.uniforms.afterDark};
   let refreshProbe = true, face = 0;
   if (mobile) {
     cube.coordinateSystem = renderer.coordinateSystem;
@@ -142,6 +149,9 @@ export function daylight(scene, camera, renderer) {
       post.reset();
     }
   }
+  // The high preset also meters scene luminance. Match its dark adaptation
+  // on the direct rendering path without lifting the whole daylight curve.
+  const nightExposure=()=>high && floating ? 1.72 : 2.34;
   function resize() {
     if (!innerWidth || !innerHeight) return;
     const {width,height,limited}=sizeFor(high,scale,limit);
@@ -165,19 +175,25 @@ export function daylight(scene, camera, renderer) {
     },
     prepare:field.update,
     stream:field.stream,
-    async setSky(gold,point,distant) {
-      const key = gold ? 'gold' : 'sun';
+    async setSky(key,point,distant) {
+      const gold=key==='gold',night=key==='night';
       const gi = field.select(key,point,distant);
-      const {texture,angle,altitude,bearing} = await (mobile ? panorama(key,gi) : skies[key] ??= panorama(key,gi));
-      await gi;
+      const sky = mobile ? panorama(key,gi) : skies[key] ??= panorama(key,gi);
+      const [{texture,angle,altitude,bearing},lighting] = await Promise.all([sky,gi,lamps.select(night)]);
       sun.position.set(Math.cos(bearing)*Math.cos(altitude),Math.sin(altitude),Math.sin(bearing)*Math.cos(altitude));
-      if (gold) sun.color.setRGB(1,.484,.172);
+      // Match the linear RGB and intensity used for each indirect bake.
+      // At night the directional term approximates the brighter western sky.
+      sun.userData.night=night;
+      if (night) sun.color.setRGB(.38,.60,1);
+      else if (gold) sun.color.setRGB(1,.361,.104);
       else sun.color.set(0xffe3ba);
-      sun.intensity = gold ? 7.6 : 6.6;
-      field.setSun(sun);
-      reflection.evening.value = gold ? .53 : 0;
-      fill.intensity = gold ? .46 : .42;
-      scene.fog.color.set(gold ? 0xe2c9b3 : 0xb8d1dd);
+      sun.intensity = night ? .145 : gold ? 7.6 : 6.6;
+      field.setSun(sun,lighting.range);
+      reflection.evening.value = night ? 1 : gold ? .53 : 0;
+      fill.color.set(night ? 0xa2c5ff : 0xb1d7ff);
+      fill.groundColor.set(night ? 0x8d8176 : 0xf4cda2);
+      fill.intensity = night ? .09 : gold ? .425 : .42;
+      scene.fog.color.set(night ? 0x243651 : gold ? 0xeabda1 : 0xb8d1dd);
       // PMREM mip zero is the sharp HDR sky in r187. Sharing it avoids a
       // second 1024² cubemap, and the source panorama can be released.
       if (mobile) {
@@ -190,10 +206,10 @@ export function daylight(scene, camera, renderer) {
         reflection.ready.value = 0;
       }
       scene.environment = scene.background = skyTarget?.texture ?? texture;
-      scene.backgroundIntensity = gold ? .66 : .69;
-      scene.environmentIntensity = gold ? .17 : .265;
+      scene.backgroundIntensity = night ? .048 : gold ? .59 : .69;
+      scene.environmentIntensity = night ? .057 : gold ? .16 : .265;
       scene.environmentRotation.y = scene.backgroundRotation.y = angle - bearing;
-      renderer.toneMappingExposure = gold ? 1.12 : 1.04;
+      renderer.toneMappingExposure = night ? nightExposure() : gold ? 1.08 : 1.04;
       invalidate(true);
     },
     display:()=>display,
@@ -206,6 +222,7 @@ export function daylight(scene, camera, renderer) {
       aa=mode;
       scale=resolution;
       high = value;
+      if (sun.userData.night) renderer.toneMappingExposure=nightExposure();
       scene.fog.near = distant ? 48 : 39;
       scene.fog.far = distant ? 745 : 555;
       sun.shadow.camera.far = distant ? 240 : 175;

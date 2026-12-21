@@ -9,11 +9,11 @@ from embreex.mesh_construction import TriangleMesh
 import numpy as np
 
 if __package__:
-    from .bounce import (W, H, RAW, LIGHTS, BOUNCES, log, mesh, sunlight, terrain,
+    from .bounce import (W, H, RAW, LIGHTS, BOUNCES, radiance_range, log, mesh, sunlight, terrain,
                         occluders, detailed_facade, opaque_building)
     from .transport import DiffuseTransport
 else:
-    from bounce import (W, H, RAW, LIGHTS, BOUNCES, log, mesh, sunlight, terrain,
+    from bounce import (W, H, RAW, LIGHTS, BOUNCES, radiance_range, log, mesh, sunlight, terrain,
                         occluders, detailed_facade, opaque_building)
     from transport import DiffuseTransport
 
@@ -112,7 +112,7 @@ def bake(bounces=BOUNCES,dest=OUT, *, gold_only=False):
     # UV offsets, orthographic depth origin, and array layer per projection.
     layout = {}
     depth = np.full((H,W,4),255,'u1')
-    illumination = np.zeros((2,LAYERS,H,W,4),'u1')
+    illumination = np.zeros((len(LIGHTS),LAYERS,H,W,4),'u1')
     all_samples, all_normals, records = [],[],[]
     count = 0
     for e in entries:
@@ -126,7 +126,8 @@ def bake(bounces=BOUNCES,dest=OUT, *, gold_only=False):
     positions = np.concatenate(all_samples)
     normals = np.concatenate(all_normals)
     log(count,'surface points')
-    result = np.empty((count,7),'f4')
+    channels = 3*len(LIGHTS)
+    result = np.empty((count,channels+1),'f4')
     phase = np.arange(SAMPLES,dtype='f4')*2.399963
     strata = np.arange(SAMPLES,dtype='f4')
 
@@ -142,29 +143,31 @@ def bake(bounces=BOUNCES,dest=OUT, *, gold_only=False):
         rays = (np.sqrt(1-radius2)[:,:,None]*n[:,None] +
                 (radius*np.cos(az))[:,:,None]*u[:,None]+(radius*np.sin(az))[:,:,None]*v[:,None])
         d,light = tracer.trace(np.repeat(positions[ids],SAMPLES,axis=0),rays.reshape(-1,3),rng,far=135.)
-        result[ids,:6] = light.reshape(-1,SAMPLES,6).mean(1)
+        result[ids,:channels] = light.reshape(-1,SAMPLES,channels).mean(1)
         sky = rays[:,:,1]>0.
-        result[ids,6] = (sky & (d.reshape(-1,SAMPLES)>=135.)).sum(1)/np.maximum(1,sky.sum(1))
+        result[ids,channels] = (sky & (d.reshape(-1,SAMPLES)>=135.)).sum(1)/np.maximum(1,sky.sum(1))
     batch = np.array_split(np.arange(count),count//2048+1)
     with ThreadPoolExecutor(8) as pool:
         for i,_ in enumerate(pool.map(trace,batch)):
             if i%100==0:
                 log('facade',i,'/',len(batch))
+    gains = [2./radiance_range(key) for key in LIGHTS]
     for e,span,mask,z in records:
         layer,x,y = e['layer'], e['x0'], e['y0']
         h,w = z.shape
-        img = np.zeros((h*w,7),'f4')
+        img = np.zeros((h*w,channels+1),'f4')
         img[mask] = result[span]
-        smooth = denoise(img.reshape(h,w,7),z)
-        for k in range(1 if gold_only else 0, 2):
+        smooth = denoise(img.reshape(h,w,channels+1),z)
+        for k in range(len(LIGHTS))[tracer.active]:
             field = illumination[k,layer,y:y+h,x:x+w]
-            field[:,:,:3] = np.round(255*np.sqrt(np.clip(smooth[:,:,3*k:3*k+3]*2.,0,1)))
-            field[:,:,3] = np.round(255*np.clip(smooth[:,:,6],0,1))
+            field[:,:,:3] = np.round(255*np.sqrt(np.clip(smooth[:,:,3*k:3*k+3]*gains[k],0,1)))
+            field[:,:,3] = np.round(255*np.clip(smooth[:,:,channels],0,1))
         # Integer metres plus a fractional byte. Bilinear filtering preserves
         # the combined depth, also when crossing an integer metre boundary.
         depth[y:y+h,x:x+w,layer*2] = np.floor(z).astype('u1')
         depth[y:y+h,x:x+w,layer*2+1] = np.round(255*(z%1)).astype('u1')
-    for name,atlas in [('wall-depth',depth),('sun-wall',illumination[0]),('gold-wall',illumination[1])]:
+    outputs = [(key+'-wall',atlas) for key, atlas in zip(LIGHTS,illumination)]
+    for name,atlas in [('wall-depth',depth), *outputs]:
         if gold_only and name != 'gold-wall':
             continue
         data = gzip.compress(atlas.tobytes(),compresslevel=4,mtime=0)

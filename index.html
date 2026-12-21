@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#162e34">
-<meta name="description" content="Walk through UBC Vancouver in Three.js, from Main Mall to the Rose Garden. Explore 22 starting locations with daytime and evening light. Independent project.">
+<meta name="description" content="Walk through UBC Vancouver in Three.js, from Main Mall to the Rose Garden. Explore 22 starting locations in daylight, at sunset or at night. Independent project.">
 <link rel="icon" href="data:,">
 <title>UBC Vancouver · 校园漫步</title>
 <link rel="stylesheet" href="./src/style.css">
@@ -13,6 +13,7 @@
 <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
   <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
   <symbol id="evening" viewBox="0 0 24 24"><path d="M2 17h20M5 21h14M7 17a5 5 0 0 1 10 0M3 9l2 2m14 0 2-2M12 2v6m-3-3 3 3 3-3"/></symbol>
+  <symbol id="night" viewBox="0 0 24 24"><path d="M20.8 14.1a9 9 0 1 1-10.9-10.9 7 7 0 0 0 10.9 10.9Z"/><path d="M17 3.5V8m-2.25-2.25h4.5"/></symbol>
   <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
   <symbol id="silent" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></symbol>
   <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4M3 15v4q0 2 2 2h4m6 0h4q2 0 2-2v-4"/></symbol>
@@ -41,9 +42,10 @@
   <form id="launch">
     <div class="menu-heading"><h1>校园漫步</h1><button id="resume" type="button" hidden>继续漫步 <svg><use href="#go"/></svg></button></div>
     <div class="row"><label for="spawn">起点</label><span class="select-box"><select id="spawn"></select></span></div>
-    <div class="row"><b>时段</b><div class="pills" role="group" aria-label="时段">
+    <div class="row"><b>时段<span id="start-time" aria-live="polite"></span></b><div class="pills" role="group" aria-label="时段">
       <button type="button" data-light="sun"><svg><use href="#sun"/></svg>日间</button>
-      <button type="button" data-light="gold"><svg><use href="#evening"/></svg>傍晚</button>
+      <button type="button" data-light="gold" title="傍晚 20:15"><svg><use href="#evening"/></svg>傍晚</button>
+      <button type="button" data-light="night" title="夜晚 22:30"><svg><use href="#night"/></svg>夜晚</button>
     </div></div>
     <div class="menu-graphics">
       <div class="row"><b>画质</b><div class="pills" role="group" aria-label="画质">
@@ -68,7 +70,7 @@
   <header>
     <div id="brand"><strong>UBC</strong><span>VANCOUVER</span></div>
     <div class="glass tools">
-      <button id="sky" title="切换到傍晚光线" aria-label="切换到傍晚光线"><svg><use href="#sun"/></svg></button>
+      <button id="sky" title="切换到傍晚 20:15" aria-label="切换到傍晚 20:15"><svg><use href="#sun"/></svg></button>
       <button id="audio" title="开启声音" aria-label="开启声音"><svg><use href="#silent"/></svg></button>
       <button id="options" title="漫步设置" aria-label="漫步设置"><svg><use href="#settings"/></svg></button>
       <button id="full" title="全屏" aria-label="全屏"><svg><use href="#expand"/></svg></button>

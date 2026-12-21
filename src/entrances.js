@@ -6,9 +6,43 @@ const portal = [
   [54.197,87.371,-50.636], [46.873,87.371,-64.410],
 ];
 
+// The glass doors in the west vestibule are behind the pendant, between
+// two stone jambs. The side balustrades are glass too, but face the street.
+export const vestibuleLight = /* glsl */ `
+  vec3 barberLobby(vec3 p, vec3 toEye) {
+    vec3 local = p - vec3(${portal[0].join(',')});
+    vec2 inward = vec2(.882948,-.469472);
+    float depth = dot(local.xz,inward);
+    vec2 jamb = vec2(-inward.y,inward.x);
+    float u = dot(local.xz,jamb);
+    if (abs(u)>1.86 || depth<.12 || depth>.72 || local.y < -3.16 || local.y>.67)
+      return vec3(0.);
+
+    // Project the line of sight into the hall. The ceiling spots, side
+    // walls and lower timber panels move at different rates as we pass.
+    float facing = max(.12,-dot(toEye.xz,inward));
+    vec2 ray = -vec2(dot(toEye.xz,jamb),toEye.y)/facing;
+    float side = (2.45-sign(ray.x)*u)/max(.02,abs(ray.x));
+    float ceiling = (.64-local.y)/max(.015,ray.y);
+    float d = max(0.,min(5.-depth,min(side,ceiling)));
+    vec2 hit = vec2(u,local.y)+d*ray;
+    float lights = smoothstep(.54,.62,hit.y);
+    float downlight = length(vec2(abs(hit.x)-1.26,depth+d-2.8));
+    float plaster = .12 + .14*smoothstep(-2.25,-1.9,hit.y);
+    float recess = 1.-.68*(1.-smoothstep(1.05,1.18,abs(hit.x)))*
+                    (1.-smoothstep(-.44,-.32,hit.y));
+    float pool = exp2(-.8*downlight*downlight);
+    float lamp = lights*(1.-smoothstep(.095,.16,downlight));
+    return vec3(1.,.63,.31)*smoothstep(.08,.62,facing)*
+           (plaster*recess + .12*pool + lights*(.11+.38*pool) + .98*lamp);
+  }
+`;
+
 export function tagEntrances(g) {
   const ink = g.attributes.finish.array, p = g.attributes.position.array;
+  let hasPanels = false;
   for (let i=0, j=0; i<ink.length; i+=4, j+=3) {
+    if (ink[i+3]===0x81) hasPanels = true;
     if (ink[i+3]!==0 || ink[i]<168 || ink[i]>174) continue;
     const rgb = (ink[i]<<16)|(ink[i+1]<<8)|ink[i+2];
     // IBLC | Sconce and Arrival | Opal are reserved for entrance lights.
@@ -25,6 +59,7 @@ export function tagEntrances(g) {
       }
     }
   }
+  return hasPanels;
 }
 
 // Analytic, unshadowed pools of light. Only nearby pixels under the porch

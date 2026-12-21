@@ -124,7 +124,7 @@ async function groundMaterial(renderer, oakUniforms) {
   const jobs = []
   async function scan(id, file, color = false, mask = false) {
     const hardscape = /^(paving|grit|asphalt|grass)/.test(id)
-    const paired=id==='grassDetail'||id==='asphaltDetail'
+    const paired=id==='grassDetail'||id==='asphaltDetail'||id==='gritDetail'
     const url='./ground/'+file
     const tex = paired ? await texture('./mips/'+file+'.png') :
       hardscape ? await layered(url) : await texture(url)
@@ -142,10 +142,10 @@ async function groundMaterial(renderer, oakUniforms) {
   jobs.push(scan('roadRepairs', 'Repairs.png', false, true))
   await Promise.all(jobs)
 
-  // The root index needs a sampler even on WebGL2 devices limited to 16.
-  // Batch two equal-format detail maps as independent layers, retaining
+  // Reserve samplers for tree roots and streetlights on 16-unit GPUs.
+  // Batch three equal-format detail maps as independent layers, retaining
   // full resolution, repeat wrapping and separate mip chains.
-  const layers = [textures.grassDetail.value, textures.asphaltDetail.value]
+  const layers = [textures.grassDetail.value, textures.asphaltDetail.value, textures.gritDetail.value]
   function combine(layers) {
     const {width, height} = layers[0].image
     const layer = 4 * width * height
@@ -173,15 +173,16 @@ async function groundMaterial(renderer, oakUniforms) {
     return detail
   }
   const detail=combine(layers)
-  original.grassDetail=original.asphaltDetail=refine(async priority=>{
-    // On iOS both final layers are the 512 px mips already combined above.
+  original.grassDetail=original.asphaltDetail=original.gritDetail=refine(async priority=>{
+    // On iOS all final layers are the 512 px mips already combined above.
     if (mobile) return
-    const maps=await Promise.all(['grass','asphalt'].map(id=>texture('./ground/'+id+'-detail.jpg',priority)))
+    const maps=await Promise.all(['grass','asphalt','grit'].map(id=>texture('./ground/'+id+'-detail.jpg',priority)))
     const next=combine(maps)
     textures.surfaceDetail.value.dispose()
     textures.surfaceDetail.value=next
   })
   delete textures.grassDetail
+  delete textures.gritDetail
   delete textures.asphaltDetail
   textures.surfaceDetail = { value:detail }
 
@@ -217,7 +218,7 @@ const groundShader = /* glsl */ `
 varying vec4 vGround;
 uniform sampler2D grassColor, mulchColor, mulchDetail;
 uniform highp sampler2DArray surfaceDetail;
-uniform sampler2D pavingColor, pavingDetail, gritColor, gritDetail;
+uniform sampler2D pavingColor, pavingDetail, gritColor;
 uniform sampler2D asphaltColor, roadRepairs, roadCondition;
 uniform float waterTime;
 uniform vec4 oakRect;
@@ -383,7 +384,7 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope) {
     if (k == 16) {
       vec2 uv = local * .812 + pick;
       albedo = textureGrad(gritColor, uv, sx * .812, sy * .812).rgb * vec3(1.04, 1.12, 1.22);
-      detail = textureGrad(gritDetail, uv, sx * .812, sy * .812).rgb;
+      detail = textureGrad(surfaceDetail, vec3(uv,2.), sx * .812, sy * .812).rgb;
     } else {
       vec2 uv = (floor(pick * 6.) + .053 + .894 * local) / 6.;
       albedo = textureGrad(pavingColor, uv, sx * .149, sy * .149).rgb * vec3(1.095, 1.16, 1.30);
@@ -393,13 +394,13 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope) {
     vec2 uv = rotateUV * g * .242 + .11 * vec2(coarse, medium);
     vec2 ax = rotateUV * gx * .242, ay = rotateUV * gy * .242;
     float fines = textureGrad(gritColor, uv, ax, ay).g - .199;
-    vec3 aggregate = textureGrad(gritDetail, uv, ax, ay).rgb;
+    vec3 aggregate = textureGrad(surfaceDetail, vec3(uv,2.), ax, ay).rgb;
     vec2 grit = aggregate.xy * 2. - 1.;
     // Loose grains use a second physical scale, fixed in world space
     // across the brick seams. Only sample them while they resolve.
     vec3 sand = vec3(.5, .5, .769);
     if (closeUp > 0.) {
-      sand = textureGrad(gritDetail, g * .713 + .27, gx * .713, gy * .713).rgb;
+      sand = textureGrad(surfaceDetail, vec3(g * .713 + .27,2.), gx * .713, gy * .713).rgb;
     }
     vec2 grainSlope = (sand.xy * 2. - 1.) * closeUp;
     float pebble = smoothstep(.042, .142, fines + .35 * (sand.z - .769)) * closeUp;
@@ -472,13 +473,13 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope) {
   } else if (k == 18 || k == 19) {
     // Ponds and open water reflect the same HDR sky as the glazing.
     vec2 uv = p * .57;
-    vec2 roll = textureGrad(gritDetail, uv + waterTime * vec2(.021, .014), dx*.57, dy*.57).xy;
-    vec2 wind = textureGrad(gritDetail, uv * .63 - waterTime * vec2(.013, .018), dx*.36, dy*.36).xy;
+    vec2 roll = textureGrad(surfaceDetail, vec3(uv + waterTime * vec2(.021, .014),2.), dx*.57, dy*.57).xy;
+    vec2 wind = textureGrad(surfaceDetail, vec3(uv * .63 - waterTime * vec2(.013, .018),2.), dx*.36, dy*.36).xy;
     slope = (roll + wind - 1.) * .13 + sin(p * 2. + waterTime) * .021;
     albedo = k == 18 ? vec3(.024,.081,.076) : vec3(.014,.058,.084);
     finishRoughness = .16;
   } else {
-    vec3 detail = textureGrad(gritDetail, p/1.51, dx/1.51, dy/1.51).rgb;
+    vec3 detail = textureGrad(surfaceDetail, vec3(p/1.51,2.), dx/1.51, dy/1.51).rgb;
     albedo = textureGrad(gritColor, p/1.51, dx/1.51, dy/1.51).rgb;
     albedo *= k == 9 ? vec3(1.82,1.84,1.66) : vec3(.84,.78,.66);
     albedo *= .88 + age*.28 - .23*bank;

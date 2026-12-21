@@ -1,6 +1,6 @@
 import places from './starts.json'
 import { recovery } from './device.js'
-import { displayInputs, preferences, savePreferences } from './display.js'
+import { displayInputs, periods, preferences, savePreferences } from './display.js'
 import './menu.css'
 
 const $=id=>document.getElementById(id)
@@ -17,14 +17,14 @@ const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('st
   syncDisplay(draft)
 })
 function update() {
-  const {gold,high,range,place}=draft
+  const {light,high,range,place}=draft
   const name=places[place][0]
   spawn.value=String(place)
   $('start-name').textContent=name
   $('start-name').classList.toggle('long-name',name.length>20)
   $('start-zh').textContent=places[place][1]
   $('place-count').textContent=String(place+1).padStart(2,'0')+' / '+places.length
-  const light=gold?'gold':'sun'
+  $('start-time').textContent=periods[light].time
   for (const button of choices) {
     const {light:time,quality,distance}=button.dataset
     button.setAttribute('aria-pressed',String(time===light||quality===(high?'high':'low')||distance===range))
@@ -51,14 +51,14 @@ $('prev-place').onclick=()=>changePlace(draft.place-1)
 spawn.onchange=()=>changePlace(Number(spawn.value))
 for (const button of choices) button.onclick=()=>{
   const {light,quality,distance}=button.dataset
-  if (light) draft.gold=light==='gold'
+  if (light) draft.light=light
   if (quality) draft.high=quality==='high'
   if (distance) draft.range=distance
   update()
 }
 function openMenu(options,back) {
-  const {high,range,gold,aa,scale,place}=options
-  draft={high,range,gold,aa,scale,place:places[place]?place:2}
+  const {high,range,light,aa,scale,place}=options
+  draft={high,range,light,aa,scale,place:places[place]?place:2}
   resume=back
   $('resume').hidden=!back
   $('hud').hidden=true

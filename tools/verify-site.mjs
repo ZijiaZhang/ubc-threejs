@@ -2,6 +2,7 @@
 // visits a small subset of these tiles, especially in the south of campus.
 import { readFileSync, statSync } from 'node:fs'
 import assert from 'node:assert/strict'
+import { gunzipSync } from 'node:zlib'
 import { scanParts } from '../src/scan-parts.js'
 import { mobileMaps, mobileParts } from '../src/mobile-maps.js'
 import { oakParts } from '../src/oak-codec.js'
@@ -31,7 +32,7 @@ for (const path of ['index.html','credits.html','compare/index.html','places.jso
   'ground/cells/base.bin','finishes/scans.json','finishes/walls.json']) check(path)
 const starts=JSON.parse(readFileSync('src/starts.json'))
 assert.deepEqual(starts,read('places.json').places.map(p=>[p.name,p.zh]))
-for(const i of starts.keys()) for(const light of ['sun','gold']) check('menu/'+light+'-'+i+'.webp')
+for(const i of starts.keys()) for(const light of ['sun','gold','night']) check('menu/'+light+'-'+i+'.webp')
 const buildings=read('buildings/horizon/index.json')
 for (const {uid} of read('buildings/index.json')) {
   check('buildings/'+uid+'.bin')
@@ -68,6 +69,14 @@ const field=read('finishes/field/index.json')
 for(const key of ['sun','gold']) {
   check('finishes/'+key+'.json')
   check('finishes/'+key+'.bin')
+}
+// Night uses a generated sky and its own light field.
+const lamps=read('finishes/street-lamps.json')
+check('finishes/lamp-depth.bin')
+assert(lamps.length>0 && lamps.length<=1024)
+assert.equal(gunzipSync(readFileSync(root+'/finishes/lamp-depth.bin')).length,lamps.length*128*128)
+assert.equal(field.gi.nightRange,4)
+for(const key of ['sun','gold','night']) {
   const prefix='finishes/field/'+key+'-'
   check(prefix+'base.bin')
   for (let i=0;i<16;i++) check(prefix+'g'+i+'.bin')

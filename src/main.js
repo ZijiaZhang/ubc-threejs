@@ -51,6 +51,7 @@ export async function init(options,openMenu) {
   const sound = new Soundscape();
   const state = {
     ...options, busy:true, baked:params.get('bake')!=='off',
+    get gold() { return this.light==='gold'; },
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
   light.quality(state.high,state.distant,state.aa,state.scale);
@@ -71,7 +72,7 @@ export async function init(options,openMenu) {
     $('status').textContent='图形渲染已中断';
     $('retry').textContent=point ? '用流畅画质回到原位' : '用流畅画质重新载入';
     $('retry').hidden=false;
-    $('retry').onclick=()=>retryAt(state.place,state.gold,point);
+    $('retry').onclick=()=>retryAt(state.place,state.light,point);
   });
   progress(10,'读取地形与植被');
   const data=await json('./places.json');
@@ -89,7 +90,7 @@ export async function init(options,openMenu) {
     createGround(scene,renderer),createProps(scene,renderer,light.reflection,light.attach),
     createBuildings(scene,renderer,light.reflection,camera),createTrees(scene,renderer,camera),
     createGardenBeds(scene,camera),
-    light.setSky(state.gold,first,state.distant)
+    light.setSky(state.light,first,state.distant)
   ]);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
@@ -156,9 +157,9 @@ export async function init(options,openMenu) {
   function reveal() {
     if (failed) return;
     beds.update();
-    horizon.update(camera.position,state.gold);
+    horizon.update(camera.position,state.light);
     light.invalidate(true);
-    props.reflect(camera,state.high,state.gold);
+    props.reflect(camera,state.high,state.light);
     light.draw();
     progress(100,'准备就绪');
     $('hud').hidden = false;
@@ -205,13 +206,13 @@ export async function init(options,openMenu) {
       reveal();
     } catch (error) { fail(error); }
   }
-  async function changeSky() {
+  async function changeSky(next) {
     if (state.busy) return;
     show('读取附近的光照');
-    state.gold = !state.gold;
+    state.light = next;
     try {
       await pending;
-      await light.setSky(state.gold,{x:view.position.x,z:view.position.z,yaw:view.yaw},state.distant);
+      await light.setSky(state.light,{x:view.position.x,z:view.position.z,yaw:view.yaw},state.distant);
       trees.update(camera.position,state.distant);
       reveal();
     } catch(error) { fail(error); }
@@ -234,13 +235,13 @@ export async function init(options,openMenu) {
     show('正在准备漫步');
     sound.setEnabled(restoreAudio);
     await pending;
-    const oldHigh=state.high,oldDistance=state.distant,oldGold=state.gold;
+    const oldHigh=state.high,oldDistance=state.distant,oldLight=state.light;
     Object.assign(state,options);
     if (oldHigh!==state.high || oldDistance!==state.distant)
       light.quality(state.high,state.distant,state.aa,state.scale);
     else light.graphics(state.aa,state.scale);
     const destination=places[state.place]??places[2];
-    if (state.gold!==oldGold) await light.setSky(state.gold,destination,state.distant);
+    if (state.light!==oldLight) await light.setSky(state.light,destination,state.distant);
     input.refresh();
     await go(destination,true);
   }
@@ -293,8 +294,8 @@ export async function init(options,openMenu) {
     }
     if (trees.update(camera.position,state.distant)) light.invalidate();
     if (beds.update()) light.invalidate();
-    horizon.update(camera.position,state.gold);
-    props.reflect(camera,state.high,state.gold);
+    horizon.update(camera.position,state.light);
+    props.reflect(camera,state.high,state.light);
     light.draw();
     if (mobile) {
       const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);

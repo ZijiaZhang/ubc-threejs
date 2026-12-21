@@ -1,4 +1,4 @@
-import { displayInputs, savePreferences } from './display.js';
+import { displayInputs, periods, savePreferences } from './display.js';
 const $ = id => document.getElementById(id);
 const icon = (id,symbol,title) => {
   const el = $(id);
@@ -48,11 +48,17 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     }
   };
   function skyIcon() {
-    if (state.gold) icon('sky','evening','切换到白天光线');
-    else icon('sky','sun','切换到傍晚光线');
+    const current=periods[state.light], next=periods[current.next];
+    icon('sky',current.icon,('切换到'+next.label+' '+next.time).trim());
   }
   skyIcon();
-  $('sky').onclick=async()=>{await changeSky();skyIcon();};
+  $('sky').onclick=async()=>{
+    if (state.busy) return;
+    await changeSky(periods[state.light].next);
+    skyIcon();
+    const {label,time}=periods[state.light];
+    hint(time ? label+' · '+time : label);
+  };
   if (!document.fullscreenEnabled) $('full').hidden=true;
   $('full').onclick=async()=>{
     try {

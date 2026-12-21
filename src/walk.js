@@ -56,8 +56,10 @@ export function walker(camera, world, walls) {
     if (previous != null && (y-previous>.36 || previous-y>.54)) return;
     return {y,surface:hit && y-hit.y<.04 ? hit.surface : 'stone'};
   }
-  function move(x,z,spawn) {
-    const underfoot = floor(x,z,spawn ? null : floorY);
+  function move(x,z,spawn,landing) {
+    // Elevated entrances have paving above the surveyed terrain. Use
+    // the landing height as a search hint, still requiring a walkable hit.
+    const underfoot = floor(x,z,spawn ? landing : floorY);
     if (!underfoot) return false;
     floorY = underfoot.y;
     surface = underfoot.surface;
@@ -65,7 +67,7 @@ export function walker(camera, world, walls) {
     return true;
   }
   function enter(place) {
-    let found = move(place.x,place.z,true);
+    let found = move(place.x,place.z,true,place.landing);
     // A mapped destination may be occupied by a seat, planter or pole.
     for (let r=.6; !found && r<16; r+=.6) {
       for (let i=0;i<16 && !found;i++) {

@@ -8,10 +8,10 @@ import numpy as np
 from embreex.rtcore_scene import EmbreeScene
 from scipy.ndimage import gaussian_filter
 if __package__:
-    from .bounce import W, H, RAW, LIGHTS, BOUNCES, log, mesh, terrain, occluders, sunlight
+    from .bounce import W, H, RAW, LIGHTS, BOUNCES, radiance_range, log, mesh, terrain, occluders, sunlight
     from .transport import DiffuseTransport
 else:
-    from bounce import W, H, RAW, LIGHTS, BOUNCES, log, mesh, terrain, occluders, sunlight
+    from bounce import W, H, RAW, LIGHTS, BOUNCES, radiance_range, log, mesh, terrain, occluders, sunlight
     from transport import DiffuseTransport
 
 # Four array slices share the campus field's sampler, including a one-row
@@ -55,7 +55,8 @@ def points():
 def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
     origins = points()
     valid = np.flatnonzero(origins[:,1]>-5)
-    field = np.zeros((ROWS*W,7),'f4')
+    channels = 3*len(LIGHTS)
+    field = np.zeros((ROWS*W,1+channels),'f4')
     world = EmbreeScene()
     geo, colors = mesh(world,nearby(chain(terrain(),occluders())))
     world.run(origins[valid[:1]],np.float32([[0,1,0]]))
@@ -77,14 +78,14 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
         # The path tracer accounts for bounced skylight. Reserve alpha
         # for the unoccluded fraction of direct sky only.
         field[ids,0] = 1.-seen.reshape(-1,COUNT).mean(1)
-        field[ids,1:] = energy.reshape(-1,COUNT,6).mean(1)
+        field[ids,1:] = energy.reshape(-1,COUNT,channels).mean(1)
 
     parts = np.array_split(valid,len(valid)//4096+1)
     with ThreadPoolExecutor(8) as pool:
         for i,_ in enumerate(pool.map(trace,parts)):
             if i%100==0:
                 log('ground',i,'/',len(parts))
-    field = field.reshape(ROWS,W,7)
+    field = field.reshape(ROWS,W,1+channels)
     # Keep the high-contrast contact component local, filter Monte Carlo
     # noise from the lower-frequency diffuse bounce over a wider area.
     field[:,:,0] = gaussian_filter(field[:,:,0],.83)
@@ -94,7 +95,7 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
         pix = np.empty((ROWS,W,4),'u1')
         for c in range(3):
             channel = gaussian_filter(field[:,:,1+3*i+c],1.48)
-            pix[:,:,c] = np.round(255*np.sqrt(np.clip(channel*4.,0,1)))
+            pix[:,:,c] = np.round(255*np.sqrt(np.clip(channel*(4./radiance_range(key)),0,1)))
         pix[:,:,3] = np.round(255*field[:,:,0].clip(0,1))
         wide = np.pad(pix,((1,1),(0,0),(0,0)),mode='edge')
         data = b''.join(wide[i*(H-2):i*(H-2)+H].tobytes() for i in range(TILES))

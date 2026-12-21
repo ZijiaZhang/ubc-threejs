@@ -220,13 +220,14 @@ function bank(key,meta,reuse) {
   }
 
   const [azimuth,elevation]=meta.gi.lights[key].map(T.MathUtils.degToRad);
-  return {key,tex,azimuth,elevation,near,stream,coverage,slots:pool?.slots,retire};
+  return {key,tex,azimuth,elevation,range:key==='night' ? meta.gi.nightRange??1 : 1,near,stream,coverage,slots:pool?.slots,retire};
 }
 
 export function fieldStream(uniforms) {
   const cache={},charts=new Map();
   let current,pending,revision=0;
-  const metadata=json(root+'index.json').then(meta=>{
+  // Keep a cached two-preset index from being reused for a night launch.
+  const metadata=json(root+'index.json?lights=3').then(meta=>{
     const {gi,ground,axes,step,facades}=meta;
     uniforms.campusGrid.value.set(...gi.origin,1/(gi.step*WIDTH),1/(gi.step*HEIGHT));
     uniforms.pavementGrid.value.set(...ground.origin,1/ground.step,ground.tiles);

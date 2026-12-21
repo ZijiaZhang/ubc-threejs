@@ -32,7 +32,7 @@ const check=async name=>{
     const gl=renderer.getContext()
     return {pos:view.position.toArray(),yaw:view.yaw,display:light.display(),
       shadow:scene.children.find(o=>o.isSunLight).shadow.mapSize.x,far:scene.fog.far,
-      high:state.high,gold:state.gold,gl:gl.getError(),lost:gl.isContextLost(),...renderer.info.memory}
+      high:state.high,light:state.light,gl:gl.getError(),lost:gl.isContextLost(),...renderer.info.memory}
   })
   console.log(name,info)
   assert.equal(info.gl,0)
@@ -81,7 +81,14 @@ try{
   await ready()
   await page.waitForTimeout(1400)
   const dusk=await check('evening')
-  assert(dusk.gold)
+  assert.equal(dusk.light,'gold')
+  await page.tap('#sky')
+  await page.waitForFunction(()=>campus.state.light==='night')
+  await ready()
+  await page.waitForTimeout(1400)
+  const night=await check('night')
+  assert.equal(night.light,'night')
+  assert.deepEqual(night.pos,dusk.pos)
   if (!apple) {
     const lost=await page.evaluate(()=>{
       const ext=campus.renderer.getContext().getExtension('WEBGL_lose_context')
@@ -96,9 +103,9 @@ try{
     assert.equal(recovered.high,false)
     assert.equal(recovered.display.aa,'off')
     assert.equal(recovered.far,555)
-    assert(recovered.gold)
-    assert(Math.abs(recovered.yaw-dusk.yaw)<.0001)
-    assert.deepEqual(recovered.pos,dusk.pos)
+    assert.equal(recovered.light,'night')
+    assert(Math.abs(recovered.yaw-night.yaw)<.0001)
+    assert.deepEqual(recovered.pos,night.pos)
   }
 }finally{
   if (errors.length) console.error(errors)
