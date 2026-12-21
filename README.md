@@ -12,6 +12,12 @@
 
 [工程学院纪念碑](https://zijiazhang.github.io/ubc-threejs/?view=cairn&light=sun) 的红色凹刻 E 与白色斜面参考了 [UBC 工程学院的正面照片](https://engineering-academicservices.sites.olt.ubc.ca/files/2025/07/Cairn-1.jpg) 和 [UBC 校友杂志的侧面照片](https://magazine.alumni.ubc.ca/sites/default/files/2020-12/7.jpg)。三面碑的底边与朝向按 [UBC 测绘数据](https://github.com/UBCGeodata/ubc-geospatial-opendata/tree/885732d332a20a59143f655c83fb15e1367ebe4d/ubcv/landscape/geojson) 里的三角混凝土轮廓和草坪开口推定，边长约 2.08 米。高度 1.98 米和字槽深度 2.5 厘米按照片估算。
 
+## 调试与内存
+
+在[主菜单](https://zijiazhang.github.io/ubc-threejs/?menu=1&debug=1)开启「调试信息」，也可以在漫步设置中开关或按 **P**。左上角显示帧率、绘制量、WebGL 资源估算、分块加载队列、解压速率和当前位置。峰值从本次页面创建渲染器起算。模型、纹理和渲染缓冲以 MiB 计，不含 CPU 副本、解码临时内存、画布和驱动开销。解压速率表示每秒解出的数据量。调试开启时，最近一次采样会定期覆盖保存在本机。网页意外退出后，可从主菜单展开「上次调试记录」查看最后成功保存的读数。
+
+在「细节与光影」中可以单独调整建筑、街具、铺砖、高清材质、植被、两种精细光照、阴影与反射。建议用相同起点、画质和路线，从「全部关闭」开始，一次只开启一项。点「完成」并开始漫步后应用并记住设置，重新载入可以释放之前的资源。「继续漫步」会保留当前场景和原有设置。用「恢复默认」重新开启所有选项。
+
 ## 比蒂生物多样性博物馆
 
 从[西侧玻璃幕墙](https://zijiazhang.github.io/ubc-threejs/?view=beaty-window)能看到悬挂的蓝鲸骨架。[正门](https://zijiazhang.github.io/ubc-threejs/?view=beaty-door)内侧第二道门略向左偏。沿玻璃走廊前往展厅另一端，绕过栏杆，沿折返坡道进入地下展厅。靠近博物馆时，可点「进入蓝鲸展厅」或按 **E**，在馆内同样可以回到门外。地图搜索「蓝鲸」或「地下展厅」可直达。
@@ -95,6 +101,7 @@ npm run dev
 - `npm run build` 在 `dist/` 生成可部署到子目录的静态站点。
 - `npm run preview` 在本地预览构建结果。
 - `npm test` 在构建后检查资源完整性及近远景玻璃分组，随后自动启动临时预览服务，用本机安装的 Chrome 进行漫游测试，截图写入 `test-results/`。
+- `npm run test:features` 验证细节开关、资源请求、调试面板、上次记录与重新载入。设置 `ENGINE=webkit` 可用桌面 WebKit 测试 iPhone 渲染路径。
 
 - `node tools/surface-test.mjs` 检查台阶、长椅、铺砖和入口灯四个机位，以及按时段加载的表面光照包。设置 `ENGINE=webkit` 可复查移动端。
 - `npm run test:museum` 验证馆内步行、折返坡道、上下楼层、玻璃反射过渡、快捷进出和卸载资源。支持 `ENGINE=webkit`。

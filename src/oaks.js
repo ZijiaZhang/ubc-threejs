@@ -7,6 +7,7 @@ import { createRoots } from './oak-roots.js'
 import { leafLighting } from './leaf-light.js'
 import { curveLowLeaves } from './leaf-curve.js'
 import { mobile } from './device.js'
+import { features } from './features.js'
 
 const source = './trees/red-oak/'
 const quality = {
@@ -117,7 +118,7 @@ function canopyShader(uniforms, leaf, depth) {
         diffuseColor *= sRGBTransferEOTF(leaf);
       `)
     if (depth) return
-    shader.fragmentShader = leafLighting(shader.fragmentShader,true)
+    shader.fragmentShader = leafLighting(shader.fragmentShader,features.plants)
       .replace('#include <lights_fragment_end>', `
         #include <lights_fragment_end>
         reflectedLight.indirectDiffuse *= 1.54;
@@ -146,13 +147,18 @@ function oakMaterial(textures, state, leaf, depth, tier) {
 }
 
 export async function createMallOaks(scene,renderer,camera) {
+  // The packed oak archive shares positions between LODs. In the lighter
+  // mode retain only the two coarse silhouettes and use leaf colour for
+  // transmission, without the vein map or close-range anchor corrections.
+  const detailed=features.plants
   const [sites,info,data,anchorData,bark,relief,foliage,detail]=await Promise.all([
     json('./trees/mall.json'),json(source+'oak.json'),unpackOak(),
-    unpack(source+'anchors.bin'),
-    scan(source+'bark.webp'),scan(source+'relief.webp'),
-    texture(source+'leaf.webp'),texture(source+'leaf-detail.webp'),
+    detailed ? unpack(source+'anchors.bin') : null,
+    scan(source+'bark.webp'),detailed ? scan(source+'relief.webp') : null,
+    texture(source+'leaf.webp'),detailed ? texture(source+'leaf-detail.webp') : null,
   ])
   for (const tex of [bark,relief,foliage,detail]) {
+    if (!tex) continue
     tex.flipY=false
     const blade=tex===foliage||tex===detail
     tex.wrapS=tex.wrapT=blade?T.ClampToEdgeWrapping:T.RepeatWrapping
@@ -178,9 +184,10 @@ export async function createMallOaks(scene,renderer,camera) {
       // iOS use the 55k branch mesh for both, including both sun cascades.
       if (mobile && !leaf && i===0) return
       const tier=leaf?i+1:i
+      if (!detailed && tier<2) return
       const geo=geometry(data,surface)
       // A single invisible level must not pin the whole oak library.
-      if (mobile) for (const a of [geo.index,...Object.values(geo.attributes)]) {
+      if (mobile || !detailed) for (const a of [geo.index,...Object.values(geo.attributes)]) {
         if (a.array.buffer===data) a.array=a.array.slice()
       }
       if(leaf) leafGeometry(geo,i===0?new Int16Array(anchorData):null)
@@ -188,8 +195,9 @@ export async function createMallOaks(scene,renderer,camera) {
       staticPlant(geo)
       const uniforms={walkerEye:{value:camera.position},oakTime:time,boundaries:{value:new T.Vector4()}}
       const material=oakMaterial(textures,uniforms,leaf,false,tier)
+      const nearest=detailed ? tier===1 && (leaf||mobile) : tier===2
       sections.push({
-        leaf,tier,first:tier===1 && (leaf||mobile) ? 0 : tier,last:tier+1,limits:uniforms.boundaries.value,
+        leaf,tier,first:nearest ? 0 : tier,last:tier+1,limits:uniforms.boundaries.value,
         geometry:geo,material,depth:mobile?null:oakMaterial(textures,uniforms,leaf,true,tier),
       })
       if (mobile) {
@@ -197,7 +205,7 @@ export async function createMallOaks(scene,renderer,camera) {
         // instance transforms and the paired fade thresholds differ.
         const shadow={...uniforms,boundaries:{value:new T.Vector4()}}
         sections.push({
-          leaf,tier,first:tier-1,last:tier,limits:shadow.boundaries.value,shadowOnly:true,
+          leaf,tier,first:nearest ? 0 : tier-1,last:tier,limits:shadow.boundaries.value,shadowOnly:true,
           geometry:geo,material,depth:oakMaterial(textures,shadow,leaf,true,tier),
         })
       }
@@ -276,14 +284,15 @@ export async function createMallOaks(scene,renderer,camera) {
     }
     return true
   }
-  const scatter=createLitter(scene,foliage,trunks)
-  const roots=createRoots(scene,bark,relief,trunks)
+  const scatter=detailed && createLitter(scene,foliage,trunks)
+  const roots=detailed && createRoots(scene,bark,relief,trunks)
   function floor(position,sample) {
+    if (!detailed) return
     roots(position,sample)
     scatter(position,sample)
   }
   function prepareBark(point) {
-    if (trunks.some(t=>Math.hypot(point.x-t.x,point.z-t.z)<36))
+    if (detailed && trunks.some(t=>Math.hypot(point.x-t.x,point.z-t.z)<36))
       return Promise.all([bark.loadOriginal(),relief.loadOriginal()])
   }
   return {place,update,radii,group,trunks,floor,prepareBark}

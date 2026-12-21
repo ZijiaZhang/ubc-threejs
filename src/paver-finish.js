@@ -1,3 +1,5 @@
+import { features } from './features.js'
+
 // Individual site pavers already contain the joint, the bevel and their own
 // stone colour. Keep wear in the Garden frame, in metres, as on the terrain.
 export const paverShader = /* glsl */ `
@@ -58,7 +60,7 @@ void weatherPaver(vec3 p, vec4 edge, sampler2D stone, sampler2D stoneN, vec3 sto
                             dot(albedo,vec3(132.,31.,106.))));
   // The same mesh can contain cut units with no recoverable rectangle.
   // Leave their outlines alone and retain all the scan and weather detail.
-  if (min(size.x,size.y)>.028 && abs(det)>1.e-12) {
+  if (${features.paverEdges} && min(size.x,size.y)>.028 && abs(det)>1.e-12) {
     vec3 a=normalize((px*dy.y-py*dx.y)*sign(det));
     vec3 b=normalize((py*dx.x-px*dy.x)*sign(det));
     float width=clamp(min(size.x,size.y)*.025,.0027,.0044);

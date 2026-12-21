@@ -2,12 +2,15 @@ import places from './starts.json'
 import { suggested } from './destinations.js'
 import { mobile, recovery } from './device.js'
 import { displayInputs, periods, preferences, savePreferences } from './display.js'
+import { features, featureSettings, disabled, saveFeatures } from './features.js'
+import { detailMenu } from './detail-menu.js'
+import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
 import './menu.css'
 
 const $=id=>document.getElementById(id)
 const menu=$('menu'), spawn=$('spawn'), vista=$('vista')
 const params=new URLSearchParams(location.search)
-const initial=preferences(params)
+const initial={...preferences(params),features:featureSettings(params),debug:debugEnabled(params)}
 const choices=menu.querySelectorAll('.pills button')
 let draft, session, picture, resume, starting=false
 
@@ -18,6 +21,12 @@ const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('st
   Object.assign(draft,{aa,scale})
   syncDisplay(draft)
 })
+const needsReload=()=>session && disabled(draft.features).join(',')!==disabled(features).join(',')
+detailMenu(()=>draft,update)
+$('start-debug').onchange=e=>{draft.debug=e.target.checked}
+$('last-debug').ontoggle=e=>{
+  if (e.target.open) e.target.scrollIntoView({block:'nearest'})
+}
 function update() {
   const {light,high,range,place}=draft
   const name=places[place][0]
@@ -27,6 +36,10 @@ function update() {
   $('start-zh').textContent=places[place][1]
   $('place-count').textContent=String(stops.indexOf(place)+1).padStart(2,'0')+' / '+stops.length
   $('start-time').textContent=periods[light].time
+  $('start-debug').checked=draft.debug
+  const count=disabled(draft.features).length
+  $('detail-count').textContent=count ? '关 '+count : ''
+  $('start-walk').querySelector('span').textContent=needsReload()?'重新载入并漫步':'开始漫步'
   for (const button of choices) {
     const {light:time,quality,distance}=button.dataset
     const selected=time===light || quality===(high?'high':'low') || distance===range
@@ -61,13 +74,15 @@ for (const button of choices) button.onclick=()=>{
 }
 function openMenu(options,back) {
   const {high,range,light,aa,scale,place}=options
-  draft={high,range,light,aa,scale,place:stops.includes(place)?place:2}
+  draft={high,range,light,aa,scale,place:stops.includes(place)?place:2,
+    features:{...options.features},debug:options.debug}
   resume=back
   $('resume').hidden=!back
   $('hud').hidden=true
   $('world').inert=true
   $('loading').hidden=true
   menu.hidden=false
+  showLastSample()
   update()
   if (back) $('resume').focus({preventScroll:true})
 }
@@ -86,7 +101,7 @@ $('resume').onclick=()=>{
   resume()
 }
 window.addEventListener('keydown',e=>{
-  if (menu.hidden || e.target.tagName==='SELECT') return
+  if (menu.hidden || $('detail-settings').open || e.target.tagName==='SELECT') return
   if (e.key==='Escape' && resume) $('resume').click()
   if (e.key==='ArrowLeft' || e.key==='ArrowRight') changePlace(stops.indexOf(draft.place)+(e.key==='ArrowLeft'?-1:1))
 })
@@ -99,6 +114,8 @@ async function launch(options) {
   $('loading').classList.remove('fade')
   try {
     if (!session) {
+      Object.assign(features,options.features)
+      saveDebug(options.debug)
       const {init}=await import('./main.js')
       session=await init(options,openMenu)
     } else await session(options)
@@ -112,11 +129,27 @@ async function launch(options) {
 $('launch').onsubmit=e=>{
   e.preventDefault()
   savePreferences(draft)
+  saveFeatures(draft.features)
+  saveDebug(draft.debug)
+  // Release the old GL context and module caches before changing asset sets.
+  if (needsReload()) {
+    const {place,light,high,aa,range,scale,debug}=draft
+    const query=new URLSearchParams({place,light,quality:high?'high':'low',aa,range,scale,
+      off:disabled(draft.features).join(','),debug:Number(debug),restart:1})
+    for (const key of ['inspect','bake','v']) if (params.has(key)) query.set(key,params.get(key))
+    location.replace('?'+query)
+    return
+  }
   launch(draft)
 }
 // Existing deep links from the lighting gallery and benchmark tools still
 // enter their exact camera. A normal visit always starts with the menu.
 const retry=recovery()
-if (retry) launch(retry)
+if (params.has('restart')) {
+  const clean=new URLSearchParams({menu:1,place:initial.place,light:initial.light})
+  for (const key of ['inspect','bake','v']) if (params.has(key)) clean.set(key,params.get(key))
+  history.replaceState(null,'','?'+clean)
+}
+if (retry) launch({...initial,...retry})
 else if (!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))) launch(initial)
 else openMenu(initial)

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { json,unpack,inView } from './assets.js';
 import { mobile } from './device.js';
+import { features } from './features.js';
 import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
   GROUND_COLS,GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES,BAND_PAGES,
   allocate,layersFor,install,decode } from './field-pages.js';
@@ -117,12 +118,15 @@ function mobilePool(pages,data) {
   return {slots,slot,choose};
 }
 
-function bank(key,meta,reuse) {
-  const data=reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*(MOBILE_LAYERS+detailLayers)) : allocate(detailLayers));
+function bank(key,meta,reuse,scratch) {
+  // Fine ground tiles occupy only the tail of the texture. Omitting it
+  // leaves all 16 cm, facade and sky fallback addresses unchanged.
+  const extra=features.groundLight ? detailLayers : 0;
+  const data=reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*(MOBILE_LAYERS+extra)) : allocate(extra));
   const tex=reuse ?? new T.DataArrayTexture(data,W+2,H+2,data.length/PAGE);
   tex.minFilter=tex.magFilter=T.LinearFilter;
   const pages=entries(meta);
-  const fine=groundDetail(key,tex,meta.ground.origin);
+  const fine=extra ? groundDetail(key,tex,meta.ground.origin) : null;
   const pool=mobile ? mobilePool(pages,data) : null;
   const coverage=new Float32Array(FLAGS*4);
   const fades=new Map();
@@ -137,7 +141,7 @@ function bank(key,meta,reuse) {
     // Do not overlap two large texture allocations during a sky change.
     // Outstanding requests for the old sky may still finish after reuse.
     retired=true;
-    fine.retire();
+    fine?.retire();
     tex.clearLayerUpdates();
     return tex;
   }
@@ -148,7 +152,7 @@ function bank(key,meta,reuse) {
       const url=root+key+'-'+e.name+'.bin'+revisionTag;
       e.promise=unpack(url,priority).then(buffer=>{
         if (retired || (pool && e!==base && !e.wanted)) return;
-        install(data,e,decode(buffer),i=>tex.addLayerUpdate(i),pool?.slot);
+        install(data,e,decode(buffer,scratch),i=>tex.addLayerUpdate(i),pool?.slot);
         tex.needsUpdate=true;
         e.loaded=true;
         redraw=true;
@@ -187,7 +191,7 @@ function bank(key,meta,reuse) {
     };
     preparing++;
     try {
-      await Promise.all([request(base,0),fine.near(point),worker(),worker(),pool?null:worker()]);
+      await Promise.all([request(base,0),fine?.near(point),worker(),worker(),pool?null:worker()]);
     } finally {preparing--;}
   }
 
@@ -223,17 +227,20 @@ function bank(key,meta,reuse) {
         }).finally(()=>active--);
       }
     }
-    const changed=fine.stream() || redraw;
+    const changed=fine?.stream() || redraw;
     redraw=false;
     return changed;
   }
 
   const [azimuth,elevation]=meta.gi.lights[key].map(T.MathUtils.degToRad);
-  return {key,tex,detailTable:fine.table,azimuth,elevation,range:key==='night' ? meta.gi.nightRange??1 : 1,near,stream,coverage,slots:pool?.slots,retire};
+  return {key,tex,detailTable:fine?.table,azimuth,elevation,range:key==='night' ? meta.gi.nightRange??1 : 1,near,stream,coverage,slots:pool?.slots,retire};
 }
 
 export function fieldStream(uniforms) {
   const cache={},charts=new Map();
+  // install copies the decoded pixels synchronously, so mobile requests
+  // can share one two-page workspace even across changes of sky.
+  const scratch=mobile ? new Uint8Array(2*PAGE) : undefined;
   let current,pending,revision=0;
   // A page number can refer to a different position after a grid change.
   // Keep the metadata and all tile requests on the same cache revision.
@@ -255,7 +262,7 @@ export function fieldStream(uniforms) {
     async select(key,point=home) {
       const id=++revision;
       const meta=await metadata;
-      const field=mobile ? (pending?.key===key ? pending : bank(key,meta,pending?.retire()))
+      const field=mobile ? (pending?.key===key ? pending : bank(key,meta,pending?.retire(),scratch))
                          : (cache[key]??=bank(key,meta));
       pending=field;
       await field.near(point);

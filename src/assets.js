@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { mobile } from './device.js';
-import { restoreTile } from './tile-codec.js';
+import { features } from './features.js';
+import { restoreTile, restoreOwnedTile } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
 import { mobileMaps, mobileParts } from './mobile-maps.js';
 
@@ -44,7 +45,8 @@ function request(id,priority,run) {
   pump()
   return job.promise
 }
-export const traffic=()=>({active:[...active],waiting:queues.map(q=>q.length)})
+let decoded=0
+export const traffic=()=>({active:[...active],waiting:queues.map(q=>q.length),decoded})
 
 async function retry(url,read) {
   for (let attempt=0;;attempt++) {
@@ -67,11 +69,26 @@ async function load(url,priority) {
 export function json(url,priority=0) {
   return request(url,priority,()=>retry(url,async()=>(await load(url,priority)).json()))
 }
-export function unpack(url,priority=0) {
-  return request(url,priority,()=>retry(url,async()=>{
+function gzip(id,url,priority) {
+  return request(id,priority,()=>retry(url,async()=>{
     const {body}=await load(url,priority)
-    return new Response(body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    const buffer=await new Response(body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    decoded+=buffer.byteLength
+    return buffer
   }))
+}
+export function unpack(url,priority=0) {
+  return gzip(url,url,priority)
+}
+// Mesh decoding can overwrite its packet. A simultaneous UV restore needs
+// its own bytes even when an earlier request for the same URL is in flight.
+export function unpackMesh(url,priority=0) {
+  const id='mesh:'+url
+  return gzip(tasks.has(id) ? Symbol() : id,url,priority)
+}
+export function promoteMesh(url,priority) {
+  const id='mesh:'+url
+  if (tasks.has(id)) request(id,priority)
 }
 export async function texture(url,priority=0) {
   // Select the encoded asset before fetching or decoding any desktop parts.
@@ -91,6 +108,7 @@ export async function texture(url,priority=0) {
 // Put the original bytes back on the same uniforms, including materials
 // cloned per facade and the materials used for shadows and reflections.
 export function refine(task) {
+  if (!features.textures) return async()=>{}
   let pending
   return (priority=2)=>pending??=task(priority).catch(e=>{pending=null;throw e})
 }
@@ -134,13 +152,14 @@ function materialsIn(g) {
 // Collision meshes and geometry with pending edits must retain their arrays.
 export function staticUpload(g) {
   if (!mobile) return
-  materialsIn(g)
+  if (features.textures) materialsIn(g)
   function release() { this.array=null }
   for (const a of [g.index, g.attributes.position, g.attributes.normal, g.attributes.finish])
     a.onUpload(release)
 }
 
 export async function streamScans(scene,renderer,camera,point) {
+  if (!features.textures) return
   // Upper bound on pixels per metre at the edge of the frame. Each pitch
   // uses its actual repeat period and available filtered texture level.
   const f=camera.projectionMatrix.elements
@@ -196,8 +215,9 @@ export function finishMap(renderer,name) {
 
 // Shared layout from buildings.py and props_pack.py. Normal data is padded
 // to a four-byte boundary so the index can be viewed without copying.
+// Takes ownership of an unpackMesh result or a private horizon packet slice.
 export function geometry(encoded) {
-  const buffer = restoreTile(encoded);
+  const buffer = mobile ? restoreOwnedTile(encoded) : restoreTile(encoded);
   const [n, count] = new Uint32Array(buffer, 0, 2);
   const mesh = new T.BufferGeometry();
   mesh.setAttribute('position', new T.BufferAttribute(new Float32Array(buffer,8,n*3),3));

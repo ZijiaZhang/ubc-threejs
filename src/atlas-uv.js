@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry } from 'three'
 import { loadAtlasUV, hasUV } from './atlas-source.js'
 import { paverEdges } from './paver-edges.js'
 import { mobile } from './device.js'
+import { features } from './features.js'
 
 // A registration belongs to one lifetime of a full-detail stream. A late
 // response must never patch the next copy of a tile after a teleport.
@@ -14,6 +15,7 @@ let used=0
 export function atlasIDs() { return live.keys() }
 
 export function registerAtlas(mesh, id, options = {}) {
+  if (!features.atlas) return
   const geometry = mesh.geometry
   const count=geometry.attributes.position.count
   if (mobile && Math.max(count,options.count??0)>vertexLimit) return

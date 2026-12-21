@@ -10,6 +10,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { N8AOPass } from 'n8ao'
 import { Atmosphere } from './atmosphere.js'
 import { mobile } from './device.js'
+import { features } from './features.js'
 
 // One scene target, no ping-pong or temporal history on iOS. Estimate
 // display contrast from HDR luminance for edge detection, then apply the
@@ -73,7 +74,7 @@ export function postProcessing(renderer,scene,camera,sun,floating) {
     return fit.call(this,light,jittered ? stableView : view)
   }
   function configure(high,aa,width,height) {
-    const rich=high && floating
+    const rich=high && floating && features.post
     if (mode===aa && advanced===rich && w===width && h===height) return
     const changed=mode!==aa || advanced!==rich
     w=width

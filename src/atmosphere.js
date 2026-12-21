@@ -34,7 +34,7 @@ const air = rays + /* glsl */`
   void main() {
     vec3 v = toSurface(uv0);
     float distanceToSurface = length(v);
-    if (dark>.5) { gl_FragColor=vec4(0.,0.,0.,distanceToSurface); return; }
+    if (dark>.5 || cascadeEnd<=0.) { gl_FragColor=vec4(0.,0.,0.,distanceToSurface); return; }
     vec3 ray = v / distanceToSurface;
     float crossover = cascadeEnd / max(.01,dot(viewForward,ray));
     float distanceInAir = min(65.,distanceToSurface);
@@ -251,13 +251,14 @@ export class Atmosphere extends Pass {
     // the outer atlas tile halfway through the overlap of the two maps.
     const near=camera.near, far=Math.min(camera.far,this.sun.shadow.camera.far);
     const split=(near+far)*.25+Math.sqrt(near*far)*.5;
-    u.cascadeEnd.value=split-.05*(split-near);
+    u.cascadeEnd.value=this.sun.castShadow ? split-.05*(split-near) : 0;
     camera.getWorldDirection(u.viewForward.value);
     u.unproject.value.copy(camera.matrixWorld).setPosition(0,0,0).multiply(camera.projectionMatrixInverse);
     u.previous.value.makeTranslation(camera.position).premultiply(this.lastVP);
     u.hdr.value=read.texture;
     u.sceneZ.value=this.ao.beautyRenderTarget.depthTexture;
     u.solarDepth.value=this.sun.shadow.map?.depthTexture ?? null;
+    // The air pass needs the sun's depth atlas to trace visible shafts.
     u.dark.value=this.sun.userData.night ? 1 : 0;
     u.late.value=this.sun.position.y<.4 ? 1:0;
     u.dt.value=Math.min(.12,dt);

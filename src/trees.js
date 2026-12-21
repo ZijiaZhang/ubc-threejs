@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js'
 import { json, unpack, texture } from './assets.js'
 import { mobile } from './device.js'
+import { features } from './features.js'
 import { restoreMeshes, restoreRows } from './plant-codec.js'
 import { geometry, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
@@ -238,8 +239,10 @@ export async function createTrees(scene, renderer, camera) {
   ])
   const { models, trees, count } = manifest
   // The model library precedes the 1.3M planting rows in the desktop export.
-  // On iOS only the trunks and currently reachable cells need transform slots.
-  const data = new ArrayBuffer(mobile ? manifest.species : manifest.axes + count * 18)
+  // Keep only reachable transform slots when the ground-cover cells are
+  // disabled. Reserving the full desktop layout would include all 1.3M rows.
+  const compact = mobile || !features.plants
+  const data = new ArrayBuffer(compact ? manifest.species : manifest.axes + count * 18)
   const requests = new Map()
   function once(key, task) {
     if (!requests.has(key)) requests.set(key, task().catch(error => {
@@ -317,8 +320,8 @@ export async function createTrees(scene, renderer, camera) {
 
   let layout, rows, types, roots, axes, ranks, lodScale, ids
   function allocate(n) {
-    layout = mobile ? {species:0, roots:n, axes:13*n, count} : manifest
-    rows = mobile ? new ArrayBuffer(31*n) : data
+    layout = compact ? {species:0, roots:n, axes:13*n, count} : manifest
+    rows = compact ? new ArrayBuffer(31*n) : data
     types = new Uint8Array(rows, layout.species, n)
     roots = new Float32Array(rows, layout.roots, 3*n)
     axes = new Int16Array(rows, layout.axes, 9*n)
@@ -327,13 +330,13 @@ export async function createTrees(scene, renderer, camera) {
     if (lodScale) scales.set(lodScale.subarray(0, trees))
     lodScale = scales
     const trunks = restoreRows(rows, layout, trunksData)
-    if (mobile) {
+    if (compact) {
       ids = new Uint32Array(n)
       ids.set(trunks)
     }
   }
-  allocate(mobile ? Math.ceil(trees / 16384)*16384 : count)
-  const sourceID = i => mobile ? ids[i] : i
+  allocate(compact ? Math.ceil(trees / 16384)*16384 : count)
+  const sourceID = i => compact ? ids[i] : i
   mall.place(roots)
   const radius2 = new Float32Array(trees)
   const crownRadius = new Float32Array(trees)
@@ -420,17 +423,20 @@ export async function createTrees(scene, renderer, camera) {
       const d2 = (x - roots[3*i]) ** 2 + (z - roots[3*i+2]) ** 2
       if (d2 > treeRadius * treeRadius) continue
       cards.add(modelAt(i))
-      if (d2 <= (reach.tree + 7 + margin) ** 2) close.add(modelAt(i))
+      if (features.plants && d2 <= (reach.tree + 7 + margin) ** 2) close.add(modelAt(i))
     }
     for (const cell of manifest.cells) {
+      // The tree and shrub cards use the same surveyed roots as the meshes.
+      // Herbs have no card, and stones must keep their original geometry.
+      if (!features.plants && cell.kind === 'herb') continue
       const d = Math.hypot(Math.max(cell.x0-x, x-cell.x1, 0), Math.max(cell.z0-z, z-cell.z1, 0))
       const radius = reach[cell.kind] + 3 + margin
       if (d > (cell.kind === 'shrub' ? shrubRadius : radius)) continue
       for (const type of cell.types) {
-        if (d <= radius) close.add(models[type])
+        if (d <= radius && (features.plants || cell.kind === 'stone')) close.add(models[type])
         if (models[type].sheet) cards.add(models[type])
       }
-      if (mobile) {
+      if (compact) {
         cells.push(cell)
         once(cell.name, () => unpack(plantPath + cell.name + '.bin', d > radius ? 1 : 0))
       } else if (!cell.loaded) cells.push(once(cell.name, async () => {
@@ -440,7 +446,7 @@ export async function createTrees(scene, renderer, camera) {
       }))
     }
     await Promise.all([
-      ...(mobile ? [replaceCells(cells)] : cells),
+      ...(compact ? [replaceCells(cells)] : cells),
       ...Array.from(close, m => once(m, () => prepareMesh(m))),
       ...Array.from(cards, m => once(m.sheet + ':card', () => prepareCard(m))),
     ])
@@ -630,7 +636,7 @@ export async function createTrees(scene, renderer, camera) {
     }
     refresh(trunks, high ? 780 : 580, street)
     refresh(beds, shrubFade.value, understorey)
-    refresh(herbs, ranges.herb, groundCover)
+    if (features.plants) refresh(herbs, ranges.herb, groundCover)
     return dirty || mallDirty
   }
   return { prepare, update, blocked, mall }

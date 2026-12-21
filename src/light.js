@@ -3,6 +3,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js';
 import { postProcessing } from './post.js';
 import { displayMode, sizeFor } from './display.js';
 import { mobile } from './device.js';
+import { features } from './features.js';
 import { json, unpack } from './assets.js';
 import { twilight } from './night-sky.js';
 import { streetLighting } from './street-light.js';
@@ -102,7 +103,7 @@ async function panorama(name, field) {
 
 export function makeRenderer(canvas) {
   const renderer = new T.WebGLRenderer({canvas, powerPreference:'high-performance', antialias:false});
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = features.shadows;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -114,7 +115,7 @@ export function daylight(scene, camera, renderer) {
   const lamps = streetLighting(scene);
   const field = irradiance(scene,lamps.uniforms);
   const sun = new SunLight();
-  sun.castShadow = true;
+  sun.castShadow = features.shadows;
   sun.shadow.normalBias = .034;
   sun.shadow.bias = -.000048;
   sun.shadow.radius = 2.6;
@@ -140,13 +141,13 @@ export function daylight(scene, camera, renderer) {
   const probes=reflectionBank(renderer,scene,camera,floating);
   const reflection = {uniforms:probes.uniforms,evening:{value:0},night:lamps.uniforms.afterDark};
   function invalidate(probeToo = false, resetHistory = probeToo) {
-    renderer.shadowMap.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = features.shadows;
     if (probeToo) probes.request();
     if (resetHistory) post.reset();
   }
   // The high preset also meters scene luminance. Match its dark adaptation
   // on the direct rendering path without lifting the whole daylight curve.
-  const rich=()=>high && floating && !mobile;
+  const rich=()=>high && floating && !mobile && features.post;
   const nightExposure=()=>rich() ? 1.72 : 2.34;
   function resize() {
     if (!innerWidth || !innerHeight) return;
@@ -246,7 +247,7 @@ export function daylight(scene, camera, renderer) {
       invalidate(true);
     },
     draw(reflect,key) {
-      if (lastPos.distanceToSquared(camera.position)>.81 || lastRotation.angleTo(camera.quaternion)>.07) invalidate();
+      if (features.shadows && (lastPos.distanceToSquared(camera.position)>.81 || lastRotation.angleTo(camera.quaternion)>.07)) invalidate();
       const updatingShadows = renderer.shadowMap.needsUpdate;
       if (updatingShadows) {
         lastPos.copy(camera.position);
@@ -255,11 +256,11 @@ export function daylight(scene, camera, renderer) {
       // Decide whether shadows are due before scheduling any secondary
       // view. On iOS allow only one expensive capture in the same frame.
       renderer.info.reset();
-      const captured=reflect?.(camera,high,key);
+      const captured=reflect?.(camera,high && features.water,key);
       post.draw();
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.
-      if (high && !(mobile && captured)) probes.update(updatingShadows);
+      if (high && features.glass && !(mobile && captured)) probes.update(updatingShadows);
     },
   };
 }

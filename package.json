@@ -13,6 +13,7 @@
     "test:taa": "node tools/temporal-test.mjs",
     "test:museum": "node tools/beaty-walk-test.mjs && node tools/museum-test.mjs",
     "test:menu": "node tools/menu-test.mjs",
+    "test:features": "node tools/features-test.mjs",
     "test:ios": "node tools/ios-test.mjs"
   },
   "dependencies": {

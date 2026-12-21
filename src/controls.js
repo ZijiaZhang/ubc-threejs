@@ -147,7 +147,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (code==='KeyE' && !$('museum').hidden) $('museum').click();
       if (code==='KeyH') hud.hidden=!hud.hidden;
       if (code==='KeyF') $('full').click();
-      if (code==='KeyP') $('stats').hidden=!$('stats').hidden;
+      if (code==='KeyP') $('debug').click();
       if (code==='KeyB') $('bake').click();
       if (code==='Escape') {prefs.hidden=true;hud.hidden=false;}
       if (code==='Home') go(places[2]);

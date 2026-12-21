@@ -10,9 +10,13 @@ export const LAYERS=BASE+2;
 
 // Each stream stores four byte-wise first differences in separate planes.
 // Restore modulo 256 and interleave to the original RGBA layout.
-export function decode(buffer) {
-  const src=new Uint8Array(buffer), dst=new Uint8Array(src.length);
+export function decode(buffer,scratch) {
+  const src=new Uint8Array(buffer);
   if (src.length%4) throw Error('光照包长度无效');
+  // A caller that consumes the pixels immediately may lend a workspace.
+  // Larger packets retain the normal, independently owned output.
+  const dst=scratch instanceof Uint8Array && scratch.buffer!==src.buffer && scratch.length>=src.length
+    ? scratch.subarray(0,src.length) : new Uint8Array(src.length);
   for (let channel=0, p=0; channel<4; channel++) {
     let prev=0;
     for (let i=channel; i<dst.length; i+=4) dst[i]=prev=(prev+src[p++])&255;

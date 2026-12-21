@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { inView, json, unpack } from './assets.js'
 import { mobile } from './device.js'
+import { features } from './features.js'
 import { leafLighting } from './leaf-light.js'
 
 const path='./beds/'
@@ -97,7 +98,7 @@ export async function createGardenBeds(scene,camera) {
   const group=new T.Group(), range={value:0}
   group.name='GardenBeds'
   scene.add(group)
-  const leaves=foliage(null,range)
+  const leaves=features.plants ? foliage(null,range) : null
   const resources=new Map()
   function once(file,decode) {
     if(!resources.has(file)) resources.set(file,unpack(path+file+'.bin').then(decode)
@@ -138,7 +139,7 @@ export async function createGardenBeds(scene,camera) {
         const reach=close*Math.min(1,.38+.59*scale)
         next.push({x,y,z,words,offset:k,model:models[id],reach})
         far.add(id)
-        if(distance<=reach+12) near.add(id)
+        if(features.plants && distance<=reach+12) near.add(id)
       }
     }
     await Promise.all([

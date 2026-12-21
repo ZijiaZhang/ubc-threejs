@@ -7,6 +7,7 @@ import { groundDetailShader } from './ground-detail.js';
 import { receiverLight } from './receiver-light.js';
 import { atlasLight, atlasFragment, atlasUniforms } from './atlas-light.js';
 import { mobile } from './device.js';
+import { features } from './features.js';
 
 const fallback=mobile ? 0 : BASE;
 
@@ -45,7 +46,7 @@ const wallLight = /* glsl */ `
 // One array sampler holds hemispheres, ground, wall charts and their depths.
 export function irradiance(scene, lighting) {
   const materials = new WeakSet();
-  const atlas=atlasLight();
+  const atlas=features.atlas ? atlasLight() : null;
   const uniforms = {
     ...lighting, ...atlasUniforms,
     receiverMap:{value:null}, receiverActive:{value:0},
@@ -68,8 +69,9 @@ export function irradiance(scene, lighting) {
     const paving = m.userData.surfaceLight==='paving';
     if (paving) m.defaultAttributeValues={...m.defaultAttributeValues,receiverUV:[0,0,0]};
     const ground = m.userData.surfaceLight===true || paving;
+    const fineGround = ground && features.groundLight;
     const wall = m.userData.facadeLight;
-    const charted = ground || m.userData.atlasLight===true;
+    const charted = atlas && (ground || m.userData.atlasLight===true);
     if (charted) m.defaultAttributeValues={...m.defaultAttributeValues,atlasUV:[0,0,0]};
     m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'')+(charted?'-atlas':'');
     m.onBeforeCompile = function(shader, renderer) {
@@ -109,7 +111,7 @@ export function irradiance(scene, lighting) {
         ${mobile ? `uniform vec4 fieldSlots[${BASE/4}];` : ''}
         const vec2 fieldSize=vec2(${WIDTH}.,${HEIGHT}.);
         const vec2 pageSize=vec2(${W}.,${H}.);
-        ${ground ? groundDetailShader : ''}
+        ${fineGround ? groundDetailShader : ''}
         float fieldWeight(int id) {
           return fieldCoverage[id>>2][id&3];
         }
@@ -178,7 +180,7 @@ export function irradiance(scene, lighting) {
               vec3 st=fieldCoord(vec2(coord.x,1.+coord.y-band*stride),${GROUND}+first,${GROUND_COLS},pavementTile);
               blend*=fieldWeight(${CELLS}+first+pavementTile);
               vec4 texel=samplePage(st);
-              texel=localIrradiance(mapMetres-pavementGrid.xy,length(vViewPosition),texel);
+              ${fineGround ? 'texel=localIrradiance(mapMetres-pavementGrid.xy,length(vViewPosition),texel);' : ''}
               float sky=.08+.92*texel.a;
               access=mix(access,mix(1.,sky,reach),blend);
               light=mix(light,texel.rgb*texel.rgb*.25,blend);
@@ -226,24 +228,24 @@ export function irradiance(scene, lighting) {
   return {
     enabled(value) {
       uniforms.bakeAmount.value=value ? 1 : 0;
-      atlas.enabled(!!value);
+      atlas?.enabled(!!value);
     },
     async select(key,point) {
       const id=++revision;
       const field=await pages.select(key,point);
       if (id===revision) {
-        atlas.select(key,point);
+        atlas?.select(key,point);
         receivers.select(key,point);
       }
       return field;
     },
     update(point) {
-      atlas.near(point);
+      atlas?.near(point);
       receivers.near(point);
       return pages.update(point);
     },
     stream(camera,distant) {
-      const changed=atlas.stream(camera);
+      const changed=atlas?.stream(camera) ?? false;
       const receiverChanged=receivers.stream(camera.position);
       return pages.stream(camera,distant) || receiverChanged || changed;
     },

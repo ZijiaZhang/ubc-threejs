@@ -51,7 +51,12 @@ kbd{display:inline-grid;place-items:center;font:600 12px/1 "Segoe UI",sans-serif
 #note{position:absolute;top:17%;left:50%;transform:translateX(-50%);padding:11px 18px;border-radius:24px;font-size:14px}
 #guide svg,#guide kbd:last-child{margin-right:4px}
 .fade{opacity:0}
-#stats{position:absolute;top:100px;left:var(--edge);font:14px monospace;background:#132325b8;padding:10px;border-radius:8px}
+#stats{position:fixed;z-index:3;pointer-events:none;top:calc(var(--edge) + 62px);left:var(--edge);
+ max-width:calc(100vw - 2 * var(--edge));white-space:pre-wrap;font:clamp(11px,3vw,13px)/1.55 ui-monospace,Menlo,monospace;
+ font-variant-numeric:tabular-nums;color:#ebfff9;background:#061d24dc;border:1px solid #d0f6ef47;padding:9px 12px;border-radius:11px}
+#menu:not([hidden])~#stats,#hud:has(#preferences:not([hidden]))~#stats,
+#hud[hidden]~#stats:has(~#loading[hidden]),body:has(#stats:not([hidden])) #guide{display:none}
+@media(max-height:500px){#stats{font-size:11px;line-height:1.35;padding:6px 9px}}
 #stick{position:fixed;border:1px solid #fff8;width:106px;height:106px;border-radius:50%;background:#20384055;transform:translate(-50%,-50%);pointer-events:none}
 #stick i{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;background:#ffffffe3}
 #loading{display:grid;place-items:center;background:radial-gradient(ellipse at 45% 80%,#24515a,#0c2029);transition:opacity .38s}

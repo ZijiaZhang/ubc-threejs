@@ -1,0 +1,28 @@
+import { mobile } from './device.js'
+
+// These options change which resources and shaders exist. The renderer
+// reads them only after the menu has committed the selection at launch.
+export const features={
+  facades:true, fittings:true, paverEdges:true, textures:true,
+  plants:true, grass:true, groundLight:true, atlas:true,
+  shadows:true, glass:true, water:true, post:true,
+}
+const names=Object.keys(features).filter(key=>!mobile || key!=='post')
+const preference='ubc-walk.details.v1'
+
+export function featureSettings(params) {
+  let value=params.get('off')
+  if (value===null) {
+    try { value=localStorage.getItem(preference) } catch {}
+  }
+  const off=new Set(value?.split(','))
+  return Object.fromEntries(names.map(name=>[name,!off.has(name)]))
+}
+
+export function disabled(settings) {
+  return names.filter(name=>settings[name]===false)
+}
+
+export function saveFeatures(settings) {
+  try {localStorage.setItem(preference,disabled(settings).join(','))} catch {}
+}

@@ -61,10 +61,30 @@
       <p class="fallback" hidden></p>
     </div>
     </div>
-    <button type="submit" id="start-walk">开始漫步<svg><use href="#go"/></svg></button>
+    <div class="extra-row">
+      <button type="button" id="advanced" aria-haspopup="dialog" aria-controls="detail-settings"><svg><use href="#settings"/></svg>细节与光影<span id="detail-count"></span><i></i></button>
+      <label class="toggle"><span>调试信息</span><input id="start-debug" type="checkbox" role="switch"></label>
+    </div>
+    <details id="last-debug" hidden><summary></summary><pre></pre></details>
+    <button type="submit" id="start-walk"><span>开始漫步</span><svg><use href="#go"/></svg></button>
   </form>
   <nav class="menu-links"><a href="./compare/" target="_blank" rel="noopener">光照对比</a><span></span><a href="./credits.html" target="_blank" rel="noopener">素材与署名</a></nav>
 </main>
+<dialog id="detail-settings" aria-labelledby="details-title">
+  <div class="detail-head">
+    <div class="menu-heading">
+      <h1 id="details-title">细节与光影</h1>
+      <button type="button" id="cancel-details" aria-label="取消更改"><svg><use href="#close"/></svg></button>
+    </div>
+    <p id="details-note"></p>
+  </div>
+  <div id="detail-list"></div>
+  <div class="detail-actions">
+    <button type="button" id="disable-details">全部关闭</button>
+    <button type="button" id="reset-details">恢复默认</button>
+    <button type="button" id="apply-details">完成</button>
+  </div>
+</dialog>
 <canvas id="world" aria-label="UBC 校园三维步行视角" tabindex="0"></canvas>
 <div id="hud" hidden>
   <header>
@@ -89,6 +109,7 @@
       <p class="fallback" hidden></p>
     </div>
     <div class="row"><b>间接光 <kbd class="desktop">B</kbd></b><button id="bake" title="开关间接光 (B)" aria-label="间接光">最多 4 次反弹</button></div>
+    <div class="row"><b>调试信息 <kbd class="desktop">P</kbd></b><button id="debug" aria-label="调试信息" aria-pressed="false">已关闭</button></div>
     <div class="row"><b>漫步提示</b><button id="tips">显示操作</button></div>
     <div class="row"><b>沉浸模式</b><button id="hide">隐藏界面</button></div>
     <p>按 H 或轻触画面恢复界面</p>
@@ -107,8 +128,8 @@
     <span class="desktop"><kbd>Shift</kbd> 快走</span>
     <span class="touch">左侧滑动行走　右侧拖动环顾</span>
   </div>
-  <output id="stats" hidden></output>
 </div>
+<output id="stats" hidden aria-live="off"></output>
 <div id="stick" hidden><i></i></div>
 <dialog id="atlas">
   <div class="panel">

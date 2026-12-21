@@ -1,28 +1,55 @@
 // Reassemble a campus mesh exactly after gzip. The Blender exporters use
 // 1/4096 or 1/8192 metre fixed-point coordinates. Keep signed zero as well.
 export function restoreTile(data) {
+  return decode(data,new ArrayBuffer(data.byteLength))
+}
+
+// Browser-only fast path for a private packet. Positions and indices are
+// separate byte planes, so each needs staging only while it is interleaved.
+// Decode is synchronous. Don't pin the largest landmark's scratch for life.
+let scratch = new Uint8Array(0)
+export function restoreOwnedTile(data) {
+  const [n,count] = new Uint32Array(data,0,2)
+  const size = Math.max(12*n,count*(n<65536 ? 2 : 4))
+  if (size>data.byteLength) throw new RangeError('Invalid tile length')
+  if (size>2*1024*1024) return decode(data,data,new Uint8Array(size))
+  if (size>scratch.length) scratch = new Uint8Array(2**Math.ceil(Math.log2(size)))
+  return decode(data,data,scratch)
+}
+
+function decode(data,out,staging) {
   const [n,count] = new Uint32Array(data,0,2)
   const Index = n < 65536 ? Uint16Array : Uint32Array
-  const src = new Uint8Array(data)
-  const out = new ArrayBuffer(data.byteLength)
-  const dst = new Uint8Array(out)
-  dst.set(src.subarray(0,8))
+  const bytes = new Uint8Array(data)
+  const offset = 8+19*n+n%4
   const pos = new Float32Array(out,8,3*n)
+  const idx = new Index(out,offset,count)
+  let src = bytes.subarray(8,8+pos.byteLength)
+  if (staging) {
+    staging.set(src)
+    src = staging
+  } else {
+    const dst = new Uint8Array(out)
+    dst.set(bytes.subarray(0,8))
+    dst.set(bytes.subarray(8+12*n,offset),8+12*n)
+  }
   for(let axis=0;axis<3;axis++){
     let prev=0
-    for(let i=0,p=8+4*n*axis;i<n;i++,p++){
+    for(let i=0,p=4*n*axis;i<n;i++,p++){
       const z = src[p] | src[p+n]<<8 | src[p+2*n]<<16 | src[p+3*n]<<24
       prev += (z>>>1)^-(z&1)
       pos[3*i+axis] = (prev < 0 ? -(-prev-1) : prev) / 8192
     }
   }
-  const offset = 8+19*n+n%4
-  dst.set(src.subarray(8+12*n,offset),8+12*n)
-  const idx = new Index(out,offset,count)
+  src = bytes.subarray(offset,offset+idx.byteLength)
+  if (staging) {
+    staging.set(src)
+    src = staging
+  }
   let prev = 0
-  for(let i=0,p=offset;i<count;i++,p++){
-    let z = src[p] | src[p+count]<<8
-    if (n>=65536) z |= src[p+2*count]<<16 | src[p+3*count]<<24
+  for(let i=0;i<count;i++){
+    let z = src[i] | src[i+count]<<8
+    if (n>=65536) z |= src[i+2*count]<<16 | src[i+3*count]<<24
     prev = idx[i] = prev+((z>>>1)^-(z&1))
   }
   return out

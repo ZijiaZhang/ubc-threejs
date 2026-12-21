@@ -4,8 +4,9 @@ import { mapReceivers } from './receiver-light.js';
 import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
-import { geometry, json, unpack, finishMap, inView, staticUpload } from './assets.js';
+import { geometry, json, unpack, unpackMesh, promoteMesh, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
+import { features } from './features.js';
 import { createFountain } from './fountain.js';
 import { tagEntrances, entranceLight } from './entrances.js';
 import { boxwoodMap } from './boxwood-map.js';
@@ -297,7 +298,7 @@ function siteGeometry(data,tile,options) {
 function siteMesh(data,tile,material,pane) {
   tile.displayOnly=mobile && tile.tier!==2 && tile.d>walkRadius;
   const options = {
-    restore:async()=>siteGeometry(await unpack(tile.url,2),tile).g,
+    restore:async()=>siteGeometry(await unpackMesh(tile.url,2),tile).g,
     changed:()=>{ if (!mobile) tile.cells=null; }
   };
   const {g,clear,shrubs} = siteGeometry(data,tile,options);
@@ -447,7 +448,10 @@ export async function createProps(scene,renderer,reflection,attach) {
   // A split only changes what we transfer together. The original bounding
   // box and density still determine visibility, shadow casting and retention.
   let heightIndex=0;
-  const parents = rows.map(([tier,i,j,left,top,right,bottom,count]) => {
+  // Omit fine packets before creating either the initial or streaming
+  // queue. Only tiers 0 and 1 contribute collision faces or height entries.
+  const selected = features.fittings ? rows : rows.filter(([tier])=>tier!==2);
+  const parents = selected.map(([tier,i,j,left,top,right,bottom,count]) => {
     const key = tier+'_'+i+'_'+j;
     const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
@@ -493,12 +497,12 @@ export async function createProps(scene,renderer,reflection,attach) {
     if (tile.pending) {
       // Promote a queued prefetch if a teleport now needs it for collision.
       // The shared request and its error are handled by the original promise.
-      if (priority<tile.rank) unpack(tile.url,priority).catch(()=>{});
+      if (priority<tile.rank) promoteMesh(tile.url,priority);
       tile.rank=Math.min(tile.rank,priority);
       return tile.pending;
     }
     tile.rank=priority;
-    tile.pending = unpack(tile.url,priority).then(data=>{
+    tile.pending = unpackMesh(tile.url,priority).then(data=>{
       // Another update may have teleported or changed quality during I/O.
       if (!tile.parent.wanted) return false;
       tile.mesh=siteMesh(data,tile,material,pane);

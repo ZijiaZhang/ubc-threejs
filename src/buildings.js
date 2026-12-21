@@ -3,8 +3,9 @@ import { registerAtlas } from './atlas-uv.js';
 import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
-import { json, unpack, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
+import { json, unpack, unpackMesh, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
 import { mobile } from './device.js';
+import { features } from './features.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels } from './glazing.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
@@ -16,6 +17,7 @@ const structures = './buildings/';
 // lighting seams. Keep about 34 MiB of full shells, plus any unavoidable
 // overlap of nearby entrances. Distant silhouettes use their own geometry.
 const mobileTriangles = 720000, entranceRadius = 34;
+const skylineRadius = 275, skylineGrace = 1600, mobilePacketBytes = 8*1024*1024;
 
 function scans(name, renderer) {
   return Promise.all([0,1,2,3].map(i=>finishMap(renderer,name+i)));
@@ -485,15 +487,32 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     json(structures+'index.json?v=barber'), facade(renderer,reflection), json(finishes+'walls.json'),
     json(structures+'horizon/index.json?v=barber'),
   ]);
-  const cache=new Map();
+  // A single decompressed packet can exceed 5 MiB. Keep outstanding
+  // transfers shared independently of the completed packet cache.
+  const cache=new Map(), transfers=new Map();
+  let cacheBytes=0;
   async function silhouette(row,priority) {
     const [key,start,end]=blocks[row.uid];
-    let pending=cache.get(key);
+    const hit=cache.get(key);
+    if (hit) {
+      cache.delete(key);
+      cache.set(key,hit);
+      return hit.slice(start,end);
+    }
+    let pending=transfers.get(key);
     if (!pending) {
       pending=unpack(structures+'horizon/'+key+'.bin'+(key===blocks.VBL10080[0]?'?v=barber':key===blocks.VBL10086[0]?'?v=beaty':''),priority)
-        .catch(error=>{ cache.delete(key); throw error; });
-      cache.set(key,pending);
-      if (cache.size>(mobile ? 4 : 24)) cache.delete(cache.keys().next().value);
+        .then(buffer=>{
+          cache.set(key,buffer);
+          cacheBytes+=buffer.byteLength;
+          while (cache.size>(mobile ? 4 : 24) || (mobile && cacheBytes>mobilePacketBytes)) {
+            const oldest=cache.keys().next().value;
+            cacheBytes-=cache.get(oldest).byteLength;
+            cache.delete(oldest);
+          }
+          return buffer;
+        }).finally(()=>transfers.delete(key));
+      transfers.set(key,pending);
     }
     return (await pending).slice(start,end);
   }
@@ -546,7 +565,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     const {min,max}=row.world;
     return inView(view,min.x,min.z,max.x,max.z,18);
   }
-  function selectMobile(view,now,turning,initial=false) {
+  function selectMobile(view,now,turning,initial=false,jump=false) {
     let left=mobileTriangles;
     const candidates=[];
     for (const row of wanted) {
@@ -578,10 +597,24 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       row.fullTarget=true;
       left-=row.triangles;
     }
+    // A quick look away should reuse the skyline. At a new destination,
+    // release hidden proxies before decoding the next set. Never touch a
+    // pending replacement, an entrance, or a full shell (handled above).
+    for (const row of wanted) {
+      if (row.front || row.d<=skylineRadius) {
+        row.hiddenSince=null;
+        continue;
+      }
+      if (jump) row.hiddenSince=now-skylineGrace;
+      row.hiddenSince??=now;
+      if (!row.mesh || row.pending || row.full || row.fullTarget || now-row.hiddenSince<skylineGrace) continue;
+      remove(row);
+      dirty=true;
+    }
   }
   function fullBuffer(row,priority) {
     const version=row.code==='BETY'?'?v=beaty':['IBLC','CLCK'].includes(row.code)?'?v=barber':'';
-    return unpack(structures+row.uid+'.bin'+version,priority);
+    return unpackMesh(structures+row.uid+'.bin'+version,priority);
   }
   async function fetchRow(row,full,priority) {
     if (row.mesh && row.full===full) return;
@@ -629,6 +662,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     },
     async update(position, high) {
       const immediate=[];
+      const jump=mobile && lens.position && Math.hypot(position.x-lens.position.x,position.z-lens.position.z)>=24;
       lens.position=position;
       lens.rotation.y=position.yaw;
       wanted.length=0;
@@ -641,15 +675,18 @@ export async function createBuildings(scene, renderer, reflection, camera) {
           if (row.mesh) {remove(row); stairs=null; dirty=true;}
           continue;
         }
-        row.detail=d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0);
+        // Entrance steps belong to the full shell. Keep them walkable in
+        // every preset, while allowing the rest of the skyline to stay light.
+        row.detail=features.facades ? d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0)
+                                    : d < entranceRadius;
         row.fullTarget=row.detail;
         // On iOS the set of full buildings changes with the view even when
         // stationary. Keep the skyline and all nearby entrances at every yaw.
         if (!mobile && row.mesh && row.full===row.fullTarget) continue;
         wanted.push(row);
       }
-      if (mobile) {
-        selectMobile(lens,performance.now(),false,true);
+      if (mobile || !features.facades) {
+        if (mobile) selectMobile(lens,performance.now(),false,true,jump);
         // Release the old destination before decoding the new one. Keep
         // its silhouette visible even when the two walking disks overlap.
         const old=wanted.filter(row=>row.mesh && row.full && !row.fullTarget);
@@ -667,18 +704,18 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       await Promise.all(immediate.map(({row,full})=>fetchRow(row,full,0)));
     },
     stream(view,distant,turning) {
-      const changed=dirty;
-      dirty=false;
       const now=performance.now();
       const batch=[];
       if (mobile) selectMobile(view,now,turning);
+      const changed=dirty;
+      dirty=false;
       let available=mobileTriangles;
       for (const row of wanted) {
         const front=mobile ? row.front : visible(view,row);
         const resident=mobile && row.mesh && row.full;
         if (mobile && (resident || row.pending && row.fullTarget)) available-=row.triangles;
         if (row.pending || row.retryAt>now || row.mesh && row.full===row.fullTarget) continue;
-        if (!front && row.d>275 && !resident) continue;
+        if (!front && row.d>skylineRadius && !resident) continue;
         const full=row.fullTarget && (front || row.d<=(mobile ? entranceRadius : 245));
         const priority=resident ? 0 : front ? 1 : 2;
         batch.push({row,full,priority});

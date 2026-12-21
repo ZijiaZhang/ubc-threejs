@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { texture } from './assets.js'
+import { features } from './features.js'
 
 let atlas
 export function paverWear(renderer) {
@@ -39,6 +40,9 @@ function root(link,i) {
 }
 
 export function paverEdges(g) {
+  // Covers initial geometry and any rebuild for a baked UV seam. The
+  // material already uses zero distances when no edge attribute exists.
+  if (!features.paverEdges) return
   const ink=g.attributes.finish.array, p=g.attributes.position.array, idx=g.index.array
   let first=3
   while(first<ink.length && ink[first]!==9 && ink[first]!==11) first+=4

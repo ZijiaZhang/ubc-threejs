@@ -3,10 +3,11 @@ import { inView } from './assets.js'
 import { atlasIndex, loadAtlasPage } from './atlas-source.js'
 import { atlasIDs, ensureUV, uvStatus } from './atlas-uv.js'
 import { mobile } from './device.js'
+import { features } from './features.js'
 
 const slots=mobile?4:32
 const edge=642, bytes=edge*edge*4
-const table=new Float32Array(slots*2)
+const table=features.atlas ? new Float32Array(slots*2) : null
 export const atlasUniforms={
   atlasMap:{value:null},
   atlasPages:{value:table},
@@ -17,7 +18,15 @@ export const atlasUniforms={
 // Each pair is [global page, physical layer + fade/2]. Zero IDs sort
 // before the first valid page. Binary search takes 1 or 4 comparisons
 // and leaves the sixteenth fragment sampler free for this one array.
-export const atlasFragment=/* glsl */ `
+// Beaty also embeds this function in its own exhibit shader. Keep the
+// gallery's local lighting path without consuming an array sampler.
+export const atlasFragment=!features.atlas ? /* glsl */ `
+  uniform vec3 atlasBounce;
+  float sampleAtlas(float range, out vec4 incident) {
+    incident=vec4(0.);
+    return 0.;
+  }
+` : /* glsl */ `
   varying highp vec3 vAtlasUV;
   flat varying highp float vAtlasBase;
   uniform highp sampler2DArray atlasMap;

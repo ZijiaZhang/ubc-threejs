@@ -1,4 +1,5 @@
 import { mobile } from './device.js'
+import { features } from './features.js'
 
 // Shared by the lightweight start menu and the in-world graphics controls.
 const modes = {
@@ -33,8 +34,10 @@ export function savePreferences({high,range,aa,scale}) {
   try {localStorage.setItem(key,JSON.stringify({quality:high?'high':'low',range,aa,scale}))} catch {}
 }
 
-export function displayMode(aa,high,floating=true) {
+export function displayMode(aa,high,floating=true,post=features.post) {
   if (mobile) return floating && (aa==='auto' ? high : aa!=='off') ? 'fxaa' : 'off'
+  if (high && !post && (aa==='auto'||aa==='taa'||aa==='taa-smaa'))
+    return aa==='taa-smaa' && floating ? 'smaa' : 'fxaa'
   if (aa==='auto') return high && floating ? 'taa' : 'off'
   if (!floating) return aa==='off'?'off':'fxaa'
   if (!high && aa==='taa') return 'fxaa'
@@ -62,7 +65,7 @@ export function displayInputs(aa,scale,size,onChange) {
   aa.onchange=scale.onchange=()=>onChange(aa.value,scale.value)
   return (settings,actual)=>{
     const {width,height,limited}=actual??sizeFor(settings.high,settings.scale)
-    const active=actual?.aa??displayMode(settings.aa,settings.high)
+    const active=actual?.aa??displayMode(settings.aa,settings.high,true,settings.features?.post)
     aa.value=settings.aa
     scale.value=settings.scale
     const text=active==='off'?'无抗锯齿':modes[active]
@@ -71,6 +74,7 @@ export function displayInputs(aa,scale,size,onChange) {
     const hint=aa.closest('.display').querySelector('.fallback')
     hint.hidden=settings.aa==='auto'||settings.aa===active
     hint.textContent=hint.hidden?'':(!settings.high && settings.aa.startsWith('taa') ?
-      'TAA 需精细画质，当前使用 '+text : '当前设备使用 '+text)
+      'TAA 需精细画质，当前使用 '+text : settings.features?.post===false && settings.aa.startsWith('taa') ?
+      'TAA 需开启高级后期，当前使用 '+text : '当前设备使用 '+text)
   }
 }

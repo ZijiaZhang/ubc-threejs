@@ -163,7 +163,8 @@ try{
       })
       return {cpuGeometry:Math.round(geometryBytes/104857.6)/10,seconds:Math.round(performance.now()/100)/10,place:state.place,high:state.high,
         display:campus.light.display(),floating:renderer.extensions.has('EXT_color_buffer_float'),
-        far:scene.fog.far,...window.glBudget(),error:gl.getError(),contextLost:gl.isContextLost()}
+        far:scene.fog.far,...window.glBudget(),hudMiB:campus.readMemory?.()?.total/1048576,
+        error:gl.getError(),contextLost:gl.isContextLost()}
     })
     console.log(name,JSON.stringify(result))
     assert.deepEqual(errors,[])
@@ -176,6 +177,8 @@ try{
     assert.equal(result.lost,0)
     assert(!result.contextLost)
     assert(result.buffers>0&&result.textures>0&&result.renderbuffers>=0)
+    if (Number.isFinite(result.hudMiB))
+      assert(Math.abs(result.total-result.hudMiB)<.15,'HUD allocation drift at '+name)
     if(process.env.MAX_GL_MIB)assert(result.peak<=Number(process.env.MAX_GL_MIB),
       name+' peak '+result.peak+' MiB exceeded '+process.env.MAX_GL_MIB+' MiB')
   }

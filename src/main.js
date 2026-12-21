@@ -14,11 +14,14 @@ import { atlas } from './map.js';
 import { controls } from './controls.js';
 import { createHorizon } from './horizon.js';
 import { lightingViews } from './lighting-views.js';
+import { trackMemory } from './gl-budget.js';
+import { monitor } from './debug.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const canvas = $('world');
 let failed = false;
+let debug;
 function progress(percent, text) {
   if (failed) return;
   $('track').firstElementChild.style.width = percent + '%';
@@ -26,6 +29,7 @@ function progress(percent, text) {
 }
 function fail(error) {
   if (failed) return;
+  debug?.done('载入失败');
   console.error(error);
   failed = true;
   $('loading').hidden = false;
@@ -36,6 +40,10 @@ function fail(error) {
 }
 
 export async function init(options,openMenu) {
+  try {return await setup(options,openMenu);}
+  catch (error) {debug?.done('载入失败');throw error;}
+}
+async function setup(options,openMenu) {
   // Count completed same-origin transfers while the first view is loading.
   // Include cached resources, so revisiting a walk still shows progress.
   const meter = $('transfer');
@@ -46,6 +54,7 @@ export async function init(options,openMenu) {
   });
   observer.observe({entryTypes:['resource']});
   const renderer = makeRenderer(canvas);
+  const readMemory = trackMemory(renderer.getContext());
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62,1,.11,900);
   const light = daylight(scene,camera,renderer);
   const horizon = createHorizon(scene);
@@ -57,6 +66,8 @@ export async function init(options,openMenu) {
   };
   light.quality(state.high,state.distant,state.aa,state.scale);
   light.bake(state.baked);
+  debug=monitor(renderer,readMemory,state,camera,light.display);
+  debug.loading('读取地形与植被');
 
   let view;
   canvas.addEventListener('webglcontextlost',event=>{
@@ -65,6 +76,7 @@ export async function init(options,openMenu) {
     sound.setEnabled(false);
     if (!mobile) return fail(new Error('显卡上下文已断开，请重新载入'));
     failed=true;
+    debug.done('WebGL 已中断');
     const point=state.busy ? null : view;
     state.busy=true;
     $('menu').hidden=true;
@@ -151,6 +163,7 @@ export async function init(options,openMenu) {
   }
   function show(text) {
     state.busy = true;
+    debug.loading(text);
     input.reset();
     $('loading').hidden = false;
     $('loading').classList.remove('fade');
@@ -180,7 +193,11 @@ export async function init(options,openMenu) {
     beds.update();
     horizon.update(camera.position,state.light);
     light.invalidate(true);
+    debug.sample('绘制首帧');
     draw();
+    debug.done();
+    start=performance.now();
+    frames=0;
     progress(100,'准备就绪');
     $('hud').hidden = false;
     requestAnimationFrame(()=>{
@@ -244,6 +261,7 @@ export async function init(options,openMenu) {
   let restoreAudio=false;
   function pause() {
     if (state.busy) return;
+    debug.sample();
     input.reset();
     state.busy=true;
     restoreAudio=sound.enabled;
@@ -252,6 +270,8 @@ export async function init(options,openMenu) {
       sound.setEnabled(restoreAudio);
       $('hud').hidden=false;
       state.busy=false;
+      start=performance.now();
+      frames=0;
       canvas.focus();
     });
   }
@@ -261,6 +281,7 @@ export async function init(options,openMenu) {
     await pending;
     const oldHigh=state.high,oldDistance=state.distant,oldLight=state.light;
     Object.assign(state,options);
+    debug.sync();
     if (oldHigh!==state.high || oldDistance!==state.distant)
       light.quality(state.high,state.distant,state.aa,state.scale);
     else light.graphics(state.aa,state.scale);
@@ -271,7 +292,6 @@ export async function init(options,openMenu) {
     await go(destination,true);
   }
   let time=0, frames=0, start=0;
-  const stats=$('stats');
   let lastYaw;
   const gl=renderer.getContext(), submitted=[];
   function draw() {
@@ -336,12 +356,12 @@ export async function init(options,openMenu) {
     frames++;
     if (now-start>750) {
       const fps=Math.round(1000*frames/(now-start));
-      stats.textContent = fps+' fps · '+(renderer.info.render.triangles/1e6).toFixed(1)+' M △ · '+renderer.info.render.calls+' calls';
+      debug.sample(null,fps);
       start=now; frames=0;
     }
   }
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {beaty,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic};
+    window.campus = {beaty,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory};
   }
 
   await go(first,true);

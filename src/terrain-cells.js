@@ -5,6 +5,7 @@ import { gradeSedgewick } from './sedgewick-grade.js'
 import { edgeIndex, shapeLawn } from './lawn-edge.js'
 import { registerAtlas } from './atlas-uv.js'
 import { mobile } from './device.js'
+import { features } from './features.js'
 
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
@@ -17,18 +18,52 @@ const key = (i, j) => i + 64 * j
 
 // A sector can contain 400k triangles. Bin only sectors underfoot, then
 // refine each visited 16 m block to a metre for footsteps and grass roots.
-function bins(x, z, pitch, xyz, index, count, parent) {
-  const grid = Array.from({ length: 256 }, () => [])
-  const last = parent ? parent.length : count / 3
-  for (let i = 0; i < last; i++) {
+// Pack 257 offsets and the face lists into one allocation. Count first,
+// then fill in source order so overlapping faces keep the same priority.
+const cursor = new Uint32Array(256)
+const empty = new Uint32Array(257)
+// Scratch is shared by synchronous builds and capped by the largest cell.
+let bounds = new Uint16Array(0)
+function bins(x, z, pitch, xyz, index, count, parent, block) {
+  const first = parent ? parent[block] : 0
+  const last = parent ? parent[block + 1] : count / 3
+  if (first === last) return empty
+  if (bounds.length < last - first) bounds = new Uint16Array(last - first)
+  cursor.fill(0)
+  for (let i = first; i < last; i++) {
     const t = parent ? parent[i] : i * 3
     const a = 3 * index[t], b = 3 * index[t + 1], c = 3 * index[t + 2]
     const x0 = Math.max(0, Math.floor((Math.min(xyz[a], xyz[b], xyz[c]) - x) / pitch))
     const x1 = Math.min(15, Math.floor((Math.max(xyz[a], xyz[b], xyz[c]) - x) / pitch))
     const z0 = Math.max(0, Math.floor((Math.min(xyz[a+2], xyz[b+2], xyz[c+2]) - z) / pitch))
     const z1 = Math.min(15, Math.floor((Math.max(xyz[a+2], xyz[b+2], xyz[c+2]) - z) / pitch))
+    // Overlap grids can exclude entire faces. Encode those with x0 > x1.
+    if (x0 > x1 || z0 > z1) {
+      bounds[i - first] = 1
+      continue
+    }
+    bounds[i - first] = x0 | x1 << 4 | z0 << 8 | z1 << 12
     for (let j = z0; j <= z1; j++) {
-      for (let k = x0; k <= x1; k++) grid[j * 16 + k].push(t)
+      for (let k = x0; k <= x1; k++) cursor[j * 16 + k]++
+    }
+  }
+  let size = 257
+  for (let i = 0; i < 256; i++) {
+    const n = cursor[i]
+    cursor[i] = size
+    size += n
+  }
+  if (size === 257) return empty
+  const grid = count < 65536 && size < 65536 ? new Uint16Array(size) : new Uint32Array(size)
+  grid.set(cursor)
+  grid[256] = size
+  for (let i = first; i < last; i++) {
+    const b = bounds[i - first]
+    if (b === 1) continue
+    const t = parent ? parent[i] : i * 3
+    const x0 = b & 15, x1 = b >> 4 & 15, z0 = b >> 8 & 15, z1 = b >> 12
+    for (let j = z0; j <= z1; j++) {
+      for (let k = x0; k <= x1; k++) grid[cursor[j * 16 + k]++] = t
     }
   }
   return grid
@@ -36,17 +71,17 @@ function bins(x, z, pitch, xyz, index, count, parent) {
 
 function sampler(ox, oz, data) {
   const count = data.index.length - data.paint
-  let blocks
-  const cells = []
-  return function sample(x, z) {
+  let blocks, cells
+  function sample(x, z) {
     const {xyz, ns, finish, index, sources, grassMargin} = data
     const u = Math.floor(x - ox), v = Math.floor(z - oz)
     if (u < 0 || u >= WIDTH || v < 0 || v >= WIDTH) return null
     const bx = u >> 4, bz = v >> 4, block = bx + 16 * bz
     blocks ??= bins(ox, oz, 16, xyz, index, count)
-    cells[block] ??= bins(ox + 16 * bx, oz + 16 * bz, 1, xyz, index, count, blocks[block])
-    const nearby = cells[block][(u & 15) + 16 * (v & 15)]
-    for (let i = 0; i < nearby.length; i++) {
+    cells ??= []
+    const nearby = cells[block] ??= bins(ox + 16 * bx, oz + 16 * bz, 1, xyz, index, count, blocks, block)
+    const slot = (u & 15) + 16 * (v & 15)
+    for (let i = nearby[slot]; i < nearby[slot + 1]; i++) {
       const t = nearby[i]
       const a = 3 * index[t], b = 3 * index[t+1], c = 3 * index[t+2]
       const dx = x - xyz[a], dz = z - xyz[a+2]
@@ -72,6 +107,21 @@ function sampler(ox, oz, data) {
     }
     return null
   }
+  // The visible mesh can stay in view for hundreds of metres. Retain only
+  // the walking index near the viewer, beyond the outermost 144 m of turf.
+  if (mobile) sample.trim = (x, z) => {
+    if (!cells) return
+    let keep = false
+    for (let i = 0; i < cells.length; i++) {
+      if (!cells[i]) continue
+      const dx = Math.max(0, Math.abs(x - ox - (i & 15) * 16 - 8) - 8)
+      const dz = Math.max(0, Math.abs(z - oz - (i >> 4) * 16 - 8) - 8)
+      if (dx * dx + dz * dz > 165 * 165) cells[i] = null
+      else keep = true
+    }
+    if (!keep) blocks = cells = null
+  }
+  return sample
 }
 
 function meshFor(cell, data, material, options) {
@@ -87,6 +137,7 @@ function meshFor(cell, data, material, options) {
   mesh.name = cell.name
   mesh.receiveShadow = true
   mesh.matrixAutoUpdate = false
+  if (!options) return mesh
   // Keep collision and grass samples on the same arrays after a UV seam
   // duplicates a corner. Face offsets, heights and walking bins stay fixed.
   options.changed = () => {
@@ -106,6 +157,7 @@ function shapeForAtlas(data, codes) {
   const { index } = data
   const count = data.xyz.length/3
   shapeLawn(data,codes)
+  if (!features.atlas) return null
   if (data.index===index) return {count}
   const changes = []
   for (let t=0,i=0; i<index.length; i+=3) {
@@ -260,6 +312,10 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
     const close = []
     for (const cell of cells) {
       if (cell.mesh && distance(cell, x, z) > radius + 48) release(cell)
+      else if (mobile && cell.sample) {
+        cell.sample.trim(x, z)
+        if (cell.overlaps) for (const extra of cell.overlaps) extra.sample.trim(x, z)
+      }
       if (!cell.mesh && distance(cell, fx, fz) <= (facing ? 44 : 37)) close.push(cell)
     }
     close.sort((a, b) => distance(a, x, z) - distance(b, x, z))
