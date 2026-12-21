@@ -180,8 +180,7 @@ export async function init(options,openMenu) {
     beds.update();
     horizon.update(camera.position,state.light);
     light.invalidate(true);
-    props.reflect(camera,state.high,state.light);
-    light.draw();
+    light.draw(props.reflect,state.light);
     progress(100,'准备就绪');
     $('hud').hidden = false;
     requestAnimationFrame(()=>{
@@ -323,8 +322,7 @@ export async function init(options,openMenu) {
     if (trees.update(camera.position,state.distant)) light.invalidate();
     if (beds.update()) light.invalidate();
     horizon.update(camera.position,state.light);
-    props.reflect(camera,state.high,state.light);
-    light.draw();
+    light.draw(props.reflect,state.light);
     if (mobile) {
       const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
       if (sync) submitted.push(sync);

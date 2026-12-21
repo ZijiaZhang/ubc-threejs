@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mobile } from './device.js';
 
 // Eight corners of the actual water face in props/0_0_-1.bin, in campus metres.
 const height = 86.636962890625;
@@ -73,7 +74,7 @@ export function createFountain(scene,renderer) {
   }
 
   function capture() {
-    target ??= new T.WebGLRenderTarget(576,288,{
+    target ??= new T.WebGLRenderTarget(mobile?384:576,mobile?192:288,{
       type:T.HalfFloatType, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter
     });
     const prior = renderer.getRenderTarget();
@@ -114,15 +115,23 @@ export function createFountain(scene,renderer) {
     const now = performance.now(), age = now-lastTime;
     const travel = last.distanceToSquared(eye), turn = lastRotation.angleTo(camera.quaternion);
     const moved = travel>.0001 || turn>.01;
-    if (gold!==lastGold || lastAspect!==camera.aspect || lastFov!==camera.fov ||
+    const changed=gold!==lastGold || lastAspect!==camera.aspect || lastFov!==camera.fov;
+    let captured=false;
+    // Reproject the previous capture while the sun atlas is being drawn.
+    // Use local environment reflections after a camera cut or a sky swap.
+    if (mobile && (renderer.shadowMap.needsUpdate || age<110)) {
+      if (changed || travel>4 || turn>.45) return;
+    } else if (changed ||
         travel>.25 || turn>.11 || age>(moved ? (distance>35 ? 96 : 44) : 400)) {
       if (!frame(camera)) return;
       capture();
+      captured=true;
       lastTime=now; lastGold=gold; lastAspect=camera.aspect; lastFov=camera.fov;
       last.copy(eye);
       lastRotation.copy(camera.quaternion);
     }
     uniforms.basinWeight.value = 1-T.MathUtils.smoothstep(distance,48,mirrorReach);
+    return captured;
   }
   return {uniforms,reflect};
 }

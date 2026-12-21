@@ -409,6 +409,7 @@ function meshFor(row, buffer, material, full) {
   markWindows(geometry,row.origin,opaque);
   if (full) entrancePaving(geometry,row.uid);
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
+  staticUpload(geometry);
   const mesh = new T.Mesh(geometry, material);
   mesh.name = row.code;
   mesh.position.fromArray(row.origin);
@@ -424,23 +425,53 @@ function meshFor(row, buffer, material, full) {
   return mesh;
 }
 
+// A single facade can occupy over 20 MiB. On iOS keep only triangles
+// eligible for the walking patch after the render buffers are uploaded.
+// Count first to avoid a second large scratch array. Local coordinates are
+// already Float32, so the world-space additions retain their original precision.
+const minStepArea=.008;
+function stairPositions(mesh) {
+  const {index,attributes:{position,normal}}=mesh.geometry;
+  const {x:ox,z:oz}=mesh.position;
+  function collect(out) {
+    let size=0;
+    for (let i=0;i<index.count;i+=3) {
+      const a=index.array[i], b=index.array[i+1], c=index.array[i+2];
+      if (normal.getY(a)<.65) continue;
+      const ax=position.getX(a)+ox,bx=position.getX(b)+ox,cx=position.getX(c)+ox;
+      const az=position.getZ(a)+oz,bz=position.getZ(b)+oz,cz=position.getZ(c)+oz;
+      if (Math.abs((bx-ax)*(cz-az)-(bz-az)*(cx-ax))<minStepArea) continue;
+      if (out) for (let j=0;j<3;j++) {
+        const k=index.array[i+j]*3;
+        for (let t=0;t<3;t++) out[size+3*j+t]=position.array[k+t];
+      }
+      size+=9;
+    }
+    return size;
+  }
+  const positions=new Float32Array(collect());
+  collect(positions);
+  return new T.BufferAttribute(positions,3);
+}
+
 // Some entrance stairs and plazas belong to the building bank. Keep a
 // small patch of upward-facing triangles around the walker's current feet.
 function stairPatch(rows,x,z,level) {
   const patch = [];
-  for (const {mesh,world,full} of rows) {
+  for (const {mesh,world,full,treads} of rows) {
     if (!mesh || !full || x<world.min.x-3 || x>world.max.x+3 || z<world.min.z-3 || z>world.max.z+3) continue;
-    const {index,attributes:{position,normal}} = mesh.geometry;
+    const {index,attributes} = mesh.geometry;
+    const position=treads??attributes.position, count=treads?treads.count:index.count;
     const ox=mesh.position.x, oy=mesh.position.y, oz=mesh.position.z;
-    for (let i=0;i<index.count;i+=3) {
-      const a=index.array[i], b=index.array[i+1], c=index.array[i+2];
-      if (normal.getY(a)<.65 || Math.abs(position.getY(a)+oy-level)>4) continue;
+    for (let i=0;i<count;i+=3) {
+      const a=treads?i:index.array[i], b=treads?i+1:index.array[i+1], c=treads?i+2:index.array[i+2];
+      if ((!treads && attributes.normal.getY(a)<.65) || Math.abs(position.getY(a)+oy-level)>4) continue;
       const ax=position.getX(a)+ox,bx=position.getX(b)+ox,cx=position.getX(c)+ox;
       if (Math.min(ax,bx,cx)>x+3 || Math.max(ax,bx,cx)<x-3) continue;
       const az=position.getZ(a)+oz,bz=position.getZ(b)+oz,cz=position.getZ(c)+oz;
       if (Math.min(az,bz,cz)>z+3 || Math.max(az,bz,cz)<z-3) continue;
       const det=(bx-ax)*(cz-az)-(bz-az)*(cx-ax);
-      if (Math.abs(det)<.008) continue;
+      if (Math.abs(det)<minStepArea) continue;
       const ay=position.getY(a)+oy;
       patch.push([ax,az,ay,bx-ax,bz-az,position.getY(b)+oy-ay,cx-ax,cz-az,position.getY(c)+oy-ay,det]);
     }
@@ -505,6 +536,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       scene.remove(row.mesh);
       row.mesh.geometry.dispose();
       row.mesh = null;
+      row.treads = null;
     }
   }
   let stairs, dirty=false, running=0;
@@ -520,7 +552,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       row.front=visible(view,row);
       row.fullTarget=row.d<entranceRadius;
       if (row.fullTarget) {
-        // Stair collision reads the original triangles even behind the eye.
+        // Keep stair collision available even behind the eye.
         left-=row.triangles;
         continue;
       }
@@ -546,6 +578,10 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       left-=row.triangles;
     }
   }
+  function fullBuffer(row,priority) {
+    const version=row.code==='BETY'?'?v=beaty':['IBLC','CLCK'].includes(row.code)?'?v=barber':'';
+    return unpack(structures+row.uid+'.bin'+version,priority);
+  }
   async function fetchRow(row,full,priority) {
     if (row.mesh && row.full===full) return;
     if (row.pending) {
@@ -553,13 +589,19 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       if (!row.wanted || row.mesh && row.full===row.fullTarget) return;
     }
     if (!row.wanted || (full && !row.fullTarget)) return;
-    const task=full ? unpack(structures+row.uid+'.bin'+(row.code==='BETY'?'?v=beaty':['IBLC','CLCK'].includes(row.code)?'?v=barber':''),priority) : silhouette(row,priority);
+    const task=full ? fullBuffer(row,priority) : silhouette(row,priority);
     row.pending=task.then(buffer=>{
       if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
       const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full);
-      if (!full) staticUpload(mesh.geometry);
       remove(row);
-      if (full) registerAtlas(mesh,'buildings/'+row.uid);
+      if (full) {
+        if (mobile) row.treads=stairPositions(mesh);
+        // A UV seam may need the original arrays after upload. Repeat
+        // the same panel sorting and paving tags only for that operation.
+        registerAtlas(mesh,'buildings/'+row.uid,{
+          restore:async()=>meshFor(row,await fullBuffer(row,2),row.lit??material,true).geometry
+        });
+      }
       row.mesh=mesh;
       row.full=full;
       scene.add(mesh);

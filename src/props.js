@@ -227,10 +227,10 @@ const retain = [28,18,14];
 const lead = 10; // The walker requests another batch every 8 metres.
 // The first frame covers a full turn, every collision surface near the
 // walker and the complete 16 m fallback search when entering a destination.
-const initial = [32,26,18];
-// On iOS retain walkable arrays for the spawn search (16 m), plus the
-// next 8 m of movement. Beyond this ring only the GPU needs the mesh.
-const walkRadius=24, fittingBytes=44*1024*1024;
+// Tier 2 has no collision or shadow faces. At Buck Fountain an 18 m disk
+// of these bevels alone expands to 49 MiB, mostly behind the camera.
+const initial = mobile ? [22,17,3] : [32,26,18];
+const walkRadius=17, fittingBytes=36*1024*1024;
 
 function rangeFor(tile,high) {
   const {tier,density} = tile;
@@ -290,7 +290,7 @@ function siteGeometry(data,tile,options) {
                                 new THREE.Vector3(tile.right,high,tile.bottom));
   g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
   g.setAttribute('siteRange',new THREE.BufferAttribute(new Uint8Array(p.count),1));
-  if ((tile.tier===2 && !movable) || tile.displayOnly) staticUpload(g);
+  if (!movable) staticUpload(g);
   return {g,clear,shrubs};
 }
 
@@ -298,10 +298,11 @@ function siteMesh(data,tile,material,pane) {
   tile.displayOnly=mobile && tile.tier!==2 && tile.d>walkRadius;
   const options = {
     restore:async()=>siteGeometry(await unpack(tile.url,2),tile).g,
-    changed:()=>{ tile.cells=null; }
+    changed:()=>{ if (!mobile) tile.cells=null; }
   };
   const {g,clear,shrubs} = siteGeometry(data,tile,options);
   if (mobile) {
+    if (!tile.displayOnly && tile.tier!==2) tile.collision=walkFaces(g);
     tile.cost=g.index.array.byteLength;
     for (const a of Object.values(g.attributes)) tile.cost+=a.array.byteLength;
   }
@@ -321,16 +322,44 @@ function siteMesh(data,tile,material,pane) {
   return mesh;
 }
 
-// Bin just the meshes around the walker. Fine bevels and individual leaves
-// never participate in collisions. Faces are shared by the rendering buffers.
+// iOS discards display-only arrays on upload. Preserve the exact XYZs and
+// water flag of each collision face in source order, independent of later
+// lighting seams. Two passes avoid temporary copies of the entire tile.
+function walkFaces(g) {
+  const {position,finish}=g.attributes;
+  const src=position.array, ink=finish.array, idx=g.index.array;
+  function collect(p,water) {
+    let n=0;
+    for (let i=0;i<idx.length;i+=3) {
+      const tag=ink[idx[i]*4+3], kind=tag&15;
+      if (kind>=7 && kind!==11) continue;
+      if (p) {
+        water[n]=Number(tag===6);
+        for (let j=0;j<3;j++) {
+          const a=idx[i+j]*3, b=n*9+j*3;
+          p[b]=src[a]; p[b+1]=src[a+1]; p[b+2]=src[a+2];
+        }
+      }
+      n++;
+    }
+    return n;
+  }
+  const n=collect(), p=new Float32Array(n*9), water=new Uint8Array(n);
+  collect(p,water);
+  return {p,water};
+}
+
+// Bin just the meshes around the walker. Desktop shares render buffers.
 function localSurfaces(tile) {
   if (tile.cells) return tile.cells;
   const {attributes,index} = tile.mesh.geometry;
-  const p = attributes.position.array, ink = attributes.finish.array, idx = index.array;
+  const p = tile.collision?.p ?? attributes.position.array;
+  const ink = tile.collision?.water ?? attributes.finish.array, idx = tile.collision ? null : index.array;
+  const length=idx ? idx.length : p.length/3;
   const cells = new Map();
-  for (let i=0; i<idx.length; i+=3) {
-    const a = 3*idx[i], b = 3*idx[i+1], c = 3*idx[i+2];
-    const kind = ink[idx[i]*4+3]&15;
+  for (let i=0; i<length; i+=3) {
+    const a = idx ? 3*idx[i] : 3*i, b = idx ? 3*idx[i+1] : a+3, c = idx ? 3*idx[i+2] : a+6;
+    const kind = idx ? ink[idx[i]*4+3]&15 : 0;
     if (kind >= 7 && kind !== 11) continue;
     const x0 = Math.floor(Math.min(p[a],p[b],p[c])-.21);
     const x1 = Math.floor(Math.max(p[a],p[b],p[c])+.21);
@@ -360,9 +389,9 @@ function collisions(active) {
       const entries = cells.get(key);
       if (!entries) continue;
       for (let j=0; j<entries.length; j++) {
-        const i = entries[j], a = 3*idx[i], b = 3*idx[i+1], c = 3*idx[i+2];
+        const i = entries[j], a = idx ? 3*idx[i] : 3*i, b = idx ? 3*idx[i+1] : a+3, c = idx ? 3*idx[i+2] : a+6;
         if (Math.max(p[a+1],p[b+1],p[c+1]) < (y ?? -Infinity)-.25) continue;
-        const water = ink[idx[i]*4+3] === 6;
+        const water = idx ? ink[idx[i]*4+3] === 6 : ink[i/3]===1;
         if (!block || water) {
           if (!block && water) continue;
           const dx=x-p[a], dz=z-p[a+2], bx=p[b]-p[a], bz=p[b+2]-p[a+2];
@@ -425,6 +454,9 @@ export async function createProps(scene,renderer,reflection,attach) {
     const version = '?v=barber';
     parent.parts = parts.map(([left,top,right,bottom],id) => ({
       tier,left,top,right,bottom,parent,span:tier===2 ? 0 : heights[heightIndex++],
+      // The packer splits at triangle quantiles. Estimate before the
+      // first download, then replace with the actual attribute bytes.
+      cost:Math.ceil(count/parts.length)*64,
       paving:paving[cells[key] ? key+'_'+id : key],
       url:'./props/'+(cells[key] ? 'cells/'+key+'_'+id : key)+'.bin'+version
     }));
@@ -443,7 +475,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
       if (mesh.userData.shrubs.length) updateShoots(mesh,camera.position,shoots);
     }
-    fountain.reflect(camera,high,gold);
+    return fountain.reflect(camera,high,gold);
   }
 
   let generation=0, quality, updating=false, dirty=false;
@@ -454,7 +486,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     scene.remove(tile.mesh);
     for (const child of tile.mesh.children) child.dispose();
     tile.mesh.geometry.dispose();
-    tile.mesh=tile.high=tile.cells=null;
+    tile.mesh=tile.high=tile.cells=tile.collision=null;
   }
 
   function load(tile,priority) {
@@ -492,7 +524,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       parent.d = distance(parent,x,z);
       parent.metres = rangeFor(parent,high);
       parent.wanted = parent.d<=parent.metres+lead;
-      const evict = parent.d>parent.metres+lead+retain[parent.tier];
+      const evict = mobile ? !parent.wanted : parent.d>parent.metres+lead+retain[parent.tier];
       for (const tile of parent.parts) {
         if (!parent.wanted && !tile.mesh) continue;
         tile.d = distance(tile,x,z);
@@ -510,6 +542,10 @@ export async function createProps(scene,renderer,reflection,attach) {
         if (tile.d>32 || tile.displayOnly || evict) {
           nearby.delete(tile);
           tile.cells=null;
+          if (tile.collision) {
+            tile.collision=null;
+            tile.displayOnly=true;
+          }
         } else if (tile.tier!==2) nearby.add(tile);
         if (evict) {
           unload(tile);
@@ -564,7 +600,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     let remaining=fittingBytes;
     for (const tile of targets) {
       if (tile.pending) {
-        if (mobile && tile.tier>0) remaining-=tile.cost??0;
+        if (mobile && tile.tier>0) remaining-=tile.cost;
         continue;
       }
       if ((!mobile && tile.mesh) || tile.retryAt>now) continue;
@@ -583,18 +619,19 @@ export async function createProps(scene,renderer,reflection,attach) {
       // Retain the approach to a turn, nearby collision shapes and anything
       // projecting a shadow into the frame. Discard old views on iOS even
       // if the player spins in place and never crosses the next 8 m ring.
-      const wanted=front || shadow || d<=initial[tier]+4 ||
-        (d<=parent.metres+lead && inView(camera,left,top,right,bottom,4));
+      const fine=mobile && tier===2;
+      const wanted=front || shadow || d<=initial[tier]+(fine?0:4) ||
+        (d<=parent.metres+lead && inView(camera,left,top,right,bottom,fine?1:4));
       if (mobile && tier>0 && wanted) {
         tile.priority=front || shadow ? 1 : 2;
         tile.score=d+(front?0:shadow?15:35)+(tier===2?6:0);
         // Never compete with collision tiles or remove a close detail
         // because another direction was visible in the previous frame.
-        if (d>initial[tier]+4 && tile.d>initial[tier]) {
+        if (d>initial[tier] && tile.d>initial[tier]) {
           if (tile.mesh || !turning) fittings.push(tile);
           continue;
         }
-        remaining-=tile.cost??0;
+        remaining-=tile.cost;
       }
       if (mobile && tile.mesh) {
         if (wanted) tile.lastSeen=now;
@@ -609,16 +646,15 @@ export async function createProps(scene,renderer,reflection,attach) {
       queue.push(tile);
     }
     // Tier 0 silhouettes are independent. Fit finer hardware and individual
-    // pavers by their actual decoded cost, retained across evictions. Only
-    // the active downloads may exceed the estimate until the next pass.
+    // pavers by their decoded cost, retained across evictions.
     if (mobile) {
       fittings.sort((a,b)=>a.score-b.score);
       for (const tile of fittings) {
-        if (remaining<=(tile.cost??0)) {
+        if (remaining<tile.cost) {
           if (tile.mesh) {unload(tile); changed=true;}
           continue;
         }
-        remaining-=tile.cost??0;
+        remaining-=tile.cost;
         if (tile.mesh) tile.lastSeen=now;
         else queue.push(tile);
       }

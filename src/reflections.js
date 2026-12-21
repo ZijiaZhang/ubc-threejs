@@ -70,7 +70,7 @@ export function reflectionBank(renderer,scene,camera,floating) {
       return
     }
     if(!face && !wanted && travel<7*7)return
-    if(mobile && updatingShadows && now-lastFace<95)return
+    if(mobile && (updatingShadows || now-lastFace<95))return
     if(!face) {
       // A turn or a late geometry packet can refresh the scene without
       // moving the reflection origin to the other side of a nearby pane.

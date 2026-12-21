@@ -237,18 +237,21 @@ export function daylight(scene, camera, renderer) {
       resize();
       invalidate(true);
     },
-    draw() {
+    draw(reflect,key) {
       if (lastPos.distanceToSquared(camera.position)>.81 || lastRotation.angleTo(camera.quaternion)>.07) invalidate();
       const updatingShadows = renderer.shadowMap.needsUpdate;
       if (updatingShadows) {
         lastPos.copy(camera.position);
         lastRotation.copy(camera.quaternion);
       }
+      // Decide whether shadows are due before scheduling any secondary
+      // view. On iOS allow only one expensive capture in the same frame.
+      const captured=reflect?.(camera,high,key);
       renderer.info.reset();
       post.draw();
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.
-      if (high) probes.update(updatingShadows);
+      if (high && !(mobile && captured)) probes.update(updatingShadows);
     },
   };
 }

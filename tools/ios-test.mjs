@@ -127,11 +127,23 @@ try{
   }
   // Stay after the loading screen to include the background upgrades, then
   // cross between areas with large buildings and reload the original stop.
-  for (const [place,wait,label] of [[2,12000,'mall'],[3,6500,'ikb'],[12,5000,'beaty'],[2,8000,'return']]) {
+  for (const [place,wait,label] of [[2,12000,'mall'],[1,8000,'buck'],[3,6500,'ikb'],[12,5000,'beaty'],[2,8000,'return']]) {
     await page.evaluate(i=>campus.go(campus.places[i]),place)
     await ready()
     await page.waitForTimeout(wait)
     const state=await check(label)
+    if (place===1) {
+      assert(state.geometryMiB<112,'Buck Fountain retained too much render geometry')
+      await page.evaluate(()=>{campus.view.yaw=-.62;campus.view.pitch=-.22})
+      await page.keyboard.down('w')
+      await page.waitForTimeout(1400)
+      await page.keyboard.up('w')
+      await page.waitForTimeout(1200)
+      const pool=await check('water')
+      const d=Math.hypot(pool.pos[0]-state.pos[0],pool.pos[2]-state.pos[2])
+      assert(d>.2 && d<5,'walk to the fountain rim')
+      assert(Math.abs(pool.pos[1]-state.pos[1])<.4,'lost the plaza paving')
+    }
     if (place===2 && !state.high) assert(state.geometryMiB<160,'Main Mall retained too much geometry')
     const large=await page.evaluate(()=>{
       const invalid=[]

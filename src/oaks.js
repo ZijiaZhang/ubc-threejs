@@ -6,6 +6,7 @@ import { createLitter } from './oak-floor.js'
 import { createRoots } from './oak-roots.js'
 import { leafLighting } from './leaf-light.js'
 import { curveLowLeaves } from './leaf-curve.js'
+import { mobile } from './device.js'
 
 const source = './trees/red-oak/'
 const quality = {
@@ -166,14 +167,21 @@ export async function createMallOaks(scene,renderer,camera) {
   for (const leaf of [false,true]) {
     const models=leaf?info.foliage:info.branches
     models.forEach((surface,i)=>{
+      // The first two wood tiers share the same full leaf geometry. On
+      // iOS use the 55k branch mesh for both, including both sun cascades.
+      if (mobile && !leaf && i===0) return
       const tier=leaf?i+1:i
       const geo=geometry(data,surface)
+      // A single invisible level must not pin the whole oak library.
+      if (mobile) for (const a of [geo.index,...Object.values(geo.attributes)]) {
+        if (a.array.buffer===data) a.array=a.array.slice()
+      }
       if(leaf) leafGeometry(geo,i===0?new Int16Array(anchorData):null)
       if(leaf && i===0) curveLowLeaves(geo)
       staticPlant(geo)
       const uniforms={walkerEye:{value:camera.position},oakTime:time,boundaries:{value:new T.Vector4()}}
       sections.push({
-        leaf,tier,first:leaf&&i===0?0:tier,last:tier+1,limits:uniforms.boundaries.value,
+        leaf,tier,first:tier===1 && (leaf||mobile) ? 0 : tier,last:tier+1,limits:uniforms.boundaries.value,
         geometry:geo,material:oakMaterial(textures,uniforms,leaf,false,tier),
         depth:oakMaterial(textures,uniforms,leaf,true,tier),
       })
@@ -190,7 +198,11 @@ export async function createMallOaks(scene,renderer,camera) {
       const brightness=.94+.09*Math.sin(id*1.97)
       const hue=.078*Math.cos(id*4.145)
       const color=new T.Color().setRGB(brightness+hue,brightness,brightness-.76*hue)
-      const block=Math.floor((.46947*x+.88295*z+36)/84)
+      // Separate the two rows so the opposite sidewalk can be culled
+      // independently in the walking, reflected and shadow cameras.
+      const along=.46947*x+.88295*z+36
+      const block=mobile ? Math.floor(along/24)*2+Number(.88295*x-.46947*z>35.3) :
+        Math.floor(along/84)
       if (!batches.has(block)) batches.set(block,{rows:[],levels:[]})
       batches.get(block).rows.push({index,pose,color,x,z})
     }
