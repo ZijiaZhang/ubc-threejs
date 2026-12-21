@@ -59,6 +59,14 @@ try{
 
   const start=await page.evaluate(()=>{
     const {light,view}=campus,draw=light.draw,c=window.uploads
+    // A streamed wall can checkpoint the HUD between two render passes.
+    // It must never mix zero counters with a completed scene.
+    const stats=document.querySelector('#stats')
+    c.emptySamples=0
+    new MutationObserver(()=>{
+      const text=stats.textContent
+      if(text.includes('· 0 calls') && /主画面 [1-9]/.test(text)) c.emptySamples++
+    }).observe(stats,{childList:true})
     view.yaw=-2.795
     view.pitch=.139
     // Count affected frames, since a single frame can update many attributes.
@@ -93,6 +101,8 @@ try{
   assert(!result.lost&&result.error===0)
   assert.match(result.stats,/帧间/)
   assert.match(result.stats,/GPU/)
+  assert.match(result.stats,/跨帧未完/)
+  assert.equal(result.total.emptySamples,0)
   assert(result.position[2]-start[2]>8&&result.speed<.01,'Expected a real walk and stop')
   assert(result.total.calls>0&&result.total.repeats<result.total.calls*.1,'Too many unchanged instance uploads')
   assert(result.idle.frames>1&&result.idle.repeatFrames<result.idle.frames,'Repeated buffer uploads on every idle frame')

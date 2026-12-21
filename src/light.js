@@ -277,8 +277,6 @@ export function daylight(scene, camera, renderer) {
       }
       // Decide whether shadows are due before scheduling any secondary
       // view. On iOS allow only one expensive capture in the same frame.
-      renderer.info.reset();
-      if (mobile) budget.begin();
       if (bakedReflections && high && (features.glass || features.water)) probes.updateMaps(key,reflection.places);
       if (walls && high && reflection.wallRows) walls.update(key,reflection.wallRows);
       if (walls) display.glassWalls=walls.uniforms.wallCount.value;
@@ -292,6 +290,10 @@ export function daylight(scene, camera, renderer) {
         liveView.copy(camera.quaternion);
         defer ||= now<resumeCapture;
       }
+      // A wall upload can take a debug checkpoint. Keep the completed
+      // frame's counters valid until the first actual render pass starts.
+      renderer.info.reset();
+      if (mobile) budget.begin();
       const water=reflect?.(camera,high && features.water,key,defer);
       if (water) captured('water');
       const before=renderer.info.render.triangles;

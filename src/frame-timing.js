@@ -1,11 +1,12 @@
 // Measure foreground callbacks only. A fence samples whether the submitted
-// work is still outstanding. Check once at the next callback or after 16 ms,
-// whichever comes first. A slow compositor can delay both, so show the real
-// sampling delay. Never flush or use a result to decide whether to render.
+// work is still outstanding. If the early check misses, check again after
+// another 20 ms and at the next animation callback. Timers can run late,
+// so report their observed delay. Never flush or gate rendering on a result.
 export function frameTiming(gl) {
   let supported=!!(gl.fenceSync && gl.clientWaitSync && gl.deleteSync)
   let fence=null, next=0, last=0, start=0, drawing=0
   let submitted=0, timer=0, delay=0
+  let first=0, second=0, late=0, retries=0, retryDelay=0, crossed=0
   let intervals=0, elapsed=0, frames=0, update=0, draw=0, shadows=0, busy=0, checks=0
   let lines=[], initial=null
 
@@ -16,6 +17,7 @@ export function frameTiming(gl) {
   }
   function clear() {
     intervals=elapsed=frames=update=draw=shadows=busy=checks=delay=0
+    late=retries=retryDelay=crossed=0
   }
   function reset() {
     discard()
@@ -31,18 +33,36 @@ export function frameTiming(gl) {
       intervals++
     }
     last=start
-    if (fence) probe()
+    if (fence) probe(true)
   }
-  function probe() {
+  function probe(nextFrame=false) {
     const age=performance.now()-submitted
     const status=gl.clientWaitSync(fence,0,0)
-    discard()
-    if (status===gl.WAIT_FAILED) supported=false
-    else {
-      checks++
-      delay+=age
-      if (status===gl.TIMEOUT_EXPIRED) busy++
+    if (status===gl.WAIT_FAILED) {
+      supported=false
+      discard()
+      return
     }
+    const pending=status===gl.TIMEOUT_EXPIRED
+    if (!nextFrame && pending) {
+      if (!first) {
+        first=age
+        timer=setTimeout(probe,20)
+      } else second=age
+      return
+    }
+    // Count all results for this fence in one reporting window, even
+    // if a statistics refresh occurred between two timer callbacks.
+    if (first || pending) busy++
+    if (pending) crossed++
+    if (second || (first && !nextFrame)) {
+      retries++
+      retryDelay+=second || age
+      if (second) late++
+    }
+    delay+=first || age
+    checks++
+    discard()
   }
   function beforeDraw() {
     drawing=performance.now()
@@ -58,6 +78,7 @@ export function frameTiming(gl) {
       if (!fence) supported=false
       else {
         submitted=now
+        first=second=0
         timer=setTimeout(probe,16)
       }
       next=now+140
@@ -73,7 +94,8 @@ export function frameTiming(gl) {
       if (!initial && elapsed>=600) initial={interval, costs}
       lines=[
         '帧间 '+interval.toFixed(1)+costs,
-        'GPU 未完 '+gpu+' · 阴影重绘 '+shadows+' 次',
+        'GPU 未完 '+gpu+(retries?' · '+late+'/'+retries+' @'+Math.round(retryDelay/retries)+'ms':''),
+        '跨帧未完 '+(checks?crossed+'/'+checks:'–')+' · 阴影重绘 '+shadows+' 次',
       ]
       if (initial && interval>initial.interval*1.35)
         lines.push('起步 '+Math.round(1000/initial.interval)+' fps'+initial.costs)

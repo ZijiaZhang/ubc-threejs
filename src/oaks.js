@@ -51,6 +51,41 @@ function leafGeometry(g,anchors) {
   return g.setAttribute('leafCell',new T.BufferAttribute(cells,2))
 }
 
+// Along the avenue the side planes can cut the corners of a tree's
+// enclosing box while missing every branch. Build a tighter envelope
+// once per shared mesh, before staticPlant releases its CPU arrays.
+function oakEnvelope(geometry,leaf) {
+  const position=geometry.attributes.position
+  const strips=[]
+  for(let i=0;i<position.count;i++) {
+    const x=position.getX(i), y=position.getY(i), z=position.getZ(i)
+    const index=Math.floor((x-geometry.boundingBox.min.x)*8)
+    const strip=strips[index]??=new T.Box3()
+    // canopyShader blends .21 and .26 m offsets, plus up to .018 m
+    // of leaf flutter. Only the centre of the trunk can widen at its foot.
+    const pad=!leaf && y<4.3 && x*x+z*z<.65*.65 ? 1.22 : .30
+    const lift=.042*(Math.abs(x)+Math.abs(z))+.03
+    const {min,max}=strip
+    min.set(Math.min(min.x,x-pad),Math.min(min.y,y-lift),Math.min(min.z,z-pad))
+    max.set(Math.max(max.x,x+pad),Math.max(max.y,y+lift),Math.max(max.z,z+pad))
+  }
+  return strips.filter(Boolean)
+}
+
+function outsideOak(frustum,strips) {
+  // Reject only when every strip lies beyond the SAME plane. A triangle
+  // can span multiple strips and cross the view between its vertices.
+  planes: for(const {normal:{x,y,z},constant} of frustum.planes) {
+    if (constant>=0) continue
+    for(const {min,max} of strips) {
+      if (constant+x*(x<0?min.x:max.x)+y*(y<0?min.y:max.y)+z*(z<0?min.z:max.z)>=0)
+        continue planes
+    }
+    return true
+  }
+  return false
+}
+
 // The two closest branch densities share the original 35,740 leaves.
 // Each threshold has a complementary screen-door fade, also in the sun pass.
 function canopyShader(uniforms, leaf, depth) {
@@ -205,6 +240,7 @@ export async function createMallOaks(scene,renderer,camera) {
       const nearest=detailed ? tier===1 && (leaf||mobile) : tier===2
       sections.push({
         leaf,tier,first:nearest ? 0 : tier,last:tier+1,limits:uniforms.boundaries.value,
+        strips:mobile ? oakEnvelope(geo,leaf) : null,
         geometry:geo,material,depth:mobile?null:oakMaterial(textures,uniforms,leaf,true,tier),
       })
       if (mobile && tier>=2 && features.shadows) {
@@ -269,6 +305,7 @@ export async function createMallOaks(scene,renderer,camera) {
     }
   }
   const last=new T.Vector3(Infinity,0,0)
+  const localClip=new T.Matrix4()
   const previousClip=new T.Matrix4()
   const sourceID=row=>row.index
   let wasHigh
@@ -294,7 +331,10 @@ export async function createMallOaks(scene,renderer,camera) {
     for(const {rows,levels} of batches.values()) {
       for(const row of rows) {
         if (moved) row.dist=Math.hypot(row.x-position.x,row.z-position.z)
-        if (mobile) row.visible=frustum.intersectsBox(row.bounds)
+        if (mobile) {
+          row.visible=frustum.intersectsBox(row.bounds)
+          row.tested=false
+        }
       }
       for(const {m,s,active} of levels) {
         if (!moved && (s.shadowOnly || s.card)) continue
@@ -303,6 +343,14 @@ export async function createMallOaks(scene,renderer,camera) {
           if (mobile && !s.shadowOnly && !s.card && !row.visible) continue
           const margin=mobile ? .45 : 1.5
           if (row.dist<s.limits.x-margin||row.dist>s.limits.w+margin) continue
+          if (s.strips) {
+            if (!row.tested) {
+              row.local??=new T.Frustum()
+              row.local.setFromProjectionMatrix(localClip.multiplyMatrices(clip,row.pose))
+              row.tested=true
+            }
+            if (outsideOak(row.local,s.strips)) continue
+          }
           active.push(row)
         }
         m.visible=(m.count=active.length)>0
