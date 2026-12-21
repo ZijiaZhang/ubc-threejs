@@ -463,7 +463,7 @@ export async function createTrees(scene, renderer, camera) {
     look.y = 0
     look.normalize()
     const lens = camera.projectionMatrix.elements[0]
-    if (sun) shadow.set(-sun.position.x, -sun.position.z).divideScalar(Math.max(0.15, sun.position.y))
+    if (sun) shadow.set(-sun.position.x, -sun.position.z).divideScalar(Math.max(0.1, sun.position.y))
     const moved = previousQuality !== high || last.distanceToSquared(position) >= 1.44
     if (!moved && lastLook.dot(look) > 0.996 && previousLens === lens && lastShadow.equals(shadow)) return mallDirty
     previousQuality = high

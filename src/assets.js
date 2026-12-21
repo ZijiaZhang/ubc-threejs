@@ -116,7 +116,7 @@ function materialsIn(g) {
   const result=Array.from({length:4},()=>new T.Box2())
   const {position,finish,siteRange}=g.attributes
   for (let i=0;i<position.count;i++) {
-    const k=finish.array[i*4+3]
+    const k=finish.array[i*4+3]&15
     if (k===1||k===2||siteRange&&(k===6||k===7)) continue
     const layer=k===5?2:siteRange?0:k===4?1:k===6?3:0
     const x=position.array[3*i],z=position.array[3*i+2],{min,max}=result[layer]

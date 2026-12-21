@@ -40,6 +40,26 @@ async function panorama(name, field) {
       linear[k+3] = one;
     }
   }
+  // Tone compression of the cloud layer can move its brightest pixel off
+  // the light axis. Integrate the .53° Blender sun over the HDR texels at
+  // the actual bearing and elevation, before conversion to a cubemap.
+  if (name==='gold') {
+    const cx=w*u-.5, cy=h*(.5-elevation/Math.PI)-.5;
+    const dx=2*Math.PI/w*Math.cos(elevation), dy=Math.PI/h;
+    const radius=T.MathUtils.degToRad(.265);
+    for (let y=Math.floor(cy)-24; y<=cy+24; y++) {
+      for (let x=Math.floor(cx)-24; x<=cx+24; x++) {
+        const d=Math.hypot((x-cx)*dx,(y-cy)*dy);
+        const disc=1-T.MathUtils.smoothstep(d,radius-.55*dy,radius+.55*dy);
+        const flux=18*disc+1.5*Math.exp(-d/.012);
+        const i=(y*w+x)*4;
+        for (let c=0;c<3;c++) {
+          const tint=c===0 ? 1 : c===1 ? .63 : .29;
+          linear[i+c]=half(T.DataUtils.fromHalfFloat(linear[i+c])+flux*tint);
+        }
+      }
+    }
+  }
   const texture = new T.DataTexture(linear,w,h,T.RGBAFormat,T.HalfFloatType);
   texture.flipY = true;
   texture.mapping = T.EquirectangularReflectionMapping;
@@ -82,7 +102,7 @@ export function daylight(scene, camera, renderer) {
     type:floating ? T.HalfFloatType : T.UnsignedByteType, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter,
   });
   const cube = new T.CubeCamera(1,275,probe);
-  const reflection = {map:{value:null},ready:{value:0}};
+  const reflection = {map:{value:null},ready:{value:0},evening:{value:0}};
   let refreshProbe = true, face = 0;
   if (mobile) {
     cube.coordinateSystem = renderer.coordinateSystem;
@@ -138,7 +158,7 @@ export function daylight(scene, camera, renderer) {
     invalidate();
   }
   return {
-    reflection, resize, invalidate, bind:field.bind,
+    reflection, resize, invalidate, bind:field.bind, attach:field.attach,
     bake(enabled) {
       field.enabled(enabled);
       invalidate(true);
@@ -151,9 +171,11 @@ export function daylight(scene, camera, renderer) {
       const {texture,angle,altitude,bearing} = await (mobile ? panorama(key,gi) : skies[key] ??= panorama(key,gi));
       await gi;
       sun.position.set(Math.cos(bearing)*Math.cos(altitude),Math.sin(altitude),Math.sin(bearing)*Math.cos(altitude));
-      sun.color.set(gold ? 0xffb26a : 0xffe3ba);
+      if (gold) sun.color.setRGB(1,.484,.172);
+      else sun.color.set(0xffe3ba);
       sun.intensity = gold ? 7.6 : 6.6;
       field.setSun(sun);
+      reflection.evening.value = gold ? .53 : 0;
       fill.intensity = gold ? .46 : .42;
       scene.fog.color.set(gold ? 0xe2c9b3 : 0xb8d1dd);
       // PMREM mip zero is the sharp HDR sky in r187. Sharing it avoids a

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { json, unpack, geometry as decode, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
+import { entranceLight } from './entrances.js';
 
 const finishes = './finishes/';
 const structures = './buildings/';
@@ -21,6 +22,7 @@ async function facade(renderer, reflection) {
       albedoScans:{value:base}, detailScans:{value:normal},
       averages:{value:means.map(c => new T.Vector3(...c))},
       localReflection:reflection.map, hasReflection:reflection.ready,
+      evening:reflection.evening,
     });
     const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish;\n';
     shader.vertexShader = vary + 'attribute vec4 finish;\n' + shader.vertexShader.replace(
@@ -35,13 +37,16 @@ async function facade(renderer, reflection) {
       uniform vec3 averages[4];
       uniform samplerCube localReflection;
       uniform float hasReflection;
+      uniform float evening;
+      ${entranceLight}
       float cell(vec2 a) {
         vec3 p = fract(a.xyx * vec3(.1031,.1030,.0973));
         p += dot(p,p.yzx + 33.33);
         return fract((p.x+p.y)*p.z);
       }
     ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
-      int kind = int(round(vFinish.a));
+      bool occupied = vFinish.a > 15.;
+      int kind = occupied ? 1 : int(round(vFinish.a));
       vec3 N = normalize(vFace);
       vec3 T = abs(N.y) > .88 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
       vec3 B = normalize(cross(N,T));
@@ -73,6 +78,19 @@ async function facade(renderer, reflection) {
           room = mix(room,vec3(.099,.093,.083)*folds,curtain*.72);
           float transmission = smoothstep(.22,.76,facing)*(1.-smoothstep(42.,95.,distanceM));
           diffuseColor.rgb = mix(diffuseColor.rgb,room,.68*transmission);
+          if (occupied && evening>0.) {
+            // Each pane carries one room choice plus its sill-to-head height.
+            // Project the ceiling behind the glass, keeping blinds in front.
+            float roomId = floor((vFinish.a-9.)/32.);
+            float height = (vFinish.a-17.-32.*roomId)/16.;
+            float ceiling = smoothstep(.74,.98,height-.61*ray.y);
+            float phase = fract(roomId*.391+.29);
+            float dimmer = clamp((evening-phase*.43)*1.8,0.,1.)*(.72+phase*.43);
+            vec3 lamp = mix(vec3(1.,.812,.613),vec3(1.,.527,.245),step(3.,roomId));
+            float interior = .045+.062*wall + ceiling*(.05+.117*wall);
+            float light = mix(interior,.024*folds,curtain*.94);
+            totalEmissiveRadiance += lamp*light*dimmer*transmission;
+          }
         }
       } else if(kind == 2) {
         metalnessFactor = .54;
@@ -130,6 +148,9 @@ async function facade(renderer, reflection) {
                               smoothstep(35.,138.,distanceM));
       }
     `).replace('#include <opaque_fragment>', `
+      if (evening>0.) {
+        outgoingLight += evening*diffuseColor.rgb*entranceSpill(vCampus,(vec4(normal,0.)*viewMatrix).xyz);
+      }
       if(kind==1 && hasReflection > .5){
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
@@ -142,8 +163,46 @@ async function facade(renderer, reflection) {
   return material;
 }
 
-function meshFor(row, buffer, material) {
+// The export preserves split normals and triangle pairs. Only mark complete,
+// free-standing rectangular panes. Leave glass rails, fanlights, roofs and
+// curtain walls spanning several storeys alone. A room keeps its light as
+// tiles stream in and out. No extra GPU attribute or texture is required.
+export function markWindows(g, origin) {
+  const ids = g.index.array, {position,finish,normal} = g.attributes;
+  const p = position.array, f = finish.array;
+  const uses = new Uint8Array(position.count);
+  for (let i=0;i<ids.length;i++) uses[ids[i]]++;
+  for (let i=0;i+5<ids.length;i+=3) {
+    const a=ids[i], b=ids[i+1], c=ids[i+2], d=ids[i+5];
+    if (f[4*a+3]!==1 || ids[i+3]!==a || ids[i+4]!==c ||
+        uses[a]!==2 || uses[c]!==2 || uses[b]!==1 || uses[d]!==1 || normal.array[3*a+1]!==0) continue;
+    const h = p[3*c+1]-p[3*a+1];
+    if (Math.abs(h)<1.14 || Math.abs(h)>4.5) continue;
+    const near = p[3*b+1]===p[3*a+1] ? d : b, far = near===b ? d : b;
+    if (p[3*a]!==p[3*near] || p[3*a+2]!==p[3*near+2] || p[3*near+1]!==p[3*c+1] ||
+        p[3*c]!==p[3*far] || p[3*c+2]!==p[3*far+2] || p[3*far+1]!==p[3*a+1]) continue;
+    const width2 = (p[3*c]-p[3*a])**2+(p[3*c+2]-p[3*a+2])**2;
+    if (width2<.42**2 || width2>4.8**2) continue;
+    // Group neighbouring panes in the same bay. Seed from absolute metres,
+    // independent of draw order, camera position and the current time.
+    const x=Math.floor((origin[0]+.5*(p[3*c]+p[3*a]))/4.6);
+    const y=Math.floor((origin[1]+.5*(p[3*c+1]+p[3*a+1]))/2.65);
+    const z=Math.floor((origin[2]+.5*(p[3*c+2]+p[3*a+2]))/4.6);
+    let seed=Math.imul(x,73856093)^Math.imul(y,19349663)^Math.imul(z,83492791);
+    seed = Math.imul(seed^(seed>>>16),0x45d9f3b);
+    if ((seed&3)!==0) continue;
+    // Low nibble stays 1 (glass). Encode seven lamp/dimmer presets and a
+    // linearly interpolated height in the upper nibble of the finish byte.
+    const code=17+32*((seed>>>2)%7);
+    f[4*a+3]=f[4*far+3]=code+(h<0 ? 16 : 0);
+    f[4*c+3]=f[4*near+3]=code+(h<0 ? 0 : 16);
+    i+=3;
+  }
+}
+
+function meshFor(row, buffer, material, full) {
   const geometry = decode(buffer);
+  if (full) markWindows(geometry,row.origin);
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   const mesh = new T.Mesh(geometry, material);
   mesh.name = row.code;
@@ -230,7 +289,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     const task=full ? unpack(structures+row.uid+'.bin',priority) : silhouette(row,priority);
     row.pending=task.then(buffer=>{
       if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
-      const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material);
+      const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full);
       if (!full) staticUpload(mesh.geometry);
       remove(row);
       row.mesh=mesh;

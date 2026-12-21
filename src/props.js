@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { geometry, json, unpack, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
 import { createFountain } from './fountain.js';
+import { tagEntrances, entranceLight } from './entrances.js';
+import { boxwoodMap } from './boxwood-map.js';
+import { plantSurfaces, shootMaterial, updateShoots } from './hedges.js';
+import { roundCrowns } from './round-crowns.js';
+import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 
 // Each mesh contains its world-space coordinates, sRGB swatch and finish family.
@@ -14,13 +19,13 @@ async function siteMaterial(renderer, reflection, fountain) {
     texture('base0'), texture('base2'), texture('normal0'), texture('normal2'),
     json('./finishes/scans.json')
   ]);
-  const now = { value:0 };
+  const now = { value:0 }, boxwood = {value:boxwoodMap()};
   const material = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:.78 });
   material.userData.surfaceLight = true;
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, fountain.uniforms, {
-      stone, wood, stoneN, woodN, seconds:now,
+      stone, wood, stoneN, woodN, seconds:now, boxwood, evening:reflection.evening,
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       siteProbe:reflection?.map ?? {value:null}, probeReady:reflection?.ready ?? {value:0}
     });
@@ -40,7 +45,9 @@ async function siteMaterial(renderer, reflection, fountain) {
       }
       `);
     shader.fragmentShader = vary + `
-      uniform sampler2D stone, wood, stoneN, woodN;
+      uniform sampler2D stone, wood, stoneN, woodN, boxwood;
+      uniform float evening;
+      ${entranceLight}
       uniform vec3 stoneMean, woodMean;
       uniform samplerCube siteProbe;
       uniform float probeReady;
@@ -63,11 +70,35 @@ async function siteMaterial(renderer, reflection, fountain) {
         if (coverage<outer) discard;
       }
       `).replace('#include <normal_fragment_maps>', `
-      int finishId = int(round(vSurface.w));
+      int tag = int(round(vSurface.w));
+      int finishId = tag & 15;
+      int plant = (tag >> 4) & 3;
       diffuseColor.rgb = vSurface.rgb;
       bool inBasin = finishId==6 && abs(vSite.y-basinHeight)<.015 &&
                      all(lessThan(abs(vSite.xz-vec2(29.68,-45.45)),vec2(5.5,6.2)));
-      if (finishId == 6) {
+      if (plant == 1) {
+        // Scale the leaf relief in metres on the top and both flanks.
+        vec3 axis = abs(vPlane);
+        vec3 T = axis.x > max(axis.y,axis.z) ? vec3(0.,0.,1.) : vec3(1.,0.,0.);
+        vec3 B = axis.y >= max(axis.x,axis.z) ? vec3(0.,0.,1.) : vec3(0.,1.,0.);
+        vec2 uv = vec2(dot(vSite,T),dot(vSite,B))/.64;
+        vec4 leaf = texture2D(boxwood,uv);
+        float growth = leaf.a;
+        vec2 slope = (leaf.rg*2.-1.)*.84;
+        vec3 bend = mat3(viewMatrix)*(T*slope.x+B*slope.y);
+        normal = normalize(normal+bend-normal*dot(bend,normal));
+        diffuseColor.rgb *= mix(vec3(.66,.83,.82),vec3(1.17,1.04,.73),growth)*leaf.b*1.67;
+        roughnessFactor = .66-.19*growth;
+      } else if (plant == 2) {
+        roughnessFactor = .54;
+      } else if (plant == 3) {
+        vec2 dirt=vSite.xz*1.64;
+        vec3 fleck=texture2D(wood,dirt).rgb/woodMean;
+        diffuseColor.rgb *= clamp(fleck,.5,1.6);
+        vec2 slope=texture2D(woodN,dirt).rg-.5;
+        normal=normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
+        roughnessFactor=.96;
+      } else if (finishId == 6) {
         // Short wind ripples in metres, projected into the camera's normal basis.
         vec2 p = vSite.xz;
         float wave = dot(p,vec2(9.4,4.9))-seconds*4.1;
@@ -111,7 +142,15 @@ async function siteMaterial(renderer, reflection, fountain) {
         roughnessFactor = cedar ? .55 : .77;
       }
       `).replace('#include <opaque_fragment>', `
-      if (finishId == 6) {
+      if (evening>0. && tag<64)
+        outgoingLight += evening*diffuseColor.rgb*entranceSpill(vSite,(vec4(normal,0.)*viewMatrix).xyz);
+      if (plant == 3) {
+        outgoingLight += diffuseColor.rgb*vec3(.24,.21,.16);
+      } else if (plant != 0) {
+        outgoingLight += diffuseColor.rgb * vec3(.21,.24,.16);
+      } else if ((tag & 64) != 0) {
+        outgoingLight += evening * vec3(2.4,1.44,.65);
+      } else if (finishId == 6) {
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
         float grazing = clamp(1.-abs(dot(V,normal)),0.,1.);
@@ -179,6 +218,10 @@ function configure(tile,high) {
 
 function siteMesh(data,tile,material) {
   const g = geometry(data);
+  if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
+  roundCrowns(g);
+  const shrubs=plantSurfaces(g);
+  tagEntrances(g);
   const movable=tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48;
   if (movable) settleSedgewick(g);
   const p = g.attributes.position;
@@ -195,6 +238,7 @@ function siteMesh(data,tile,material) {
   if (tile.tier===2 && !movable) staticUpload(g);
   const mesh = new THREE.Mesh(g,material);
   mesh.name = tile.url;
+  mesh.userData.shrubs=shrubs;
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
   return mesh;
@@ -209,7 +253,7 @@ function localSurfaces(tile) {
   const cells = new Map();
   for (let i=0; i<idx.length; i+=3) {
     const a = 3*idx[i], b = 3*idx[i+1], c = 3*idx[i+2];
-    const kind = ink[idx[i]*4+3];
+    const kind = ink[idx[i]*4+3]&15;
     if (kind >= 7) continue;
     const x0 = Math.floor(Math.min(p[a],p[b],p[c])-.21);
     const x1 = Math.floor(Math.max(p[a],p[b],p[c])+.21);
@@ -275,7 +319,9 @@ function collisions(active) {
   };
 }
 
-export async function createProps(scene,renderer,reflection) {
+export async function createProps(scene,renderer,reflection,attach) {
+  const shoots=shootMaterial();
+  attach(shoots);
   const fountain = createFountain(scene,renderer);
   const [rows, cells, heights, material] = await Promise.all([
     json('./props/index.json'), json('./props/cells/index.json'), json('./props/cells/heights.json'),
@@ -305,6 +351,7 @@ export async function createProps(scene,renderer,reflection) {
       const dx = Math.max(0,parent.left-x,x-parent.right);
       const dz = Math.max(0,parent.top-z,z-parent.bottom);
       mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
+      if (mesh.userData.shrubs.length) updateShoots(mesh,camera.position,shoots);
     }
     fountain.reflect(camera,high,gold);
   }
@@ -315,6 +362,7 @@ export async function createProps(scene,renderer,reflection) {
     nearby.delete(tile);
     resident.delete(tile);
     scene.remove(tile.mesh);
+    for (const child of tile.mesh.children) child.dispose();
     tile.mesh.geometry.dispose();
     tile.mesh=tile.high=tile.cells=null;
   }
@@ -423,7 +471,7 @@ export async function createProps(scene,renderer,reflection) {
       if (!front && sun && casts(parent,high)) {
         // Sweep the bounds down the current sunlight direction. Allow for
         // changing grade and suspended fittings beyond the measured span.
-        const reach=(tile.span+5)/Math.max(.15,sun.y);
+        const reach=(tile.span+5)/Math.max(.1,sun.y);
         const dx=-reach*sun.x, dz=-reach*sun.z;
         shadow=inView(camera,left+Math.min(0,dx),top+Math.min(0,dz),
           right+Math.max(0,dx),bottom+Math.max(0,dz),2);

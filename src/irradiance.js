@@ -165,6 +165,7 @@ export function irradiance(scene) {
     setSun(sun) {
       uniforms.campusBounce.value.copy(sun.color).multiplyScalar(sun.intensity/Math.PI);
     },
+    attach,
     bind() {
       scene.traverse(o => {
         if (!o.isMesh) return;

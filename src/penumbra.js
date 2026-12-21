@@ -4,6 +4,39 @@ import { ShaderChunk } from 'three';
 // With a raw depth atlas the same texture supports the blocker search and
 // atmospheric scattering. The SunLight projection is orthographic.
 const blockerFilter = /* glsl */ `
+  // Project the geometric normal into the orthographic cascade. Each tap
+  // represents a different point on the receiver, especially at sunset.
+  // Only compensate uphill. Continuing the plane downhill would cast a
+  // fictitious shadow from the next stair onto the riser.
+  vec2 receiverSlope(mat3 axes, float depthPerTexel) {
+    vec3 n = vSunShadowWorldNormal;
+    vec3 local = vec3(dot(n,normalize(axes[0])),dot(n,normalize(axes[1])),dot(n,normalize(axes[2])));
+    return -local.xy * sign(local.z) * depthPerTexel / max(abs(local.z),.16);
+  }
+  #if defined( SHADOWMAP_TYPE_PCF )
+  float filteredSun(sampler2DShadow map, mat4 lightMatrix, vec4 surface, float bias) {
+    vec3 q = (lightMatrix * surface).xyz;
+    if (any(lessThan(q,vec3(0.))) || any(greaterThan(q,vec3(1.)))) return 1.;
+    vec2 size = vec2(textureSize(map,0));
+    mat3 axes = transpose(mat3(lightMatrix));
+    float depthPerTexel = length(axes[2])/(size.y*length(axes[1]));
+    vec2 slope = receiverSlope(axes,depthPerTexel);
+    vec2 uv = q.xy*size, center = floor(uv-.5)+.5;
+    // At the base of a wall one tap may hit the adjoining pavement.
+    // Its light-space depth changes much faster than that of the wall.
+    float floorSlope = depthPerTexel*normalize(axes[1]).y/max(.2,-normalize(axes[2]).y);
+    float total = 0.;
+    for (int y=0;y<=1;y++) for (int x=0;x<=1;x++) {
+      vec2 tap = center+vec2(float(x),float(y));
+      vec2 offset = tap-uv;
+      vec2 w = 1.-abs(offset);
+      float margin = -.8*depthPerTexel*length(offset);
+      float z = q.z+bias+min(min(margin,floorSlope*offset.y),dot(slope,offset));
+      total += w.x*w.y * texture(map,vec3(tap/size,z));
+    }
+    return total;
+  }
+  #elif defined( SHADOWMAP_TYPE_BASIC )
   float softSun(sampler2D map, mat4 lightMatrix, vec4 surface, float bias) {
     vec3 q = (lightMatrix * surface).xyz;
     if (any(lessThan(q, vec3(0.))) || any(greaterThan(q, vec3(1.)))) return 1.;
@@ -19,12 +52,15 @@ const blockerFilter = /* glsl */ `
     float depthScale = length(axes[2]);
     float filterRadius = .92;
     float gradient = depthScale/scale;
+    vec2 slope = receiverSlope(axes,gradient);
+    vec2 centerOffset = .5-fract(q.xy/texel);
     if (scale>14.) {
       float sum = 0., hits = 0.;
       float search = clamp(.098*scale,1.5,4.8);
       for(int i=0; i<5; i++) {
         vec2 p = disk * sqrt((float(i)+.5)/5.) * search;
-        float delta = q.z - textureLod(map,q.xy + p*texel,0.).r;
+        vec2 tap = centerOffset+floor(p-centerOffset+.5);
+        float delta = q.z + min(0.,dot(slope,tap)) - textureLod(map,q.xy + p*texel,0.).r;
         if (delta > gradient*(search+1.)) { sum += delta; hits += 1.; }
         disk = spin*disk;
       }
@@ -35,19 +71,24 @@ const blockerFilter = /* glsl */ `
     for (int j=0;j<12;j++) {
       float rad = filterRadius*sqrt((float(j)+.5)/12.);
       float z = textureLod(map,q.xy+disk*rad*texel,0.).r;
-      visible += step(q.z-gradient*rad*.48,z);
+      vec2 tap = centerOffset+floor(disk*rad-centerOffset+.5);
+      visible += step(q.z+min(0.,dot(slope,tap))-gradient*rad*.12,z);
       disk = spin*disk;
     }
     return visible/12.;
   }
+  #endif
 `;
 
 const shadows = ShaderChunk.shadowmap_pars_fragment
-  .replace('float getSunShadow(', '#if defined( SHADOWMAP_TYPE_BASIC )\n'+blockerFilter+'\n#endif\nfloat getSunShadow(')
+  .replace('float getSunShadow(', blockerFilter+'\nfloat getSunShadow(')
   .replace(/float cascadeShadow = getShadow\([\s\S]*?\);/, fallback => `
     #if defined( SHADOWMAP_TYPE_BASIC )
       float cascadeShadow = softSun(shadowMap,sunShadowMatrix[cascadeOffset+i],
                                     shadowWorldPosition,sunLightShadow.shadowBias);
+    #elif defined( SHADOWMAP_TYPE_PCF )
+      float cascadeShadow = filteredSun(shadowMap,sunShadowMatrix[cascadeOffset+i],
+                                        shadowWorldPosition,sunLightShadow.shadowBias);
     #else
       ${fallback}
     #endif

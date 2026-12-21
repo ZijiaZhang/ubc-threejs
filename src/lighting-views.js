@@ -1,5 +1,8 @@
 // Fixed, walkable cameras shared with the indirect-light comparison page.
 export const lightingViews = {
+  boxwood: {x:-194.9413,z:-287.0452,yaw:-1.47,pitch:-.485,name:'Rose Garden',zh:'玫瑰园'},
+  steps: {x:131.23,z:704.89,yaw:.065,pitch:-.58,name:'Orchard Commons',zh:'果园宿舍'},
+  portal: {x:42,z:-53,yaw:-1.08,pitch:.17,name:'Irving K. Barber Learning Centre',zh:'巴伯学习中心'},
   terrace: {x:-63.8502,z:-33.5121,yaw:-1.363,pitch:-.352,name:'Main Mall',zh:'图书馆花园平台'},
   dlam: {x:-39.19,z:155.34,yaw:.48869,pitch:-.065,name:'DLAM',zh:'背光墙角'},
   aerl: {x:243.12,z:335.48,yaw:2.05949,pitch:-.13,name:'AERL',zh:'门廊'},

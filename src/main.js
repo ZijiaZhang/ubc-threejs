@@ -85,7 +85,7 @@ export async function init(options,openMenu) {
   }
   if (options.pose) Object.assign(first,options.pose);
   const [ground,props,buildings,trees] = await Promise.all([
-    createGround(scene,renderer),createProps(scene,renderer,light.reflection),
+    createGround(scene,renderer),createProps(scene,renderer,light.reflection,light.attach),
     createBuildings(scene,renderer,light.reflection,camera),createTrees(scene,renderer,camera),
     light.setSky(state.gold,first,state.distant)
   ]);

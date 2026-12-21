@@ -8,6 +8,14 @@
 
 主菜单只读取当前起点和时段的预览。选好地点、时段与画面参数，点击「开始漫步」后才会下载 Three.js 和场景数据。进入时优先加载出生点附近的路面、树木、街具和光照。远处细节会在画面出现后继续加载。建议使用宽带和开启硬件加速的桌面浏览器。性能有限时可选择[流畅画质](https://zijiazhang.github.io/ubc-threejs/?quality=low)。
 
+## 傍晚漫步
+
+[玫瑰园黄杨近景](https://zijiazhang.github.io/ubc-threejs/?view=boxwood&light=gold) · [巴伯学习中心西入口](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=gold) · [Orchard Commons 台阶](https://zijiazhang.github.io/ubc-threejs/?view=steps&light=gold)
+
+傍晚档沿用 Blender 的 2026 年 7 月 15 日温哥华时间 20:15。太阳真方位约 294.31°，高度 7.55°。场景网格方位为 294.50°。天空亮斑、实时投影和四次反弹的地面、墙面及间接光使用同一方向。部分门廊和室内有暖光，西入口的局部投光采用无阴影近似。
+
+玫瑰园的 9 圈花坛和两段直篱使用单独导出的圆肩造型。其他地点的灌木会在载入时识别完整的二十面体并细分。靠近时，叶簇沿冠面生长，远处由带法线和叶脉的叶片纹理保持细节。
+
 ## 操作
 
 | 操作 | 桌面 |
@@ -67,7 +75,7 @@ npm run dev
 
 主菜单的 44 张昼夜预览来自真实场景。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄，完成后再次构建。
 
-`public/` 包含运行所需的模型、纹理、地形和两套烘焙光照。建筑和街具按区块加载，浏览器使用 `src/tile-codec.js` 无损还原网格。开发和部署无需 Blender 或 Unreal Engine。仓库已包含分包结果。若要重建这些资源，可使用[分包前的素材版本](https://github.com/ZijiaZhang/ubc-threejs/tree/96e8c1f/public)，并按照 `tools/pack-*.mjs` 的输入路径生成各类小包。
+`public/` 包含运行所需的模型、纹理、地形和两套烘焙光照。建筑和街具按区块加载，浏览器使用 `src/tile-codec.js` 无损还原网格。开发和部署无需 Blender 或 Unreal Engine。仓库已包含分包结果。若要重建这些资源，可使用[分包前的素材版本](https://github.com/ZijiaZhang/ubc-threejs/tree/96e8c1f/public)，并按照 `tools/pack-*.mjs` 的输入路径生成各类小包。旧版输入不含上述傍晚光和绿篱更新。重建时，先用源工程中的 `Three/tools/bake_evening.py` 生成傍晚数据，再与日间和深度数据一起交给 `tools/pack-field.mjs`。绿篱使用 `Scripts/Export_Boxwood.py` 输出的 body.bin，在街具分包后执行 `node tools/pack-boxwood.mjs <body.bin>`。运行 `node tools/check-hedge-swatches.mjs` 可校验植被分包和细分结果。
 
 推送到 `main` 会触发 [GitHub Pages 工作流](.github/workflows/pages.yml)。Ubuntu 构建任务检查关键文件和站点体积后发布 `dist/`。也可以在 Actions 中手动运行。
 
