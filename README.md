@@ -114,6 +114,7 @@ npm run dev
 
 - `npm run build` 在 `dist/` 生成可部署到子目录的静态站点。
 - `npm run preview` 在本地预览构建结果。
+- `npm run test:cadence` 在巴克喷泉静止和转头时，检查每个前台动画回调是否都绘制一帧。默认在 Chrome 中模拟 iPhone，设置 `ENGINE=webkit` 可改用 WebKit，`PHONE=0` 可测桌面。实际帧率由浏览器、屏幕刷新率和设备负载决定。
 - `npm test` 在构建后检查资源完整性及近远景玻璃分组，随后自动启动临时预览服务，用本机安装的 Chrome 进行漫游测试，截图写入 `test-results/`。
 - `npm run test:features` 验证细节开关、资源请求、调试面板、上次记录与重新载入。设置 `ENGINE=webkit` 可用桌面 WebKit 测试 iPhone 渲染路径。
 

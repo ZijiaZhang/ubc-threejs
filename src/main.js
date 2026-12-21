@@ -299,30 +299,12 @@ async function setup(options,openMenu) {
   }
   let time=0, frames=0, start=0;
   let lastYaw;
-  const gl=renderer.getContext(), submitted=[];
   function draw() {
     light.draw(props.reflect,state.light);
-    // Track the initial shadow/geometry upload as well as normal frames.
-    // A slow first draw must finish before tick starts background upgrades.
-    if (mobile) {
-      const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-      if (sync) submitted.push(sync);
-    }
-  }
-  // Don't build a long GPU command queue during touch swipes. Poll without
-  // blocking the main thread so the next frame gets the latest pointer data.
-  function backlogged() {
-    while (submitted.length) {
-      if (gl.clientWaitSync(submitted[0],0,0)===gl.TIMEOUT_EXPIRED) return true;
-      gl.deleteSync(submitted.shift());
-    }
-    return false;
   }
   function tick(now) {
+    // Render every foreground animation callback, including at rest.
     if (state.busy || failed || document.hidden) return;
-    // Keep the ambient mix and wind moving when paused at a viewpoint.
-    if (now-time<(mobile?64:32) && input.resting() && view.speed<.01) return;
-    if (mobile && backlogged()) return;
     const dt = Math.min(.085,(now-time)/1000);
     time=now;
     input.step(dt);

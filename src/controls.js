@@ -11,7 +11,7 @@ const icon = (id,symbol,title) => {
 export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,display,changeDisplay,changeEffects,menu}) {
   const canvas=$('world'), hud=$('hud'), prefs=$('preferences'), stick=$('stick');
   const keys=new Set();
-  let look, pad, timer, started=false, quiet=false, notice, lastInput=performance.now();
+  let look, pad, timer, started=false, quiet=false, notice;
   const hideTips=()=>{clearTimeout(timer);timer=setTimeout(()=>$('guide').classList.add('fade'),2900);};
   const hint=text=>{
     let note=$('note');
@@ -171,7 +171,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     if (movement.includes(code)) {
       event.preventDefault();
       keys.add(code);
-      if (!event.repeat) {listen();hideTips();lastInput=performance.now();}
+      if (!event.repeat) {listen();hideTips();}
     } else if (!event.repeat) {
       if (code==='KeyM') open();
       if (code==='KeyE' && !$('museum').hidden) $('museum').click();
@@ -212,14 +212,12 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   });
   document.addEventListener('mousemove',e=>{
     if (document.pointerLockElement!==canvas) return;
-    lastInput=performance.now();
     view.yaw-=e.movementX*.002;
     view.pitch=Math.max(-1.47,Math.min(1.47,view.pitch-e.movementY*.002));
   });
   canvas.addEventListener('pointermove',e=>{
     if (document.pointerLockElement===canvas) return;
     if (e.pointerId===look?.id) {
-      lastInput=performance.now();
       const dx=e.clientX-look.x,dy=e.clientY-look.y;
       look.moved ||= Math.abs(dx)+Math.abs(dy)>1;
       const radians = (e.pointerType==='touch' ? 2.7 : 2.2)/Math.max(470,innerHeight);
@@ -248,7 +246,6 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   const held=(a,b)=>Number(keys.has(a)||keys.has(b));
   return {
     reset,hint,refresh(){quality();skyIcon();bakeLabel();},
-    resting:()=>!look && !pad && !keys.size && performance.now()-lastInput>3800,
     step(dt) {
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown')-(pad?.dy||0);
       const right=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft')+(pad?.dx||0);

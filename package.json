@@ -18,6 +18,7 @@
     "test:ios-walk": "node tools/ios-buck-walk.mjs",
     "test:ios-effects": "node tools/ios-effects-test.mjs",
     "test:ios-triangles": "node tools/ios-triangle-test.mjs",
+    "test:cadence": "node tools/frame-cadence-test.mjs",
     "test:astc": "node tools/astc-test.mjs",
     "test:field-mobile": "node tools/field-mobile-test.mjs",
     "test:reflections": "node tools/reflection-mode-test.mjs",

@@ -1,6 +1,6 @@
 import { mobile } from './device.js'
 
-// The iOS tick calls advanceAtlas after the previous GPU fence signals.
+// The iOS tick calls advanceAtlas once per frame. Pace atlas work separately.
 // Decode and UV writes wait for a steady view. Network transfers continue
 // in the background and the last complete maps stay visible.
 const waiting=[]
