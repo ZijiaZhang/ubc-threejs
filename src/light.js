@@ -11,6 +11,7 @@ import { reflectionBank } from './reflections.js';
 import { irradiance } from './irradiance.js';
 import { holdCapture, captured } from './capture-budget.js';
 import { triangleBudget } from './triangle-budget.js';
+import { wallReflections } from './wall-reflections.js';
 
 // Normalize the sky separately from the solar disc. Direct sunlight is
 // integrated by the shadowed light, not a second time by the environment.
@@ -142,9 +143,10 @@ export function daylight(scene, camera, renderer) {
   const post=postProcessing(renderer,scene,camera,sun,floating);
   const budget=mobile && triangleBudget(renderer,scene,camera);
   const probes=reflectionBank(renderer,scene,camera,floating);
+  const walls=bakedReflections && features.glass ? wallReflections(renderer,camera) : null;
   const liveView=mobile && !bakedReflections ? new T.Quaternion() : null;
   let resumeCapture=0;
-  const reflection = {uniforms:probes.uniforms,evening:{value:0},night:lamps.uniforms.afterDark};
+  const reflection = {uniforms:probes.uniforms,evening:{value:0},night:lamps.uniforms.afterDark,walls};
   function invalidate(probeToo = false, resetHistory = probeToo) {
     renderer.shadowMap.needsUpdate = features.shadows;
     if (probeToo) probes.request();
@@ -208,6 +210,7 @@ export function daylight(scene, camera, renderer) {
       // PMREM mip zero is the sharp HDR sky in r187. Sharing it avoids a
       // second 1024² cubemap, and the source panorama can be released.
       probes.reset();
+      walls?.reset();
       resumeCapture=0;
       if (mobile) {
         // All three mobile skies produce 256² faces. Overwrite the same
@@ -256,7 +259,10 @@ export function daylight(scene, camera, renderer) {
       }
       renderer.shadowMap.type = type;
       sun.shadow.mapSize.set(size,size);
-      if (!high) probes.reset(true);
+      if (!high) {
+        probes.reset(true);
+        walls?.reset();
+      }
       resize();
       invalidate(true);
     },
@@ -272,6 +278,8 @@ export function daylight(scene, camera, renderer) {
       renderer.info.reset();
       if (mobile) budget.begin();
       if (bakedReflections && high && (features.glass || features.water)) probes.updateMaps(key,reflection.places);
+      if (walls && high && reflection.wallRows) walls.update(key,reflection.wallRows);
+      if (walls) display.glassWalls=walls.uniforms.wallCount.value;
       let defer=holdCapture();
       if (liveView) {
         const now=performance.now();

@@ -59,6 +59,30 @@ for(const i of starts.keys()) for(const light of ['sun','gold','night']) {
   assert.equal(gunzipSync(readFileSync(root+'/'+path)).length,width*width*3/2,path)
 }
 const buildings=read('buildings/horizon/index.json')
+check('mobile/trees/red-oak/crown.png')
+check('finishes/walls/index.bin')
+const walls=JSON.parse(gunzipSync(readFileSync(root+'/finishes/walls/index.bin')))
+const slots=new Set(), pages=new Map()
+for (const [uid,entries] of Object.entries(walls)) {
+  assert(buildings[uid] && entries.length,uid)
+  for (const wall of entries) {
+    const [,,,nx,ny,nz,width,height,area,page,tile,res,span,plane]=wall
+    assert(wall.length===14 && wall.every(Number.isFinite),uid)
+    assert(span>0 && Number.isInteger(plane) && plane>=0,uid)
+    assert(Math.abs(Math.hypot(nx,ny,nz)-1)<.00001 && width<=26 && height>=0 && area>0,uid)
+    assert(Number.isInteger(page) && page>=0 && [128,256].includes(res),uid)
+    assert(Number.isInteger(tile) && tile>=0 && tile<(512/res)**2,uid)
+    const id=page+'/'+tile
+    assert(!slots.has(id) && (!pages.has(page) || pages.get(page)===res),id)
+    slots.add(id)
+    pages.set(page,res)
+  }
+}
+assert(slots.size>0)
+for (const page of pages.keys()) for (const time of ['sun','gold','night']) {
+  check('finishes/walls/'+time+'/'+page+'.webp')
+}
+console.log('Verified',slots.size,'wall probes for',Object.keys(walls).length,'buildings')
 for (const {uid} of read('buildings/index.json')) {
   check('buildings/'+uid+'.bin')
   check('buildings/horizon/'+buildings[uid][0]+'.bin')

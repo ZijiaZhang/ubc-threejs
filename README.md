@@ -32,7 +32,11 @@
 
 精细画质可在主菜单「倒影方式」中选「预制」或「实时」。玻璃和喷泉水面共用这一选择，两者都可在「细节与光影」中分别开关。开始漫步时保存设置。iPhone 和 iPad 默认预制，其他设备默认实时。可通过 [巴克喷泉预制倒影](https://zijiazhang.github.io/ubc-threejs/?menu=1&place=1&quality=high&reflection=baked) 或 [实时倒影](https://zijiazhang.github.io/ubc-threejs/?menu=1&place=1&quality=high&reflection=live) 进入菜单。
 
-预制模式按地点和时段加载一张全景图，转动视角时不重新绘制倒影。全校 22 个采样位置各有三个时段。喷泉使用 1024 × 512 贴图，其他位置使用 512 × 256 贴图。水面波纹与反射方向实时计算，近岸视差为近似值。较远处过渡到天空反射。更新场景后分别执行 `node tools/bake-fountain.mjs` 和 `node tools/bake-reflections.mjs` 生成全景图。
+预制玻璃反射按实际墙面采样。[在 Beaty 博物馆窗外查看](https://zijiazhang.github.io/ubc-threejs/?view=beaty-window&quality=high&reflection=baked&debug=1)。408 栋含玻璃的建筑共分成 15,125 段。共面的相邻窗户共用一次采样，连续长墙每段最多 26 米，边缘混合相邻倒影。日间、傍晚和夜晚各有一套 WebP 小图。每段从固定位置采样，转向时实时计算反射方向，沿墙走动的近景视差为近似值。室外树木使用简化模型。
+
+视野内的近处玻璃按面积、朝向和距离排序，优先载入最多 24 段，显存固定为 3 MiB。iOS 最多缓存两张解码后的 512 × 256 分页，转动时暂缓更新。远处、未加载或加载失败的玻璃使用原来的 22 处区域全景。喷泉继续使用独立的 1024 × 512 全景，波纹和反射方向实时计算。
+
+更新场景后，依次执行 `node tools/glass-walls.mjs`、`node tools/wall-structures.mjs`、`node tools/wall-landscape.mjs` 和 `python tools/bake-walls.py`。Python 需要 numpy、Pillow、scipy 和 embreex。临时网格和未压缩像素存放在 `test-results/walls`。区域和喷泉全景分别用 `node tools/bake-reflections.mjs` 和 `node tools/bake-fountain.mjs` 生成。构建后运行 `npm run test:walls`，可以验证三个时段的贴图是否影响画面，以及降到流畅档后是否释放贴图。
 
 实时模式用镜像相机绘制喷泉水面倒影，玻璃则保留两张环境反射图。后台拍完六面，生成完整的纹理层级后才将新倒影混入画面，通常用时约 0.42 秒。iOS 上首次绘制和快速转向时会暂缓更新。
 
@@ -88,6 +92,8 @@ iOS 上，光照坐标使用每顶点 6 字节，保留原模型索引。需要�
 ### iPhone 和 iPad
 
 触屏默认使用流畅画质，自动抗锯齿关闭。精细档自动使用 FXAA，默认远景仍为 745 米。旧的 TAA 和 SMAA 选择转为 FXAA。设备缺少浮点渲染支持时直接绘制到屏幕。FXAA 与色调映射共用一次输出，只分配一张场景缓冲，省去屏幕空间环境遮蔽、辉光和时域大气散射。太阳使用两级 1024 × 1024 阴影。精细档分帧更新阴影、玻璃和水面倒影，反射相机只绘制建筑、地形和远处树木。水面倒影尺寸为 384 × 192。
+
+iOS 以每帧 400 万个三角形为目标，调试信息分别列出主画面、阴影和实时倒影。相机和太阳分别裁剪可见物体，远处的红橡用多角度树冠贴图替代，草坪优先保留脚边的草叶。密集建筑和实时倒影仍可能超出目标。构建后运行 `npm run test:ios-triangles` 可在 Wyman Plaza 和巴克喷泉测试旋转视角时的提交量。
 
 首帧优先加载附近入口和碰撞面，等首帧绘制完成再补载可见建筑。砖边和小构件在脚边 3 米内常驻，远处精模按距离和朝向分配。红橡保留近景叶片几何，投影单独按距离简化。叶片颜色与叶脉图各为 640 × 1024，远处植被用较小的多角度贴图。光照索引只保留一份分页记录。
 

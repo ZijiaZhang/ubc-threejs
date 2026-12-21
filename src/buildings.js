@@ -3,6 +3,7 @@ import { registerAtlas } from './atlas-uv.js';
 import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
+import { wallShader } from './wall-reflections.js';
 import { json, unpack, unpackMesh, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
@@ -84,6 +85,7 @@ async function facade(renderer, reflection) {
       albedoScans:{value:base}, detailScans:{value:[normal[0],normal[2]]}, pairedScans:paired,
       averages:{value:means.map(c => new T.Vector3(...c))},
       ...reflection.uniforms,
+      ...reflection.walls?.uniforms,
       evening:reflection.evening, nightMode:reflection.night ?? {value:0},
       barber:{value:!!this.userData.barber},
     });
@@ -98,7 +100,7 @@ async function facade(renderer, reflection) {
       // Decode the night-only flag before the sill and head values interpolate.
       float tag = floor(finish.a*255.+.5);
       if (tag>15. && mod(tag,16.)==2.) tag = nightMode>0. ? tag-1. : 1.;
-      if (tag==8. || tag==10.) tag = nightMode>0. ? 1. : tag-8.;
+      if ((tag==8. || tag==10.) && nightMode>0.) tag = 1.;
       vFinish = vec4(pow(finish.rgb, vec3(2.2)),tag);`);
     decodePosition(shader);
     shader.fragmentShader = vary + `
@@ -107,6 +109,7 @@ async function facade(renderer, reflection) {
       uniform vec3 averages[4];
       ${paverShader}
       ${reflectionShader}
+      ${reflection.walls ? wallShader : ''}
       uniform float evening, nightMode;
       uniform bool barber;
       ${entranceLight}
@@ -120,6 +123,8 @@ async function facade(renderer, reflection) {
     ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
       bool occupied = vFinish.a > 15.;
       int kind = occupied ? 1 : int(round(vFinish.a));
+      bool channelPane = kind==8 || kind==10;
+      if(channelPane) kind-=8;
       vec3 N = normalize(vFace);
       vec3 T = abs(N.y) > .88 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
       vec3 B = normalize(cross(N,T));
@@ -292,7 +297,8 @@ async function facade(renderer, reflection) {
       if (evening>0.) {
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vCampus,(vec4(normal,0.)*viewMatrix).xyz);
       }
-      if(kind==1 && (hasReflection>0. || nightMode>0. || opacity<1.)){
+      if((kind==1 ${reflection.walls?'|| channelPane':''}) &&
+         (hasReflection>0. || nightMode>0. || opacity<1. ${reflection.walls?'|| wallCount>0':''})){
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
         // When the cubemap is disabled or being captured, use the same
@@ -305,7 +311,9 @@ async function facade(renderer, reflection) {
         float fresnel = pow(max(0.,1.-abs(dot(V,normal))),4.);
         if (nightMode==0. && opacity>=1.) reflected=outgoingLight;
         reflected=localEnvironment(R,9.5*roughnessFactor,reflected);
-        outgoingLight = mix(outgoingLight,reflected,mix(.18,.067,vision)+.54*fresnel);
+        ${reflection.walls?'reflected=wallEnvironment(R,vCampus,vCampus-vLocal,N,reflected);':''}
+        float amount = channelPane ? .06+.14*fresnel : mix(.18,.067,vision)+.54*fresnel;
+        outgoingLight = mix(outgoingLight,reflected,amount);
         if(opacity<1.) diffuseColor.a = mix(opacity,.85,fresnel);
       }
       #include <opaque_fragment>`);
@@ -491,6 +499,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     json(structures+'index.json?v=barber'), facade(renderer,reflection), json(finishes+'walls.json'),
     json(structures+'horizon/index.json?v=barber'),
   ]);
+  if (reflection.walls) reflection.wallRows=rows;
   // A single decompressed packet can exceed 5 MiB. Keep outstanding
   // transfers shared independently of the completed packet cache.
   const cache=new Map(), transfers=new Map();

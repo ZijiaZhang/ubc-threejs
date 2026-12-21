@@ -25,7 +25,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       if (rate!=null) stats.textContent=frame
       return
     }
-    const value=readMemory(), {width,height,aa,effects,triangles}=display()
+    const value=readMemory(), {width,height,aa,effects,triangles,glassWalls}=display()
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
     const now=performance.now()
@@ -51,7 +51,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       ] : ['WebGL 占用不可用']),
       '几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张 · '+materialCompression(),
       '加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s',
-      'WebP '+atlas+' · '+reflection,
+      'WebP '+atlas+' · '+reflection+(glassWalls?' · 墙 '+glassWalls:''),
       'X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')+' · 间接光'+(state.baked?'开':'关'),
     ]
     if (mobile) lines.push('高级效果 · '+(enabledEffects(effects??{}).map(label).join('、') || '未启用'))
