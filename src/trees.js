@@ -167,6 +167,7 @@ function batch(group, model, geometry, material, count, card) {
   if (mobile && card && model.kind==='tree') mesh.layers.enable(2)
   mesh.name = model.name + (card ? ' • distance' : '')
   mesh.castShadow = card ? model.kind === 'tree' : model.kind !== 'herb'
+  if (mobile && !card && model.sheet) mesh.castShadow = false
   mesh.receiveShadow = true
   if (!card && mesh.castShadow && material.alphaTest > 0) {
     mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
@@ -191,8 +192,21 @@ function billboard(group, model, textures, jacaranda) {
   else if (span < 7) m.color.setRGB(0.75, 0.83, 0.74)
   else m.color.setRGB(1.16, 1.24, 1.22)
   const mesh = batch(group, model, g, m, model.kind === 'shrub' ? 6000 : 4500, true)
+  // A nearby 3D plant leaves the distant batch. Put its same surveyed
+  // transform on the sun-only layer so neither cascade draws its full mesh.
+  if (mobile && features.shadows && features.plants) {
+    const shadow = plantBatch(g, m, capacity[model.kind])
+    shadow.name = model.name + ' • sun'
+    shadow.layers.set(1)
+    shadow.castShadow = true
+    shadow.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+    shadow.customDepthMaterial.onBeforeCompile = faceCamera
+    model.shadow = shadow
+    group.add(shadow)
+  }
   if (mesh.castShadow) {
-    mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+    mesh.customDepthMaterial = model.shadow?.customDepthMaterial ??
+      new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
     mesh.customDepthMaterial.onBeforeCompile = faceCamera
   }
   return mesh
@@ -249,7 +263,9 @@ function simplerGeometry(source, kind, textured) {
 const capacity = { tree: 256, herb: 640, shrub: 768, stone: 48 }
 // Main Mall has its own instanced meshes and budget across all distances.
 const detailed = { tree: 3250000, herb: 820000, shrub: 1460000, stone: 300000 }
-const mobileDetailed = { tree: 1500000, herb: 380000, shrub: 740000, stone: 170000 }
+// Reserve room for the projected cards outside these mesh budgets.
+const mobileDetailed = { tree: 284000, herb: 94000, shrub: 116000, stone: 35000 }
+const mobileReduced = { tree: 187000, herb: 67000, shrub: 82000, stone: 25000 }
 const reduced = { tree: 1080000, herb: 280000, shrub: 520000, stone: 135000 }
 const fullRange = { tree: 52, herb: 13, shrub: 20, stone: 38 }
 const lowRange = { tree: 32, herb: 8, shrub: 12, stone: 23 }
@@ -525,14 +541,16 @@ export async function createTrees(scene, renderer, camera) {
         axes[k + 3] / 2048, axes[k + 4] / 2048, axes[k + 5] / 2048, roots[3 * i + 1],
         axes[k + 6] / 2048, axes[k + 7] / 2048, axes[k + 8] / 2048, z,
         0, 0, 0, 1)
+      mesh.setMatrixAt(j, pose)
+      if (!mesh.instanceColor) continue
       const shade = 0.81 + 0.2 * Math.abs(Math.sin(x * 5.81 + z * 3.47))
       const warmth = 0.11 * Math.cos(x * 7.1 + z * 5.7)
       if (types[i] & 128) tint.setRGB(1, 0.145, 0.09)
       else tint.setRGB(shade + warmth, shade, shade - warmth)
-      mesh.setMatrixAt(j, pose)
       mesh.setColorAt(j, tint)
     }
     for (const attr of [mesh.instanceMatrix, mesh.instanceColor]) {
+      if (!attr) continue
       attr.clearUpdateRanges()
       attr.addUpdateRange(0, mesh.count * attr.itemSize)
       attr.needsUpdate = true
@@ -567,7 +585,7 @@ export async function createTrees(scene, renderer, camera) {
     if (moved) last.copy(position)
     lastLook.copy(look)
     lastShadow.copy(shadow)
-    const budget = { ...(high ? mobile ? mobileDetailed : detailed : reduced) }
+    const budget = { ...(mobile ? high ? mobileDetailed : mobileReduced : high ? detailed : reduced) }
     const close = high ? fullRange : lowRange
     const ranges = high ? meshRange : shortMeshRange
     herbFade.value = ranges.herb
@@ -603,16 +621,22 @@ export async function createTrees(scene, renderer, camera) {
               // Keep the near surroundings for reflections. Distant shrubs
               // need only a generous guard band around the visible path.
               if (m.far && (treesOnly || d <= range * lodScale[i] &&
-                (d < 70 || edge(dx, dz) < 0.30 * d))) m.cards.push(i)
+                (mobile ? edge(dx, dz) < 3 + .16 * d : d < 70 || edge(dx, dz) < 0.30 * d))) m.cards.push(i)
               continue
             }
             let priority = d
             if (treesOnly) {
               priority *= lodScale[i]
               const outside = edge(dx, dz) - crownRadius[i]
-              // Allow time for a turn, and keep nearby casters on every side.
-              // Trees further away still cast shadows using their sun-facing card.
-              if (d > (high ? 29 : 21) && outside > d * (retained ? 0.25 : 0.16)) {
+              // The sun-facing card keeps casting from behind the walker.
+              // Protect the crown itself and one turn's worth of motion.
+              if (mobile) {
+                if (outside > 1.3 + d * (retained ? .17 : .12)) {
+                  m.cards.push(i)
+                  continue
+                }
+                priority += Math.max(0, outside) * 3
+              } else if (d > (high ? 29 : 21) && outside > d * (retained ? 0.25 : 0.16)) {
                 const h = crownHeight[i] * 0.72
                 const sx = dx + h * shadow.x, sz = dz + h * shadow.y
                 if (sx*sx + sz*sz > 72*72 || edge(sx, sz) > crownRadius[i]) {
@@ -625,7 +649,9 @@ export async function createTrees(scene, renderer, camera) {
               // Reserve the mesh budget for plants ahead, with extra space
               // beside the walker for nearby shadows and camera turns.
               const outside = edge(dx, dz) - 1
-              if (d > 9 && outside > 3 + d * (retained ? 0.26 : 0.16)) {
+              const cull = mobile ? outside > 1.6 + d * (retained ? .17 : .12) :
+                d > 9 && outside > 3 + d * (retained ? 0.26 : 0.16)
+              if (cull) {
                 if (m.far) m.cards.push(i)
                 continue
               }
@@ -642,7 +668,8 @@ export async function createTrees(scene, renderer, camera) {
       // In dense gardens, protect the middle tier from a handful of very
       // detailed plants using the entire budget before the rest of the bed.
       for (const kind of Object.keys(coverage)) {
-        coverage[kind] = budget[kind] - Math.min(budget[kind] * 0.65, coverage[kind])
+        const reserve = mobile && kind !== 'shrub' ? .8 : .65
+        coverage[kind] = budget[kind] - Math.min(budget[kind] * reserve, coverage[kind])
       }
       for (const i of candidates) {
         const m = modelAt(i), lastTier = old.get(sourceID(i))
@@ -660,7 +687,7 @@ export async function createTrees(scene, renderer, camera) {
           active.set(sourceID(i), tier)
           if (tier !== lastTier) {
             changed = true
-            if (m.near[0].castShadow) dirty = true
+            if (m.near[0].castShadow || (m.shadow && !lastTier)) dirty = true
           }
         } else if (m.far) m.cards.push(i)
       }
@@ -676,9 +703,10 @@ export async function createTrees(scene, renderer, camera) {
       for (const m of prototypes) {
         for (const mesh of m.near) upload(mesh, m.full)
         for (const mesh of m.mid) upload(mesh, m.trimmed)
-        if (m.leaves.length) {
+        if (m.leaves.length || m.shadow) {
           const all = m.full.concat(m.trimmed)
           for (const mesh of m.leaves) upload(mesh, all)
+          if (m.shadow) upload(m.shadow, all)
         }
         if (m.far) upload(m.far, m.cards)
       }

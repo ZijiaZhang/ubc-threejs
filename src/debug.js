@@ -25,7 +25,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       if (rate!=null) stats.textContent=frame
       return
     }
-    const value=readMemory(), {width,height,aa,effects}=display()
+    const value=readMemory(), {width,height,aa,effects,triangles}=display()
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
     const now=performance.now()
@@ -43,6 +43,8 @@ export function monitor(renderer,readMemory,state,camera,display) {
     const lines=[
       where+' · '+(state.high?'精细':'流畅')+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase(),
       frame,
+      ...(triangles ? ['主画面 '+(triangles.main/1e6).toFixed(2)+' · 阴影 '+(triangles.shadow/1e6).toFixed(2)+
+        ' · 倒影 '+(triangles.reflection/1e6).toFixed(2)+' M'] : []),
       ...(value ? [
         'WebGL 估算 '+mib(value.total)+' MiB · 峰值 '+mib(value.peak),
         '模型 '+mib(value.buffers)+' · 纹理 '+mib(value.textures)+' · 渲染缓冲 '+mib(value.renderbuffers),

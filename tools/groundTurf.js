@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mobile } from '../src/device.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -106,7 +107,9 @@ function makePatch(nursery, { cell, roots, layers }, quality) {
   if (count < geometry.index.count) {
     geometry.setIndex(new THREE.BufferAttribute(geometry.index.array.slice(0, count), 1))
   }
-  const side = roots[quality]
+  // Reduce the number of subpixel tufts, retaining every near blade and
+  // the original distance fade of each of the three density layers.
+  const side = mobile && cell>4 ? Math.round(roots[quality]*(cell===16 ? .66 : .8)) : roots[quality]
   // Reserve space in the nearest layer only. The edge tufts share the
   // same nursery blades, materials, draw calls and angle-dependent LOD.
   const fringe = cell === 4 ? (quality ? 34 : 45) : 0
@@ -195,14 +198,15 @@ export async function createTurf(scene) {
     mesh.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere())
     mesh.boundingSphere.radius += 0.26
     const { min, max } = bounds.clone()
+    const box=mobile && bounds.clone().expandByScalar(.26)
+    if (mobile) mesh.intersectsFrustum=frustum=>frustum.intersectsBox(box)
     // All cells of this density share one geometry. Draw only the layers
     // that can still be visible at the nearest root in the cell.
-    mesh.onBeforeRender = (_, __, camera) => {
+    function select(camera) {
       // The low-resolution window probe sees the continuous grass scan.
       // Avoid rasterizing subpixel blades in all six faces of the cube.
       if (camera.parent?.type === 'CubeCamera') {
-        mesh.count = 0
-        return
+        return 0
       }
       const eye = camera.matrixWorld.elements
       const dx = Math.max(0, min.x - eye[12], eye[12] - max.x)
@@ -213,6 +217,12 @@ export async function createTurf(scene) {
         if (d2 >= cut.radius * cut.radius) break
         indices = cut.count
       }
+      return indices
+    }
+    const budget=mobile && {select, count, cuts, limit:Infinity, box}
+    if (mobile) mesh.userData.turf=budget
+    mesh.onBeforeRender = (_, __, camera) => {
+      const indices = Math.min(select(camera),mobile ? budget.limit : Infinity)
       if (!indices) mesh.count = 0
       geometry.setDrawRange(0, indices)
     }

@@ -100,6 +100,20 @@ export function packBase(names, original) {
 
 function releaseArray() { this.array = null }
 
+// Both terrain meshes are static, with vertices already in world space.
+// The usual sphere extends far above and below a flat sector. Also check
+// its actual extents against each camera, including the reflected view.
+function intersectsTerrain(frustum) {
+  const { boundingSphere, boundingBox } = this.geometry
+  return frustum.intersectsSphere(boundingSphere) && frustum.intersectsBox(boundingBox)
+}
+
+export function boundTerrain(mesh) {
+  mesh.geometry.computeBoundingBox()
+  mesh.geometry.boundingBox.expandByScalar(.05)
+  mesh.intersectsFrustum = intersectsTerrain
+}
+
 export async function createFallback(scene, material) {
   const data = new Uint8Array(await unpack('./ground/cells/base.bin'))
   const [left, top, nx, nz] = data
@@ -184,6 +198,7 @@ export async function createFallback(scene, material) {
       for (const attr of [geometry.index, ...Object.values(geometry.attributes)]) attr.onUpload(releaseArray)
     }
     const mesh = new THREE.Mesh(geometry, surface)
+    if (mobile) boundTerrain(mesh)
     mesh.name = 'Base ' + tile.name
     mesh.receiveShadow = true
     mesh.matrixAutoUpdate = false

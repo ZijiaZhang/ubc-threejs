@@ -14,10 +14,9 @@ import windowFinishes from './window-finishes.json' with {type:'json'};
 
 const finishes = './finishes/';
 const structures = './buildings/';
-// Large campus shells average 50 bytes per triangle before GPU upload and
-// lighting seams. Keep about 34 MiB of full shells, plus any unavoidable
-// overlap of nearby entrances. Distant silhouettes use their own geometry.
-const mobileTriangles = 720000, entranceRadius = 34;
+// Walking always takes priority over optional facade upgrades. The separate
+// shadow budget counts a building twice if it intersects both sun cascades.
+const mobileTriangles = 180000, shadowTriangles = 150000, entranceRadius = 34;
 const skylineRadius = 275, skylineGrace = 1600, mobilePacketBytes = 8*1024*1024;
 
 function scans(name, renderer) {
@@ -415,7 +414,10 @@ function meshFor(row, buffer, material, full) {
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   staticUpload(geometry);
   const mesh = new T.Mesh(geometry, material);
-  if (mobile) mesh.layers.enable(2);
+  if (mobile) {
+    mesh.layers.enable(2);
+    mesh.intersectsFrustum=row.intersects;
+  }
   mesh.name = row.code;
   mesh.position.fromArray(row.origin);
   mesh.castShadow = mesh.receiveShadow = true;
@@ -518,10 +520,47 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     }
     return (await pending).slice(start,end);
   }
+  // SunLight updates both frusta before submitting either cascade. Budget
+  // whole casters together to keep the overlap consistent, giving priority
+  // to the near cascade and a little hysteresis to the previous selection.
+  const sun=mobile && features.shadows && scene.children.find(o=>o.isSunLight)?.shadow;
+  const near=sun && sun.getFrustum(0), far=sun && sun.getFrustum(1);
+  const casters=[];
+  let shadowFrame=-1;
+  function selectCasters() {
+    shadowFrame=renderer.info.render.frame;
+    casters.length=0;
+    for (const row of wanted) {
+      const mesh=row.shadowMesh ?? row.mesh;
+      if (!mesh) continue;
+      const close=near.intersectsBox(row.world), distant=far.intersectsBox(row.world);
+      row.shadowRank=row.d-(close ? 200 : 0)-(row.casting ? 12 : 0);
+      row.casting=false;
+      if (!close && !distant) continue;
+      row.shadowCost=mesh.geometry.index.count/3*(close && distant ? 2 : 1);
+      casters.push(row);
+    }
+    casters.sort((a,b)=>a.shadowRank-b.shadowRank);
+    let left=shadowTriangles;
+    for (const row of casters) {
+      if (row.shadowCost>left) continue;
+      row.casting=true;
+      left-=row.shadowCost;
+    }
+  }
   const panes = new Map();
   for (const row of rows) {
     row.box = new T.Box3(new T.Vector3().fromArray(row.bounds),new T.Vector3().fromArray(row.bounds,3));
     row.world = row.box.clone().translate(new T.Vector3(...row.origin));
+    if (mobile) row.intersects=frustum=>{
+      // Only the sun uses the budget. Cull the main view and each mirror
+      // against the same tight world bounds independently of one another.
+      if (frustum===near || frustum===far) {
+        if (shadowFrame!==renderer.info.render.frame) selectCasters();
+        if (!row.casting) return false;
+      }
+      return frustum.intersectsBox(row.world);
+    };
     // Limit each swatch to its surveyed building. Several opaque spandrels
     // share the exact colour of the laminated stair guards elsewhere.
     const clear = openGlazing[row.code];
@@ -554,6 +593,11 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     }
   }
   function remove(row) {
+    if (row.shadowMesh) {
+      scene.remove(row.shadowMesh);
+      row.shadowMesh.geometry.dispose();
+      row.shadowMesh=null;
+    }
     if (row.mesh) {
       scene.remove(row.mesh);
       row.mesh.geometry.dispose();
@@ -578,8 +622,10 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         left-=row.triangles;
         continue;
       }
-      if (!row.detail) continue;
       const resident=row.mesh && row.full;
+      // Keep the existing skyline mesh instead of upgrading distant walls
+      // during each turn. Leave the resident shell a short exit margin.
+      if (!row.detail || row.d>(resident ? 83 : 68)) continue;
       if (row.front) {
         row.lastSeen=now;
         if (turning) row.visibleSince=null;
@@ -625,11 +671,46 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       if (!row.wanted || row.mesh && row.full===row.fullTarget) return;
     }
     if (!row.wanted || (full && !row.fullTarget)) return;
+    // Downgrading restores the exact mesh that cast the shadows. Its
+    // window groups, packed positions and material bindings are still live.
+    if (!full && row.shadowMesh && !row.fullTarget) {
+      const proxy=row.shadowMesh;
+      row.shadowMesh=null;
+      remove(row);
+      proxy.layers.set(0);
+      proxy.layers.enable(2);
+      proxy.receiveShadow=true;
+      proxy.name=row.code;
+      row.mesh=proxy;
+      row.full=false;
+      stairs=null;
+      dirty=true;
+      return;
+    }
+    const useProxy=mobile && features.shadows && full && row.triangles>5000 && row.proxy<row.triangles;
     const task=full ? fullBuffer(row,priority) : silhouette(row,priority);
-    row.pending=task.then(buffer=>{
+    const extra=useProxy && !row.mesh ? silhouette(row,priority).catch(error=>{
+      // Missing shadow data should not prevent walking into the building.
+      console.warn('建筑投影简模加载失败',row.code,error);
+    }) : null;
+    row.pending=Promise.all([task,extra]).then(([buffer,shadowBuffer])=>{
       if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
       const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full);
+      let proxy=useProxy ? row.mesh : null;
+      if (proxy) row.mesh=null; // Keep the existing silhouette on the GPU.
+      else if (shadowBuffer) {
+        proxy=meshFor(row,shadowBuffer,material,false);
+        packPositions(proxy);
+        scene.add(proxy);
+      }
       remove(row);
+      if (proxy) {
+        proxy.layers.set(1);
+        proxy.name=row.code+' shadow';
+        proxy.receiveShadow=false;
+        row.shadowMesh=proxy;
+        mesh.castShadow=false;
+      }
       if (full) {
         if (mobile) row.treads=stairPositions(mesh);
         // A UV seam may need the original arrays after upload. Repeat

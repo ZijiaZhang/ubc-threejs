@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { inView, unpack } from './assets.js'
 import { decodeTerrain } from './terrain-codec.js'
+import { boundTerrain } from './terrain-fallback.js'
 import { gradeSedgewick } from './sedgewick-grade.js'
 import { edgeIndex, shapeLawn } from './lawn-edge.js'
 import { registerAtlas } from './atlas-uv.js'
@@ -154,7 +155,10 @@ function meshFor(cell, data, material, options) {
   geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
   geometry.computeBoundingSphere()
   const mesh = new THREE.Mesh(geometry, material)
-  if (mobile) mesh.layers.enable(2)
+  if (mobile) {
+    mesh.layers.enable(2)
+    boundTerrain(mesh)
+  }
   mesh.name = cell.name
   mesh.receiveShadow = true
   mesh.matrixAutoUpdate = false

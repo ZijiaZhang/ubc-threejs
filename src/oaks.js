@@ -6,6 +6,7 @@ import { createLitter } from './oak-floor.js'
 import { createRoots } from './oak-roots.js'
 import { leafLighting } from './leaf-light.js'
 import { curveLowLeaves } from './leaf-curve.js'
+import { distantOak } from './oak-distance.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 
@@ -14,12 +15,17 @@ const quality = {
   high: { distance:[0, 58, 142, 282, 780], fade:[0, 5, 10, 18, 22] },
   low:  { distance:[0, 0, 75, 156, 580], fade:[0, 0, 6, 11, 15] },
 }
-// On iOS both sun cascades can see most of the avenue. Keep the close
-// silhouette, then step down independently of the walking and mirror views.
-// The outer transition matches the original end of oak shadow coverage.
+// Preserve the end of the avenue, with a separate tier for trees that
+// project to a small part of the phone screen.
+const phoneQuality = {
+  high: { distance:[0,0,21,48,100,780], fade:[0,0,2,4,9,22] },
+  low:  { distance:[0,0,9,26,68,580], fade:[0,0,1,2,7,15] },
+}
+// Both sun cascades can see most of the avenue. Reuse real branches and
+// leaves nearby, then the sun-facing silhouette through the original range.
 const shadowQuality = {
-  high: { distance:[0, 36, 94, 282], fade:[0, 4, 8, 18] },
-  low:  { distance:[0, 30, 72, 156], fade:[0, 4, 6, 11] },
+  high: { distance:[0,0,8,30,282], fade:[0,0,1,4,18] },
+  low:  { distance:[0,0,0,22,156], fade:[0,0,0,3,11] },
 }
 
 // All Main Mall trees share the packed geometry. Expand lobed blades by
@@ -151,11 +157,12 @@ export async function createMallOaks(scene,renderer,camera) {
   // mode retain only the two coarse silhouettes and use leaf colour for
   // transmission, without the vein map or close-range anchor corrections.
   const detailed=features.plants
-  const [sites,info,data,anchorData,bark,relief,foliage,detail]=await Promise.all([
+  const [sites,info,data,anchorData,bark,relief,foliage,detail,crown]=await Promise.all([
     json('./trees/mall.json'),json(source+'oak.json'),unpackOak(),
     detailed ? unpack(source+'anchors.bin') : null,
     scan(source+'bark.webp'),detailed ? scan(source+'relief.webp') : null,
     texture(source+'leaf.webp'),detailed ? texture(source+'leaf-detail.webp') : null,
+    mobile ? texture('./mobile/trees/red-oak/crown.png') : null,
   ])
   for (const tex of [bark,relief,foliage,detail]) {
     if (!tex) continue
@@ -181,7 +188,7 @@ export async function createMallOaks(scene,renderer,camera) {
     const models=leaf?info.foliage:info.branches
     models.forEach((surface,i)=>{
       // The first two wood tiers share the same full leaf geometry. On
-      // iOS use the 55k branch mesh for both, including both sun cascades.
+      // iOS use the 55k branch mesh for both.
       if (mobile && !leaf && i===0) return
       const tier=leaf?i+1:i
       if (!detailed && tier<2) return
@@ -200,12 +207,12 @@ export async function createMallOaks(scene,renderer,camera) {
         leaf,tier,first:nearest ? 0 : tier,last:tier+1,limits:uniforms.boundaries.value,
         geometry:geo,material,depth:mobile?null:oakMaterial(textures,uniforms,leaf,true,tier),
       })
-      if (mobile) {
+      if (mobile && tier>=2 && features.shadows) {
         // Reuse the same vertex/index buffers and alpha map. Only the
         // instance transforms and the paired fade thresholds differ.
         const shadow={...uniforms,boundaries:{value:new T.Vector4()}}
         sections.push({
-          leaf,tier,first:nearest ? 0 : tier-1,last:tier,limits:shadow.boundaries.value,shadowOnly:true,
+          leaf,tier,first:tier===2 ? 0 : tier-1,last:tier,limits:shadow.boundaries.value,shadowOnly:true,
           geometry:geo,material,depth:oakMaterial(textures,shadow,leaf,true,tier),
         })
       }
@@ -216,7 +223,13 @@ export async function createMallOaks(scene,renderer,camera) {
   if (mobile) {
     data.transfer?.(0)
     anchorData?.transfer?.(0)
+    crown.flipY=false
+    crown.premultiplyAlpha=true
+    sections.push(distantOak(crown,camera.position,false))
+    if (features.shadows) sections.push(distantOak(crown,camera.position,true))
   }
+  const oakBounds=new T.Box3(), frustum=new T.Frustum(), clip=new T.Matrix4()
+  if (mobile) for (const s of sections) if (!s.card) oakBounds.union(s.geometry.boundingBox)
   function place(roots) {
     for (const [index,height,width,yaw,id] of sites) {
       if (radii.has(index) || index<0 || index*3>=roots.length) throw Error('主街树位重复或超出清单')
@@ -228,18 +241,18 @@ export async function createMallOaks(scene,renderer,camera) {
       const brightness=.94+.09*Math.sin(id*1.97)
       const hue=.078*Math.cos(id*4.145)
       const color=new T.Color().setRGB(brightness+hue,brightness,brightness-.76*hue)
-      // Separate the two rows so the opposite sidewalk can be culled
-      // independently in the walking, reflected and shadow cameras.
+      // The phone compacts visible individuals before submitting each LOD.
+      // Its separate shadow batches still include off-camera trees.
       const along=.46947*x+.88295*z+36
-      const block=mobile ? Math.floor(along/24)*2+Number(.88295*x-.46947*z>35.3) :
-        Math.floor(along/84)
+      const block=mobile ? 0 : Math.floor(along/84)
       if (!batches.has(block)) batches.set(block,{rows:[],levels:[]})
-      batches.get(block).rows.push({index,pose,color,x,z})
+      const bounds=mobile ? oakBounds.clone().applyMatrix4(pose).expandByScalar(1.2) : null
+      batches.get(block).rows.push({index,pose,color,x,z,bounds})
     }
     for(const {rows,levels} of batches.values()) {
       for(const s of sections) {
         const m=new T.InstancedMesh(s.geometry,s.material,rows.length)
-        m.name='Red oak '+(s.leaf?'leaves ':'branches ')+s.tier
+        m.name='Red oak '+(s.card?'crown ':s.leaf?'leaves ':'branches ')+s.tier
         if (s.shadowOnly) m.layers.set(1)
         m.castShadow=mobile ? !!s.shadowOnly : s.tier<3
         m.receiveShadow=!s.shadowOnly
@@ -256,26 +269,39 @@ export async function createMallOaks(scene,renderer,camera) {
     }
   }
   const last=new T.Vector3(Infinity,0,0)
+  const previousClip=new T.Matrix4()
   let wasHigh
   function update(position,high) {
     time.value=performance.now()*.001
-    if (wasHigh===high && last.distanceToSquared(position)<1) return false
+    const moved=wasHigh!==high || last.distanceToSquared(position)>=(mobile ? .16 : 1)
+    if (mobile) {
+      camera.updateMatrixWorld()
+      clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+      if (!moved && previousClip.equals(clip)) return false
+      previousClip.copy(clip)
+      frustum.setFromProjectionMatrix(clip)
+    } else if (!moved) return false
     wasHigh=high
-    last.copy(position)
+    if (moved) last.copy(position)
     for(const s of sections) {
-      const profiles=s.shadowOnly ? shadowQuality : quality
+      const profiles=s.shadowOnly ? shadowQuality : mobile ? phoneQuality : quality
       const {distance,fade}=high?profiles.high:profiles.low
       const a=s.first,b=s.last
       s.limits.set(distance[a]===0?-2:distance[a]-fade[a],distance[a]===0?-1:distance[a]+fade[a],
                    distance[b]-fade[b], distance[b]+fade[b])
     }
     for(const {rows,levels} of batches.values()) {
-      for(const row of rows) row.dist=Math.hypot(row.x-position.x,row.z-position.z)
+      for(const row of rows) {
+        if (moved) row.dist=Math.hypot(row.x-position.x,row.z-position.z)
+        if (mobile) row.visible=frustum.intersectsBox(row.bounds)
+      }
       for(const {m,s} of levels) {
+        if (!moved && (s.shadowOnly || s.card)) continue
         let count=0
-        if (high||s.tier>0) for(const row of rows) {
-          // The extra margin covers the one-metre cache step.
-          if (row.dist<s.limits.x-1.5||row.dist>s.limits.w+1.5) continue
+        if ((high||s.tier>0) && s.limits.w>0) for(const row of rows) {
+          if (mobile && !s.shadowOnly && !s.card && !row.visible) continue
+          const margin=mobile ? .45 : 1.5
+          if (row.dist<s.limits.x-margin||row.dist>s.limits.w+margin) continue
           m.setMatrixAt(count,row.pose)
           if (m.instanceColor) m.setColorAt(count,row.color)
           count++
@@ -288,7 +314,7 @@ export async function createMallOaks(scene,renderer,camera) {
         m.boundingSphere.radius+=1
       }
     }
-    return true
+    return moved
   }
   const scatter=detailed && createLitter(scene,foliage,trunks)
   const roots=detailed && createRoots(scene,bark,relief,trunks)

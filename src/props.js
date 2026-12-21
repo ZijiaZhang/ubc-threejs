@@ -257,6 +257,118 @@ function casts(parent,high) {
   return tier===0 ? d<180 : tier===1 && d<(high ? 116 : 78);
 }
 
+// Test a caster swept down the light ray, not just the box at its source.
+// All six camera half-spaces must admit a common travel distance. A post
+// behind the walker can cast a long shadow into view late in the day.
+function projects(box,planes,sun,reach) {
+  const {min,max}=box;
+  let start=0,end=reach;
+  for (let i=0;i<6;i++) {
+    const plane=planes[i], n=plane.normal;
+    const gap=plane.constant+1.6+n.x*(n.x>0?max.x:min.x)+
+      n.y*(n.y>0?max.y:min.y)+n.z*(n.z>0?max.z:min.z);
+    const rate=n.dot(sun);
+    if (rate>0) end=Math.min(end,gap/rate);
+    else if (rate<0) start=Math.max(start,gap/rate);
+    else if (gap<0) return false;
+    if (end<start) return false;
+  }
+  return true;
+}
+
+// Build the bounds before position packing or GPU upload. Keep neither
+// source array reachable from the long-lived culling callbacks.
+function shadowRuns(g,opaque) {
+  const pos=g.attributes.position.array, indices=g.index.array, runs=[];
+  const step=3*512, point=new THREE.Vector3();
+  for (let start=0;start<opaque;start+=step) {
+    const end=Math.min(opaque,start+step), bounds=new THREE.Box3();
+    for (let k=start;k<end;k++) bounds.expandByPoint(point.fromArray(pos,3*indices[k]));
+    runs.push({start,end,bounds});
+  }
+  return runs;
+}
+
+function mobilePropViews(sun) {
+  const close=new THREE.Frustum(), far=new THREE.Frustum();
+  const projection=new THREE.Matrix4();
+  const eye=new THREE.Vector3();
+  function fit(camera) {
+    if (!sun?.castShadow) return;
+    camera.updateMatrixWorld();
+    eye.copy(camera.position);
+    projection.copy(camera.projectionMatrix);
+    // Allow the full cached 0.07-radian head turn, plus a small margin.
+    for (const i of [0,5]) {
+      const f=projection.elements[i];
+      projection.elements[i]=1/Math.tan(Math.atan(1/f)+.08);
+    }
+    close.setFromProjectionMatrix(projection.multiply(camera.matrixWorldInverse));
+    far.copy(close);
+    const a=camera.near,b=Math.min(camera.far,sun.shadow.camera.far);
+    const split=(a+b)*.25+Math.sqrt(a*b)*.5;
+    // Keep the complete 10% blend shared by the two SunLight cascades.
+    close.planes[4].constant+=split-camera.far;
+    far.planes[4].constant+=b-camera.far;
+    far.planes[5].constant+=a-(split-.1*(split-a));
+  }
+
+  function attach(mesh,tile,opaque) {
+    const g=mesh.geometry, box=g.boundingBox;
+    mesh.intersectsFrustum=frustum=>frustum.intersectsBox(box);
+    if (!sun?.castShadow || tile.tier===2 || !opaque) return;
+    // A street tile can span 96 m. Keep the existing index order, UVs
+    // and geometry. Only its opaque runs participate in the depth pass.
+    const runs=shadowRuns(g,opaque);
+    if (!Array.isArray(mesh.material)) {
+      mesh.material=[mesh.material];
+      g.addGroup(0,opaque,0);
+    }
+    const main=g.groups, groups=[], pool=[];
+    const nearFrustum=sun.shadow.getFrustum(0),farFrustum=sun.shadow.getFrustum(1);
+    mesh.intersectsFrustum=frustum=>{
+      g.groups=main;
+      if (!frustum.intersectsBox(box)) return false;
+      const outer=frustum===farFrustum;
+      if (!outer && frustum!==nearFrustum) return true;
+      const planes=(outer?far:close).planes, dir=sun.position;
+      const fine=tile.tier===1;
+      const limit=fine ? (tile.high?38:28) : 180;
+      groups.length=0;
+      let last;
+      for (const {start,end,bounds} of runs) {
+        const {min,max}=bounds;
+        const height=max.y-box.min.y;
+        // Low fittings contribute to the close cascade. Keep tall fixtures
+        // in both and allow their projected extent to reach the near view.
+        if (outer && fine && height<5.5) continue;
+        // Sweep down to two metres below this tile's lowest vertex, not
+        // the bottom of the individual run (which can be a lamp head).
+        const reach=(height+2)/Math.max(.1,dir.y);
+        const dx=Math.max(0,min.x-eye.x,eye.x-max.x), dz=Math.max(0,min.z-eye.z,eye.z-max.z);
+        const range=fine && height>=5.5 ? Math.min(limit+reach,tile.high?116:78) : limit;
+        if (dx*dx+dz*dz>range*range || !projects(bounds,planes,dir,reach)) continue;
+        if (last && last.start+last.count===start) last.count=end-last.start;
+        else {
+          last=pool[groups.length]??={materialIndex:0};
+          last.start=start;
+          last.count=end-start;
+          groups.push(last);
+        }
+      }
+      if (!groups.length) return false;
+      // r187 reads the groups immediately after its frustum test. Keep
+      // the main render list's group objects untouched while casting.
+      g.groups=groups;
+      return true;
+    };
+    mesh.onAfterShadow=(_renderer,_mesh,_camera,_light,geometry,_material,group)=>{
+      if (group===groups[groups.length-1]) geometry.groups=main;
+    };
+  }
+  return {fit,attach};
+}
+
 function configure(tile,high) {
   const {mesh,parent} = tile;
   // Keep the detail bands inside the useful depth range of the sun atlas.
@@ -293,21 +405,24 @@ function siteGeometry(data,tile,options) {
   const movable=tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48;
   if (movable) settleSedgewick(g);
   const p = g.attributes.position;
-  // XZ bounds are known. A single linear pass over elevations avoids two
-  // full bounding-volume scans during the first rendered frame of a tile.
-  let low=Infinity, high=-Infinity;
-  for (let i=1; i<p.array.length; i+=3) {
-    low=Math.min(low,p.array[i]); high=Math.max(high,p.array[i]);
+  if (mobile && !movable) {
+    // These positions are already in world space. Include jet animation.
+    g.boundingBox=new THREE.Box3().setFromBufferAttribute(p).expandByScalar(.02);
+  } else {
+    let low=Infinity, high=-Infinity;
+    for (let i=1; i<p.array.length; i+=3) {
+      low=Math.min(low,p.array[i]); high=Math.max(high,p.array[i]);
+    }
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(tile.left,low,tile.top),
+                                  new THREE.Vector3(tile.right,high,tile.bottom));
   }
-  g.boundingBox = new THREE.Box3(new THREE.Vector3(tile.left,low,tile.top),
-                                new THREE.Vector3(tile.right,high,tile.bottom));
   g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
   g.setAttribute('siteRange',new THREE.BufferAttribute(new Uint8Array(p.count),1));
   if (!movable) staticUpload(g);
   return {g,clear,shrubs,movable};
 }
 
-function siteMesh(data,tile,material,pane) {
+function siteMesh(data,tile,material,pane,views) {
   tile.displayOnly=mobile && tile.tier!==2 && tile.d>walkRadius;
   const options = {
     restore:async()=>siteGeometry(await unpackMesh(tile.url,2),tile).g,
@@ -324,11 +439,15 @@ function siteMesh(data,tile,material,pane) {
     const opaque = g.index.count-clear;
     if (opaque) g.addGroup(0,opaque,0);
     g.addGroup(opaque,clear,1);
-    mesh.onBeforeShadow = () => g.setDrawRange(0,opaque);
-    mesh.onAfterShadow = () => g.setDrawRange(0,Infinity);
+    // The mobile caster ranges already stop before the first clear pane.
+    if (!views || movable || !opaque) {
+      mesh.onBeforeShadow = () => g.setDrawRange(0,opaque);
+      mesh.onAfterShadow = () => g.setDrawRange(0,Infinity);
+    }
   }
   mesh.name = tile.url;
   mesh.userData.shrubs=shrubs;
+  if (views && !movable) views.attach(mesh,tile,g.index.count-clear);
   registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
   if (mobile && !movable) packPositions(mesh);
   mesh.receiveShadow = true;
@@ -440,6 +559,7 @@ function collisions(active) {
 }
 
 export async function createProps(scene,renderer,reflection,attach) {
+  const views=mobile ? mobilePropViews(scene.children.find(o=>o.isSunLight)) : null;
   const shoots=shootMaterial();
   attach(shoots);
   const fountain = createFountain(scene,renderer);
@@ -458,8 +578,8 @@ export async function createProps(scene,renderer,reflection,attach) {
   // A streamed tile can be reflected before the next scene-wide bind.
   attach(material);
   attach(pane);
-  // A split only changes what we transfer together. The original bounding
-  // box and density still determine visibility, shadow casting and retention.
+  // The parent fixes the fade distance and streaming envelope. Mobile
+  // drawing and shadowing can further reject individual portions inside it.
   let heightIndex=0;
   // Omit fine packets before creating either the initial or streaming
   // queue. Only tiers 0 and 1 contribute collision faces or height entries.
@@ -485,10 +605,12 @@ export async function createProps(scene,renderer,reflection,attach) {
     // A prefetched or retained tile can sit entirely beyond the last visible
     // fragment. Don't upload it or submit its triangles for the mirror, cube
     // probe or main camera until at least one corner is within range.
+    if (views && renderer.shadowMap.needsUpdate) views.fit(camera);
     const {x,z} = camera.position;
     for (const {parent,mesh} of resident) {
-      const dx = Math.max(0,parent.left-x,x-parent.right);
-      const dz = Math.max(0,parent.top-z,z-parent.bottom);
+      const box=mobile ? mesh.geometry.boundingBox : null;
+      const dx = box ? Math.max(0,box.min.x-x,x-box.max.x) : Math.max(0,parent.left-x,x-parent.right);
+      const dz = box ? Math.max(0,box.min.z-z,z-box.max.z) : Math.max(0,parent.top-z,z-parent.bottom);
       mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
       if (mesh.userData.shrubs.length) updateShoots(mesh,camera.position,shoots);
     }
@@ -518,7 +640,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     tile.pending = unpackMesh(tile.url,priority).then(data=>{
       // Another update may have teleported or changed quality during I/O.
       if (!tile.parent.wanted) return false;
-      tile.mesh=siteMesh(data,tile,material,pane);
+      tile.mesh=siteMesh(data,tile,material,pane,views);
       configure(tile,quality);
       scene.add(tile.mesh);
       resident.add(tile);

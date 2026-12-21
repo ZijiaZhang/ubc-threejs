@@ -10,6 +10,7 @@ import { streetLighting } from './street-light.js';
 import { reflectionBank } from './reflections.js';
 import { irradiance } from './irradiance.js';
 import { holdCapture, captured } from './capture-budget.js';
+import { triangleBudget } from './triangle-budget.js';
 
 // Normalize the sky separately from the solar disc. Direct sunlight is
 // integrated by the shadowed light, not a second time by the environment.
@@ -139,6 +140,7 @@ export function daylight(scene, camera, renderer) {
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
   const floating = renderer.extensions.has('EXT_color_buffer_float');
   const post=postProcessing(renderer,scene,camera,sun,floating);
+  const budget=mobile && triangleBudget(renderer,scene,camera);
   const probes=reflectionBank(renderer,scene,camera,floating);
   const liveView=mobile && !bakedReflections ? new T.Quaternion() : null;
   let resumeCapture=0;
@@ -268,6 +270,7 @@ export function daylight(scene, camera, renderer) {
       // Decide whether shadows are due before scheduling any secondary
       // view. On iOS allow only one expensive capture in the same frame.
       renderer.info.reset();
+      if (mobile) budget.begin();
       if (bakedReflections && high && (features.glass || features.water)) probes.updateMaps(key,reflection.places);
       let defer=holdCapture();
       if (liveView) {
@@ -281,10 +284,13 @@ export function daylight(scene, camera, renderer) {
       }
       const water=reflect?.(camera,high && features.water,key,defer);
       if (water) captured('water');
+      const before=renderer.info.render.triangles;
       post.draw();
+      const after=renderer.info.render.triangles;
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.
       if (!bakedReflections && high && features.glass && !(mobile && water) && probes.update(updatingShadows || defer)) captured('glass');
+      if (mobile) display.triangles=budget.finish(after-before);
     },
   };
 }

@@ -6,7 +6,7 @@ import { leafLighting } from './leaf-light.js'
 import { plantBatch, sizePlantBatch } from './trees.js'
 
 const path='./beds/'
-const maxBudget=mobile ? 340000 : 1050000
+const maxBudget=mobile ? 100000 : 1050000
 
 function prototype(buffer,{n,faces}) {
   const g=new T.BufferGeometry(), start=faces*6
@@ -109,7 +109,8 @@ export async function createGardenBeds(scene,camera) {
     const capacity=near ? Math.min(m.count,Math.floor(maxBudget/m.faces)) : m.count
     const mesh=plantBatch(g,material,capacity)
     mesh.name=m.name+(near?'':' • distance')
-    mesh.receiveShadow=mesh.castShadow=true
+    mesh.receiveShadow=true
+    mesh.castShadow=!mobile || !near
     group.add(mesh)
     return mesh
   }
@@ -153,6 +154,15 @@ export async function createGardenBeds(scene,camera) {
         map.generateMipmaps=true
         map.needsUpdate=true
         m.view=batch(m,projections(m.span),foliage(map,range,m.transmission),false)
+        // Reuse the three surveyed projections for the high-detail plants'
+        // shadows. Far plants already draw these same six triangles once.
+        if(mobile && features.plants && features.shadows) {
+          m.shadow=batch(m,m.view.geometry,m.view.material,true)
+          m.shadow.name=m.name+' • sun'
+          m.shadow.layers.set(1)
+          m.shadow.castShadow=true
+          m.shadow.receiveShadow=false
+        }
       })),
     ])
     roots=next
@@ -173,8 +183,13 @@ export async function createGardenBeds(scene,camera) {
     for(const root of roots) {
       const {x,z,model:m}=root
       const d=Math.hypot(x-eye.x,z-eye.z)
-      if(d>range.value || d>8 && !inView(camera,x,z,x,z,4+.18*d)) continue
-      if(d<nearRange+1 && m.full && d<=root.reach+(root.full?1:0)) {
+      if(d>range.value) continue
+      const front=mobile ? inView(camera,x,z,x,z,2+.14*d) :
+        d<=8 || inView(camera,x,z,x,z,4+.18*d)
+      // Retain a cheap casting ring behind the viewer on iOS, without
+      // spending the near-detail budget on flowers outside the view.
+      if(!front && d>8) continue
+      if(front && d<nearRange+1 && m.full && d<=root.reach+(root.full?1:0)) {
         root.rank=d-(root.full ? .75 : 0)
         close.push(root)
       } else {
@@ -186,14 +201,20 @@ export async function createGardenBeds(scene,camera) {
     // budget. Retain full geometry for the closest plants first.
     close.sort((a,b)=>a.rank-b.rank)
     let remaining=budget
+    // Reserve a six-triangle projection for every visible root first.
+    // Promoting one only costs the extra faces above that projection.
+    const card=mobile ? 6 : 0
+    if(mobile) remaining-=card*(close.length+models.reduce((n,m)=>n+m.far.length,0))
     for(const root of close) {
       const m=root.model
-      root.full=m.faces<=remaining
-      if(root.full) {m.near.push(root);remaining-=m.faces}
+      const extra=m.faces-card
+      root.full=extra<=remaining
+      if(root.full) {m.near.push(root);remaining-=extra}
       else m.far.push(root)
     }
     for(const m of models) {
       if(m.full) upload(m.full,m.near)
+      if(m.shadow) upload(m.shadow,m.near)
       if(m.view) upload(m.view,m.far)
     }
     return true
