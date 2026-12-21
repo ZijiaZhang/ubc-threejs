@@ -3,7 +3,7 @@ import { mobile } from './device.js'
 import { features } from './features.js'
 import { paverWear } from './paver-edges.js'
 import { createTurf } from '../tools/groundTurf.js'
-import { json, texture, refine, scan as layered } from './assets.js'
+import { json, texture, gpuTexture, refine, scan as layered } from './assets.js'
 import { terrainCells } from './terrain-cells.js'
 import { createFallback } from './terrain-fallback.js'
 
@@ -139,17 +139,31 @@ async function groundMaterial(renderer, oakUniforms) {
     if (mask) tex.flipY = false
     textures[id] = { value: tex }
   }
-  for (const id of ['paving', 'grass', 'mulch', 'grit', 'asphalt']) {
-    jobs.push(scan(id + 'Color', id + '.jpg', true), scan(id + 'Detail', id + '-detail.jpg'))
+  const paired=['grass','asphalt','grit']
+  for (const id of ['paving', 'mulch', ...paired]) {
+    jobs.push(scan(id + 'Color', id + '.jpg', true))
+    if (!paired.includes(id)) jobs.push(scan(id + 'Detail', id + '-detail.jpg'))
   }
-  jobs.push(scan('roadCondition', 'Condition.png', false, true))
-  jobs.push(scan('roadRepairs', 'Repairs.png', false, true))
-  // Share this non-colour wear field with the Blender paving materials.
-  const [wear] = await Promise.all([paverWear(renderer), ...jobs])
+  let wear
+  async function group(name,loadSources) {
+    const packed=await gpuTexture(name)
+    if (!packed) return loadSources()
+    packed.wrapS=packed.wrapT=THREE.RepeatWrapping
+    if (name==='surfaceDetail') packed.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy())
+    textures[name]={value:packed}
+  }
+  jobs.push(group('roadMasks',()=>Promise.all([
+    scan('roadCondition', 'Condition.png', false, true),scan('roadRepairs', 'Repairs.png', false, true)
+  ])))
+  jobs.push(group('surfaceDetail',async()=>{
+    const [map]=await Promise.all([paverWear(renderer),...paired.map(id=>scan(id+'Detail',id+'-detail.jpg'))])
+    // A 2D-only ASTC implementation still needs a canvas-readable wear mask.
+    wear=map.isCompressedTexture ? await texture('./ground/PaverWear.png',0,true) : map
+  }))
+  await Promise.all(jobs)
 
   // The road masks and detail scans each share a sampler, leaving one
   // texture unit for surface illumination on devices with 16 samplers.
-  const layers = [textures.grassDetail.value, textures.asphaltDetail.value, textures.gritDetail.value]
   function combine(layers,withWear=true) {
     const {width, height} = layers[0].image
     const layer = 4 * width * height
@@ -189,10 +203,10 @@ async function groundMaterial(renderer, oakUniforms) {
     detail.needsUpdate = true
     return detail
   }
-  textures.roadMasks = {value:combine([textures.roadCondition.value,textures.roadRepairs.value],false)}
+  textures.roadMasks ??= {value:combine([textures.roadCondition.value,textures.roadRepairs.value],false)}
   delete textures.roadCondition
   delete textures.roadRepairs
-  const detail=combine(layers)
+  const detail=textures.surfaceDetail?.value ?? combine(paired.map(id=>textures[id+'Detail'].value))
   original.grassDetail=original.asphaltDetail=original.gritDetail=refine(async priority=>{
     // On iOS all final layers are the 512 px mips already combined above.
     if (mobile) return

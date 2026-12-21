@@ -151,11 +151,18 @@ $('launch').onsubmit=e=>{
 // Existing deep links from the lighting gallery and benchmark tools still
 // enter their exact camera. A normal visit always starts with the menu.
 const retry=recovery()
+// iOS can reload a tab without firing webglcontextlost or pagehide.
+// A direct link may enter 3D once. Reopening the same history entry
+// must leave a lightweight menu where the previous sample is readable.
+const repeated=mobile && history.state?.campusDirect
+const direct=!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))
 if (params.has('restart')) {
   const clean=new URLSearchParams({menu:1,place:initial.place,light:initial.light})
   for (const key of ['inspect','bake','v']) if (params.has(key)) clean.set(key,params.get(key))
   history.replaceState(null,'','?'+clean)
+} else if (mobile && direct && !repeated) {
+  history.replaceState({...history.state,campusDirect:true},'')
 }
 if (retry) launch({...initial,...retry})
-else if (!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))) launch(initial)
+else if (direct && !repeated) launch(initial)
 else openMenu(initial)

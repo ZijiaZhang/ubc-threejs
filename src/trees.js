@@ -3,7 +3,7 @@ import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.j
 import { json, unpack, texture } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
-import { restoreMeshes, restoreRows } from './plant-codec.js'
+import { fields, restoreMeshes, restoreRows } from './plant-codec.js'
 import { geometry, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
 import { leafLighting } from './leaf-light.js'
@@ -131,21 +131,47 @@ function closeMaterial(s, model, textures, clock) {
   return m
 }
 
+// The campus-wide capacity of a species is rarely needed in one view. Keep
+// the same limits, but on iOS allocate only when a batch first becomes visible.
+export function plantBatch(geometry, material, limit, colored = false) {
+  const size = mobile ? 0 : limit
+  const mesh = new THREE.InstancedMesh(geometry, material, size)
+  mesh.userData.instanceLimit = limit
+  mesh.visible = false
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  if (colored) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * size), 3)
+    .setUsage(THREE.DynamicDrawUsage)
+  return mesh
+}
+
+export function sizePlantBatch(mesh, count) {
+  const limit = mesh.userData.instanceLimit
+  mesh.count = Math.min(count, limit)
+  mesh.visible = mesh.count > 0
+  const size = mesh.instanceMatrix.count
+  if (mesh.count <= size) return
+  // Keep headroom for turns, double on growth and never shrink while walking.
+  // The caller rewrites all active rows. Dispose with the old attributes still
+  // attached so Three releases both WebGL buffers and their vertex bindings.
+  const next = Math.min(limit, Math.max(size * 2, 128, 16 * Math.ceil(mesh.count * 1.5 / 16)))
+  if (size) mesh.dispose()
+  const dynamic = n => new THREE.InstancedBufferAttribute(new Float32Array(n * next), n)
+    .setUsage(THREE.DynamicDrawUsage)
+  mesh.instanceMatrix = dynamic(16)
+  if (mesh.instanceColor) mesh.instanceColor = dynamic(3)
+}
+
 function batch(group, model, geometry, material, count, card) {
   if (!card) staticPlant(geometry)
-  const mesh = new THREE.InstancedMesh(geometry, material, count)
+  const mesh = plantBatch(geometry, material, count, true)
   if (mobile && card && model.kind==='tree') mesh.layers.enable(2)
   mesh.name = model.name + (card ? ' • distance' : '')
-  mesh.visible = false
   mesh.castShadow = card ? model.kind === 'tree' : model.kind !== 'herb'
   mesh.receiveShadow = true
   if (!card && mesh.castShadow && material.alphaTest > 0) {
     mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
     mesh.customDepthMaterial.onBeforeCompile = leafDepth
   }
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * count), 3)
-    .setUsage(THREE.DynamicDrawUsage)
   group.add(mesh)
   return mesh
 }
@@ -242,7 +268,32 @@ export async function createTrees(scene, renderer, camera) {
   // Keep only reachable transform slots when the ground-cover cells are
   // disabled. Reserving the full desktop layout would include all 1.3M rows.
   const compact = mobile || !features.plants
-  const data = new ArrayBuffer(compact ? manifest.species : manifest.axes + count * 18)
+  const data = compact ? null : new ArrayBuffer(manifest.axes + count * 18)
+  const pendingSurfaces = new Map()
+  async function loadPack(pack) {
+    const input = await unpack(plantPath + pack + '.bin')
+    const members = models.filter(m => m.pack === pack)
+    if (!compact) return restoreMeshes(data, members, input)
+    // A pack can contain species not yet visible. Give each surface its own
+    // storage so an unused index cannot pin the entire campus model library.
+    let start = 0
+    for (const m of members) for (const s of m.meshes) {
+      const local = { ...s, p:0, norm:s.norm-s.p, uv:s.uv-s.p, rgb:s.rgb-s.p, idx:s.idx-s.p }
+      const spec = [{ meshes:[local] }]
+      let size = 0, end = start
+      for (const [offset, n, components, Type] of fields(spec)) {
+        const bytes = n * components * Type.BYTES_PER_ELEMENT
+        size = Math.max(size, offset + bytes)
+        end += bytes
+      }
+      const buffer = new ArrayBuffer(size)
+      restoreMeshes(buffer, spec, input, start, end-start)
+      pendingSurfaces.set(s, { buffer, local })
+      start = end
+    }
+    if (start !== input.byteLength) throw Error('植被网格数据不完整')
+    if (mobile) input.transfer?.(0)
+  }
   const requests = new Map()
   function once(key, task) {
     if (!requests.has(key)) requests.set(key, task().catch(error => {
@@ -283,15 +334,14 @@ export async function createTrees(scene, renderer, camera) {
     const split = MeshoptSimplifier.supported
     const limit = capacity[model.kind]
     await Promise.all([
-      once(model.pack, async () => {
-        const input = await unpack(plantPath + model.pack + '.bin')
-        restoreMeshes(data, models.filter(m => m.pack === model.pack), input)
-      }),
+      once(model.pack, () => loadPack(model.pack)),
       ...model.meshes.filter(s => s.map).map(s => loadTexture(s.map, 0)),
     ])
     model.cost = model.midCost = 0
     for (const s of model.meshes) {
-      const g = geometry(data, s)
+      const { buffer, local } = compact ? pendingSurfaces.get(s) : { buffer:data, local:s }
+      const g = geometry(buffer, local)
+      pendingSurfaces.delete(s)
       const material = closeMaterial(s, model, textures, clock)
       if (model.kind === 'herb') fadeAtDistance(material, herbFade)
       const mesh = batch(group, model, g, material, limit, false)
@@ -466,8 +516,7 @@ export async function createTrees(scene, renderer, camera) {
 
   const pose = new THREE.Matrix4(), tint = new THREE.Color()
   function upload(mesh, indices) {
-    mesh.count = Math.min(indices.length, mesh.instanceMatrix.count)
-    mesh.visible = mesh.count > 0
+    sizePlantBatch(mesh, indices.length)
     if (!mesh.visible) return
     for (let j = 0; j < mesh.count; j++) {
       const i = indices[j], k = i * 9, x = roots[3 * i], z = roots[3 * i + 2]

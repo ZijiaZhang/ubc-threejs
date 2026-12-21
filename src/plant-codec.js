@@ -12,9 +12,9 @@ export function *fields(models) {
 
 // Reverse the byte-plane shuffle and signed deltas using the original integer
 // widths. Half-float UVs are copied as bit strings, never rounded.
-export function restoreMeshes(data, models, encoded) {
+export function restoreMeshes(data, models, encoded, offset=0, length=encoded.byteLength-offset) {
   let start = 0
-  const src = new Uint8Array(encoded)
+  const src = new Uint8Array(encoded,offset,length)
   for (const [offset, count, components, Type, delta] of fields(models)) {
     const dst = new Type(data, offset, components * count)
     const width = Type.BYTES_PER_ELEMENT

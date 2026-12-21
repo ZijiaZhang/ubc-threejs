@@ -31,7 +31,7 @@ function bins(x, z, pitch, xyz, index, count, parent, block) {
   if (bounds.length < last - first) bounds = new Uint16Array(last - first)
   cursor.fill(0)
   for (let i = first; i < last; i++) {
-    const t = parent ? parent[i] : i * 3
+    const t = (parent ? parent[i] : i) * 3
     const a = 3 * index[t], b = 3 * index[t + 1], c = 3 * index[t + 2]
     const x0 = Math.max(0, Math.floor((Math.min(xyz[a], xyz[b], xyz[c]) - x) / pitch))
     const x1 = Math.min(15, Math.floor((Math.max(xyz[a], xyz[b], xyz[c]) - x) / pitch))
@@ -54,19 +54,35 @@ function bins(x, z, pitch, xyz, index, count, parent, block) {
     size += n
   }
   if (size === 257) return empty
-  const grid = count < 65536 && size < 65536 ? new Uint16Array(size) : new Uint32Array(size)
+  // Keep face IDs rather than index-buffer offsets. Even the busiest
+  // exported cells have fewer than 65536 faces after shaping the lawn.
+  const grid = count / 3 <= 65536 && size < 65536 ? new Uint16Array(size) : new Uint32Array(size)
   grid.set(cursor)
   grid[256] = size
   for (let i = first; i < last; i++) {
     const b = bounds[i - first]
     if (b === 1) continue
-    const t = parent ? parent[i] : i * 3
+    const face = parent ? parent[i] : i
     const x0 = b & 15, x1 = b >> 4 & 15, z0 = b >> 8 & 15, z1 = b >> 12
     for (let j = z0; j <= z1; j++) {
-      for (let k = x0; k <= x1; k++) grid[cursor[j * 16 + k]++] = t
+      for (let k = x0; k <= x1; k++) grid[cursor[j * 16 + k]++] = face
     }
   }
   return grid
+}
+
+// Source ordinals are nondecreasing, including the repeated ordinals of
+// lawn splits. Store their low words and one boundary per 65536 source
+// faces. Preserve the full order across cells and at survey seams.
+function compactSources(data) {
+  const { sources } = data
+  if (!sources?.length) return
+  const boundaries = new Uint32Array(sources[sources.length - 1] >>> 16)
+  for (let i = 0, next = 0; i < sources.length && next < boundaries.length; i++) {
+    while (next < (sources[i] >>> 16)) boundaries[next++] = i
+  }
+  data.orderBoundaries = boundaries
+  data.sources = new Uint16Array(sources)
 }
 
 function sampler(ox, oz, data) {
@@ -82,7 +98,7 @@ function sampler(ox, oz, data) {
     const nearby = cells[block] ??= bins(ox + 16 * bx, oz + 16 * bz, 1, xyz, index, count, blocks, block)
     const slot = (u & 15) + 16 * (v & 15)
     for (let i = nearby[slot]; i < nearby[slot + 1]; i++) {
-      const t = nearby[i]
+      const face = nearby[i], t = face * 3
       const a = 3 * index[t], b = 3 * index[t+1], c = 3 * index[t+2]
       const dx = x - xyz[a], dz = z - xyz[a+2]
       const abx = xyz[b] - xyz[a], abz = xyz[b+2] - xyz[a+2]
@@ -96,9 +112,14 @@ function sampler(ox, oz, data) {
       if (wc < -1e-6 || wa < -1e-6) continue
       const kind = finish[2 * index[t]]
       const border = grassMargin[index[t]]*wa + grassMargin[index[t+1]]*wb + grassMargin[index[t+2]]*wc
+      let order = sources ? sources[face] : face
+      const boundaries = data.orderBoundaries
+      if (boundaries) {
+        for (let j = 0; j < boundaries.length && face >= boundaries[j]; j++) order += 65536
+      }
       return {
         y: xyz[a+1]*wa + xyz[b+1]*wb + xyz[c+1]*wc,
-        surface: surfaces[kind], kind, order: sources ? sources[t / 3] : t / 3,
+        surface: surfaces[kind], kind, order,
         edgeDistance: border > 0 ? Math.max(0, .20 * (1 - border)) : Infinity,
         verge: (finish[2*index[t]+1]*wa + finish[2*index[t+1]+1]*wb + finish[2*index[t+2]+1]*wc) / 255,
         nx: (ns[a]*wa + ns[b]*wb + ns[c]*wc) / 127,
@@ -140,7 +161,7 @@ function meshFor(cell, data, material, options) {
   if (!options) return mesh
   // Keep collision and grass samples on the same arrays after a UV seam
   // duplicates a corner. Face offsets, heights and walking bins stay fixed.
-  options.changed = () => {
+  if (!mobile) options.changed = () => {
     data.index = geometry.index.array
     data.xyz = geometry.attributes.position.array
     data.ns = geometry.attributes.normal.array
@@ -157,6 +178,12 @@ function shapeForAtlas(data, codes) {
   const { index } = data
   const count = data.xyz.length/3
   shapeLawn(data,codes)
+  // The iOS atlas masks seams without rewriting vertex or index arrays.
+  // Only the original vertex count is needed to validate its UV packet.
+  if (mobile) {
+    compactSources(data)
+    return features.atlas ? {count} : null
+  }
   if (!features.atlas) return null
   if (data.index===index) return {count}
   const changes = []
@@ -274,6 +301,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       const d = distance(cell, eye.x, eye.z)
       if (d > radius + 48) return // Completed after a jump.
       const data = decodeTerrain(bytes)
+      if (mobile) bytes.transfer?.(0)
       if (cell.x0 < -46 && cell.x1 > -75 && cell.z0 < -16 && cell.z1 > -46) gradeSedgewick(data,cell.name)
       const options = shapeForAtlas(data, margins.get(cell.name))
       cell.mesh = meshFor(cell, data, material, options)

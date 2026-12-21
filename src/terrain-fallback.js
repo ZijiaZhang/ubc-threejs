@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { unpack } from './assets.js'
+import { mobile } from './device.js'
 
 const WIDTH = 256, STEP = 8, N = WIDTH / STEP
 // Shared corners, 4 m centres, then one material per triangle clockwise.
@@ -97,6 +98,8 @@ export function packBase(names, original) {
   return data
 }
 
+function releaseArray() { this.array = null }
+
 export async function createFallback(scene, material) {
   const data = new Uint8Array(await unpack('./ground/cells/base.bin'))
   const [left, top, nx, nz] = data
@@ -112,7 +115,9 @@ export async function createFallback(scene, material) {
     const code = data[4 + 2 * size + k] | data[4 + 3 * size + k] << 8
     q[size + k] = ((code >>> 1) ^ -(code & 1)) + cornerMean(q, k, w)
   }
-  const kinds = data.subarray(4 + size * 4)
+  // The residual height planes have already been decoded into q. A view
+  // into the packet would retain them for the lifetime of the scene.
+  const kinds = mobile ? data.slice(4 + size * 4) : data.subarray(4 + size * 4)
   material = await material
   const surface = material.clone()
   surface.onBeforeCompile = material.onBeforeCompile
@@ -172,6 +177,12 @@ export async function createFallback(scene, material) {
     geometry.setAttribute('normal', new THREE.BufferAttribute(ns.slice(0, n * 3), 3, true))
     geometry.setAttribute('finish', new THREE.BufferAttribute(finish.slice(0, n * 2), 2))
     geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+    // This temporary surface is display-only. Walking and grass sample
+    // the full survey mesh, and a return visit rebuilds from q and kinds.
+    if (mobile) {
+      geometry.computeBoundingSphere()
+      for (const attr of [geometry.index, ...Object.values(geometry.attributes)]) attr.onUpload(releaseArray)
+    }
     const mesh = new THREE.Mesh(geometry, surface)
     mesh.name = 'Base ' + tile.name
     mesh.receiveShadow = true

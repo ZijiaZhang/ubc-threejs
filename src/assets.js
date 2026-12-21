@@ -4,6 +4,7 @@ import { features } from './features.js';
 import { restoreTile, restoreOwnedTile } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
 import { mobileMaps, mobileParts } from './mobile-maps.js';
+import { loadPacked } from './astc-textures.js';
 
 // Keep bandwidth available for the next footstep even while distant layers
 // are streaming. The queue covers transfers, decompression and image decoding.
@@ -15,12 +16,33 @@ const tasks = new Map()
 // just one other background slot when it runs alongside reflections.
 const parallel = mobile ? 4 : 12
 const background = !mobile ? 8 : features.atlas && (features.glass || features.water) ? 1 : 2
+// A cached street can decode faster than WebKit retires the previous view's
+// GL uploads. Space background packets by their decoded cost during a walk.
+// The collision ring has its own priority and never waits for this timer.
+let walking=false, nextPacket=0, wake
+export function walkingStream(active) {
+  if (!mobile) return
+  walking=active
+  if (!active) {
+    nextPacket=0
+    clearTimeout(wake)
+    wake=null
+    pump()
+  }
+}
 function pump() {
-  while (active[0]+active[1]+active[2]<parallel) {
+  while (active[0]+active[1]+active[2]<(walking ? 2 : parallel)) {
     const rank = queues[0].length ? 0 :
       queues[1].length && active[1]+active[2]<background ? 1 :
       queues[2].length && active[2]<(mobile ? 1 : 3) && active[1]+active[2]<background ? 2 : -1
     if (rank<0) return
+    if (walking && rank>0) {
+      const wait=nextPacket-performance.now()
+      if (wait>0) {
+        wake??=setTimeout(()=>{ wake=null; pump() },Math.ceil(wait))
+        return
+      }
+    }
     const job = queues[rank].shift()
     active[rank]++
     job.started = true
@@ -76,14 +98,19 @@ function gzip(id,url,priority) {
     const {body}=await load(url,priority)
     const buffer=await new Response(body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
     decoded+=buffer.byteLength
+    if (walking) {
+      const now=performance.now()
+      // Aim for 16 MiB/s with a bounded delay after large or urgent loads.
+      nextPacket=Math.min(now+240,Math.max(now,nextPacket)+1000*buffer.byteLength/(16*1024*1024))
+    }
     return buffer
   }))
 }
 export function unpack(url,priority=0) {
   return gzip(url,url,priority)
 }
-// Mesh decoding can overwrite its packet. A simultaneous UV restore needs
-// its own bytes even when an earlier request for the same URL is in flight.
+// An owner may overwrite or detach the packet after use. A simultaneous
+// UV restore needs its own bytes even if the same URL is in flight.
 export function unpackMesh(url,priority=0) {
   const id='mesh:'+url
   return gzip(tasks.has(id) ? Symbol() : id,url,priority)
@@ -92,9 +119,14 @@ export function promoteMesh(url,priority) {
   const id='mesh:'+url
   if (tasks.has(id)) request(id,priority)
 }
-export async function texture(url,priority=0) {
+export const gpuTexture=(key,priority=0)=>loadPacked(key,priority,unpackMesh)
+export async function texture(url,priority=0,raw=false) {
   // Select the encoded asset before fetching or decoding any desktop parts.
   if (mobile) url=mobileMaps[url] ?? url
+  if (mobile && !raw) {
+    const compressed=await gpuTexture(url,priority)
+    if (compressed) return compressed
+  }
   const pieces=mobileParts[url] ?? scanParts[url]
   const loader=new T.TextureLoader()
   if (!pieces) return request(url,priority,()=>retry(url,()=>loader.loadAsync(url)))
@@ -122,6 +154,15 @@ export async function scan(url) {
     const full=await texture(url,priority)
     map.dispose()
     map.image=full.image
+    // Keep the sampler shared by cloned materials when promoting the preview.
+    if (full.isCompressedTexture) {
+      map.isCompressedTexture=true
+      map.mipmaps=full.mipmaps
+      map.format=full.format
+      map.generateMipmaps=false
+      map.flipY=false
+      map.onUpdate=full.onUpdate
+    }
     map.needsUpdate=true
   })
   return map
@@ -155,9 +196,14 @@ function materialsIn(g) {
 export function staticUpload(g) {
   if (!mobile) return
   if (features.textures) materialsIn(g)
-  function release() { this.array=null }
-  for (const a of [g.index, g.attributes.position, g.attributes.normal, g.attributes.finish])
-    a.onUpload(release)
+  // These four views own the decoded packet. Return its backing storage
+  // after the final bufferData, even if WebKit defers collecting the views.
+  let remaining=4
+  function release() {
+    if (--remaining===0) this.array.buffer.transfer?.(0)
+    this.array=null
+  }
+  for (const a of [g.index,g.attributes.position,g.attributes.normal,g.attributes.finish]) a.onUpload(release)
 }
 
 export async function streamScans(scene,renderer,camera,point) {

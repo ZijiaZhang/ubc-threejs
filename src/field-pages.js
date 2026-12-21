@@ -57,27 +57,61 @@ export function layersFor({page,rects}) {
   return [...layers];
 }
 
-// Mobile uses sparse slots. Full layers borrow the decoded bytes for one
-// synchronous upload. Only shared wall charts need persistent pixel arrays.
-// Desktop and the offline packer use a contiguous buffer.
+function drawWall(bytes,{x0,y0,x1,y1,ox,oy,left,top,width,plane,pixels,cursor},rgba,depths) {
+  for (let y=y0; y<y1; y++) {
+    const start=(y-top)*width+x0-left, offset=(y-oy)*STRIDE+4*(x0-ox);
+    if (rgba) {
+      const p=cursor+4*start;
+      rgba.set(bytes.subarray(p,p+4*(x1-x0)),offset);
+    }
+    if (depths) {
+      let src=cursor+4*pixels+2*start, dst=offset+2*plane;
+      for (let x=x0; x<x1; x++,dst+=4) {
+        depths[dst]=bytes[src++];
+        depths[dst+1]=bytes[src++];
+      }
+    }
+  }
+}
+
+// Several facades may contribute to one layer, including separate pairs
+// of depth channels. Keep only the original compact rectangles and replay
+// them in load order when an incoming facade touches a shared page.
+export function wallCache(scratch,upload) {
+  const active=new Map(), tile=scratch.subarray(0,PAGE);
+  function add(entry,bytes) {
+    const parts=new Map();
+    function put(id,part) {
+      if (!parts.has(id)) parts.set(id,[]);
+      parts.get(id).push(part);
+    }
+    const length=wallPages(entry.rects,(colour,depth,part)=>{
+      put(colour,part);
+      put(depth,part);
+    });
+    if (length!==bytes.length) throw Error('墙面光照尺寸错误');
+    active.set(entry,{parts,bytes});
+    for (const id of parts.keys()) {
+      const depth=id>=DEPTH;
+      tile.fill(depth?255:0);
+      for (const record of active.values()) {
+        const blocks=record.parts.get(id);
+        if (!blocks) continue;
+        for (const part of blocks) drawWall(record.bytes,part,depth?null:tile,depth?tile:null);
+      }
+      upload(id,tile);
+    }
+  }
+  return {add,evict:entry=>active.delete(entry),clear:()=>active.clear()};
+}
+
+// Desktop and the offline packer use a contiguous buffer. With no CPU
+// mirror, full mobile layers borrow the decoded bytes until upload returns.
 export function install(data,entry,bytes,dirty=()=>{},slot=id=>id) {
-  const sparse=Array.isArray(data);
   if (entry.rects) {
     const length=wallPages(entry.rects,(colour,depth,part)=>{
-      const {x0,y0,x1,y1,ox,oy,left,top,width,plane,pixels,cursor}=part;
       const tile=slot(colour), z=slot(depth);
-      const rgba=sparse ? data[tile] : data.subarray(tile*PAGE,(tile+1)*PAGE);
-      const depths=sparse ? data[z] : data.subarray(z*PAGE,(z+1)*PAGE);
-      for (let y=y0; y<y1; y++) {
-        const start=(y-top)*width+x0-left, offset=(y-oy)*STRIDE+4*(x0-ox);
-        const p=cursor+4*start;
-        rgba.set(bytes.subarray(p,p+4*(x1-x0)),offset);
-        let src=cursor+4*pixels+2*start, dst=offset+2*plane;
-        for (let x=x0; x<x1; x++,dst+=4) {
-          depths[dst]=bytes[src++];
-          depths[dst+1]=bytes[src++];
-        }
-      }
+      drawWall(bytes,part,data.subarray(tile*PAGE,(tile+1)*PAGE),data.subarray(z*PAGE,(z+1)*PAGE));
       dirty(tile);
       dirty(z);
     });
@@ -89,8 +123,7 @@ export function install(data,entry,bytes,dirty=()=>{},slot=id=>id) {
   for (const [i,id] of layers.entries()) {
     const tile=slot(id);
     const pixels=bytes.subarray(i*PAGE,(i+1)*PAGE);
-    if (sparse) data[tile]=pixels;
-    else data.set(pixels,tile*PAGE);
-    dirty(tile);
+    if (data) data.set(pixels,tile*PAGE);
+    dirty(tile,pixels);
   }
 }

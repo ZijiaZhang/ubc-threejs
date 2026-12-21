@@ -211,6 +211,12 @@ export async function createMallOaks(scene,renderer,camera) {
       }
     })
   }
+  // All mobile tiers have independent storage now. The shared source
+  // archive would otherwise overlap the next set of streamed meshes.
+  if (mobile) {
+    data.transfer?.(0)
+    anchorData?.transfer?.(0)
+  }
   function place(roots) {
     for (const [index,height,width,yaw,id] of sites) {
       if (radii.has(index) || index<0 || index*3>=roots.length) throw Error('主街树位重复或超出清单')

@@ -9,12 +9,13 @@ import { createTrees } from './trees.js';
 import { createGardenBeds } from './garden-beds.js';
 import { Soundscape } from './sound.js';
 import { walker, footprints } from './walk.js';
-import { json, traffic, streamScans } from './assets.js';
+import { json, traffic, streamScans, walkingStream } from './assets.js';
 import { atlas } from './map.js';
 import { controls } from './controls.js';
 import { createHorizon } from './horizon.js';
 import { lightingViews } from './lighting-views.js';
 import { trackMemory } from './gl-budget.js';
+import { configureASTC } from './astc-textures.js';
 import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
 
@@ -55,6 +56,7 @@ async function setup(options,openMenu) {
   });
   observer.observe({entryTypes:['resource']});
   const renderer = makeRenderer(canvas);
+  configureASTC(renderer);
   const readMemory = trackMemory(renderer.getContext());
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62,1,.11,900);
   const light = daylight(scene,camera,renderer);
@@ -165,6 +167,7 @@ async function setup(options,openMenu) {
   }
   function show(text) {
     state.busy = true;
+    walkingStream(false);
     debug.loading(text);
     input.reset();
     $('loading').hidden = false;
@@ -196,6 +199,7 @@ async function setup(options,openMenu) {
     horizon.update(camera.position,state.light);
     light.invalidate(true);
     debug.sample('绘制首帧');
+    walkingStream(true);
     draw();
     debug.done();
     start=performance.now();

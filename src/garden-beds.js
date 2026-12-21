@@ -3,6 +3,7 @@ import { inView, json, unpack } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { leafLighting } from './leaf-light.js'
+import { plantBatch, sizePlantBatch } from './trees.js'
 
 const path='./beds/'
 const maxBudget=mobile ? 340000 : 1050000
@@ -77,10 +78,9 @@ function foliage(map,range,transmission) {
 
 const matrix=new T.Matrix4()
 function upload(mesh,list) {
-  mesh.count=list.length
-  mesh.visible=mesh.count>0
+  sizePlantBatch(mesh,list.length)
   if(!mesh.visible) return
-  for(let i=0;i<list.length;i++) {
+  for(let i=0;i<mesh.count;i++) {
     const {x,y,z,words,offset:k}=list[i]
     const angle=words[k+4]*Math.PI/32768,c=Math.cos(angle),s=Math.sin(angle)
     const a=words[k+5]/16384,b=words[k+6]/16384,d=words[k+7]/16384
@@ -107,10 +107,8 @@ export async function createGardenBeds(scene,camera) {
   }
   function batch(m,g,material,near) {
     const capacity=near ? Math.min(m.count,Math.floor(maxBudget/m.faces)) : m.count
-    const mesh=new T.InstancedMesh(g,material,capacity)
+    const mesh=plantBatch(g,material,capacity)
     mesh.name=m.name+(near?'':' • distance')
-    mesh.visible=false
-    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     mesh.receiveShadow=mesh.castShadow=true
     group.add(mesh)
     return mesh

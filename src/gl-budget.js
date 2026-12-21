@@ -93,14 +93,17 @@ export function trackMemory(gl) {
   watch('activeTexture',slot=>{unit=units[slot-gl.TEXTURE0]??={}})
   watch('bindTexture',(target,object)=>{unit[target]=record(object)})
   function storage(target,levels,format,w,h,d=1) {
-    let pixels=0
+    // ASTC 4x4 (linear and sRGB) allocates a full 16-byte block even for a 1x1 mip.
+    const astc=format===0x93b0 || format===0x93d0
+    const stride=astc ? 16 : pixelSize(format)
+    let size=0
     for (let i=0;i<Math.trunc(levels);i++) {
-      pixels+=w*h*d
+      size+=(astc ? Math.ceil(w/4)*Math.ceil(h/4) : w*h)*stride*d
       w=Math.max(1,w>>1)
       h=Math.max(1,h>>1)
       if (target===gl.TEXTURE_3D) d=Math.max(1,d>>1)
     }
-    resize('textures',unit[target],pixels*pixelSize(format)*(target===gl.TEXTURE_CUBE_MAP?6:1))
+    resize('textures',unit[target],size*(target===gl.TEXTURE_CUBE_MAP?6:1))
   }
   watch('texStorage2D',storage)
   watch('texStorage3D',storage)

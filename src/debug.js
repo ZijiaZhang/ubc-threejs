@@ -4,6 +4,7 @@ import { saveDebug, saveSample } from './debug-settings.js'
 import { bakedReflections, disabled } from './features.js'
 import { onAtlasStep, renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
+import { materialCompression } from './astc-textures.js'
 
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const sum=values=>values.reduce((a,b)=>a+b,0)
@@ -44,7 +45,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
         'WebGL 估算 '+mib(value.total)+' MiB · 峰值 '+mib(value.peak),
         '模型 '+mib(value.buffers)+' · 纹理 '+mib(value.textures)+' · 渲染缓冲 '+mib(value.renderbuffers),
       ] : ['WebGL 占用不可用']),
-      '几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张',
+      '几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张 · '+materialCompression(),
       '加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s',
       'WebP '+atlas+' · '+reflection,
       'X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')+' · 间接光'+(state.baked?'开':'关'),

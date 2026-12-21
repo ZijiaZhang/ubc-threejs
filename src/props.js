@@ -6,6 +6,7 @@ import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { geometry, json, unpack, unpackMesh, promoteMesh, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
+import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
 import { createFountain } from './fountain.js';
 import { tagEntrances, entranceLight } from './entrances.js';
@@ -30,7 +31,7 @@ async function siteMaterial(renderer, reflection, fountain) {
   const material = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:.78 });
   material.userData.surfaceLight = 'paving';
   material.userData.atlasLight = true;
-  material.defaultAttributeValues = {paverEdge:[0,0,0,0]};
+  material.defaultAttributeValues = {paverEdge:[0,0,0,0],positionBits:[0]};
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, fountain.uniforms, {
@@ -42,18 +43,19 @@ async function siteMaterial(renderer, reflection, fountain) {
     shader.vertexShader = vary + 'attribute vec4 finish, paverEdge; attribute float siteRange;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
-      vSite = position;
+      vSite = transformed;
       vPaverEdge = paverEdge*.0001;
       vPlane = normal;
       vSiteRange = siteRange*2.;
       vSurface = vec4(pow(finish.rgb,vec3(2.2)),finish.a*255.);
       if (vSurface.w > 6.5 && vSurface.w < 7.5) {
         // Retain the surveyed nozzle positions and move only the water.
-        float phase = dot(position, vec3(3.9,9.7,6.4)) - seconds*10.;
+        float phase = dot(transformed, vec3(3.9,9.7,6.4)) - seconds*10.;
         transformed.y += .012*sin(phase);
         transformed.xz += .006*vec2(sin(phase*.73),cos(phase*.91));
       }
       `);
+    decodePosition(shader);
     shader.fragmentShader = vary + `
       uniform sampler2D stone, wood, stoneN, woodN, boxwood;
       uniform float evening;
@@ -302,7 +304,7 @@ function siteGeometry(data,tile,options) {
   g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
   g.setAttribute('siteRange',new THREE.BufferAttribute(new Uint8Array(p.count),1));
   if (!movable) staticUpload(g);
-  return {g,clear,shrubs};
+  return {g,clear,shrubs,movable};
 }
 
 function siteMesh(data,tile,material,pane) {
@@ -311,7 +313,7 @@ function siteMesh(data,tile,material,pane) {
     restore:async()=>siteGeometry(await unpackMesh(tile.url,2),tile).g,
     changed:()=>{ if (!mobile) tile.cells=null; }
   };
-  const {g,clear,shrubs} = siteGeometry(data,tile,options);
+  const {g,clear,shrubs,movable} = siteGeometry(data,tile,options);
   if (mobile) {
     if (!tile.displayOnly && tile.tier!==2) tile.collision=walkFaces(g);
     tile.cost=g.index.array.byteLength;
@@ -328,6 +330,7 @@ function siteMesh(data,tile,material,pane) {
   mesh.name = tile.url;
   mesh.userData.shrubs=shrubs;
   registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
+  if (mobile && !movable) packPositions(mesh);
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
   return mesh;

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { gunzipSync } from 'node:zlib'
 import { scanParts } from '../src/scan-parts.js'
 import { mobileMaps, mobileParts } from '../src/mobile-maps.js'
+import { astcMaps } from '../src/astc-maps.js'
 import { atlasCells } from '../src/ios-atlas-cells.js'
 import { edgeIndex } from '../src/lawn-edge.js'
 import { oakParts } from '../src/oak-codec.js'
@@ -30,6 +31,20 @@ function image(path) {
 }
 
 for (const path of Object.values(mobileMaps)) (mobileParts[path] ?? [path]).forEach(check)
+for (const [key,[width,height,depth,parts]] of Object.entries(astcMaps)) {
+  let expected=0, actual=0
+  for (let w=width,h=height;;w=Math.max(w>>1,1),h=Math.max(h>>1,1)) {
+    expected+=Math.ceil(w/4)*Math.ceil(h/4)*16*depth
+    if (w===1 && h===1) break
+  }
+  for (const part of parts) {
+    check(part)
+    const chunk=readFileSync(root+'/'+part)
+    assert(chunk.length<=384*1024,part)
+    actual+=gunzipSync(chunk).length
+  }
+  assert.equal(actual,expected,key)
+}
 for (const path of Object.values(atlasCells)) check(path)
 for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/Fescue.glb','ground/PaverWear.png',
   'trees/cells/trunks.bin','trees/mall.json','trees/red-oak/oak.json','trees/red-oak/anchors.bin',

@@ -1,4 +1,5 @@
 import {unpack} from './assets.js'
+import {mobile} from './device.js'
 
 export const oakParts = ['positions', 'surface', 'branches', 'foliage']
 
@@ -88,5 +89,7 @@ export function restoreOak(parts) {
 
 export async function unpackOak() {
   const parts = await Promise.all(oakParts.map(name=>unpack('./trees/red-oak/model/'+name+'.bin')))
-  return restoreOak(parts)
+  const model=restoreOak(parts)
+  if (mobile) for (const part of parts) part.transfer?.(0)
+  return model
 }

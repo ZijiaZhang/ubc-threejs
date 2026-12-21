@@ -5,6 +5,7 @@ import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { json, unpack, unpackMesh, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
 import { mobile } from './device.js';
+import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels } from './glazing.js';
@@ -78,7 +79,7 @@ async function facade(renderer, reflection) {
   const material = new T.MeshStandardMaterial({ side:T.DoubleSide, roughness:.79 });
   material.userData.atlasLight = true;
   material.onBeforeCompile = function(shader) {
-    this.defaultAttributeValues={...this.defaultAttributeValues,paverEdge:[0,0,0,0]};
+    this.defaultAttributeValues={...this.defaultAttributeValues,paverEdge:[0,0,0,0],positionBits:[0]};
     Object.assign(shader.uniforms, {
       paverWear:{value:wear},
       albedoScans:{value:base}, detailScans:{value:[normal[0],normal[2]]}, pairedScans:paired,
@@ -91,15 +92,16 @@ async function facade(renderer, reflection) {
     shader.vertexShader = vary + 'attribute vec4 finish, paverEdge; uniform float nightMode;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
-      vCampus = (modelMatrix * vec4(position,1.)).xyz;
+      vCampus = (modelMatrix * vec4(transformed,1.)).xyz;
       vPaverEdge = paverEdge*.0001;
-      vLocal = position;
+      vLocal = transformed;
       vFace = normal;
       // Decode the night-only flag before the sill and head values interpolate.
       float tag = floor(finish.a*255.+.5);
       if (tag>15. && mod(tag,16.)==2.) tag = nightMode>0. ? tag-1. : 1.;
       if (tag==8. || tag==10.) tag = nightMode>0. ? 1. : tag-8.;
       vFinish = vec4(pow(finish.rgb, vec3(2.2)),tag);`);
+    decodePosition(shader);
     shader.fragmentShader = vary + `
       uniform sampler2D albedoScans[4], detailScans[2];
       uniform highp sampler2DArray pairedScans;
@@ -636,6 +638,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
           restore:async()=>meshFor(row,await fullBuffer(row,2),row.lit??material,true).geometry
         });
       }
+      if (mobile) packPositions(mesh);
       row.mesh=mesh;
       row.full=full;
       scene.add(mesh);
