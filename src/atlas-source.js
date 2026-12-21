@@ -107,28 +107,33 @@ function gunzip(parts) {
   return new Response(new Blob(parts).stream().pipeThrough(new DecompressionStream('gzip')))
 }
 
-let manifest, meshes, pages
+let manifest, meshes
 const positive=n=>Number.isSafeInteger(n) && n>0
 async function readIndex() {
   const {version,meshes:source}=await gunzip([await download('index.bin',true)]).json()
   if (version!==1 || !Array.isArray(source)) throw Error('光照索引版本不兼容')
-  const byMesh=new Map(), byPage=new Map(), entries=[]
+  // Keep the original numeric rows, shared by the planner and downloader.
+  // Splitting every page into two arrays and two objects at startup used to
+  // duplicate the entire campus index while the JSON was still in memory.
+  const byMesh=new Map(), seen=new Set()
   for (const [id,base,uv,regions] of source) {
-    if (typeof id!=='string' || !id || byMesh.has(id) || !positive(base) || !positive(uv))
+    if (typeof id!=='string' || !id || byMesh.has(id) || !positive(base) || !positive(uv) || !Array.isArray(regions))
       throw Error('光照网格索引无效')
-    byMesh.set(id,{base,uv})
+    byMesh.set(id,{base,uv,regions})
     for (const row of regions) {
-      const local=row[0], page=base+local, box=row.slice(1,7), counts=row.slice(7)
-      if (!Number.isSafeInteger(local) || local<0 || !positive(page) || byPage.has(page) ||
-          row.length!==11 || !box.every(Number.isFinite) || !counts.every(positive))
+      const local=row[0], page=base+local
+      if (!Number.isSafeInteger(local) || local<0 || !positive(page) || seen.has(page) ||
+          !Array.isArray(row) || row.length!==11)
         throw Error('光照分页索引无效 · '+id)
-      byPage.set(page,{base,local,counts})
-      entries.push({id,base,page,box})
+      for (let i=1;i<11;i++) {
+        // Six coordinates, then the packet count for each of four channels.
+        if (i<7 ? !Number.isFinite(row[i]) : !positive(row[i])) throw Error('光照分页索引无效 · '+id)
+      }
+      seen.add(page)
     }
   }
   meshes=byMesh
-  pages=byPage
-  return entries
+  return byMesh
 }
 
 export function atlasIndex() {
@@ -171,12 +176,14 @@ async function pixels(parts) {
   } finally {image.close()}
 }
 
-export async function loadAtlasPage(page,key) {
+export async function loadAtlasPage(page,key,id) {
   await atlasIndex()
-  const tile=pages.get(page), channel=channels.indexOf(key)
+  const mesh=meshes.get(id), channel=channels.indexOf(key)
+  // v1 has at most 416 local pages per mesh. Only look up the few pages
+  // being downloaded, so the duplicate-page set can go after validation.
+  const tile=mesh?.regions.find(row=>mesh.base+row[0]===page)
   if (!tile || channel<1) throw Error('光照分页不存在 · '+page+' '+key)
-  const {base,local,counts}=tile
-  const get=i=>packet(base+'/'+local+'-'+channels[i]+'-',counts[i],pixels)
+  const get=i=>packet(mesh.base+'/'+tile[0]+'-'+channels[i]+'-',tile[7+i],pixels)
   // One decoder surface at a time on iOS. Release the first bitmap
   // before opening the second and keep just its channel bytes.
   const [color,sky]=mobile ? [await get(channel),await get(0)] :

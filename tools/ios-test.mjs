@@ -54,8 +54,8 @@ const check=async name=>{
   assert.equal(info.indirect,true)
   assert.equal(info.shadowEnabled,true)
   assert(!info.lost)
-  assert.equal(info.shadow,info.high?1536:1024)
-  assert(info.display.width*info.display.height<=(info.high?917504:1572864))
+  assert.equal(info.shadow,1024)
+  assert(info.display.width*info.display.height<=655360)
   assert(info.vertices*12<=12*1048576,'mobile atlas UV allocation exceeded its budget')
   assert.deepEqual(errors,[])
   await page.screenshot({path:out+'/'+name+'.jpg',scale:'css',quality:93})
@@ -66,6 +66,8 @@ try{
   await ready()
   const first=await check('start')
   assert.equal(first.far,745)
+  assert.equal(first.display.aa,await page.evaluate(()=>
+    campus.renderer.extensions.has('EXT_color_buffer_float')?'fxaa':'off'))
   assert(first.display.limited)
   const touch=apple ? null : await page.context().newCDPSession(page)
   // Drag across the look region in Chrome. Playwright WebKit doesn't expose

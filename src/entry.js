@@ -1,6 +1,6 @@
 import places from './starts.json'
 import { suggested } from './destinations.js'
-import { recovery } from './device.js'
+import { mobile, recovery } from './device.js'
 import { displayInputs, periods, preferences, savePreferences } from './display.js'
 import './menu.css'
 
@@ -71,10 +71,18 @@ function openMenu(options,back) {
   update()
   if (back) $('resume').focus({preventScroll:true})
 }
+function closeMenu() {
+  menu.hidden=true
+  // Drop the decoded menu panorama before loading the first scene on iOS.
+  if (mobile) {
+    picture=null
+    vista.replaceChildren()
+  }
+  $('world').inert=false
+}
 $('resume').onclick=()=>{
   if (!resume || starting) return
-  menu.hidden=true
-  $('world').inert=false
+  closeMenu()
   resume()
 }
 window.addEventListener('keydown',e=>{
@@ -86,8 +94,7 @@ window.addEventListener('resize',()=>{if (!menu.hidden) syncDisplay(draft)})
 async function launch(options) {
   if (starting) return
   starting=true
-  menu.hidden=true
-  $('world').inert=false
+  closeMenu()
   $('loading').hidden=false
   $('loading').classList.remove('fade')
   try {

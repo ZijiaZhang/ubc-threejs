@@ -83,6 +83,7 @@ function meshFor(cell, data, material, options) {
   geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
   geometry.computeBoundingSphere()
   const mesh = new THREE.Mesh(geometry, material)
+  if (mobile) mesh.layers.enable(2)
   mesh.name = cell.name
   mesh.receiveShadow = true
   mesh.matrixAutoUpdate = false

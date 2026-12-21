@@ -133,6 +133,7 @@ function closeMaterial(s, model, textures, clock) {
 function batch(group, model, geometry, material, count, card) {
   if (!card) staticPlant(geometry)
   const mesh = new THREE.InstancedMesh(geometry, material, count)
+  if (mobile && card && model.kind==='tree') mesh.layers.enable(2)
   mesh.name = model.name + (card ? ' • distance' : '')
   mesh.visible = false
   mesh.castShadow = card ? model.kind === 'tree' : model.kind !== 'herb'
@@ -221,6 +222,7 @@ function simplerGeometry(source, kind, textured) {
 const capacity = { tree: 256, herb: 640, shrub: 768, stone: 48 }
 // Main Mall has its own instanced meshes and budget across all distances.
 const detailed = { tree: 3250000, herb: 820000, shrub: 1460000, stone: 300000 }
+const mobileDetailed = { tree: 1500000, herb: 380000, shrub: 740000, stone: 170000 }
 const reduced = { tree: 1080000, herb: 280000, shrub: 520000, stone: 135000 }
 const fullRange = { tree: 52, herb: 13, shrub: 20, stone: 38 }
 const lowRange = { tree: 32, herb: 8, shrub: 12, stone: 23 }
@@ -510,7 +512,7 @@ export async function createTrees(scene, renderer, camera) {
     if (moved) last.copy(position)
     lastLook.copy(look)
     lastShadow.copy(shadow)
-    const budget = { ...(high ? detailed : reduced) }
+    const budget = { ...(high ? mobile ? mobileDetailed : detailed : reduced) }
     const close = high ? fullRange : lowRange
     const ranges = high ? meshRange : shortMeshRange
     herbFade.value = ranges.herb

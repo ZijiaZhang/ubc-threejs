@@ -180,7 +180,7 @@ export async function init(options,openMenu) {
     beds.update();
     horizon.update(camera.position,state.light);
     light.invalidate(true);
-    light.draw(props.reflect,state.light);
+    draw();
     progress(100,'准备就绪');
     $('hud').hidden = false;
     requestAnimationFrame(()=>{
@@ -274,6 +274,15 @@ export async function init(options,openMenu) {
   const stats=$('stats');
   let lastYaw;
   const gl=renderer.getContext(), submitted=[];
+  function draw() {
+    light.draw(props.reflect,state.light);
+    // Track the initial shadow/geometry upload as well as normal frames.
+    // A slow first draw must finish before tick starts background upgrades.
+    if (mobile) {
+      const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      if (sync) submitted.push(sync);
+    }
+  }
   // Don't build a long GPU command queue during touch swipes. Poll without
   // blocking the main thread so the next frame gets the latest pointer data.
   function backlogged() {
@@ -322,11 +331,7 @@ export async function init(options,openMenu) {
     if (trees.update(camera.position,state.distant)) light.invalidate();
     if (beds.update()) light.invalidate();
     horizon.update(camera.position,state.light);
-    light.draw(props.reflect,state.light);
-    if (mobile) {
-      const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-      if (sync) submitted.push(sync);
-    }
+    draw();
     map.update();
     frames++;
     if (now-start>750) {

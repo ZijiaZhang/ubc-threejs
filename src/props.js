@@ -230,7 +230,7 @@ const lead = 10; // The walker requests another batch every 8 metres.
 // Tier 2 has no collision or shadow faces. At Buck Fountain an 18 m disk
 // of these bevels alone expands to 49 MiB, mostly behind the camera.
 const initial = mobile ? [22,17,3] : [32,26,18];
-const walkRadius=17, fittingBytes=36*1024*1024;
+const walkRadius=17, fittingBytes=24*1024*1024;
 
 function rangeFor(tile,high) {
   const {tier,density} = tile;

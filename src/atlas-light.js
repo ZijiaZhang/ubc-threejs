@@ -42,18 +42,6 @@ export const atlasFragment=/* glsl */ `
   }
 `
 
-// Index the bake by source mesh. A neighbourhood update only visits the
-// live geometry registry, never the entire campus or a 150k-entry GPU map.
-async function meshIndex() {
-  const result=new Map()
-  for (const row of await atlasIndex()) {
-    let list=result.get(row.id)
-    if (!list) result.set(row.id,list=[])
-    list.push(row)
-  }
-  return result
-}
-
 export function atlasLight() {
   const {atlasMap,atlasActive}=atlasUniforms
   const limit=mobile?1:3
@@ -90,7 +78,7 @@ export function atlasLight() {
     if (!key || !enabled || !point) return
     if (!index) {
       if (!indexing && now>=retryIndex) {
-        indexing=meshIndex().then(result=>{
+        indexing=atlasIndex().then(result=>{
           index=result
           nextPlan=0
         }).catch(error=>{
@@ -108,34 +96,34 @@ export function atlasLight() {
     nextPlan=now+220
     const candidates=[]
     for (const id of atlasIDs()) {
-      const rows=index.get(id)
-      if (!rows || uvStatus(id)==='failed') continue
-      for (const row of rows) {
-        const {page,box}=row
+      const mesh=index.get(id)
+      if (!mesh || uvStatus(id)==='failed') continue
+      for (const [local,x0,y0,z0,x1,y1,z1] of mesh.regions) {
+        const page=mesh.base+local
         if (retry.get(page)>now) continue
-        const dx=Math.max(box[0]-x,0,x-box[3]), dz=Math.max(box[2]-z,0,z-box[5])
-        const dy=Number.isFinite(y)?Math.max(box[1]-y,0,y-box[4]):0
+        const dx=Math.max(x0-x,0,x-x1), dz=Math.max(z0-z,0,z-z1)
+        const dy=Number.isFinite(y)?Math.max(y0-y,0,y-y1):0
         const d=Math.sqrt(dx*dx+dy*dy+dz*dz)
         if (d>(mobile?32:115)) continue
         // Retain a disk in every direction. Beyond it, prefetch in front
         // first and bias slightly towards pages in flight or already lit.
-        const behind=camera && d>6 && !inView(camera,box[0],box[2],box[3],box[5],3)
+        const behind=camera && d>6 && !inView(camera,x0,z0,x1,z1,3)
         const keep=resident.has(page)?4:pending.has(page)||ready.has(page)?2:0
-        candidates.push({row,score:d+(behind?32:0)-Math.min(d*.35,keep)})
+        candidates.push({id,page,score:d+(behind?32:0)-Math.min(d*.35,keep)})
       }
     }
-    candidates.sort((a,b)=>a.score-b.score || a.row.page-b.row.page)
+    candidates.sort((a,b)=>a.score-b.score || a.page-b.page)
     wanted.clear()
     for (let i=0;i<Math.min(slots,candidates.length);i++) {
-      const {row}=candidates[i]
+      const row=candidates[i]
       wanted.set(row.page,row)
     }
     for (const page of ready.keys()) if (!wanted.has(page)) ready.delete(page)
     for (const [page,deadline] of retry) if (deadline<=now) retry.delete(page)
   }
 
-  function request(page) {
-    const task=loadAtlasPage(page,key)
+  function request(page,id) {
+    const task=loadAtlasPage(page,key,id)
     decoding++
     pending.set(page,task)
     task.then(data=>{
@@ -171,7 +159,7 @@ export function atlasLight() {
         if (mobile) return
       }
       if (pending.size+ready.size<limit && !pending.has(page) && !ready.has(page)
-          && !resident.has(page) && !retry.has(page)) request(page)
+          && !resident.has(page) && !retry.has(page)) request(page,id)
     }
   }
 

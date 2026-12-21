@@ -13,9 +13,9 @@ import windowFinishes from './window-finishes.json' with {type:'json'};
 const finishes = './finishes/';
 const structures = './buildings/';
 // Large campus shells average 50 bytes per triangle before GPU upload and
-// lighting seams. Keep about 46 MiB of full shells, plus any unavoidable
+// lighting seams. Keep about 34 MiB of full shells, plus any unavoidable
 // overlap of nearby entrances. Distant silhouettes use their own geometry.
-const mobileTriangles = 960000, entranceRadius = 34;
+const mobileTriangles = 720000, entranceRadius = 34;
 
 function scans(name, renderer) {
   return Promise.all([0,1,2,3].map(i=>finishMap(renderer,name+i)));
@@ -411,6 +411,7 @@ function meshFor(row, buffer, material, full) {
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   staticUpload(geometry);
   const mesh = new T.Mesh(geometry, material);
+  if (mobile) mesh.layers.enable(2);
   mesh.name = row.code;
   mesh.position.fromArray(row.origin);
   mesh.castShadow = mesh.receiveShadow = true;
@@ -657,7 +658,9 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       for (const row of wanted) {
         if (row.mesh && row.full===row.fullTarget) continue;
         const d=row.d, front=mobile ? row.front : visible(lens,row);
-        const full=row.fullTarget && (d<(mobile ? entranceRadius : 76) || (front && d<128));
+        // Start iOS on the skyline proxy outside the walkable entrance
+        // radius. Upgrade the visible facades after the first frame.
+        const full=row.fullTarget && (mobile ? d<entranceRadius : d<76 || (front && d<128));
         if (full || (!row.mesh && (front || d<180))) immediate.push({row,full});
       }
       immediate.sort((a,b)=>a.row.d-b.row.d);

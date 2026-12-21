@@ -119,6 +119,13 @@ export function daylight(scene, camera, renderer) {
   sun.shadow.bias = -.000048;
   sun.shadow.radius = 2.6;
   const fill = new T.HemisphereLight(0xb1d7ff,0xf4cda2,.42);
+  if (mobile) {
+    // Include oak shadow proxies as well as normal layer-0 casters.
+    sun.shadow.camera.layers.enable(1);
+    // Water and glass capture only the architecture, terrain and tree cards.
+    sun.layers.enable(2);
+    fill.layers.enable(2);
+  }
   scene.add(sun, fill);
   scene.fog = new T.Fog(0xc6dae3,48,745);
   const skies = {};
@@ -139,7 +146,8 @@ export function daylight(scene, camera, renderer) {
   }
   // The high preset also meters scene luminance. Match its dark adaptation
   // on the direct rendering path without lifting the whole daylight curve.
-  const nightExposure=()=>high && floating ? 1.72 : 2.34;
+  const rich=()=>high && floating && !mobile;
+  const nightExposure=()=>rich() ? 1.72 : 2.34;
   function resize() {
     if (!innerWidth || !innerHeight) return;
     const {width,height,limited}=sizeFor(high,scale,limit);
@@ -213,10 +221,10 @@ export function daylight(scene, camera, renderer) {
       scene.fog.near = distant ? 48 : 39;
       scene.fog.far = distant ? 745 : 555;
       sun.shadow.camera.far = distant ? 240 : 175;
-      const type = high && floating ? T.BasicShadowMap : T.PCFShadowMap;
+      const type = rich() ? T.BasicShadowMap : T.PCFShadowMap;
       // Both cascades share one horizontal color/depth atlas. Reuse it
       // across resizes and range changes when the format and size match.
-      const budget = mobile ? (high ? 1536 : 1024) : high ? (distant ? 5120 : 4096) : 2048;
+      const budget = mobile ? 1024 : high ? (distant ? 5120 : 4096) : 2048;
       const size = Math.min(Math.floor(limit/2),budget);
       if (sun.shadow.map && (renderer.shadowMap.type!==type || sun.shadow.mapSize.x!==size)) {
         // WebGLRenderTarget owns the depth texture as well in r187.
@@ -246,8 +254,8 @@ export function daylight(scene, camera, renderer) {
       }
       // Decide whether shadows are due before scheduling any secondary
       // view. On iOS allow only one expensive capture in the same frame.
-      const captured=reflect?.(camera,high,key);
       renderer.info.reset();
+      const captured=reflect?.(camera,high,key);
       post.draw();
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.

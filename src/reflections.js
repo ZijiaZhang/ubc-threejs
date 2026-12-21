@@ -23,6 +23,7 @@ export function reflectionBank(renderer,scene,camera,floating) {
     generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter,
   }))
   const cube=new T.CubeCamera(.55,275,targets[0])
+  if (mobile) cube.layers.set(2)
   cube.coordinateSystem=renderer.coordinateSystem
   cube.updateCoordinateSystem()
   const localReflection={value:null}, priorReflection={value:null}

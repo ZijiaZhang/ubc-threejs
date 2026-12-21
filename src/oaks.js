@@ -13,6 +13,13 @@ const quality = {
   high: { distance:[0, 58, 142, 282, 780], fade:[0, 5, 10, 18, 22] },
   low:  { distance:[0, 0, 75, 156, 580], fade:[0, 0, 6, 11, 15] },
 }
+// On iOS both sun cascades can see most of the avenue. Keep the close
+// silhouette, then step down independently of the walking and mirror views.
+// The outer transition matches the original end of oak shadow coverage.
+const shadowQuality = {
+  high: { distance:[0, 36, 94, 282], fade:[0, 4, 8, 18] },
+  low:  { distance:[0, 30, 72, 156], fade:[0, 4, 6, 11] },
+}
 
 // All Main Mall trees share the packed geometry. Expand lobed blades by
 // the same amount used by the bake, keeping projected crown area stable.
@@ -180,11 +187,20 @@ export async function createMallOaks(scene,renderer,camera) {
       if(leaf && i===0) curveLowLeaves(geo)
       staticPlant(geo)
       const uniforms={walkerEye:{value:camera.position},oakTime:time,boundaries:{value:new T.Vector4()}}
+      const material=oakMaterial(textures,uniforms,leaf,false,tier)
       sections.push({
         leaf,tier,first:tier===1 && (leaf||mobile) ? 0 : tier,last:tier+1,limits:uniforms.boundaries.value,
-        geometry:geo,material:oakMaterial(textures,uniforms,leaf,false,tier),
-        depth:oakMaterial(textures,uniforms,leaf,true,tier),
+        geometry:geo,material,depth:mobile?null:oakMaterial(textures,uniforms,leaf,true,tier),
       })
+      if (mobile) {
+        // Reuse the same vertex/index buffers and alpha map. Only the
+        // instance transforms and the paired fade thresholds differ.
+        const shadow={...uniforms,boundaries:{value:new T.Vector4()}}
+        sections.push({
+          leaf,tier,first:tier-1,last:tier,limits:shadow.boundaries.value,shadowOnly:true,
+          geometry:geo,material,depth:oakMaterial(textures,shadow,leaf,true,tier),
+        })
+      }
     })
   }
   function place(roots) {
@@ -210,13 +226,16 @@ export async function createMallOaks(scene,renderer,camera) {
       for(const s of sections) {
         const m=new T.InstancedMesh(s.geometry,s.material,rows.length)
         m.name='Red oak '+(s.leaf?'leaves ':'branches ')+s.tier
-        m.castShadow=s.tier<3
-        m.receiveShadow=true
+        if (s.shadowOnly) m.layers.set(1)
+        m.castShadow=mobile ? !!s.shadowOnly : s.tier<3
+        m.receiveShadow=!s.shadowOnly
         m.visible=false
-        m.customDepthMaterial=s.depth
+        if (s.depth) m.customDepthMaterial=s.depth
         m.instanceMatrix.setUsage(T.DynamicDrawUsage)
-        m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*rows.length),3)
-        m.instanceColor.setUsage(T.DynamicDrawUsage)
+        if (!s.shadowOnly) {
+          m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*rows.length),3)
+          m.instanceColor.setUsage(T.DynamicDrawUsage)
+        }
         levels.push({m,s})
         group.add(m)
       }
@@ -229,8 +248,9 @@ export async function createMallOaks(scene,renderer,camera) {
     if (wasHigh===high && last.distanceToSquared(position)<1) return false
     wasHigh=high
     last.copy(position)
-    const {distance,fade}=high?quality.high:quality.low
     for(const s of sections) {
+      const profiles=s.shadowOnly ? shadowQuality : quality
+      const {distance,fade}=high?profiles.high:profiles.low
       const a=s.first,b=s.last
       s.limits.set(distance[a]===0?-2:distance[a]-fade[a],distance[a]===0?-1:distance[a]+fade[a],
                    distance[b]-fade[b], distance[b]+fade[b])
@@ -243,12 +263,13 @@ export async function createMallOaks(scene,renderer,camera) {
           // The extra margin covers the one-metre cache step.
           if (row.dist<s.limits.x-1.5||row.dist>s.limits.w+1.5) continue
           m.setMatrixAt(count,row.pose)
-          m.setColorAt(count,row.color)
+          if (m.instanceColor) m.setColorAt(count,row.color)
           count++
         }
         m.visible=(m.count=count)>0
         if (!m.visible) continue
-        m.instanceMatrix.needsUpdate=m.instanceColor.needsUpdate=true
+        m.instanceMatrix.needsUpdate=true
+        if (m.instanceColor) m.instanceColor.needsUpdate=true
         m.computeBoundingSphere()
         m.boundingSphere.radius+=1
       }

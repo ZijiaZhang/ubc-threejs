@@ -2,7 +2,8 @@ import { mobile } from './device.js'
 
 // Shared by the lightweight start menu and the in-world graphics controls.
 const modes = {
-  auto:'自动', off:'关闭', fxaa:'FXAA', smaa:'SMAA', taa:'TAA', 'taa-smaa':'TAA + SMAA',
+  auto:'自动', off:'关闭', fxaa:'FXAA',
+  ...(!mobile && {smaa:'SMAA', taa:'TAA', 'taa-smaa':'TAA + SMAA'}),
 }
 const scales = ['auto','50','75','100','125','150','175','200']
 const key='ubc-walk.display.v1'
@@ -22,7 +23,7 @@ export function preferences(params) {
   return {
     high:['high','low'].includes(quality) ? quality==='high' : !matchMedia('(pointer:coarse)').matches,
     range:['standard','long'].includes(range) ? range : 'auto',
-    aa:Object.hasOwn(modes,aa) ? aa : 'auto',
+    aa:mobile && ['smaa','taa','taa-smaa'].includes(aa) ? 'fxaa' : Object.hasOwn(modes,aa) ? aa : 'auto',
     scale:scales.includes(scale) ? scale : 'auto',
     light:Object.hasOwn(periods,light) ? light : 'sun',
     place:Number(params.get('place')??2),
@@ -33,6 +34,7 @@ export function savePreferences({high,range,aa,scale}) {
 }
 
 export function displayMode(aa,high,floating=true) {
+  if (mobile) return floating && (aa==='auto' ? high : aa!=='off') ? 'fxaa' : 'off'
   if (aa==='auto') return high && floating ? 'taa' : 'off'
   if (!floating) return aa==='off'?'off':'fxaa'
   if (!high && aa==='taa') return 'fxaa'
@@ -45,9 +47,9 @@ export function sizeFor(high,scale,limit=Infinity) {
   const area=w*h, automatic=scale==='auto'
   const normal=high ? Math.min(2.5,Math.max(devicePixelRatio,area>5000000 ? 1 : 1.25)) : 1
   const requested=automatic ? normal : devicePixelRatio*Number(scale)/100
-  // HDR has several full-frame intermediates. Use the same limit in the
-  // preview and in WebGL, including after rotating to landscape.
-  const budget=mobile ? (high ? 917504 : 1572864) : automatic && !high ? 2457600 : 8294400
+  // Apply the same cap to saved overrides and the preview. Rotating the
+  // screen or switching presets must not allocate a native 3x canvas.
+  const budget=mobile ? 655360 : automatic && !high ? 2457600 : 8294400
   const ratio=Math.min(requested,Math.sqrt(budget/area),limit/Math.max(w,h))
   return {width:Math.max(2,Math.floor(w*ratio)),height:Math.max(2,Math.floor(h*ratio)),
     limited:!automatic && ratio<requested-1e-6}

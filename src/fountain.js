@@ -35,7 +35,8 @@ export function createFountain(scene,renderer) {
     mirror.updateMatrixWorld();
     mirror.near = camera.near;
     mirror.far = camera.far;
-    mirror.layers.mask = camera.layers.mask;
+    if (mobile) mirror.layers.set(2);
+    else mirror.layers.mask = camera.layers.mask;
     const projection = mirror.projectionMatrix.copy(camera.projectionMatrix);
     const m = projection.elements;
     m[8] *= -1;
@@ -103,7 +104,14 @@ export function createFountain(scene,renderer) {
 
   function reflect(camera,high,gold) {
     uniforms.basinWeight.value = 0;
-    if (!high || !supported) return;
+    if (!high || !supported) {
+      if (mobile && target) {
+        target.dispose();
+        target=uniforms.basinMap.value=null;
+        lastTime=-Infinity;
+      }
+      return;
+    }
     camera.updateWorldMatrix(true,false);
     eye.setFromMatrixPosition(camera.matrixWorld);
     const distance = eye.distanceTo(center);
@@ -115,7 +123,7 @@ export function createFountain(scene,renderer) {
     const now = performance.now(), age = now-lastTime;
     const travel = last.distanceToSquared(eye), turn = lastRotation.angleTo(camera.quaternion);
     const moved = travel>.0001 || turn>.01;
-    const changed=gold!==lastGold || lastAspect!==camera.aspect || lastFov!==camera.fov;
+    const changed=!target || gold!==lastGold || lastAspect!==camera.aspect || lastFov!==camera.fov;
     let captured=false;
     // Reproject the previous capture while the sun atlas is being drawn.
     // Use local environment reflections after a camera cut or a sky swap.
