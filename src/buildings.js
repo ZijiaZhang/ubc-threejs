@@ -1,8 +1,9 @@
 import * as T from 'three';
+import { registerAtlas } from './atlas-uv.js';
 import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
-import { json, unpack, geometry as decode, finishMap, inView, staticUpload } from './assets.js';
+import { json, unpack, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
 import { mobile } from './device.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels } from './glazing.js';
@@ -16,18 +17,65 @@ function scans(name, renderer) {
   return Promise.all([0,1,2,3].map(i=>finishMap(renderer,name+i)));
 }
 
+// Masonry and granite normals have matching 256 px previews and matching
+// full-resolution scans. Share one texture unit without coupling downloads:
+// either material can upgrade independently when first seen close up.
+function pairedNormals(a,b) {
+  const maps=[a,b], uniform={value:null};
+  function upload(changed) {
+    const size=Math.max(a.image.width,b.image.width);
+    const replace=uniform.value?.image.width!==size;
+    if (replace) {
+      uniform.value?.dispose();
+      const tex=new T.DataArrayTexture(new Uint8Array(8*size*size),size,size,2);
+      tex.wrapS=tex.wrapT=T.RepeatWrapping;
+      tex.minFilter=T.LinearMipmapLinearFilter;
+      tex.magFilter=T.LinearFilter;
+      tex.generateMipmaps=true;
+      tex.anisotropy=a.anisotropy;
+      uniform.value=tex;
+    }
+    const tex=uniform.value;
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=size;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    ctx.setTransform(1,0,0,-1,0,size);
+    for (let i=0;i<2;i++) {
+      if (!replace && changed!==i) continue;
+      // Match TextureLoader's Y flip. A pending preview is temporarily
+      // enlarged to the common array size, then replaced at native size.
+      ctx.drawImage(maps[i].image,0,0,size,size);
+      tex.image.data.set(ctx.getImageData(0,0,size,size).data,i*4*size*size);
+      tex.addLayerUpdate(i);
+    }
+    canvas.width=canvas.height=0;
+    tex.needsUpdate=true;
+  }
+  upload();
+  maps.forEach((map,i)=>{
+    const original=map.loadOriginal;
+    map.loadOriginal=refine(async priority=>{
+      await original(priority);
+      upload(i);
+    });
+  });
+  return uniform;
+}
+
 // Coordinates stay in metres across the separate wings of a building.
 // The fourth byte selects glass, metal, roof, masonry, timber or granite.
 async function facade(renderer, reflection) {
   const [base, normal, means, wear] = await Promise.all([
     scans('base', renderer), scans('normal', renderer), json(finishes + 'scans.json'), paverWear(renderer)
   ]);
+  const paired=pairedNormals(normal[1],normal[3]);
   const material = new T.MeshStandardMaterial({ side:T.DoubleSide, roughness:.79 });
+  material.userData.atlasLight = true;
   material.onBeforeCompile = function(shader) {
-    this.defaultAttributeValues={paverEdge:[0,0,0,0]};
+    this.defaultAttributeValues={...this.defaultAttributeValues,paverEdge:[0,0,0,0]};
     Object.assign(shader.uniforms, {
       paverWear:{value:wear},
-      albedoScans:{value:base}, detailScans:{value:normal},
+      albedoScans:{value:base}, detailScans:{value:[normal[0],normal[2]]}, pairedScans:paired,
       averages:{value:means.map(c => new T.Vector3(...c))},
       ...reflection.uniforms,
       evening:reflection.evening, nightMode:reflection.night ?? {value:0},
@@ -47,7 +95,8 @@ async function facade(renderer, reflection) {
       if (tag==8. || tag==10.) tag = nightMode>0. ? 1. : tag-8.;
       vFinish = vec4(pow(finish.rgb, vec3(2.2)),tag);`);
     shader.fragmentShader = vary + `
-      uniform sampler2D albedoScans[4], detailScans[4];
+      uniform sampler2D albedoScans[4], detailScans[2];
+      uniform highp sampler2DArray pairedScans;
       uniform vec3 averages[4];
       ${paverShader}
       ${reflectionShader}
@@ -191,14 +240,14 @@ async function facade(renderer, reflection) {
         ${[0,1,2,3].map(i => `
         if(layer==${i}){
           tint = texture2D(albedoScans[${i}],uv).rgb/averages[${i}];
-          detail = texture2D(detailScans[${i}],uv).rgb;
+          detail = ${i%2 ? `texture(pairedScans,vec3(uv,${i>>1}.))` : `texture2D(detailScans[${i>>1}],uv)`}.rgb;
         }`).join('')}
         float amount = layer==0 ? .41 : layer==1 ? .81 : .66;
         // Close raking light picks up pores below the scale of the main scan.
         if(distanceM<26. && kind!=3) {
           float fine = 1.-smoothstep(8.,26.,distanceM);
           vec3 grain;
-          if(kind==5) grain = texture2D(detailScans[2],st/vec2(.52,1.23)).rgb;
+          if(kind==5) grain = texture2D(detailScans[1],st/vec2(.52,1.23)).rgb;
           else grain = texture2D(detailScans[0],st.yx/.57).grb;
           detail.rg += (grain.rg-.5)*(.46*fine);
           detail.b += (grain.b-.8)*(.22*fine);
@@ -473,6 +522,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full);
       if (!full) staticUpload(mesh.geometry);
       remove(row);
+      if (full) registerAtlas(mesh,'buildings/'+row.uid);
       row.mesh=mesh;
       row.full=full;
       scene.add(mesh);

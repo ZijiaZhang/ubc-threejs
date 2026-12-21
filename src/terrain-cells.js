@@ -3,6 +3,7 @@ import { inView, unpack } from './assets.js'
 import { decodeTerrain } from './terrain-codec.js'
 import { gradeSedgewick } from './sedgewick-grade.js'
 import { edgeIndex, shapeLawn } from './lawn-edge.js'
+import { registerAtlas } from './atlas-uv.js'
 
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
@@ -32,11 +33,12 @@ function bins(x, z, pitch, xyz, index, count, parent) {
   return grid
 }
 
-function sampler(ox, oz, {xyz, ns, finish, index, paint, sources, grassMargin}) {
-  const count = index.length - paint
+function sampler(ox, oz, data) {
+  const count = data.index.length - data.paint
   let blocks
   const cells = []
   return function sample(x, z) {
+    const {xyz, ns, finish, index, sources, grassMargin} = data
     const u = Math.floor(x - ox), v = Math.floor(z - oz)
     if (u < 0 || u >= WIDTH || v < 0 || v >= WIDTH) return null
     const bx = u >> 4, bz = v >> 4, block = bx + 16 * bz
@@ -71,7 +73,7 @@ function sampler(ox, oz, {xyz, ns, finish, index, paint, sources, grassMargin}) 
   }
 }
 
-function meshFor(cell, data, material) {
+function meshFor(cell, data, material, options) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(data.xyz, 3))
   geometry.setAttribute('normal', new THREE.BufferAttribute(data.ns, 3, true))
@@ -83,7 +85,34 @@ function meshFor(cell, data, material) {
   mesh.name = cell.name
   mesh.receiveShadow = true
   mesh.matrixAutoUpdate = false
+  // Keep collision and grass samples on the same arrays after a UV seam
+  // duplicates a corner. Face offsets, heights and walking bins stay fixed.
+  options.changed = () => {
+    data.index = geometry.index.array
+    data.xyz = geometry.attributes.position.array
+    data.ns = geometry.attributes.normal.array
+    data.finish = geometry.attributes.finish.array
+    data.grassMargin = geometry.attributes.grassMargin.array
+  }
+  registerAtlas(mesh, 'ground/cells/'+cell.name, options)
   return mesh
+}
+
+// Sparse provenance for the extra triangles along a lawn edge. The source
+// face IDs of a split form one run, even in cells with nonlocal numbering.
+function shapeForAtlas(data, codes) {
+  const { index } = data
+  const count = data.xyz.length/3
+  shapeLawn(data,codes)
+  if (data.index===index) return {count}
+  const changes = []
+  for (let t=0,i=0; i<index.length; i+=3) {
+    const start = t, source = data.sources[t/3]
+    do { t+=3 } while (t<data.index.length && data.sources[t/3]===source)
+    if (t-start>3 || index[i]!==data.index[start])
+      changes.push(start,t,index[i],index[i+1],index[i+2])
+  }
+  return {count,splits:Uint32Array.from(changes)}
 }
 
 function distance(cell, x, z) {
@@ -192,8 +221,8 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       if (d > radius + 48) return // Completed after a jump.
       const data = decodeTerrain(bytes)
       if (cell.x0 < -46 && cell.x1 > -75 && cell.z0 < -16 && cell.z1 > -46) gradeSedgewick(data,cell.name)
-      shapeLawn(data, margins.get(cell.name))
-      cell.mesh = meshFor(cell, data, material)
+      const options = shapeForAtlas(data, margins.get(cell.name))
+      cell.mesh = meshFor(cell, data, material, options)
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
       if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = sampler(extra.x, extra.z, data)
       scene.add(cell.mesh)

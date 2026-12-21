@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerAtlas } from './atlas-uv.js';
 import { mapReceivers } from './receiver-light.js';
 import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
@@ -27,6 +28,7 @@ async function siteMaterial(renderer, reflection, fountain) {
   const now = { value:0 }, boxwood = {value:boxwoodMap()};
   const material = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:.78 });
   material.userData.surfaceLight = 'paving';
+  material.userData.atlasLight = true;
   material.defaultAttributeValues = {paverEdge:[0,0,0,0]};
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
   material.onBeforeCompile = shader => {
@@ -250,10 +252,15 @@ function configure(tile,high) {
   range.needsUpdate = true;
 }
 
-function siteMesh(data,tile,material,pane) {
+function siteGeometry(data,tile,options) {
   const g = geometry(data);
+  if (options) options.count = g.attributes.position.count;
   if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
-  roundCrowns(g);
+  roundCrowns(g,options && (map=>{
+    // Keep one bit per original corner, not the entire temporary Int32 map.
+    const removed = options.removed = new Uint8Array(Math.ceil(options.count/8));
+    for (let i=0; i<options.count; i++) if (map[i]<0) removed[i>>3] |= 1<<(i&7);
+  }));
   const shrubs=plantSurfaces(g);
   const ranges=tile.paving;
   const ink=g.attributes.finish;
@@ -281,6 +288,15 @@ function siteMesh(data,tile,material,pane) {
   g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
   g.setAttribute('siteRange',new THREE.BufferAttribute(new Uint8Array(p.count),1));
   if (tile.tier===2 && !movable) staticUpload(g);
+  return {g,clear,shrubs};
+}
+
+function siteMesh(data,tile,material,pane) {
+  const options = {
+    restore:async()=>siteGeometry(await unpack(tile.url,2),tile).g,
+    changed:()=>{ tile.cells=null; }
+  };
+  const {g,clear,shrubs} = siteGeometry(data,tile,options);
   const mesh = new THREE.Mesh(g,clear ? [material,pane] : material);
   if (clear) {
     const opaque = g.index.count-clear;
@@ -291,6 +307,7 @@ function siteMesh(data,tile,material,pane) {
   }
   mesh.name = tile.url;
   mesh.userData.shrubs=shrubs;
+  registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
   return mesh;

@@ -144,11 +144,10 @@ async function groundMaterial(renderer, oakUniforms) {
   // Share this non-colour wear field with the Blender paving materials.
   const [wear] = await Promise.all([paverWear(renderer), ...jobs])
 
-  // Reserve samplers for tree roots and streetlights on 16-unit GPUs.
-  // Batch three equal-format detail maps as independent layers, retaining
-  // full resolution, repeat wrapping and separate mip chains.
+  // The road masks and detail scans each share a sampler, leaving one
+  // texture unit for surface illumination on devices with 16 samplers.
   const layers = [textures.grassDetail.value, textures.asphaltDetail.value, textures.gritDetail.value]
-  function combine(layers) {
+  function combine(layers,withWear=true) {
     const {width, height} = layers[0].image
     const layer = 4 * width * height
     const pixels = new Uint8Array(layer * layers.length)
@@ -160,12 +159,16 @@ async function groundMaterial(renderer, oakUniforms) {
     ctx.setTransform(1, 0, 0, -1, 0, height)
     // Keep all original detail RGB values and reuse the three spare alpha
     // lanes. The mask follows the same mip chain without another sampler.
-    ctx.drawImage(wear.image, 0, 0, width, height)
-    const damage = ctx.getImageData(0, 0, width, height).data
+    let damage
+    if (withWear) {
+      ctx.drawImage(wear.image, 0, 0, width, height)
+      damage = ctx.getImageData(0, 0, width, height).data
+    }
     layers.forEach(({image}, i) => {
       if (image.width !== width || image.height !== height) throw Error('地表细节层尺寸不一致')
       ctx.drawImage(image, 0, 0)
       pixels.set(ctx.getImageData(0, 0, width, height).data, i * layer)
+      if (!damage) return
       for (let c = 0, a = i * layer + 3; c < layer; c += 4, a += 4)
         pixels[a] = damage[c + i]
     })
@@ -173,13 +176,16 @@ async function groundMaterial(renderer, oakUniforms) {
     canvas.width = canvas.height = 0
     const detail = new THREE.DataArrayTexture(pixels,width,height,layers.length)
     detail.wrapS = detail.wrapT = THREE.RepeatWrapping
-    detail.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy())
+    detail.anisotropy = withWear ? Math.min(16, renderer.capabilities.getMaxAnisotropy()) : 1
     detail.minFilter = THREE.LinearMipmapLinearFilter
     detail.magFilter = THREE.LinearFilter
     detail.generateMipmaps = true
     detail.needsUpdate = true
     return detail
   }
+  textures.roadMasks = {value:combine([textures.roadCondition.value,textures.roadRepairs.value],false)}
+  delete textures.roadCondition
+  delete textures.roadRepairs
   const detail=combine(layers)
   original.grassDetail=original.asphaltDetail=original.gritDetail=refine(async priority=>{
     // On iOS all final layers are the 512 px mips already combined above.
@@ -237,9 +243,9 @@ const groundShader = /* glsl */ `
 varying vec4 vGround;
 varying float vMargin;
 uniform sampler2D grassColor, mulchColor, mulchDetail;
-uniform highp sampler2DArray surfaceDetail;
+uniform highp sampler2DArray surfaceDetail, roadMasks;
 uniform sampler2D pavingColor, pavingDetail, gritColor;
-uniform sampler2D asphaltColor, roadRepairs, roadCondition;
+uniform sampler2D asphaltColor;
 uniform float waterTime;
 uniform vec4 oakRect;
 uniform highp sampler2D oakPlot;
@@ -531,9 +537,12 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
     vec3 altTone = textureGrad(asphaltColor, alt, ax, ay).rgb;
     vec3 altDetail = textureGrad(surfaceDetail, vec3(alt,1.), ax, ay).rgb;
     vec2 m = vec2(1.,-1.) / 4096.;
-    vec3 wear = textureGrad(roadCondition, p*m+.25, dx*m, dy*m).rgb;
+    // The survey is clamped, while the repair detail repeats every 24 m.
+    vec2 border=.5/vec2(textureSize(roadMasks,0).xy);
+    vec2 survey=clamp(p*m+.25,border,1.-border);
+    vec3 wear = textureGrad(roadMasks,vec3(survey,0.),dx*m,dy*m).rgb;
     vec2 scale = vec2(1.,-1.) / 24.;
-    vec3 repair = textureGrad(roadRepairs, (garden*p)*scale+vec2(.2,.6),
+    vec3 repair = textureGrad(roadMasks,vec3((garden*p)*scale+vec2(.2,.6),1.),
       (garden*dx)*scale, (garden*dy)*scale).rgb;
     vec2 patchMask = repair.rg * (.33 + .67 * wear.g);
     float chip = mix(.5, groundNoise(p*113.7), 1.-smoothstep(.003,.012,pixel));

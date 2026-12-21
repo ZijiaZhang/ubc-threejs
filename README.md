@@ -32,6 +32,8 @@
 
 全校间接光探针的间距为 1.7 × 1.9 米。Main Mall 沿线 307.2 × 1,432 米的区域另有两层地面光照。脚边每像素 5 厘米，中远处及分块加载期间每像素 16 厘米。精细层按位置加载，三个时段与共享天空遮挡共 28.8 MB。桌面端从 29 至 47 米平滑过渡到中距离层，移动端从 7 至 15 米过渡。
 
+[全校表面光照](https://github.com/ZijiaZhang/ubc-lightmaps)正按网格分批上线。走近已完成区域时，浏览器加载网格的独立 UV、当前时段的 WebP 和共享的天空遮挡。目标间距 5 厘米，每片文件最大 384 KiB。在未发布的区域、等待下载或网络失败时，继续使用原有探针和局部光照。新分块发布后，重新打开网页即可读取更新的索引。
+
 抬高的物体使用实际表面位置查询间接光。钟楼花园的 43 块台阶石面与 36 块座板另有按面展开的 5 厘米试验图集，走近时只请求共享天空和当前时段，离开后释放。详见[压缩测试与全校容量估算](docs/lighting-compression.md)。
 
 [钟楼台阶](https://zijiazhang.github.io/ubc-threejs/?view=ladner-steps&light=gold) · [花园长椅](https://zijiazhang.github.io/ubc-threejs/?view=ladner-seat&light=gold) · [IKB 铺砖](https://zijiazhang.github.io/ubc-threejs/?view=ikb-pavers&light=sun) · [西门灯柱](https://zijiazhang.github.io/ubc-threejs/?view=ikb-lamp&light=night)

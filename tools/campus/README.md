@@ -29,6 +29,18 @@ npm run test:ios
 
 运行 `pack-props.mjs` 后，`unit_paving.py` 按 `unit-paving.json` 的 Blender 物体与材质名筛选向上的铺装面，再按量化位置和拆分法线匹配最终分块。`props/paving.bin` 保存各块顶点数及一组跳过长度、选中长度。跨材质共用的边界不会被部分标记。
 
+## 独立的 5 厘米表面光照
+
+`Run-Atlas.ps1` 在本机运行，使用与上文相同的 Python 及支持 C++14 的 g++ 或 clang++。输入是当前网页的完整网格和同版 `test-results/modular/raw` 烘焙场景。需要先完成常规导出。第二个仓库是网页目录旁的 `ubc-lightmaps`，远端为 [ZijiaZhang/ubc-lightmaps](https://github.com/ZijiaZhang/ubc-lightmaps)。单独运行 `./tools/campus/Run-Atlas.ps1` 只做本地烘焙。使用 `-Publish` 才会分批上传。发布器只接收已写入 `done.json` 的完整网格，校验后每批最多上传 100 MiB，给 Git 历史预留空间，将工作树预算设为 9.5 GB。
+
+- `atlas_meshes.py` 读取网页全精度网格。静态表面按原始顶点和三角形编号建立 UV，跳过水面、植被和零面积三角形。遮挡物包含全校建筑、Beaty 内装、各层街具、Main Mall 红橡和其余树木的简化树冠。
+- `atlas_charts.py` 按相邻边和朝向分离表面，检查投影重叠。`atlas_layout.py` 为每个网格分配 16 列的虚拟图集，四分之一纹素量化 UV。每页有效范围 640 × 640，四边各留 1 像素供双线性过滤。大面跨页共享边界，小面单独留边。图集页可以装下多个位置和朝向的表面。
+- `atlas_raster.py` 反算三角形上的位置和法线。`atlas_trace.py` 每点发射 6 条半球光线，三个时段共享路径，最多 4 次漫反射。只在同一展开面内滤波并向空白边缘扩色。漫反射辐照度采用平方根编码，夜间单独扩展动态范围。
+- `atlas_bake.py` 每页写出 3 张不带透明通道的 WebP Q84 辐照度图和一张共享的 WebP Q88 天空遮挡图。二进制分片按编号拼接，图片直接解码，UV 和清单用 gzip 解码。分片上限 384 KiB，清单单独请求。设备同时保留 8 或 32 个精细页面，近处无可用页时使用原有照明。
+- 本地查看 `test-results/atlas/progress.json`、`bake.log`、`bake.err` 和 `publication.jsonl`。创建 `test-results/atlas/STOP` 可在页边界暂停，恢复时移走这个标记，重新运行同一命令。若更换了模型、UV 编码或烘焙参数，应使用新的版本目录和独立工作目录，保持已发布地址的内容不变。
+- `python -B tools/campus/publish_lightmaps.py --dry-run` 只做发布预检。去掉参数会将一批有效单元发布到光照仓库。网页每次开始漫步时重新验证索引，按位置下载当前时段与天空，不需要随每一批数据重新构建网页。
+- `node tools/atlas-test.mjs` 使用已经构建的网页和线上光照仓库进行浏览器集成测试。设置 `ENGINE=webkit` 使用移动端视口，设置 `URL` 可测试线上网页。替换光照源时在构建前设置 `VITE_ATLAS_ROOT`，指向含 `index.bin` 的目录。
+
 ## 混合光照
 
 网页版只使用混合光照。日间、傍晚和夜间各自加载间接光，太阳阴影和灯光由浏览器实时计算。重新导入时保留 `public/finishes` 下的 `sun.bin`、`gold.bin` 及同名 JSON 天空全景索引。夜空由 `src/night-sky.js` 生成。

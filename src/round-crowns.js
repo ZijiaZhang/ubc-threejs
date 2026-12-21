@@ -26,7 +26,7 @@ for(let i=0;i<60;i+=3) {
   triangles.push(a,ab,ca,b,bc,ab,c,ca,bc,ab,bc,ca)
 }
 
-export function roundCrowns(g) {
+export function roundCrowns(g, remap) {
   const {position,normal,finish}=g.attributes
   const p=position.array,idx=g.index.array
   const f=new DataView(finish.array.buffer,finish.array.byteOffset,finish.array.byteLength)
@@ -58,6 +58,7 @@ export function roundCrowns(g) {
   for(let i=prev;i<idx.length;i++) map[idx[i]]=0
   let cursor=0
   for(let i=0;i<map.length;i++) if(map[i]===0) map[i]=cursor++
+  remap?.(map)
   g.userData.crownStart=cursor
   const count=cursor+42*groups.length
   const pos=new BufferAttribute(new Float32Array(3*count),3)

@@ -5,6 +5,7 @@ import { patchSun } from './penumbra.js';
 import { streetShader } from './street-light.js';
 import { groundDetailShader } from './ground-detail.js';
 import { receiverLight } from './receiver-light.js';
+import { atlasLight, atlasFragment, atlasUniforms } from './atlas-light.js';
 import { mobile } from './device.js';
 
 const fallback=mobile ? 0 : BASE;
@@ -44,10 +45,11 @@ const wallLight = /* glsl */ `
 // One array sampler holds hemispheres, ground, wall charts and their depths.
 export function irradiance(scene, lighting) {
   const materials = new WeakSet();
+  const atlas=atlasLight();
   const uniforms = {
-    ...lighting,
+    ...lighting, ...atlasUniforms,
     receiverMap:{value:null}, receiverActive:{value:0},
-    groundDetailPages:{value:null}, campusField:{value:null}, fieldCoverage:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:{value:new T.Color()},
+    groundDetailPages:{value:null}, campusField:{value:null}, fieldCoverage:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:atlasUniforms.atlasBounce,
     pavementGrid:{value:new T.Vector4()}, bakeAmount:{value:1},
     chartFrame:{value:new T.Vector4()},chartScale:{value:1},
   };
@@ -67,10 +69,25 @@ export function irradiance(scene, lighting) {
     if (paving) m.defaultAttributeValues={...m.defaultAttributeValues,receiverUV:[0,0,0]};
     const ground = m.userData.surfaceLight===true || paving;
     const wall = m.userData.facadeLight;
-    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'');
+    const charted = ground || m.userData.atlasLight===true;
+    if (charted) m.defaultAttributeValues={...m.defaultAttributeValues,atlasUV:[0,0,0]};
+    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'')+(charted?'-atlas':'');
     m.onBeforeCompile = function(shader, renderer) {
       compile.call(this,shader,renderer);
       Object.assign(shader.uniforms,uniforms);
+      if (charted) {
+        // Use a flat base so interpolation cannot change large page IDs.
+        shader.vertexShader=`
+          attribute vec3 atlasUV;
+          varying highp vec3 vAtlasUV;
+          flat varying highp float vAtlasBase;
+        `+shader.vertexShader.replace('#include <begin_vertex>',`
+          #include <begin_vertex>
+          vAtlasUV=vec3(atlasUV.xy,step(.5,atlasUV.z));
+          vAtlasBase=atlasUV.z;
+        `);
+        shader.fragmentShader=atlasFragment+shader.fragmentShader;
+      }
       if (paving) {
         shader.vertexShader='attribute vec3 receiverUV; varying vec3 vReceiver;\n'+shader.vertexShader.replace(
           '#include <begin_vertex>', '#include <begin_vertex>\n vReceiver=receiverUV;');
@@ -167,16 +184,24 @@ export function irradiance(scene, lighting) {
               light=mix(light,texel.rgb*texel.rgb*.25,blend);
             }
           ` : ''}
+          vec3 indirect = light*reach;
+          ${wall ? wallLight : ''}
+          ${charted ? `
+            // The surface chart replaces both light terms. Applying its
+            // sky mask on top of the probe mask would darken contact twice.
+            vec4 surface;
+            float coverage=sampleAtlas(length(vViewPosition),surface)*bakeAmount;
+            access=mix(access,.08+.92*surface.a,coverage);
+            indirect=mix(indirect,surface.rgb*surface.rgb*.25,coverage);
+          ` : ''}
           ${paving ? `
             if (receiverActive>.5 && vReceiver.z>.9999 && vPlane.y>.94 && length(vViewPosition)<44.) {
               vec4 receiver=texture2D(receiverMap,vReceiver.xy);
               float weight=1.-smoothstep(32.,44.,length(vViewPosition));
               access=mix(access,mix(1.,.08+.92*receiver.a,reach),weight);
-              light=mix(light,receiver.rgb*receiver.rgb*.25,weight);
+              indirect=mix(indirect,receiver.rgb*receiver.rgb*.25*reach,weight);
             }
           ` : ''}
-          vec3 indirect = light*reach;
-          ${wall ? wallLight : ''}
           reflectedLight.indirectDiffuse *= access;
           reflectedLight.indirectSpecular *= mix(1.,access,.48);
           reflectedLight.indirectDiffuse += material.diffuseColor*campusBounce*indirect;
@@ -199,20 +224,28 @@ export function irradiance(scene, lighting) {
     };
   }
   return {
-    enabled(value) { uniforms.bakeAmount.value=value ? 1 : 0; },
+    enabled(value) {
+      uniforms.bakeAmount.value=value ? 1 : 0;
+      atlas.enabled(!!value);
+    },
     async select(key,point) {
       const id=++revision;
       const field=await pages.select(key,point);
-      if (id===revision) receivers.select(key,point);
+      if (id===revision) {
+        atlas.select(key,point);
+        receivers.select(key,point);
+      }
       return field;
     },
     update(point) {
+      atlas.near(point);
       receivers.near(point);
       return pages.update(point);
     },
     stream(camera,distant) {
-      const changed=receivers.stream(camera.position);
-      return pages.stream(camera,distant) || changed;
+      const changed=atlas.stream(camera);
+      const receiverChanged=receivers.stream(camera.position);
+      return pages.stream(camera,distant) || receiverChanged || changed;
     },
     setSun(sun,range=1) {
       uniforms.campusBounce.value.copy(sun.color).multiplyScalar(sun.intensity*range/Math.PI);

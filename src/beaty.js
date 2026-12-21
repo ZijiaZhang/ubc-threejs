@@ -2,6 +2,8 @@ import * as T from 'three'
 import { reflectionShader } from './reflections.js'
 import { json, unpack } from './assets.js'
 import { mobile } from './device.js'
+import { registerAtlas } from './atlas-uv.js'
+import { atlasUniforms, atlasFragment } from './atlas-light.js'
 
 const root='./beaty/'
 const pivot=new T.Vector3(193.6621117,93.106,379.1004846)
@@ -77,10 +79,19 @@ function lighting(lights) {
 const vertexShader=/* glsl */ `
   #include <fog_pars_vertex>
   attribute vec4 finish;
+  #ifdef LIGHT_COUNT
+    attribute vec3 atlasUV;
+    varying highp vec3 vAtlasUV;
+    flat varying highp float vAtlasBase;
+  #endif
   varying vec4 tint;
   varying vec3 point,face,eye;
   void main(){
     tint=finish;
+    #ifdef LIGHT_COUNT
+      vAtlasUV=vec3(atlasUV.xy,step(.5,atlasUV.z));
+      vAtlasBase=atlasUV.z;
+    #endif
     point=position;
     face=normal;
     eye=cameraPosition-(modelMatrix*vec4(position,1.)).xyz;
@@ -97,6 +108,7 @@ const fragmentShader=/* glsl */ `
   uniform float sunset,night;
   ${reflectionShader}
   #ifdef LIGHT_COUNT
+    ${atlasFragment}
     uniform highp sampler2D cells;
     uniform vec4 wash[LIGHT_COUNT];
     uniform float falloff[LIGHT_COUNT];
@@ -156,6 +168,11 @@ const fragmentShader=/* glsl */ `
         access=.43+.57*tint.a;
       #endif
       vec3 ambient=vec3(.156,.131,.107)+gallery*sky*(.68+.3*n.y+.27*abs(dot(n,vec3(-.883,0.,.469))));
+      // The scan supplies local occlusion until the indirect light arrives.
+      // Retain the actual ceiling lights, even in the underground gallery.
+      vec4 incident;
+      float blend=sampleAtlas(length(eye),incident);
+      ambient=mix(ambient*access,(.08+.92*incident.a)*gallery*sky+.25*incident.rgb*incident.rgb*atlasBounce,blend);
       ivec2 cell=ivec2(floor(point.xz+vec2(10.,36.)));
       if(point.y< -1.05)cell.y+=96;
       ivec4 lamps=ivec4(texelFetch(cells,cell,0)*255.+.5);
@@ -186,7 +203,7 @@ const fragmentShader=/* glsl */ `
       #else
         reflected*=.047;
       #endif
-      color=(ambient+warm*diffuse)*color*access+reflected*access;
+      color=(ambient+warm*diffuse*access)*color+reflected*access;
     #endif
     gl_FragColor=vec4(color,alpha);
     #include <tonemapping_fragment>
@@ -199,12 +216,17 @@ function material(type,shared,lighting) {
   const glass=type==='Glass'
   const defines={[type.toUpperCase()]:1}
   if(type==='Surface'||type==='Alloy'||type==='Bone')defines.LIGHT_COUNT=lighting.wash.value.length
-  return new T.ShaderMaterial({
+  const surface=new T.ShaderMaterial({
     name:'Beaty '+type, vertexShader,fragmentShader,defines,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),...shared,...lighting},
     side:glass?T.FrontSide:T.DoubleSide,fog:true,
     transparent:glass,depthWrite:!glass,
   })
+  if(defines.LIGHT_COUNT) {
+    Object.assign(surface.uniforms,atlasUniforms)
+    surface.defaultAttributeValues.atlasUV=[0,0,0]
+  }
+  return surface
 }
 
 // Keep the four exterior panes present when only the shell LOD is resident.
@@ -268,6 +290,13 @@ export function createBeaty(scene,state,reflection) {
         return materials.get(type)
       })
       const mesh=new T.Mesh(g,finishes)
+      // Glass and emissive fixtures never sample diffuse irradiance.
+      // Avoid evicting a gallery page just to shade an unused material.
+      if(finishes.some(surface=>surface.defines.LIGHT_COUNT)) {
+        registerAtlas(mesh,'beaty/'+record.file.slice(0,-4),{
+          restore:async()=>geometry(record,await unpack(root+record.file,2),index.units)
+        })
+      }
       mesh.name='Beaty '+record.name
       mesh.renderOrder=record.name==='Glazing'?2:0
       group.add(mesh)
