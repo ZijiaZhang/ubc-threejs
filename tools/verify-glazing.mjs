@@ -4,13 +4,14 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {gunzipSync} from 'node:zlib'
 import {geometry} from '../src/assets.js'
-import {markWindows} from '../src/buildings.js'
+import {markChannelGlass,markWindows} from '../src/buildings.js'
 import {separatePanels} from '../src/glazing.js'
 import panels from '../src/open-glazing.json' with {type:'json'}
 
 const dir=join(process.argv[2] || 'dist','buildings')
 const read=name=>readFileSync(join(dir,name))
-const rows=JSON.parse(read('index.json')).filter(row=>panels[row.code])
+const buildings=JSON.parse(read('index.json'))
+const rows=buildings.filter(row=>panels[row.code])
 const blocks=JSON.parse(read('horizon/index.json'))
 assert.equal(new Set(rows.map(r=>r.code)).size,90)
 
@@ -85,3 +86,45 @@ for (const [tier,x,z,left,top,right,bottom] of JSON.parse(readFileSync(join(prop
 }
 assert.deepEqual(split,[32*12,6*12],'IBLC reading terrace and south entrance')
 console.log('Verified IBLC terrace and south entrance glass',split)
+
+// The night flag must fill every ordinary pane while preserving the
+// original evening subset. Check both ends of the interpolated code and
+// a clear plate at the end of the buffer, outside the opaque draw range.
+const p=[],idx=[]
+for (let i=0;i<=64;i++) {
+  const x=i*3, a=i*4, h=i>=48 ? 4.55 : 2.1
+  p.push(x,0,0, x+2,0,0, x+2,h,0, x,h,0)
+  idx.push(a,a+1,a+2,a,a+2,a+3)
+}
+const ink=new Uint8Array(p.length/3*4).fill(1)
+const quad={index:{array:idx},attributes:{
+  position:{array:p,count:p.length/3},normal:{array:new Int8Array(p.length)},finish:{array:ink},
+}}
+markWindows(quad,[0,0,0],64*6)
+let evening=0
+for (let i=0;i<64;i++) {
+  const start=16*i+3,tag=ink[start]
+  assert(tag>15 && (tag%16===1 || tag%16===2))
+  assert.equal(ink[start+4],tag)
+  assert.equal(ink[start+8],tag+16)
+  assert.equal(ink[start+12],tag+16)
+  if (i>=48) assert.equal(tag%16,2)
+  if (tag%16===1) evening++
+}
+assert(evening>0 && evening<48)
+assert.equal(ink[16*64+3],1)
+for (const code of ['THUN','TENN','SBUS']) {
+  const {uid}=buildings.find(b=>b.code===code)
+  const raw=gunzipSync(read(uid+'.bin'))
+  const g=geometry(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength))
+  const surface=g.attributes.finish.array
+  const previous=surface.slice()
+  markChannelGlass(g,code)
+  let n=0
+  for(let j=3;j<surface.length;j+=4) if(previous[j]!==surface[j]) {
+    assert.equal(surface[j],previous[j]+8)
+    n++
+  }
+  assert(n>0,code+' glazing not found')
+}
+console.log('Verified all 64 night rooms,',evening,'dusk rooms and three channel glass materials')

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { solarShader } from './solar-field.js';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 
 function target(w=1,h=1) {
@@ -26,7 +27,8 @@ const rays = /* glsl */`
 
 // Interleave the samples along each view ray. A camera-relative ray avoids
 // subtracting large world coordinates when standing at the edge of campus.
-const air = rays + /* glsl */`
+const air = rays + solarShader + /* glsl */`
+  uniform bool fixedLighting;
   uniform mat4 nearAtlas,farAtlas;
   uniform sampler2D solarDepth;
   uniform float phase, cascadeEnd;
@@ -46,7 +48,8 @@ const air = rays + /* glsl */`
     for(int i=0;i<24;i++) {
       float t=(float(i)+seed)*stepSize;
       vec3 q=t<crossover ? fromA+stepA*t : fromB+stepB*t;
-      float vis=step(q.z-.000012,textureLod(solarDepth,q.xy,0.).x);
+      float vis=fixedLighting ? solarVisibility(eye+ray*t,vec3(0.,1.,0.))
+                              : step(q.z-.000012,textureLod(solarDepth,q.xy,0.).x);
       integral+=vis*exp(-.019*t);
     }
     float mu=max(dot(ray,sunDir),0.);
@@ -160,6 +163,7 @@ export class Atmosphere extends Pass {
     for(const name of ['hdr','history','image','lastReading','sceneZ','solarDepth','reading'])
       u[name]={value:null};
     Object.assign(u,{
+      ...sun.userData.solar,fixedLighting:{value:false},
       eye:{value:camera.position},sunDir:{value:sun.position},
       viewForward:{value:new T.Vector3()},cascadeEnd:{value:0},
       nearAtlas:{value:sun.shadow.getMatrix(0)},farAtlas:{value:sun.shadow.getMatrix(1)},
@@ -228,7 +232,8 @@ export class Atmosphere extends Pass {
     u.unproject.value.copy(camera.matrixWorld).setPosition(0,0,0).multiply(camera.projectionMatrixInverse);
     u.hdr.value=read.texture;
     u.sceneZ.value=this.ao.beautyRenderTarget.depthTexture;
-    u.solarDepth.value=this.sun.shadow.map.depthTexture;
+    u.fixedLighting.value=!this.sun.castShadow;
+    u.solarDepth.value=this.sun.shadow.map?.depthTexture ?? null;
     u.dark.value=this.sun.userData.night ? 1 : 0;
     u.late.value=this.sun.position.y<.4 ? 1:0;
     u.dt.value=Math.min(.12,dt);

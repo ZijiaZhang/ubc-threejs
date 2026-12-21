@@ -24,6 +24,15 @@ npm run test:ios
 
 导入先在 `test-results/modular` 生成原始数据、日间、20:15 和 22:30 三套四反弹光照及分包。`lamps.py` 从街具网格中提取灯位，`lamp_depth.py` 预计算每盏灯向下半球的 128 × 128 遮挡深度。更换灯具、建筑或植被后需重新导出并更新相应数据。光照复核命令为 `python tools/campus/bake_light.py --verify`。打包时逐字节检查地面、植被、建筑和光照。安装前会保留上一次的中间目录。安装时会把原有网页资源移到 `test-results/before-时间戳`，仅切换本次重建的目录和索引。
 
+全烘焙所需的附加资源由导入脚本在装配前生成。保留本次导出的 `test-results/modular/raw` 后，也可以在仓库根目录独立重算。
+
+- `python -B tools/campus/sun_atlas.py` 为三个时段生成太阳方向的可见性图，检查相邻分块的边界。追加 `--verify` 可只做校验。
+- `node tools/bake-sky.mjs` 按表面朝向预积分天空与方向光照度。默认读取已发布的光照索引。改变时段或亮度时需和 `src/light.js` 一起更新。
+- `python -B tools/campus/bake_lamps.py` 使用地形、路灯位置和遮挡深度生成分层灯光场。入口灯坐标来自 `src/entrances.js`。
+- `assemble.mjs` 分别从 `test-results/sun-atlas/production`、`test-results/baked-sky` 和 `test-results/baked-lamps` 收集已索引的产物。安装后运行 `node tools/verify-site.mjs public` 检查网站资源。
+
 [玻璃清单](../../src/open-glazing.json)按楼栋、材质色和近远景三角面区间指定需要透光的玻璃。区间从零开始，结束编号不包含在内。8 栋楼内的背板与玻璃颜色相同，变更 Blender 拓扑或导出顺序后需重新对照这几栋的原始材质槽。街具层在 `pack_props.py` 根据原始材质名设置 `0x81`，保留碰撞并从遮挡烘焙中排除。运行 `node tools/verify-glazing.mjs public` 可核对透明面、丝印层和 IKB 露台。
+
+夜间窗光使用 [窗户材质表](../../src/window-finishes.json) 识别槽玻璃并排除复用玻璃颜色的五金等部件。窗后平均线性出射辐亮度采用RGB (0.09, 0.063, 0.036)。`transport.py` 将命中窗户的发光贡献叠加到夜间路径，并考虑入射角与天窗朝向。透明护栏不作为发光墙面。夜间三层烘焙共用 `gi.nightRange` 控制的编码范围，必须和分块索引一同发布。
 
 建筑玻璃使用分组透明混合。花坛近景用实例模型，远景用原网格的多方向投影。细草由网页按距离生成，远区部分草本使用固定种子抽样。玻璃投影辅助面、路缘和农场的部分程序化细节未展开。普通树使用简化遮挡体烘焙，Main Mall 红橡单独进行树叶透射采样。

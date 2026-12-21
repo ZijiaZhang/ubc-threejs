@@ -11,9 +11,10 @@ const destination=join(root,'release')
 const read=name=>JSON.parse(readFileSync(join(stage,name)))
 const check=name=>assert(!name.includes('..')&&/^[a-zA-Z0-9_.\/-]+$/.test(name),name)
 let files=0,bytes=0
-function save(name,length,source=stage) {
+function save(name,length,source=stage,sourceName=name) {
   check(name)
-  const target=join(destination,name),file=join(source,name)
+  check(sourceName)
+  const target=join(destination,name),file=join(source,sourceName)
   const size=statSync(file).size
   assert(size>0, name)
   if(length!==undefined) assert.equal(size,length,name)
@@ -66,4 +67,18 @@ for(const time of Object.keys(field.gi.lights)){
   for(let i=0;i<16*field.ground.tiles;i++) savePage('p'+i)
   for(const {name} of field.facades) savePage(name)
 }
+// Only include pages in this release's index. Older bakes and debug
+// products may remain in the offline working directory.
+const atlas=resolve('test-results/sun-atlas/production')
+const solar=JSON.parse(readFileSync(join(atlas,'index.json')))
+const direct=name=>save('finishes/solar/'+name,undefined,atlas,name)
+direct('index.json')
+for(const key of Object.keys(field.gi.lights)) {
+  direct(key+'/base.bin')
+  save('finishes/solar/'+key+'/sky.bin',undefined,resolve('test-results/baked-sky'),key+'.bin')
+  for(const [i,{tiles}] of solar.lights[key].levels.entries())
+    for(const [x,y] of tiles) direct(key+'/'+i+'-'+x+'-'+y+'.bin')
+}
+for(const file of ['baked-portal.bin','baked-lamps.bin'])
+  save('finishes/'+file,undefined,resolve('test-results/baked-lamps'),file)
 console.log('Prepared',files,'indexed files,',bytes,'bytes')

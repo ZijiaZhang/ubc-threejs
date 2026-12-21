@@ -64,6 +64,9 @@ try {
         Invoke-CampusTool node @("$tools/check-hedge-swatches.mjs",'../props-cache')
         Invoke-CampusTool node @("$tools/pack-field.mjs",'../raw/finishes')
     } finally { Pop-Location }
+    Invoke-CampusTool $Python @('-B','-u','tools/campus/bake_lamps.py')
+    Invoke-CampusTool $Python @('-B','-u','tools/campus/sun_atlas.py')
+    Invoke-CampusTool node @('tools/bake-sky.mjs',"$root/test-results/baked-sky","$temp/stage/public/finishes/field/index.json")
     Invoke-CampusTool node @('tools/campus/assemble.mjs')
     Write-Output 'Staged. Run tools/campus/Install-Campus.ps1 to switch public/ to this export.'
 } finally { Pop-Location }

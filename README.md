@@ -8,6 +8,16 @@
 
 主菜单只读取当前起点和时段的预览。选好地点、时段与画面参数，点击「开始漫步」后才会下载 Three.js 和场景数据。进入时优先加载出生点附近的路面、树木、街具和光照。远处细节会在画面出现后继续加载。建议使用宽带和开启硬件加速的桌面浏览器。性能有限时可选择[流畅画质](https://zijiazhang.github.io/ubc-threejs/?quality=low)。
 
+## 比较光照模式
+
+在主菜单或右上角设置中选择「混合光照」和「全烘焙」。漫步时按 **L** 可在原地切换，保留时段、朝向和画质。默认使用混合光照。首次切换需要下载所选时段的光照数据。
+
+- 混合光照会跟随相机更新阳光阴影，并在夜间实时计算附近路灯的照明。三个时段都使用烘焙间接光。
+- 全烘焙使用预计算的方向光遮挡图、天空与直射光辐照度表、路灯和入口灯的漫反射光场，以及相同的间接光。关闭实时阴影贴图，树影固定，不随风摆动。材质法线、玻璃倒影、高光、室内视差和屏幕空间效果仍随画面更新。
+- 全烘焙按位置加载阴影分块，日间、傍晚和夜间合计约 178 MB。近处最细为 10 厘米，远处退到 40 厘米或 1.6 米。细栏杆和叶片的投影可能变软。夜间还需下载约 26 MB 的灯光场，解压后占用约 62 MiB 显存。混合光照无需这些额外资源。
+
+[日间树影](https://zijiazhang.github.io/ubc-threejs/?view=scarfe&light=sun&bake=full) · [傍晚逆光](https://zijiazhang.github.io/ubc-threejs/?view=scarfe&light=gold&bake=full) · [夜间入口](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=night&bake=full) · [入口混合光照](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=night&bake=mixed)
+
 ## 傍晚与夜间漫步
 
 [Scarfe 前的 Main Mall 步道](https://zijiazhang.github.io/ubc-threejs/?view=scarfe&light=gold) · [玫瑰园黄杨近景](https://zijiazhang.github.io/ubc-threejs/?view=boxwood&light=gold) · [巴伯学习中心西入口](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=gold) · [Orchard Commons 台阶](https://zijiazhang.github.io/ubc-threejs/?view=steps&light=gold)
@@ -16,7 +26,7 @@
 
 [Main Mall 夜景](https://zijiazhang.github.io/ubc-threejs/?place=2&light=night) · [夜间入口](https://zijiazhang.github.io/ubc-threejs/?view=portal&light=night) · [巴伯学习中心玻璃护栏](https://zijiazhang.github.io/ubc-threejs/?view=railing)
 
-夜晚档设为 22:30，冷色天光和云层为模拟效果，未按实际月相计算。三档各自烘焙四次间接光反弹。夜间另外按模型中 543 盏路灯的位置预计算静态遮挡，浏览器根据表面朝向和距离实时计算灯光衰减、阴影及反光。每处最多计算四盏附近的路灯，深度图只覆盖主要遮挡物，未逐片计算树叶。窗后缺少室内模型的建筑用材质模拟室内景深和灯光。
+夜晚档设为 22:30，冷色天光和云层为模拟效果，未按实际月相计算。三档各自烘焙四次间接光反弹。夜间另外按模型中 543 盏路灯的位置预计算静态遮挡，混合模式下浏览器根据表面朝向和距离实时计算灯光衰减、阴影及反光。每处最多计算四盏附近的路灯，深度图只覆盖主要遮挡物，未逐片计算树叶。22:30 时点亮全部窗户，玻璃护栏和雨棚只带微弱边光并保留透明度。窗光在墙面、地面和植被上的漫反射按室内平均亮度参与四次反弹烘焙。每扇窗的色温、窗帘、玻璃倒影和室内视差在浏览器中计算。窗后缺少室内模型的建筑用材质模拟室内空间。
 
 玫瑰园的 9 圈花坛和两段直篱使用单独导出的圆肩造型。其他地点的灌木会在载入时识别完整的二十面体并细分。靠近时，叶簇沿冠面生长，远处由带法线和叶脉的叶片纹理保持细节。
 
@@ -28,7 +38,8 @@
 | 环顾 | 拖动鼠标 |
 | 打开地图 | M |
 | 切换时段、开启声音 | 右上角的太阳和扬声器按钮 |
-| 开关烘焙间接光 | B |
+| 切换混合光照与全烘焙 | L |
+| 开关烘焙间接光，关闭时切到混合模式 | B |
 | 切换界面、全屏、性能统计 | H、F、P |
 
 触屏上，左侧滑动行走，右侧拖动环顾。点击左下角的地图可以选择目的地。

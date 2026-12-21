@@ -5,7 +5,7 @@ import { createFountain } from './fountain.js';
 import { tagEntrances, entranceLight } from './entrances.js';
 import { boxwoodMap } from './boxwood-map.js';
 import { plantSurfaces, shootMaterial, updateShoots } from './hedges.js';
-import { separatePanels } from './glazing.js';
+import { nightGlazing, separatePanels } from './glazing.js';
 import { roundCrowns } from './round-crowns.js';
 import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
@@ -49,6 +49,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       uniform sampler2D stone, wood, stoneN, woodN, boxwood;
       uniform float evening;
       ${entranceLight}
+      ${nightGlazing}
       uniform vec3 stoneMean, woodMean;
       uniform samplerCube siteProbe;
       uniform float probeReady;
@@ -121,7 +122,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         roughnessFactor = .12+.15*foam;
       } else if (finishId == 1) {
         // A clear guard has two exposed surfaces. Opaque spandrels and the
-        // flat windows on solid walls get only the reflected layer.
+        // windows use the underlying finish and a recessed room projection.
         bool clearPane = (tag & 128) != 0;
         roughnessFactor = clearPane ? .072 : .136;
         metalnessFactor = clearPane ? 0. : .13;
@@ -164,12 +165,16 @@ async function siteMaterial(renderer, reflection, fountain) {
         outgoingLight += diffuseColor.rgb*vec3(.24,.21,.16)*(1.-.97*afterDark);
       } else if (plant != 0) {
         outgoingLight += diffuseColor.rgb * vec3(.21,.24,.16)*(1.-.97*afterDark);
-      } else if ((tag & 64) != 0) {
+      } else if (tag == 64) {
         outgoingLight += evening * vec3(2.4,1.44,.65);
       } else if (finishId == 1) {
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
         float fresnel = pow(clamp(1.-abs(dot(V,normal)),0.,1.),4.);
+        if (afterDark>.5 && (tag & 64)==0) {
+          outgoingLight += nightGlass(vSite,normalize(vPlane),normalize(cameraPosition-vSite),
+                                      length(vViewPosition),(tag & 128)!=0);
+        }
         vec3 reflected;
         if (probeReady>.5) reflected = textureLod(siteProbe,R,9.5*roughnessFactor).rgb;
         else if (afterDark>.5)
@@ -368,6 +373,9 @@ export async function createProps(scene,renderer,reflection,attach) {
   pane.opacity = .105;
   pane.depthWrite = false;
   pane.forceSinglePass = true;
+  // A streamed tile can be reflected before the next scene-wide bind.
+  attach(material);
+  attach(pane);
   // A split only changes what we transfer together. The original bounding
   // box and density still determine visibility, shadow casting and retention.
   let heightIndex=0;

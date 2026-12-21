@@ -6,6 +6,8 @@ import { mobile } from './device.js';
 import { json, unpack } from './assets.js';
 import { twilight } from './night-sky.js';
 import { streetLighting } from './street-light.js';
+import { solarBank, solarUniforms } from './solar-field.js';
+import { loadBakedLamps } from './baked-lamps.js';
 import { irradiance } from './irradiance.js';
 
 // Normalize the sky separately from the solar disc. Direct sunlight is
@@ -87,8 +89,11 @@ export function makeRenderer(canvas) {
 
 export function daylight(scene, camera, renderer) {
   const lamps = streetLighting(scene);
-  const field = irradiance(scene,lamps.uniforms);
+  const solar=solarUniforms();
+  const field = irradiance(scene,{...lamps.uniforms,...solar});
   const sun = new SunLight();
+  sun.userData.solar=solar;
+  let fixed=null, lampMap=null;
   sun.castShadow = true;
   sun.shadow.normalBias = .034;
   sun.shadow.bias = -.000048;
@@ -143,11 +148,52 @@ export function daylight(scene, camera, renderer) {
     reflection.ready.value = reflection.map.value ? 1 : 0;
   }
   function invalidate(probeToo = false) {
-    renderer.shadowMap.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = !fixed;
     if (probeToo) {
       refreshProbe = true;
       post.reset();
     }
+  }
+  async function mode(key,point,full) {
+    if (full && fixed?.key===key) return;
+    // Stage the replacement before changing active uniforms. Failed
+    // downloads leave the current camera and illumination untouched.
+    let bank=null, map=null;
+    if (full) {
+      const jobs=await Promise.allSettled([
+        solarBank(key,point),key==='sun' ? null : loadBakedLamps(key)
+      ]);
+      bank=jobs[0].value;
+      map=jobs[1].value;
+      const failed=jobs.find(r=>r.status==='rejected');
+      if (failed) {
+        bank?.dispose();
+        map?.dispose();
+        throw failed.reason;
+      }
+    }
+    try { await lamps.select(key==='night',map); }
+    catch (error) { bank?.dispose(); map?.dispose(); throw error; }
+    const changed=Boolean(fixed)!==Boolean(full);
+    fixed?.dispose();
+    lampMap?.dispose();
+    fixed=bank;
+    lampMap=map;
+    if (fixed) {
+      for(const [name,value] of Object.entries(fixed.uniforms)) solar[name].value=value;
+    } else solar.solarField.value=null;
+    if (changed) {
+      sun.castShadow=renderer.shadowMap.enabled=!full;
+      if(full && sun.shadow.map) {
+        sun.shadow.map.dispose();
+        sun.shadow.map=null;
+      }
+      scene.traverse(({material})=>{
+        if (Array.isArray(material)) material.forEach(m=>{m.needsUpdate=true;});
+        else if (material) material.needsUpdate=true;
+      });
+    }
+    invalidate(true);
   }
   // The high preset also meters scene luminance. Match its dark adaptation
   // on the direct rendering path without lifting the whole daylight curve.
@@ -173,13 +219,19 @@ export function daylight(scene, camera, renderer) {
       field.enabled(enabled);
       invalidate(true);
     },
-    prepare:field.update,
-    stream:field.stream,
-    async setSky(key,point,distant) {
+    mode,
+    async prepare(point,distant) {
+      await Promise.all([field.update(point,distant),fixed?.prepare(point)]);
+    },
+    stream(camera,distant) {
+      const updated=fixed?.changed();
+      return field.stream(camera,distant) || updated;
+    },
+    async setSky(key,point,distant,full=false) {
       const gold=key==='gold',night=key==='night';
       const gi = field.select(key,point,distant);
       const sky = mobile ? panorama(key,gi) : skies[key] ??= panorama(key,gi);
-      const [{texture,angle,altitude,bearing},lighting] = await Promise.all([sky,gi,lamps.select(night)]);
+      const [{texture,angle,altitude,bearing},lighting] = await Promise.all([sky,gi,mode(key,point,full)]);
       sun.position.set(Math.cos(bearing)*Math.cos(altitude),Math.sin(altitude),Math.sin(bearing)*Math.cos(altitude));
       // Match the linear RGB and intensity used for each indirect bake.
       // At night the directional term approximates the brighter western sky.

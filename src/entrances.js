@@ -1,3 +1,5 @@
+import windowFinishes from './window-finishes.json' with {type:'json'};
+
 // Lamp centres in the evaluated Barber west portal and Arrival meshes.
 // The pendant also has a concentric sconce shell. Illuminate it only once.
 const portal = [
@@ -38,11 +40,16 @@ export const vestibuleLight = /* glsl */ `
   }
 `;
 
+// A few street meshes borrow a glazing swatch for bikes, lamp posts,
+// paving joints, planting and frames. Bit 6 on class 1 skips window light
+// while retaining the authored daytime material and collision class.
+const hardware = new Set(windowFinishes.hardware.map(hex=>parseInt(hex,16)));
 export function tagEntrances(g) {
   const ink = g.attributes.finish.array, p = g.attributes.position.array;
   let hasPanels = false;
   for (let i=0, j=0; i<ink.length; i+=4, j+=3) {
     if (ink[i+3]===0x81) hasPanels = true;
+    if (ink[i+3]===1 && hardware.has((ink[i]<<16)|(ink[i+1]<<8)|ink[i+2])) ink[i+3] |= 64;
     if (ink[i+3]!==0 || ink[i]<168 || ink[i]>174) continue;
     const rgb = (ink[i]<<16)|(ink[i+1]<<8)|ink[i+2];
     // IBLC | Sconce and Arrival | Opal are reserved for entrance lights.
@@ -73,6 +80,9 @@ export const entranceLight = /* glsl */ `
     return strength*edge*edge*beam*max(0.,dot(L,n))/(.22+r2);
   }
   vec3 entranceSpill(vec3 p, vec3 n) {
+    #ifdef FULL_BAKE
+      return vec3(0.);
+    #endif
     if (any(greaterThan(abs(p-vec3(50.5,88.,-57.5)),vec3(8.5,5.,12.)))) return vec3(0.);
     float flux = 0.;
     ${portal.map(([x,y,z],i) => {

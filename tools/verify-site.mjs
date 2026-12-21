@@ -75,7 +75,26 @@ const lamps=read('finishes/street-lamps.json')
 check('finishes/lamp-depth.bin')
 assert(lamps.length>0 && lamps.length<=1024)
 assert.equal(gunzipSync(readFileSync(root+'/finishes/lamp-depth.bin')).length,lamps.length*128*128)
-assert.equal(field.gi.nightRange,4)
+assert.equal(field.gi.nightRange,16)
+function packet(path,size) {
+  check(path)
+  assert.equal(gunzipSync(readFileSync(root+'/'+path)).length,size,path)
+}
+packet('finishes/baked-portal.bin',2277*97*4)
+packet('finishes/baked-lamps.bin',4096*3968*4)
+const solar=read('finishes/solar/index.json')
+assert.deepEqual([solar.tile,solar.border],[512,2])
+for(const key of ['sun','gold','night']) {
+  const path='finishes/solar/'+key+'/'
+  const {base,levels}=solar.lights[key]
+  packet(path+'sky.bin',512*512*2)
+  packet(path+'base.bin',base.width*base.height*2)
+  assert.deepEqual(levels.map(l=>l.step),[.4,.1])
+  for(const [i,{tiles}] of levels.entries()) {
+    assert(tiles.length && new Set(tiles.map(t=>t.join('-'))).size===tiles.length)
+    for(const [x,y] of tiles) check(path+i+'-'+x+'-'+y+'.bin')
+  }
+}
 for(const key of ['sun','gold','night']) {
   const prefix='finishes/field/'+key+'-'
   check(prefix+'base.bin')

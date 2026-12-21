@@ -2,8 +2,9 @@ import * as T from 'three';
 import { json, unpack, geometry as decode, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
-import { separatePanels } from './glazing.js';
+import { nightGlazing, separatePanels } from './glazing.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
+import windowFinishes from './window-finishes.json' with {type:'json'};
 
 const finishes = './finishes/';
 const structures = './buildings/';
@@ -37,6 +38,7 @@ async function facade(renderer, reflection) {
       // Decode the night-only flag before the sill and head values interpolate.
       float tag = floor(finish.a*255.+.5);
       if (tag>15. && mod(tag,16.)==2.) tag = nightMode>0. ? tag-1. : 1.;
+      if (tag==8. || tag==10.) tag = nightMode>0. ? 1. : tag-8.;
       vFinish = vec4(pow(finish.rgb, vec3(2.2)),tag);`);
     shader.fragmentShader = vary + `
       uniform sampler2D albedoScans[4], detailScans[4];
@@ -47,6 +49,7 @@ async function facade(renderer, reflection) {
       uniform bool barber;
       ${entranceLight}
       ${vestibuleLight}
+      ${nightGlazing}
       float cell(vec2 a) {
         vec3 p = fract(a.xyx * vec3(.1031,.1030,.0973));
         p += dot(p,p.yzx + 33.33);
@@ -71,6 +74,7 @@ async function facade(renderer, reflection) {
         metalnessFactor = opacity<1. ? 0. : .26;
         diffuseColor.rgb *= vec3(.55,.65,.68);
         normal = normalize(normal + mat3(viewMatrix)*(T*warp.x+B*warp.y)*.004);
+        float vestibule = 0.;
         if(opacity==1. && abs(N.y)<.15 && (distanceM<95. || (nightMode>0. && occupied))) {
           // Project through the glass to a recessed shade and a deeper wall.
           // Broad, low-contrast folds avoid imposing synthetic window divisions.
@@ -87,7 +91,6 @@ async function facade(renderer, reflection) {
           room = mix(room,vec3(.099,.093,.083)*folds,curtain*.72);
           float transmission = smoothstep(.22,.76,facing)*(1.-smoothstep(42.,95.,distanceM));
           diffuseColor.rgb = mix(diffuseColor.rgb,room,.68*transmission);
-          float vestibule = 0.;
           if (barber && distanceM<95.) {
             // The west door has a solid wooden back only centimetres
             // behind its panes. Project the lobby inside the frame.
@@ -128,11 +131,11 @@ async function facade(renderer, reflection) {
             float ceiling = smoothstep(.74,.98,height-.61*ray.y);
             float phase = fract(roomId*.391+.29);
             if (nightMode>0.) {
-              // Keep the same occupants on the skyline. At street level
+              // Keep the same room colours on the skyline. At street level
               // trace the eye ray to the ceiling and the back of the room.
               float bay = fract(roomId*.618+.24);
-              vec3 tone = mix(vec3(1.,.49,.205),vec3(.88,.91,1.),
-                              smoothstep(.23,1.,bay));
+              vec3 tone = mix(vec3(1.,.55,.275),vec3(.93,.88,.84),
+                              smoothstep(.16,1.,bay));
               float farLight = (.104+.095*height)*(.42+phase);
               float roomLight = farLight;
               if (distanceM<90.) {
@@ -150,7 +153,8 @@ async function facade(renderer, reflection) {
                 float indoor = mix(surface + .97*strip,.072*folds,shadeMask)*(.48+phase);
                 roomLight = mix(indoor,farLight,smoothstep(34.,90.,distanceM));
               }
-              totalEmissiveRadiance += tone*roomLight*nightMode*smoothstep(.08,.64,facing)*(1.-vestibule);
+              float through = mix(.34,1.,smoothstep(.05,.64,facing));
+              totalEmissiveRadiance += tone*(.012+.78*roomLight)*through*(1.-vestibule);
             } else {
               float dimmer = clamp((evening-phase*.43)*1.8,0.,1.)*(.72+phase*.43);
               vec3 lamp = mix(vec3(1.,.812,.613),vec3(1.,.527,.245),step(3.,roomId));
@@ -159,6 +163,10 @@ async function facade(renderer, reflection) {
               totalEmissiveRadiance += lamp*light*dimmer*transmission;
             }
           }
+        }
+        if (nightMode>0. && !occupied) {
+          totalEmissiveRadiance += nightGlass(vCampus,N,normalize(cameraPosition-vCampus),
+                                             distanceM,opacity<1.)*(1.-vestibule);
         }
       } else if(kind == 2) {
         metalnessFactor = .54;
@@ -269,18 +277,28 @@ export function markWindows(g, origin, count=g.index.count) {
     const z=Math.floor((origin[2]+.5*(p[3*c+2]+p[3*a+2]))/4.6);
     let seed=Math.imul(x,73856093)^Math.imul(y,19349663)^Math.imul(z,83492791);
     seed = Math.imul(seed^(seed>>>16),0x45d9f3b);
-    if (tall) {
-      // A five-metre floor pitch repeats the low bit across reading floors.
-      seed = Math.imul(seed^(seed>>>15),0x45d9f3b);
-      if ((seed>>>0)%5>=2) continue;
-    } else if ((seed&3)!==0) continue;
+    // Dusk keeps its original subset. At night every complete pane has
+    // a room, including the tall reading-room lights at Koerner.
+    const atDusk = !tall && (seed&3)===0;
+    if (tall) seed = Math.imul(seed^(seed>>>15),0x45d9f3b);
     // A low nibble of 1 is an evening pane, 2 is night only. Both use the
     // upper nibble for seven lamp presets and interpolated sill-to-head height.
-    const code=(tall ? 18 : 17)+32*((seed>>>2)%7);
+    const code=(atDusk ? 17 : 18)+32*((seed>>>2)%7);
     f[4*a+3]=f[4*far+3]=code+(h<0 ? 16 : 0);
     f[4*c+3]=f[4*near+3]=code+(h<0 ? 0 : 16);
     i+=3;
   }
+}
+
+// Three authored glazing materials were packed as plaster or metal. Keep
+// their daytime BRDF, and use the diffuse glass treatment only at night.
+const channelGlass = new Map(Object.entries(windowFinishes.channel).map(([code,hex])=>[code,parseInt(hex,16)]));
+export function markChannelGlass(g,code) {
+  const key = channelGlass.get(code);
+  if (!key) return;
+  const f = g.attributes.finish.array;
+  const ink = new DataView(f.buffer,f.byteOffset,f.byteLength);
+  for (let j=0;j<f.length;j+=4) if (ink.getUint32(j)===key) f[j+3] |= 8;
 }
 
 function meshFor(row, buffer, material, full) {
@@ -307,6 +325,7 @@ function meshFor(row, buffer, material, full) {
   }
   // The exporter retains pane pairs on distant meshes, so the same room
   // stays lit when switching to the proxy or turning on a mobile device.
+  markChannelGlass(geometry,row.code);
   markWindows(geometry,row.origin,opaque);
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   const mesh = new T.Mesh(geometry, material);

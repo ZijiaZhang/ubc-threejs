@@ -27,7 +27,9 @@ BOUNCES = 4
 # Irradiance is stored relative to the directional key. After dark the
 # sky can be much stronger than this key. Keep additional headroom in
 # all three encoders and restore it once in the shader before lighting.
-NIGHT_RANGE = 4
+NIGHT_RANGE = 16
+WINDOWS = json.loads((ROOT / 'src/window-finishes.json').read_bytes())
+HARDWARE = np.array([int(key, 16) for key in WINDOWS['hardware']], dtype='u4')
 
 
 def radiance_range(key):
@@ -41,7 +43,7 @@ def log(*args):
     print(f'{perf_counter()-START:.1f}s', *args, flush=True)
 
 
-def unpack(path, ground=False, *, props=False, glazing=0, clear=(), ranges=None):
+def unpack(path, ground=False, *, props=False, glazing=0, clear=(), ranges=None, building=None):
     data = gzip.decompress(path.read_bytes())
     n, count = struct.unpack_from('<II', data)
     vertices = np.frombuffer(data, '<f4', 3*n, 12 if ground else 8).reshape(-1, 3)
@@ -85,6 +87,20 @@ def unpack(path, ground=False, *, props=False, glazing=0, clear=(), ranges=None)
         color[finish[:, 3] == 1] = [55, 69, 78]
         metal = finish[:, 3] == 2
         color[metal] = np.round(color[metal]*.69).astype('u1')
+        # Keep a separate face mask. Swatches have already lost their
+        # identity in the diffuse RGB palette. Free-standing panes were
+        # removed above and never become opaque emitter surfaces.
+        if props or building:
+            emitter = finish[:, 3] == 1
+            if props and emitter.any():
+                mask = np.flatnonzero(emitter)
+                r,g,b = finish[mask,:3].astype('u4').T
+                emitter[mask] &= ~np.isin((r << 16) | (g << 8) | b, HARDWARE)
+            channel = WINDOWS['channel'].get(building)
+            if channel:
+                emitter |= np.all(finish == list(bytes.fromhex(channel)), axis=1)
+            if emitter.any():
+                color = np.column_stack((color,emitter.astype('u1')))
     return vertices, faces, color
 
 
@@ -110,7 +126,7 @@ def opaque_building(b, detailed=True):
     rule = open_glazing().get(b['code'], {})
     ranges = rule.get('ranges', (None, None))[0 if detailed else 1]
     transparent = sum(row[1 if detailed else 2] for row in b.get('glazing', []))
-    return unpack(RAW / 'buildings' / (b['uid'] + suffix), glazing=transparent,
+    return unpack(RAW / 'buildings' / (b['uid'] + suffix), glazing=transparent, building=b['code'],
                   clear=rule.get('colours', ()), ranges=ranges)
 
 
@@ -150,8 +166,8 @@ def occluders():
 def mesh(scene, items):
     pos, idx, colors, offset = [], [], [], 0
     for v, f, c in items:
-        if c.shape not in ((len(f), 3), (len(f), 6)) or c.dtype != np.uint8:
-            raise ValueError('Expected one uint8 RGB or RGB + transmittance per triangle')
+        if len(c) != len(f) or c.shape[1] not in (3, 4, 6) or c.dtype != np.uint8:
+            raise ValueError('Expected uint8 RGB plus optional emitter flag or leaf transmission')
         pos.append(v)
         idx.append(f.astype('i4') + offset)
         colors.append(c)
@@ -161,11 +177,18 @@ def mesh(scene, items):
     if all(c.shape[1] == 3 for c in colors):
         return geom, np.concatenate(colors)
     # Keep Embree's face order. Buildings, ground and bark without explicit
-    # diffuse transmittance have zeroes in the last three channels.
-    palette = np.zeros((sum(map(len, colors)), 6), dtype='u1')
+    # diffuse transmittance have zeroes in channels 3:6. The optional last
+    # byte is an emission flag, independent of colour and leaf transport.
+    columns = 7 if any(c.shape[1] == 4 for c in colors) else 6
+    palette = np.zeros((sum(map(len, colors)), columns), dtype='u1')
     row = 0
     for c in colors:
-        palette[row:row+len(c), :c.shape[1]] = c
+        section = palette[row:row+len(c)]
+        if c.shape[1] == 4:
+            section[:, :3] = c[:, :3]
+            section[:, 6] = c[:, 3]
+        else:
+            section[:, :c.shape[1]] = c
         row += len(c)
     return geom, palette
 

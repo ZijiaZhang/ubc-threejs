@@ -109,20 +109,19 @@ function glow(lamps) {
 
 export function streetLighting(scene) {
   const uniforms={afterDark:{value:0},streets:{value:null}}
-  let halo
-  async function select(night) {
-    if(night && !uniforms.streets.value) {
-      const [lamps,bytes]=await Promise.all([
-        json('./finishes/street-lamps.json'),unpack('./finishes/lamp-depth.bin')
-      ])
-      uniforms.streets.value=bakeAtlas(lamps,new Uint8Array(bytes))
+  let halo,lamps,live=null
+  async function select(night,baked) {
+    if(night) {
+      lamps ??= await json('./finishes/street-lamps.json')
+      if(!baked && !live) live=bakeAtlas(lamps,new Uint8Array(await unpack('./finishes/lamp-depth.bin')))
       if(!halo) scene.add(halo=glow(lamps))
     }
     if(halo) halo.visible=night
-    if(!night && mobile) {
-      uniforms.streets.value?.dispose()
-      uniforms.streets.value=null
+    if((!night || baked) && mobile) {
+      live?.dispose()
+      live=null
     }
+    uniforms.streets.value=baked ?? (night ? live : null)
     uniforms.afterDark.value=night?1:0
   }
   return {uniforms,select}

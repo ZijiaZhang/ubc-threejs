@@ -25,6 +25,7 @@ export function preferences(params) {
     aa:Object.hasOwn(modes,aa) ? aa : 'auto',
     scale:scales.includes(scale) ? scale : 'auto',
     light:Object.hasOwn(periods,light) ? light : 'sun',
+    fullBake:params.get('bake')==='full',
     place:Number(params.get('place')??2),
   }
 }

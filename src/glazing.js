@@ -27,3 +27,39 @@ export function separatePanels(g, colours, limit=g.index.count, ranges) {
   ids.set(clear,write);
   return clear.length;
 }
+
+// Non-rectangular windows and doors have no sill/head coordinates. Project
+// a recessed light through the glass in metres so the pattern stays fixed
+// across streaming, ground-floor furniture tiles and distant building LODs.
+export const nightGlazing = /* glsl */ `
+  vec3 nightGlass(vec3 p, vec3 n, vec3 eye, float distanceM, bool clearPane) {
+    float facing = clamp(abs(dot(n,eye)),0.,1.);
+    if (clearPane) {
+      // A little light in the edges of laminated glass. Both sides still
+      // blend over the real geometry, including steps and handrails.
+      float rim = pow(1.-facing,3.);
+      return mix(vec3(.027,.018,.009),vec3(.052,.059,.066),rim);
+    }
+    // Diffuse roof lights, sloping panes and the ends of thick sheets.
+    float vertical = 1.-smoothstep(.18,.68,abs(n.y));
+    vec3 glow = vec3(.044,.032,.020);
+    if (vertical>0.) {
+      vec3 tangent = normalize(vec3(n.z,0.,-n.x));
+      float along = dot(tangent,p);
+      float bay = .5+.5*cos(.78*along+.37*p.y+.46*sin(.35*along));
+      vec3 tint = mix(vec3(1.,.54,.255),vec3(.85,.81,.72),bay);
+      float light = .064+.037*bay;
+      if (distanceM<90.) {
+        vec2 ray = vec2(dot(tangent,eye),eye.y)/max(.2,facing);
+        vec2 wall = vec2(along,p.y) - ray*2.8;
+        float curtain = smoothstep(.16,.82,cos((along-.34*ray.x)*1.57));
+        float pool = .5+.5*cos(wall.x*1.8+.4*sin(wall.y*1.6));
+        float shade = .78+.16*cos((along-.34*ray.x)*24.)*(1.-smoothstep(10.,40.,distanceM));
+        float inside = (.047+.105*pool)*(.89+.24*smoothstep(.05,.45,-ray.y));
+        light = mix(mix(inside,.056*shade,curtain*.75),light,smoothstep(32.,90.,distanceM));
+      }
+      glow = mix(glow,tint*light,vertical);
+    }
+    return glow*mix(.32,1.,smoothstep(.03,.64,facing));
+  }
+`;

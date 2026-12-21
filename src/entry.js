@@ -17,7 +17,7 @@ const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('st
   syncDisplay(draft)
 })
 function update() {
-  const {light,high,range,place}=draft
+  const {light,high,range,fullBake,place}=draft
   const name=places[place][0]
   spawn.value=String(place)
   $('start-name').textContent=name
@@ -26,8 +26,10 @@ function update() {
   $('place-count').textContent=String(place+1).padStart(2,'0')+' / '+places.length
   $('start-time').textContent=periods[light].time
   for (const button of choices) {
-    const {light:time,quality,distance}=button.dataset
-    button.setAttribute('aria-pressed',String(time===light||quality===(high?'high':'low')||distance===range))
+    const {light:time,quality,distance,bake}=button.dataset
+    const selected=time===light || quality===(high?'high':'low') || distance===range ||
+      bake===(fullBake?'full':'mixed')
+    button.setAttribute('aria-pressed',String(selected))
   }
   syncDisplay(draft)
   const file='./menu/'+light+'-'+place+'.webp'
@@ -50,15 +52,16 @@ $('next-place').onclick=()=>changePlace(draft.place+1)
 $('prev-place').onclick=()=>changePlace(draft.place-1)
 spawn.onchange=()=>changePlace(Number(spawn.value))
 for (const button of choices) button.onclick=()=>{
-  const {light,quality,distance}=button.dataset
+  const {light,quality,distance,bake}=button.dataset
   if (light) draft.light=light
   if (quality) draft.high=quality==='high'
+  if (bake) draft.fullBake=bake==='full'
   if (distance) draft.range=distance
   update()
 }
 function openMenu(options,back) {
-  const {high,range,light,aa,scale,place}=options
-  draft={high,range,light,aa,scale,place:places[place]?place:2}
+  const {high,range,light,fullBake,aa,scale,place}=options
+  draft={high,range,light,fullBake,aa,scale,place:places[place]?place:2}
   resume=back
   $('resume').hidden=!back
   $('hud').hidden=true

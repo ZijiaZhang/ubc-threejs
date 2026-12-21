@@ -136,7 +136,7 @@ function bank(key,meta,reuse) {
   async function request(e,priority) {
     if (e.loaded || retired) return;
     if (!e.promise) {
-      const url=root+key+'-'+e.name+'.bin';
+      const url=root+key+'-'+e.name+'.bin'+(key==='night' ? '?range='+meta.gi.nightRange : '');
       e.promise=unpack(url,priority).then(buffer=>{
         if (retired || (pool && e!==base && !e.wanted)) return;
         install(data,e,decode(buffer),i=>tex.addLayerUpdate(i),pool?.slot);
@@ -226,8 +226,9 @@ function bank(key,meta,reuse) {
 export function fieldStream(uniforms) {
   const cache={},charts=new Map();
   let current,pending,revision=0;
-  // Keep a cached two-preset index from being reused for a night launch.
-  const metadata=json(root+'index.json?lights=3').then(meta=>{
+  // Match the metadata and night tiles even when the previous, lower-range
+  // bake is still in a browser cache. Daytime URLs stay unchanged.
+  const metadata=json(root+'index.json?lights=3&windows=1').then(meta=>{
     const {gi,ground,axes,step,facades}=meta;
     uniforms.campusGrid.value.set(...gi.origin,1/(gi.step*WIDTH),1/(gi.step*HEIGHT));
     uniforms.pavementGrid.value.set(...ground.origin,1/ground.step,ground.tiles);

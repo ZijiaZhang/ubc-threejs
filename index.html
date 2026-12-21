@@ -51,6 +51,10 @@
       <div class="row"><b>画质</b><div class="pills" role="group" aria-label="画质">
         <button type="button" data-quality="low">流畅</button><button type="button" data-quality="high">精细</button>
       </div></div>
+      <div class="row"><b>光照模式</b><div class="pills" role="group" aria-label="光照模式">
+        <button type="button" data-bake="mixed" title="实时直射光和烘焙间接光">混合光照</button>
+        <button type="button" data-bake="full" title="同时烘焙直射光和间接光">全烘焙</button>
+      </div></div>
       <div class="row"><b>视距</b><div class="pills" role="group" aria-label="视距">
         <button type="button" data-distance="auto">随画质</button><button type="button" data-distance="standard">标准</button><button type="button" data-distance="long">远景</button>
       </div></div>
@@ -88,7 +92,11 @@
       <output class="render-size" id="render-size" aria-live="polite"></output>
       <p class="fallback" hidden></p>
     </div>
-    <div class="row"><b>烘焙光照</b><button id="bake" title="开关间接光 (B)">最多 4 次反弹</button></div>
+    <div class="row"><b>光照模式 <kbd class="desktop">L</kbd></b><div class="switch" role="group" aria-label="光照模式">
+      <button data-bake="mixed" title="实时直射光和烘焙间接光">混合光照</button>
+      <button data-bake="full" title="同时烘焙直射光和间接光">全烘焙</button>
+    </div></div>
+    <div class="row"><b>间接光 <kbd class="desktop">B</kbd></b><button id="bake" title="开关间接光 (B)">最多 4 次反弹</button></div>
     <div class="row"><b>漫步提示</b><button id="tips">显示操作</button></div>
     <div class="row"><b>沉浸模式</b><button id="hide">隐藏界面</button></div>
     <p>按 H 或轻触画面恢复界面</p>

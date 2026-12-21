@@ -9,7 +9,9 @@ const apple=process.env.ENGINE==='webkit'
 const server=process.env.URL?null:await preview({preview:{port:0,host:'127.0.0.1'}})
 const url=new URL(process.env.URL||server.resolvedUrls.local[0])
 url.search='?view=terrace&inspect=1&quality=high&scale=200&aa=taa-smaa'
-const out='test-results/ios-'+(apple?'webkit':'chrome')
+const full=process.env.BAKE==='full'
+if (full) url.searchParams.set('bake','full')
+const out='test-results/ios-'+(apple?'webkit':'chrome')+(full?'-full':'')
 await mkdir(out,{recursive:true})
 const browser=apple ? await webkit.launch() :
   await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})
@@ -32,10 +34,13 @@ const check=async name=>{
     const gl=renderer.getContext()
     return {pos:view.position.toArray(),yaw:view.yaw,display:light.display(),
       shadow:scene.children.find(o=>o.isSunLight).shadow.mapSize.x,far:scene.fog.far,
+      full:state.fullBake,shadowEnabled:renderer.shadowMap.enabled,
       high:state.high,light:state.light,gl:gl.getError(),lost:gl.isContextLost(),...renderer.info.memory}
   })
   console.log(name,info)
   assert.equal(info.gl,0)
+  assert.equal(info.full,full)
+  assert.equal(info.shadowEnabled,!full)
   assert(!info.lost)
   assert.equal(info.shadow,info.high?1536:1024)
   assert(info.display.width*info.display.height<=(info.high?1310720:2097152))

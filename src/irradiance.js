@@ -3,6 +3,9 @@ import { fieldStream, FLAGS } from './field-stream.js';
 import { W,H,WIDTH,HEIGHT,BASE } from './field-pages.js';
 import { patchSun } from './penumbra.js';
 import { streetShader } from './street-light.js';
+import { solarShader } from './solar-field.js';
+import { bakedSkyShader } from './baked-sky.js';
+import { bakedLampShader } from './baked-lamps.js';
 import { mobile } from './device.js';
 
 const fallback=mobile ? 0 : BASE;
@@ -58,7 +61,8 @@ export function irradiance(scene, lighting) {
     const key = m.customProgramCacheKey();
     const ground = !!m.userData.surfaceLight;
     const wall = m.userData.facadeLight;
-    m.customProgramCacheKey = () => key+'-irradiance'+(ground?'-ground':wall?'-wall':'');
+    m.customProgramCacheKey = () => key+'-irradiance'+(ground?'-ground':wall?'-wall':'')
+      +(uniforms.solarField.value ? '-fixed' : '');
     m.onBeforeCompile = function(shader, renderer) {
       compile.call(this,shader,renderer);
       Object.assign(shader.uniforms,uniforms);
@@ -69,7 +73,25 @@ export function irradiance(scene, lighting) {
       // Match the circular streaming footprint, including at wide screen edges.
       shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>',
         T.ShaderChunk.fog_fragment.replaceAll('vFogDepth', 'length(vViewPosition)'));
-      shader.fragmentShader = streetShader + `
+      const fixed=!!uniforms.solarField.value;
+      const leaf=shader.fragmentShader.includes('vec3 leafT;');
+      // The full bake shares the two samplers reserved for cascaded shadows
+      // and nearby lamp data. Keep the material BRDF for view-dependent
+      // highlights, modulated by the same offline visibility as diffuse.
+      if (fixed) {
+        const begin=T.ShaderChunk.lights_fragment_begin.replace(
+          'getSunLightInfo( sunLight, directLight );',
+          'getSunLightInfo( sunLight, directLight ); directLight.color *= fixedVisibility;');
+        shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',`
+          vec3 fixedPoint=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
+          vec3 fixedNormal=normalize((vec4(normal,0.)*viewMatrix).xyz);
+          float fixedVisibility=solarVisibility(fixedPoint,fixedNormal);
+          ${begin}
+        `);
+      }
+      const sources=fixed ? '#define FULL_BAKE\n' + solarShader + bakedSkyShader
+        + '\nuniform float afterDark; uniform highp sampler2D streets;\n' + bakedLampShader : streetShader;
+      shader.fragmentShader = sources + `
         uniform highp sampler2DArray campusField;
         uniform vec4 campusGrid, pavementGrid;
         uniform vec3 campusBounce;
@@ -145,14 +167,31 @@ export function irradiance(scene, lighting) {
           ` : ''}
           vec3 indirect = light*reach;
           ${wall ? wallLight : ''}
+          ${fixed ? `
+            reflectedLight.indirectDiffuse = material.diffuseColor*bakedAmbient(n);
+            reflectedLight.directDiffuse = material.diffuseColor*bakedDirect(n)*fixedVisibility;
+            ${leaf ? `
+              reflectedLight.indirectDiffuse += leafT*bakedAmbient(-n);
+              reflectedLight.directDiffuse += leafT*bakedDirect(-n)*fixedVisibility;
+            ` : ''}
+            if (length(vViewPosition)<340.) {
+              vec3 electric=vec3(0.);
+              if (afterDark>.5 || (abs(p.x-50.5)<9. && abs(p.z+57.5)<12. && solarD.y<.4))
+                electric=bakedLampLight(p,n,material.diffuseColor);
+              if (afterDark>.5) electric+=bakedLens(p,n);
+              reflectedLight.directDiffuse+=electric*(1.-smoothstep(235.,340.,length(vViewPosition)));
+            }
+          ` : ''}
           reflectedLight.indirectDiffuse *= access;
           reflectedLight.indirectSpecular *= mix(1.,access,.48);
           reflectedLight.indirectDiffuse += material.diffuseColor*campusBounce*indirect;
+          ${fixed ? '' : `
           if (afterDark>.5 && length(vViewPosition)<340.) {
             vec3 lens;
             vec3 energy=streetLight(p,n,material.diffuseColor,lens);
             reflectedLight.directDiffuse += (energy+lens)*(1.-smoothstep(235.,340.,length(vViewPosition)));
           }
+          `}
         }
       `).replace('#include <opaque_fragment>', `
         // A degenerate imported vertex normal or UV derivative can yield

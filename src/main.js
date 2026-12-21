@@ -50,7 +50,7 @@ export async function init(options,openMenu) {
   const horizon = createHorizon(scene);
   const sound = new Soundscape();
   const state = {
-    ...options, busy:true, baked:params.get('bake')!=='off',
+    ...options, busy:true, baked:options.fullBake || (options.baked ?? params.get('bake')!=='off'),
     get gold() { return this.light==='gold'; },
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
@@ -72,7 +72,7 @@ export async function init(options,openMenu) {
     $('status').textContent='图形渲染已中断';
     $('retry').textContent=point ? '用流畅画质回到原位' : '用流畅画质重新载入';
     $('retry').hidden=false;
-    $('retry').onclick=()=>retryAt(state.place,state.light,point);
+    $('retry').onclick=()=>retryAt(state.place,state.light,point,state.fullBake,state.baked);
   });
   progress(10,'读取地形与植被');
   const data=await json('./places.json');
@@ -90,13 +90,13 @@ export async function init(options,openMenu) {
     createGround(scene,renderer),createProps(scene,renderer,light.reflection,light.attach),
     createBuildings(scene,renderer,light.reflection,camera),createTrees(scene,renderer,camera),
     createGardenBeds(scene,camera),
-    light.setSky(state.light,first,state.distant)
+    light.setSky(state.light,first,state.distant,state.fullBake)
   ]);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
   view = walker(camera,{ground,props,buildings,trees},walls);
   const map = atlas(data,view,walls,go);
-  const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,bake:light.bake,
+  const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
     display:light.display,changeDisplay,menu:pause});
   function changeDisplay(aa,scale) {
     state.aa=aa;
@@ -206,13 +206,35 @@ export async function init(options,openMenu) {
       reveal();
     } catch (error) { fail(error); }
   }
+  async function changeBake(fullBake,baked=true) {
+    if (state.busy) return;
+    if (state.fullBake===fullBake) {
+      state.baked=baked;
+      light.bake(baked);
+      return;
+    }
+    show(fullBake ? '读取附近的烘焙光照' : '恢复混合光照');
+    view.stop();
+    try {
+      await pending;
+      await light.mode(state.light,view.position,fullBake);
+      state.fullBake=fullBake;
+      state.baked=fullBake || baked;
+      light.bake(state.baked);
+    } catch(error) {
+      console.warn('光照切换失败',error);
+      input.hint('光照数据暂时无法加载，已保留原模式');
+    }
+    input.refresh();
+    reveal();
+  }
   async function changeSky(next) {
     if (state.busy) return;
     show('读取附近的光照');
     state.light = next;
     try {
       await pending;
-      await light.setSky(state.light,{x:view.position.x,z:view.position.z,yaw:view.yaw},state.distant);
+      await light.setSky(state.light,{x:view.position.x,y:view.position.y,z:view.position.z,yaw:view.yaw},state.distant,state.fullBake);
       trees.update(camera.position,state.distant);
       reveal();
     } catch(error) { fail(error); }
@@ -235,13 +257,16 @@ export async function init(options,openMenu) {
     show('正在准备漫步');
     sound.setEnabled(restoreAudio);
     await pending;
-    const oldHigh=state.high,oldDistance=state.distant,oldLight=state.light;
+    const oldHigh=state.high,oldDistance=state.distant,oldLight=state.light,oldMode=state.fullBake;
     Object.assign(state,options);
     if (oldHigh!==state.high || oldDistance!==state.distant)
       light.quality(state.high,state.distant,state.aa,state.scale);
     else light.graphics(state.aa,state.scale);
     const destination=places[state.place]??places[2];
-    if (state.light!==oldLight) await light.setSky(state.light,destination,state.distant);
+    if (state.fullBake) state.baked=true;
+    if (state.light!==oldLight) await light.setSky(state.light,destination,state.distant,state.fullBake);
+    else if (state.fullBake!==oldMode) await light.mode(state.light,destination,state.fullBake);
+    light.bake(state.baked);
     input.refresh();
     await go(destination,true);
   }

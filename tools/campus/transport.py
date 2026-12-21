@@ -33,7 +33,8 @@ class DiffuseTransport:
 
     Face bytes 0:3 encode sRGB reflectance. Optional bytes 3:6 encode linear
     RGB hemispherical transmittance. Each thin leaf has two diffuse lobes,
-    with the same optical properties on both sides of the sheet.
+    with the same optical properties on both sides of the sheet. Byte 6
+    marks glazing with a lit interior (constant mean outgoing radiance).
     """
 
     def __init__(self, world, rgb, suns, bounces=4, *, gold_only=False):
@@ -44,12 +45,12 @@ class DiffuseTransport:
         self.bounces = bounces
         # Legacy evening-only updates must not query either other key.
         self.active = slice(1, 2) if gold_only else slice(None)
-        if rgb.ndim != 2 or rgb.shape[1] not in (3, 6) or rgb.dtype != np.uint8:
-            raise ValueError('Expected an RGB or RGB + transmittance byte palette')
+        if rgb.ndim != 2 or rgb.shape[1] not in (3, 6, 7) or rgb.dtype != np.uint8:
+            raise ValueError('Invalid optical palette')
         self.rgb = np.ascontiguousarray(rgb[:, :3])
         self.thin = None
-        if rgb.shape[1] == 6:
-            self.transmission = rgb[:, 3:]
+        if rgb.shape[1] >= 6:
+            self.transmission = rgb[:, 3:6]
             t = self.transmission
             self.thin = (t[:, 0] | t[:, 1] | t[:, 2]) != 0
         self.lut = _linear(np.arange(256))
@@ -65,6 +66,12 @@ class DiffuseTransport:
         sky_e = (sky_rgb*np.float32([[.265], [.16], [.057]])*np.float32(np.pi)
                  + fill*np.float32([[.42], [.425], [.09]]))
         self.sky = (sky_e / key_e)[:len(suns)]
+        self.windows = None
+        if not gold_only and len(suns)==3 and rgb.shape[1]==7:
+            self.windows = np.ascontiguousarray(rgb[:, 6], dtype=bool)
+            # Average over blinds, room colours and viewing angles. Shader
+            # reflections and the sky are already handled separately.
+            self.window_radiance = np.float32([.09,.063,.036]) * np.float32(np.pi) / key_e[2]
 
     def trace(self, start, rays, rng, far):
         """Return first distances (N,) and indirect radiance (N,number_of_keys,3), float32.
@@ -87,9 +94,23 @@ class DiffuseTransport:
                 # Do not light a path that hit a distant wall beyond far.
                 escape = (hit['primID'] < 0) & (rays[:, 1] > 0)
                 energy[ids[escape], self.active] += throughput[escape, None, :] * self.sky[self.active]
+            # Emission belongs to the incoming path, before multiplying by
+            # the hit's albedo. Include the terminal vertex after four bounces.
+            keep = np.flatnonzero((hit['primID'] >= 0) & (dist < far))
+            if self.windows is not None:
+                lit = keep[self.windows[hit['primID'][keep]]]
+                if len(lit):
+                    normal = hit['Ng'][lit]
+                    norm = np.sqrt(np.maximum(1e-25, np.einsum('ij,ij->i', normal, normal)))
+                    facing = np.abs(np.einsum('ij,ij->i', normal, rays[lit])) / norm
+                    # Fresnel losses at grazing angles and weaker roof lights.
+                    gain = (.34+.66*np.minimum(facing*1.55,1.)) * (1-.52*np.abs(normal[:,1])/norm)
+                    glow = gain[:,None]*self.window_radiance
+                    if depth:
+                        glow *= throughput[lit]
+                    energy[ids[lit], 2] += glow
             if depth == self.bounces:
                 break
-            keep = np.flatnonzero((hit['primID'] >= 0) & (dist < far))
             if not len(keep):
                 break
             ids = ids[keep]
