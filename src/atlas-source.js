@@ -1,4 +1,6 @@
 import {mobile} from './device.js'
+import {atlasStep} from './capture-budget.js'
+import {atlasCells} from './ios-atlas-cells.js'
 
 // The manifest can grow as new meshes are published. Within one version the
 // numbered parts are immutable. Do no work until the walk asks for the atlas.
@@ -9,8 +11,12 @@ const channels=['sky','sun','gold','night']
 const pending=new Map(), waiting=[]
 let active=0
 
-async function download(path,manifest=false) {
-  if (active>=(mobile?2:4)) await new Promise(resolve=>waiting.push(resolve))
+export function atlasTraffic() {
+  return {active,waiting:waiting.length}
+}
+
+async function download(path,manifest=false,local=false) {
+  if (active>=(mobile?1:4)) await new Promise(resolve=>waiting.push(resolve))
   else active++
   try {
     for (let attempt=0;attempt<3;attempt++) {
@@ -19,9 +25,9 @@ async function download(path,manifest=false) {
       const timer=setTimeout(()=>controller.abort(),12000)
       let permanent=false
       try {
-        const response=await fetch(root+path,{
+        const response=await fetch(local?path:root+path,{
           signal:controller.signal,priority:'low',credentials:'omit',
-          cache:manifest || attempt ? 'no-cache' : 'default',
+          cache:(manifest && !local) || attempt ? 'no-cache' : 'default',
         })
         if (!response.ok) {
           permanent=response.status<500 && ![408,429].includes(response.status)
@@ -41,10 +47,10 @@ async function download(path,manifest=false) {
   }
 }
 
-// Cache compressed parts only, up to 72 MiB on iOS or 192 MiB elsewhere.
+// Cache compressed parts only, up to 192 MiB outside iOS.
 // Evict in batches to avoid enumerating hundreds of requests per download.
 // If private browsing disables storage, the HTTP path still works.
-const limit=mobile?192:512
+const limit=512
 let storage, free=0, writes=Promise.resolve()
 async function openCache() {
   try {return await globalThis.caches?.open('ubc-lightmaps-v1')} catch {return null}
@@ -63,7 +69,9 @@ function remember(cache,url,bytes) {
 }
 
 async function readPacket(prefix,count,decode) {
-  const cache=await (storage??=openCache())
+  // Avoid a second copy of each response in CacheStorage on iOS. Immutable
+  // packets can still use the browser's own HTTP cache.
+  const cache=mobile ? null : await (storage??=openCache())
   const paths=Array.from({length:count},(_,i)=>prefix+i+'.bin')
   const cached=new Set()
   let parts=await Promise.all(paths.map(async path=>{
@@ -107,10 +115,27 @@ function gunzip(parts) {
   return new Response(new Blob(parts).stream().pipeThrough(new DecompressionStream('gzip')))
 }
 
-let manifest, meshes
+// The 48 m overlap preserves all 32 m candidates for another 16 m across
+// the boundary. Keep a little hysteresis to avoid oscillating at a seam.
+export function atlasArea(point,previous) {
+  if (!mobile || import.meta.env?.VITE_ATLAS_ROOT) return 'global'
+  const {x,z}=point
+  if (previous) {
+    const [i,j]=previous.split('_').map(Number)
+    if (Math.abs(x-i*256-128)<140 && Math.abs(z-j*256-128)<140) return previous
+  }
+  return Math.floor(x/256)+'_'+Math.floor(z/256)
+}
 const positive=n=>Number.isSafeInteger(n) && n>0
-async function readIndex() {
-  const {version,meshes:source}=await gunzip([await download('index.bin',true)]).json()
+export async function atlasIndex(area) {
+  let data
+  if (area==='global') data=await download('index.bin',true)
+  else {
+    const url=atlasCells[area]
+    if (!url) return new Map()
+    data=await download(url,true,true)
+  }
+  const {version,meshes:source}=await gunzip([data]).json()
   if (version!==1 || !Array.isArray(source)) throw Error('光照索引版本不兼容')
   // Keep the original numeric rows, shared by the planner and downloader.
   // Splitting every page into two arrays and two objects at startup used to
@@ -132,27 +157,11 @@ async function readIndex() {
       seen.add(page)
     }
   }
-  meshes=byMesh
   return byMesh
 }
 
-export function atlasIndex() {
-  return manifest??=readIndex().catch(error=>{
-    manifest=null
-    throw error
-  })
-}
-
-export function hasUV(id) {
-  return meshes?.has(id)??false
-}
-
-export async function loadAtlasUV(id) {
-  await atlasIndex()
-  const mesh=meshes.get(id)
-  if (!mesh) throw Error('缺少光照坐标 · '+id)
-  const {base,uv}=mesh
-  const data=await packet(base+'/uv-',uv,parts=>gunzip(parts).arrayBuffer())
+export async function loadAtlasUV({base,uv}) {
+  const data=await packet(base+'/uv-',uv,parts=>atlasStep('解压坐标',()=>gunzip(parts).arrayBuffer()))
   return {base,data}
 }
 
@@ -160,10 +169,16 @@ let context
 async function pixels(parts) {
   // Both images are opaque data textures. Keep encoded channel values and
   // top-down row order. Do not pass them through Three's colour management.
-  const image=await createImageBitmap(new Blob(parts,{type:'image/webp'}),{
+  const blob=new Blob(parts,{type:'image/webp'})
+  const url=mobile ? URL.createObjectURL(blob) : null
+  const image=mobile ? new Image() : await createImageBitmap(blob,{
     colorSpaceConversion:'none',premultiplyAlpha:'none',imageOrientation:'none',
   })
   try {
+    if (mobile) {
+      image.src=url
+      await image.decode()
+    }
     if (image.width!==side || image.height!==side) throw Error('光照分页尺寸错误')
     if (!context) {
       const canvas=document.createElement('canvas')
@@ -173,17 +188,22 @@ async function pixels(parts) {
     context.drawImage(image,0,0)
     const {data}=context.getImageData(0,0,side,side)
     return new Uint8Array(data.buffer,data.byteOffset,data.byteLength)
-  } finally {image.close()}
+  } finally {
+    if (url) {
+      image.removeAttribute('src')
+      URL.revokeObjectURL(url)
+    } else image.close()
+  }
 }
 
-export async function loadAtlasPage(page,key,id) {
-  await atlasIndex()
-  const mesh=meshes.get(id), channel=channels.indexOf(key)
+export async function loadAtlasPage(page,key,mesh) {
+  const channel=channels.indexOf(key)
   // v1 has at most 416 local pages per mesh. Only look up the few pages
   // being downloaded, so the duplicate-page set can go after validation.
   const tile=mesh?.regions.find(row=>mesh.base+row[0]===page)
   if (!tile || channel<1) throw Error('光照分页不存在 · '+page+' '+key)
-  const get=i=>packet(mesh.base+'/'+tile[0]+'-'+channels[i]+'-',tile[7+i],pixels)
+  const get=i=>packet(mesh.base+'/'+tile[0]+'-'+channels[i]+'-',tile[7+i],
+    parts=>atlasStep(i?'解码光照':'解码天空',()=>pixels(parts)))
   // One decoder surface at a time on iOS. Release the first bitmap
   // before opening the second and keep just its channel bytes.
   const [color,sky]=mobile ? [await get(channel),await get(0)] :

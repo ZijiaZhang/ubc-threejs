@@ -16,6 +16,7 @@ import { createHorizon } from './horizon.js';
 import { lightingViews } from './lighting-views.js';
 import { trackMemory } from './gl-budget.js';
 import { monitor } from './debug.js';
+import { renderStats } from './capture-budget.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -361,7 +362,7 @@ async function setup(options,openMenu) {
     }
   }
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {beaty,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory};
+    window.campus = {beaty,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats};
   }
 
   await go(first,true);

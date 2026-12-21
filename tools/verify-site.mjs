@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { gunzipSync } from 'node:zlib'
 import { scanParts } from '../src/scan-parts.js'
 import { mobileMaps, mobileParts } from '../src/mobile-maps.js'
+import { atlasCells } from '../src/ios-atlas-cells.js'
 import { edgeIndex } from '../src/lawn-edge.js'
 import { oakParts } from '../src/oak-codec.js'
 import { GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES } from '../src/field-pages.js'
@@ -29,6 +30,7 @@ function image(path) {
 }
 
 for (const path of Object.values(mobileMaps)) (mobileParts[path] ?? [path]).forEach(check)
+for (const path of Object.values(atlasCells)) check(path)
 for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/Fescue.glb','ground/PaverWear.png',
   'trees/cells/trunks.bin','trees/mall.json','trees/red-oak/oak.json','trees/red-oak/anchors.bin',
   'ground/cells/base.bin','ground/cells/lawn-edge.bin','finishes/scans.json','finishes/walls.json']) check(path)

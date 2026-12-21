@@ -11,8 +11,10 @@ const queues = [[], [], []]
 const active = [0, 0, 0]
 const tasks = new Map()
 // On iOS decompression, the resulting JS arrays and the WebGL upload
-// share memory. Reserve two slots for the floor and collision geometry.
-const parallel = mobile ? 4 : 12, background = mobile ? 2 : 8
+// share memory. Surface lighting has its own one-packet queue, so leave
+// just one other background slot when it runs alongside reflections.
+const parallel = mobile ? 4 : 12
+const background = !mobile ? 8 : features.atlas && (features.glass || features.water) ? 1 : 2
 function pump() {
   while (active[0]+active[1]+active[2]<parallel) {
     const rank = queues[0].length ? 0 :

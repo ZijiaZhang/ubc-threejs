@@ -2,6 +2,7 @@ import * as T from 'three';
 import { json,unpack,inView } from './assets.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
+import { lightUpload } from './light-upload.js';
 import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
   GROUND_COLS,GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES,BAND_PAGES,
   allocate,layersFor,install,decode } from './field-pages.js';
@@ -68,6 +69,7 @@ function visible(camera,e) {
 }
 
 function mobilePool(pages,data) {
+  const sparse=Array.isArray(data);
   const slots=new Float32Array(BASE), free=[];
   for (let i=MOBILE_LAYERS-1;i>=2;i--) free.push(i);
   for (const e of pages) e.layers=layersFor(e);
@@ -80,7 +82,12 @@ function mobilePool(pages,data) {
     slots[id]=n;
     // Ground and hemisphere packets replace their whole layer. Only wall
     // charts need empty pixels, including the unset depth pair at seams.
-    if (id>=WALL) data.fill(id>=DEPTH?255:0,n*PAGE,(n+1)*PAGE);
+    if (id>=WALL) {
+      if (sparse) {
+        data[n]=new Uint8Array(PAGE);
+        if (id>=DEPTH) data[n].fill(255);
+      } else data.fill(id>=DEPTH?255:0,n*PAGE,(n+1)*PAGE);
+    }
     return n;
   }
 
@@ -111,6 +118,7 @@ function mobilePool(pages,data) {
     for (const e of pages) if (e.loaded && !e.wanted) evict(e);
     for (let id=0;id<BASE;id++) {
       if (!slots[id] || live.has(id)) continue;
+      if (sparse) data[slots[id]]=null;
       free.push(slots[id]);
       slots[id]=0;
     }
@@ -118,15 +126,16 @@ function mobilePool(pages,data) {
   return {slots,slot,choose};
 }
 
-function bank(key,meta,reuse,scratch) {
+function bank(key,meta,reuse,scratch,copy) {
   // Fine ground tiles occupy only the tail of the texture. Omitting it
   // leaves all 16 cm, facade and sky fallback addresses unchanged.
   const extra=features.groundLight ? detailLayers : 0;
-  const data=reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*(MOBILE_LAYERS+extra)) : allocate(extra));
-  const tex=reuse ?? new T.DataArrayTexture(data,W+2,H+2,data.length/PAGE);
+  const depth=MOBILE_LAYERS+extra;
+  const data=copy ? [] : reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*depth) : allocate(extra));
+  const tex=reuse ?? new T.DataArrayTexture(copy?null:data,W+2,H+2,mobile?depth:data.length/PAGE);
   tex.minFilter=tex.magFilter=T.LinearFilter;
   const pages=entries(meta);
-  const fine=extra ? groundDetail(key,tex,meta.ground.origin) : null;
+  const fine=extra ? groundDetail(key,tex,meta.ground.origin,copy,scratch) : null;
   const pool=mobile ? mobilePool(pages,data) : null;
   const coverage=new Float32Array(FLAGS*4);
   const fades=new Map();
@@ -142,6 +151,7 @@ function bank(key,meta,reuse,scratch) {
     // Outstanding requests for the old sky may still finish after reuse.
     retired=true;
     fine?.retire();
+    if (copy) data.length=0;
     tex.clearLayerUpdates();
     return tex;
   }
@@ -152,8 +162,20 @@ function bank(key,meta,reuse,scratch) {
       const url=root+key+'-'+e.name+'.bin'+revisionTag;
       e.promise=unpack(url,priority).then(buffer=>{
         if (retired || (pool && e!==base && !e.wanted)) return;
-        install(data,e,decode(buffer,scratch),i=>tex.addLayerUpdate(i),pool?.slot);
-        tex.needsUpdate=true;
+        const bytes=decode(buffer,scratch);
+        if (copy) {
+          // A packet can touch the same layer in several rectangles. Upload
+          // once after merging all of them, before the next decode starts.
+          install(data,e,bytes,undefined,pool.slot);
+          for (const id of e.layers) {
+            const layer=pool.slot(id);
+            copy(tex,layer,data[layer]);
+            if (!e.rects) data[layer]=null;
+          }
+        } else {
+          install(data,e,bytes,i=>tex.addLayerUpdate(i),pool?.slot);
+          tex.needsUpdate=true;
+        }
         e.loaded=true;
         redraw=true;
         if (e.index!=null) {
@@ -165,7 +187,7 @@ function bank(key,meta,reuse,scratch) {
     return e.promise;
   }
 
-  const base={name:'base',page:BASE};
+  const base={name:'base',page:BASE,layers:[BASE,BASE+1]};
   async function near(point) {
     const camera=Number.isFinite(point.yaw) ? {
       position:point,rotation:{y:point.yaw},projectionMatrix:{elements:[1]},
@@ -236,10 +258,11 @@ function bank(key,meta,reuse,scratch) {
   return {key,tex,detailTable:fine?.table,azimuth,elevation,range:key==='night' ? meta.gi.nightRange??1 : 1,near,stream,coverage,slots:pool?.slots,retire};
 }
 
-export function fieldStream(uniforms) {
+export function fieldStream(uniforms,renderer) {
   const cache={},charts=new Map();
-  // install copies the decoded pixels synchronously, so mobile requests
-  // can share one two-page workspace even across changes of sky.
+  const copy=lightUpload(renderer,W+2,H+2);
+  // Decoding and layer uploads are synchronous. GI and fine ground can
+  // share one two-page workspace even across changes of sky.
   const scratch=mobile ? new Uint8Array(2*PAGE) : undefined;
   let current,pending,revision=0;
   // A page number can refer to a different position after a grid change.
@@ -262,7 +285,7 @@ export function fieldStream(uniforms) {
     async select(key,point=home) {
       const id=++revision;
       const meta=await metadata;
-      const field=mobile ? (pending?.key===key ? pending : bank(key,meta,pending?.retire(),scratch))
+      const field=mobile ? (pending?.key===key ? pending : bank(key,meta,pending?.retire(),scratch,copy))
                          : (cache[key]??=bank(key,meta));
       pending=field;
       await field.near(point);

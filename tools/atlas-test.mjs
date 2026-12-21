@@ -17,6 +17,7 @@ try {
   const parts=[], errors=[]
   page.on('response',r=>{
     const path=new URL(r.url()).pathname
+    if (r.ok() && path.includes('/finishes/ios-atlas/')) parts.push('area.bin')
     if (r.ok() && path.includes('/v1/')) parts.push(path.split('/').pop())
   })
   page.on('pageerror',e=>errors.push(e.message))
@@ -47,7 +48,7 @@ try {
     assert.deepEqual(errors,[])
   }
   await check(1)
-  for (const name of ['index.bin','uv-0.bin','-sky-0.bin','-gold-0.bin'])
+  for (const name of [apple?'area.bin':'index.bin','uv-0.bin','-sky-0.bin','-gold-0.bin'])
     assert(parts.some(p=>p.endsWith(name)),name)
   assert(!parts.some(p=>/-night-|-sun-/.test(p)))
   await page.keyboard.press('b')

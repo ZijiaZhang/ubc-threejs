@@ -468,7 +468,7 @@ export async function createProps(scene,renderer,reflection,attach) {
   });
   if (heightIndex!==heights.length) throw new Error('街景分块与投影高度不匹配');
   const resident = new Set(), nearby = new Set();
-  function reflect(camera,high,gold) {
+  function reflect(camera,high,gold,defer) {
     // A prefetched or retained tile can sit entirely beyond the last visible
     // fragment. Don't upload it or submit its triangles for the mirror, cube
     // probe or main camera until at least one corner is within range.
@@ -479,7 +479,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
       if (mesh.userData.shrubs.length) updateShoots(mesh,camera.position,shoots);
     }
-    return fountain.reflect(camera,high,gold);
+    return fountain.reflect(camera,high,gold,defer);
   }
 
   let generation=0, quality, updating=false, dirty=false;

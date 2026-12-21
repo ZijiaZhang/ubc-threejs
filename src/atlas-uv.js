@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry } from 'three'
-import { loadAtlasUV, hasUV } from './atlas-source.js'
+import { loadAtlasUV } from './atlas-source.js'
+import { atlasStep } from './capture-budget.js'
 import { paverEdges } from './paver-edges.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
@@ -35,13 +36,13 @@ export function uvStatus(id) {
     : r.retry > performance.now() || (mobile && used+r.estimate>mobileBytes) ? 'failed' : 'cold'
 }
 
-export async function ensureUV(id) {
+export async function ensureUV(id,mesh) {
   const r = live.get(id)
   if (!r) return false
   if (r.ready) return true
   if (r.pending) return r.pending
-  if (r.retry > performance.now() || !hasUV(id)) return false
-  r.pending = loadAtlasUV(id).then(async packet => {
+  if (r.retry > performance.now() || !mesh) return false
+  r.pending = loadAtlasUV(mesh).then(async packet => {
     if (!packet || live.get(id) !== r) return false
     const {base, data} = packet
     const [n,m,k,version] = new Uint32Array(data,0,4)
@@ -60,12 +61,17 @@ export async function ensureUV(id) {
     }
     // Display-only mobile tiles release the CPU arrays on upload. Only
     // reload them for a chart seam that actually requires vertex copies.
-    let source = g
-    if (m && !g.index.array) {
-      source = await r.options.restore()
-      if (live.get(id) !== r) return false
-    }
-    install(r, source, {base,data,n,m,k})
+    // Never hold a capture slot across a network wait. Check the arrays
+    // inside the slot, since a draw can drop them while we are queued.
+    const apply=source=>atlasStep('更新接缝',()=>{
+      if (live.get(id)!==r) return false
+      if (m && !source.index.array) return null
+      install(r, source, {base,data,n,m,k})
+      return true
+    })
+    let installed=await apply(g)
+    if (installed===null && live.get(id)===r) installed=await apply(await r.options.restore())
+    if (!installed || live.get(id)!==r) return false
     if (mobile) {
       r.cost=r.estimate
       used+=r.cost

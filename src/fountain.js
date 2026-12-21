@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { mobile } from './device.js';
+import { renderCapture } from './atlas-light.js';
 
 // Eight corners of the actual water face in props/0_0_-1.bin, in campus metres.
 const height = 86.636962890625;
@@ -91,7 +92,7 @@ export function createFountain(scene,renderer) {
       shadows.autoUpdate = shadows.needsUpdate = false;
       renderer.autoClear = true;
       renderer.setRenderTarget(target);
-      renderer.render(scene,mirror);
+      renderCapture(renderer,scene,mirror);
     } finally {
       renderer.setRenderTarget(prior,face,level);
       renderer.autoClear = autoClear;
@@ -102,7 +103,7 @@ export function createFountain(scene,renderer) {
     uniforms.basinMap.value = target.texture;
   }
 
-  function reflect(camera,high,gold) {
+  function reflect(camera,high,gold,defer) {
     uniforms.basinWeight.value = 0;
     if (!high || !supported) {
       if (mobile && target) {
@@ -127,7 +128,7 @@ export function createFountain(scene,renderer) {
     let captured=false;
     // Reproject the previous capture while the sun atlas is being drawn.
     // Use local environment reflections after a camera cut or a sky swap.
-    if (mobile && (renderer.shadowMap.needsUpdate || age<110)) {
+    if (mobile && (defer || renderer.shadowMap.needsUpdate || age<110)) {
       if (changed || travel>4 || turn>.45) return;
     } else if (changed ||
         travel>.25 || turn>.11 || age>(moved ? (distance>35 ? 96 : 44) : 400)) {

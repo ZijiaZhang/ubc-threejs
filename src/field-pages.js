@@ -57,21 +57,25 @@ export function layersFor({page,rects}) {
   return [...layers];
 }
 
-// Mobile maps logical pages to reusable slots. Offline packing and desktop
-// rendering use the original identity mapping.
+// Mobile uses sparse slots. Full layers borrow the decoded bytes for one
+// synchronous upload. Only shared wall charts need persistent pixel arrays.
+// Desktop and the offline packer use a contiguous buffer.
 export function install(data,entry,bytes,dirty=()=>{},slot=id=>id) {
+  const sparse=Array.isArray(data);
   if (entry.rects) {
     const length=wallPages(entry.rects,(colour,depth,part)=>{
       const {x0,y0,x1,y1,ox,oy,left,top,width,plane,pixels,cursor}=part;
       const tile=slot(colour), z=slot(depth);
+      const rgba=sparse ? data[tile] : data.subarray(tile*PAGE,(tile+1)*PAGE);
+      const depths=sparse ? data[z] : data.subarray(z*PAGE,(z+1)*PAGE);
       for (let y=y0; y<y1; y++) {
         const start=(y-top)*width+x0-left, offset=(y-oy)*STRIDE+4*(x0-ox);
         const p=cursor+4*start;
-        data.set(bytes.subarray(p,p+4*(x1-x0)),tile*PAGE+offset);
-        let src=cursor+4*pixels+2*start, dst=z*PAGE+offset+2*plane;
+        rgba.set(bytes.subarray(p,p+4*(x1-x0)),offset);
+        let src=cursor+4*pixels+2*start, dst=offset+2*plane;
         for (let x=x0; x<x1; x++,dst+=4) {
-          data[dst]=bytes[src++];
-          data[dst+1]=bytes[src++];
+          depths[dst]=bytes[src++];
+          depths[dst+1]=bytes[src++];
         }
       }
       dirty(tile);
@@ -84,7 +88,9 @@ export function install(data,entry,bytes,dirty=()=>{},slot=id=>id) {
   if (bytes.length!==PAGE*layers.length) throw Error('区域光照尺寸错误');
   for (const [i,id] of layers.entries()) {
     const tile=slot(id);
-    data.set(bytes.subarray(i*PAGE,(i+1)*PAGE),tile*PAGE);
+    const pixels=bytes.subarray(i*PAGE,(i+1)*PAGE);
+    if (sparse) data[tile]=pixels;
+    else data.set(pixels,tile*PAGE);
     dirty(tile);
   }
 }

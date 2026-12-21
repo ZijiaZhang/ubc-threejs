@@ -2,6 +2,8 @@ import { traffic } from './assets.js'
 import { periods } from './display.js'
 import { saveDebug, saveSample } from './debug-settings.js'
 import { disabled } from './features.js'
+import { onAtlasStep, renderStats } from './capture-budget.js'
+import { atlasTraffic } from './atlas-source.js'
 
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const sum=values=>values.reduce((a,b)=>a+b,0)
@@ -22,6 +24,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     }
     const value=readMemory(), {width,height,aa}=display()
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
+    const requests=atlasTraffic()
     const now=performance.now()
     if (now-previousTime>500) {
       speed=1000*(decoded-previousBytes)/(now-previousTime)
@@ -29,6 +32,8 @@ export function monitor(renderer,readMemory,state,camera,display) {
       previousBytes=decoded
     }
     const where=stage || $('local').textContent || '漫步'
+    const {water,glass,pages,phase,lastFrame}=renderStats()
+    const atlas=state.features.atlas && state.baked ? (phase || '等待')+' '+pages+' 页' : '关'
     const lines=[
       where+' · '+(state.high?'精细':'流畅')+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase(),
       frame,
@@ -37,13 +42,15 @@ export function monitor(renderer,readMemory,state,camera,display) {
         '模型 '+mib(value.buffers)+' · 纹理 '+mib(value.textures)+' · 渲染缓冲 '+mib(value.renderbuffers),
       ] : ['WebGL 占用不可用']),
       '几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张',
-      '加载 '+sum(active)+' · 排队 '+sum(waiting)+' · 解压 '+mib(speed)+' MiB/s',
+      '加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s',
+      'WebP '+atlas+' · 玻璃 '+glass+' 面 · 水面 '+water+' 帧',
       'X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')+' · 间接光'+(state.baked?'开':'关'),
     ]
     stats.textContent=lines.join('\n')
-    if (rate==null || now-lastWrite>=1000) {
+    if (rate==null || now-lastWrite>=700) {
       lastWrite=now
-      saveSample(stats.textContent+(off.length?'\n已关 '+off.join('、'):'\n细节选项全部开启'))
+      saveSample(stats.textContent+(lastFrame?'\n最近的光照或反射操作 · '+lastFrame:'')+
+        (off.length?'\n已关 '+off.join('、'):'\n细节选项全部开启'))
     }
   }
   function sync() {
@@ -54,6 +61,9 @@ export function monitor(renderer,readMemory,state,camera,display) {
     previousTime=performance.now()
     previousBytes=traffic().decoded
     speed=0
+    // If iOS terminates the tab before the next FPS sample, keep the last
+    // UV, decode or upload that was about to run. Never write per frame.
+    onAtlasStep(state.debug ? ()=>sample() : null)
     if (state.debug) sample(state.busy?'准备载入':null)
   }
   function loading(stage) {

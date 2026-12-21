@@ -44,9 +44,9 @@ const wallLight = /* glsl */ `
 `;
 
 // One array sampler holds hemispheres, ground, wall charts and their depths.
-export function irradiance(scene, lighting) {
+export function irradiance(scene, lighting, renderer) {
   const materials = new WeakSet();
-  const atlas=features.atlas ? atlasLight() : null;
+  const atlas=features.atlas ? atlasLight(renderer) : null;
   const uniforms = {
     ...lighting, ...atlasUniforms,
     receiverMap:{value:null}, receiverActive:{value:0},
@@ -56,7 +56,7 @@ export function irradiance(scene, lighting) {
   };
   if (mobile) uniforms.fieldSlots={value:null};
 
-  const pages=fieldStream(uniforms), receivers=receiverLight(uniforms);
+  const pages=fieldStream(uniforms,renderer), receivers=receiverLight(uniforms);
   let revision=0;
   function attach(m) {
     if (!m || materials.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial)) return;

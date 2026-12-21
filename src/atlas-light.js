@@ -1,9 +1,11 @@
 import * as T from 'three'
 import { inView } from './assets.js'
-import { atlasIndex, loadAtlasPage } from './atlas-source.js'
+import { atlasArea, atlasIndex, loadAtlasPage } from './atlas-source.js'
+import { advanceAtlas, reserveAtlas, setAtlasState } from './capture-budget.js'
 import { atlasIDs, ensureUV, uvStatus } from './atlas-uv.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { lightUpload } from './light-upload.js'
 
 const slots=mobile?4:32
 const edge=642, bytes=edge*edge*4
@@ -13,6 +15,22 @@ export const atlasUniforms={
   atlasPages:{value:table},
   atlasActive:{value:0},
   atlasBounce:{value:new T.Color()}
+}
+
+// Secondary cameras on iOS only render landscape, building shells and tree
+// cards. Use their base irradiance there. Keep the high-resolution pages
+// and fades on the walking camera, without rebinding the atlas for mirrors.
+export function renderCapture(renderer,scene,camera) {
+  if (!mobile || !features.atlas) return renderer.render(scene,camera)
+  const {atlasMap,atlasActive}=atlasUniforms
+  const map=atlasMap.value,active=atlasActive.value
+  atlasMap.value=null
+  atlasActive.value=0
+  try {renderer.render(scene,camera)}
+  finally {
+    atlasMap.value=map
+    atlasActive.value=active
+  }
 }
 
 // Each pair is [global page, physical layer + fade/2]. Zero IDs sort
@@ -51,13 +69,14 @@ export const atlasFragment=!features.atlas ? /* glsl */ `
   }
 `
 
-export function atlasLight() {
+export function atlasLight(renderer) {
+  const copy=lightUpload(renderer,edge,edge)
   const {atlasMap,atlasActive}=atlasUniforms
   const limit=mobile?1:3
   const physical=Array(slots).fill(null)
   const wanted=new Map(), resident=new Map(), ready=new Map(), pending=new Map()
   const retry=new Map(), uvJobs=new Set()
-  let key, index, indexing, retryIndex=0, enabled=true, anchor
+  let key, index, area, indexing, retryIndex=0, enabled=true, anchor
   let nextPlan=0, nextUpload=0, lastFrame=0, idleSince=0, changed=false
   let movingUntil=0, lastYaw, decoding=0
 
@@ -85,23 +104,29 @@ export function atlasLight() {
 
   function plan(point,camera,now) {
     if (!key || !enabled || !point) return
+    const {x,y,z}=point
+    if (anchor && Math.hypot(x-anchor.x,z-anchor.z)>60) cancel()
+    anchor={x,z}
+    const sector=atlasArea(point,area)
+    if (sector!==area) {
+      area=sector
+      index=null
+      retryIndex=0
+    }
     if (!index) {
       if (!indexing && now>=retryIndex) {
-        indexing=atlasIndex().then(result=>{
+        indexing=atlasIndex(sector).then(result=>{
+          if (sector!==area) return
           index=result
           nextPlan=0
         }).catch(error=>{
+          if (sector!==area) return
           retryIndex=performance.now()+45000
           console.warn('保留现有间接光照',error)
         }).finally(()=>{indexing=null})
       }
       return
     }
-    const {x,y,z}=point
-    // A teleport must not wait for the old neighbourhood's slow requests.
-    // The shared downloader still enforces its connection budget.
-    if (anchor && Math.hypot(x-anchor.x,z-anchor.z)>60) cancel()
-    anchor={x,z}
     nextPlan=now+220
     const candidates=[]
     for (const id of atlasIDs()) {
@@ -118,7 +143,7 @@ export function atlasLight() {
         // first and bias slightly towards pages in flight or already lit.
         const behind=camera && d>6 && !inView(camera,x0,z0,x1,z1,3)
         const keep=resident.has(page)?4:pending.has(page)||ready.has(page)?2:0
-        candidates.push({id,page,score:d+(behind?32:0)-Math.min(d*.35,keep)})
+        candidates.push({id,page,mesh,score:d+(behind?32:0)-Math.min(d*.35,keep)})
       }
     }
     candidates.sort((a,b)=>a.score-b.score || a.page-b.page)
@@ -131,8 +156,8 @@ export function atlasLight() {
     for (const [page,deadline] of retry) if (deadline<=now) retry.delete(page)
   }
 
-  function request(page,id) {
-    const task=loadAtlasPage(page,key,id)
+  function request(page,mesh) {
+    const task=loadAtlasPage(page,key,mesh)
     decoding++
     pending.set(page,task)
     task.then(data=>{
@@ -153,22 +178,26 @@ export function atlasLight() {
   function work() {
     // Include stale jobs until they actually finish. A cancelled fetch
     // can still be decoding a pair of 642² images during a teleport.
-    if (mobile && (decoding || uvJobs.size)) return
-    for (const [page,{id}] of wanted) {
+    if (mobile && (decoding || uvJobs.size || !index)) return
+    for (const [page,{id,mesh}] of wanted) {
       // An identical mesh ID can be re-created independently of the
       // texture's residency. Its new BufferGeometry needs fresh UVs.
       const state=uvStatus(id)
       if (state==='absent' || state==='failed') continue
+      if (mobile && ready.size && !ready.has(page)) continue
       if (state==='cold') {
         if (uvJobs.has(id) || uvJobs.size>=limit) continue
         uvJobs.add(id)
-        ensureUV(id).then(ok=>{if (ok) changed=true})
+        ensureUV(id,mesh).then(ok=>{if (ok) changed=true})
           .catch(error=>console.warn('暂用无图集光照',id,error))
           .finally(()=>uvJobs.delete(id))
         if (mobile) return
       }
       if (pending.size+ready.size<limit && !pending.has(page) && !ready.has(page)
-          && !resident.has(page) && !retry.has(page)) request(page,id)
+          && !resident.has(page) && !retry.has(page)) {
+        request(page,mesh)
+        if (mobile) return
+      }
     }
   }
 
@@ -180,14 +209,18 @@ export function atlasLight() {
       const pixels=ready.get(page)
       if (!pixels || uvStatus(id)!=='ready') continue
       if (!atlasMap.value) {
-        const tex=new T.DataArrayTexture(new Uint8Array(bytes*slots),edge,edge,slots)
+        const tex=new T.DataArrayTexture(copy?null:new Uint8Array(bytes*slots),edge,edge,slots)
         tex.minFilter=tex.magFilter=T.LinearFilter
         atlasMap.value=tex
       }
       const tex=atlasMap.value
-      tex.image.data.set(pixels,bytes*slot)
-      tex.addLayerUpdate(slot)
-      tex.needsUpdate=true
+      reserveAtlas('上传光照')
+      if (copy) copy(tex,slot,pixels)
+      else {
+        tex.image.data.set(pixels,bytes*slot)
+        tex.addLayerUpdate(slot)
+        tex.needsUpdate=true
+      }
       ready.delete(page)
       physical[slot]=page
       resident.set(page,{page,slot,fade:0})
@@ -248,14 +281,15 @@ export function atlasLight() {
     },
     stream(camera) {
       const now=performance.now()
+      advanceAtlas()
       if (enabled) {
         // The initial frame, sky generation and collision downloads take
         // priority. During a swipe keep the current lighting resident.
         if (mobile) {
           const yaw=camera.rotation.y
           if (lastYaw==null || Math.abs(yaw-lastYaw)>.10) {
+            movingUntil=Math.max(movingUntil,now+(lastYaw==null?1600:240))
             lastYaw=yaw
-            movingUntil=now+240
           }
         }
         if (now>=movingUntil) {
@@ -269,6 +303,8 @@ export function atlasLight() {
       if (wanted.size || !atlasMap.value) idleSince=0
       else if (!idleSince) idleSince=now
       else if (now-idleSince>5000) clear(true)
+      setAtlasState(!enabled?'关闭':indexing?'索引':uvJobs.size?'坐标':decoding?'贴图':
+        ready.size?'待上传':retryIndex>now?'回退':!index?'等待':'就绪',resident.size)
       const refresh=changed
       changed=false
       return refresh

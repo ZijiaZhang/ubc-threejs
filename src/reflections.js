@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { mobile } from './device.js'
+import { renderCapture } from './atlas-light.js'
 
 // A single complete probe stays visible while all six faces of the next one
 // are captured. Only glass and polished surfaces need the second sampler.
@@ -48,7 +49,7 @@ export function reflectionBank(renderer,scene,camera,floating) {
     try {
       target.texture.mipmapsAutoUpdate=face===5
       renderer.setRenderTarget(target,face)
-      renderer.render(scene,cube.children[face])
+      renderCapture(renderer,scene,cube.children[face])
     } finally {
       target.texture.mipmapsAutoUpdate=true
       renderer.setRenderTarget(previous,side,level)
@@ -81,7 +82,7 @@ export function reflectionBank(renderer,scene,camera,floating) {
     }
     lastFace=now
     capture(targets[next])
-    if(++face<6)return
+    if(++face<6)return true
     face=0
     priorReflection.value=localReflection.value
     localReflection.value=targets[next].texture
@@ -89,6 +90,7 @@ export function reflectionBank(renderer,scene,camera,floating) {
     probeMix.value=priorReflection.value ? 0 : 1
     last=performance.now()
     fade=0
+    return true
   }
   return {uniforms,reset,update,request(){wanted=true}}
 }

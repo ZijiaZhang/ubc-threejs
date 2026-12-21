@@ -69,7 +69,7 @@ try {
       ||document.querySelector('#retry')?.hidden===false,null,{timeout:120000})
     assert(await page.locator('#retry').isHidden(),await page.locator('#status').textContent())
     // Include the first wave of deferred terrain and light requests.
-    await page.waitForTimeout(1400)
+    await page.waitForTimeout(2300)
     const state=await page.evaluate(()=>{
       const {renderer,scene,state}=campus,gl=renderer.getContext()
       const sun=scene.children.find(o=>o.isSunLight)
@@ -89,7 +89,7 @@ try {
     for(const [key,value] of Object.entries(expected))assert.equal(state.features[key],value,key)
     assert.deepEqual(state.shadows,Array(3).fill(expected.shadows))
     assert.deepEqual(state.unexpected,[])
-    assert.deepEqual(requests.filter(p=>/\/(v1\/index\.bin|finishes\/ground-detail\/|ground\/Fescue\.glb|props\/(cells\/)?2_)/.test(p)),[])
+    assert.deepEqual(requests.filter(p=>/\/(v1\/index\.bin|finishes\/(ground-detail|ios-atlas)\/|ground\/Fescue\.glb|props\/(cells\/)?2_)/.test(p)),[])
     assert.deepEqual(errors,[])
   }
   await page.goto(url.href,{waitUntil:'domcontentloaded'})

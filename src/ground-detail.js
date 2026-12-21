@@ -25,23 +25,25 @@ function pixels(image) {
   return context.getImageData(0,0,imageW,imageH).data
 }
 
-function upload(tex,slot,color,visibility) {
+function upload(tex,slot,color,visibility,copy,staging) {
   const rgb=pixels(color), ao=pixels(visibility)
-  const buffer=tex.image.data
+  const buffer=staging ?? tex.image.data
   for(let y=0;y<2;y++) for(let x=0;x<2;x++) {
     const layer=tex.image.depth-detailLayers+slot*4+x+y*2
-    let dst=layer*PAGE
+    let dst=copy?0:layer*PAGE
     for(let j=0;j<H+2;j++) {
       let src=4*((y*H+j+1)*imageW+x*W+1)
       buffer.set(rgb.subarray(src,src+4*(W+2)),dst)
       for(let i=0;i<W+2;i++,src+=4,dst+=4) buffer[dst+3]=ao[src]
     }
-    tex.addLayerUpdate(layer)
+    if (copy) copy(tex,layer,buffer)
+    else tex.addLayerUpdate(layer)
   }
-  tex.needsUpdate=true
+  if (!copy) tex.needsUpdate=true
 }
 
-export function groundDetail(key,tex,origin) {
+export function groundDetail(key,tex,origin,copy,scratch) {
+  const staging=copy ? scratch.subarray(0,PAGE) : null
   const table=new Float32Array(size*size*4)
   const resident=Array(size*size).fill(-1), pending=new Map()
   let wanted=[], disposed=false, dirty=false, workers=0
@@ -52,7 +54,7 @@ export function groundDetail(key,tex,origin) {
       .then(([rgb,sky])=>{
         try {
           if (disposed || !wanted.some(p=>p.id===t.id)) return
-          upload(tex,t.slot,rgb.image,sky.image)
+          upload(tex,t.slot,rgb.image,sky.image,copy,staging)
           resident[t.slot]=t.id
           table.set([t.x,t.y,1,tex.image.depth-detailLayers+t.slot*4],t.slot*4)
           dirty=true
