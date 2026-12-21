@@ -167,7 +167,8 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
   }
 
   function load(cell, priority) {
-    const path = './ground/cells/' + cell.name + '.bin'
+    const version = cell.name.startsWith('SEC_005_010.') ? '?v=cairn' : ''
+    const path = './ground/cells/' + cell.name + '.bin' + version
     if (cell.request) {
       // assets.js promotes a queued prefetch when it becomes a footstep.
       if (priority < cell.priority) {

@@ -60,6 +60,7 @@ def partition(row):
     far = (area2 > .075) | ((area2 > .007) & (height > .33))
     mid = (area2 > .003) | ((area2 > .0003) & (height > .10))
     if name.startswith(("CLCK |", "LCR |", "Main Mall | Disc luminaire", HEDGE,
+                        "KAIS | Engineering cairn",
                         "MM walk | Walk light", "MM walk | Blue pennant", "MM walk | Greenway lantern")):
         far[:] = True
     if name.startswith(("Buck Fountain |", "Buck detail |", "Piper |")):

@@ -1,9 +1,11 @@
-// WebGL2 guarantees 256 array layers. A 4x4 subdivision keeps the nine
-// full-res planes plus two fallback pages in one 146-layer sampler.
+// WebGL2 guarantees 256 array layers. Probes and facades use 4x4 pages
+// per plane. Each ground band is 5x4, for 182 layers including fallback.
 export const COLS=4, CELLS=16;
 export const W=384, H=448, WIDTH=W*COLS, HEIGHT=H*COLS;
+export const GROUND_COLS=5, GROUND_BANDS=5, GROUND_WIDTH=W*GROUND_COLS;
+export const BAND_PAGES=GROUND_COLS*COLS, GROUND_PAGES=BAND_PAGES*GROUND_BANDS;
 export const STRIDE=(W+2)*4, PAGE=STRIDE*(H+2);
-export const GROUND=2*CELLS, WALL=6*CELLS, DEPTH=8*CELLS, BASE=9*CELLS;
+export const GROUND=2*CELLS, WALL=GROUND+GROUND_PAGES, DEPTH=WALL+2*CELLS, BASE=DEPTH+CELLS;
 export const LAYERS=BASE+2;
 
 // Each stream stores four byte-wise first differences in separate planes.
@@ -18,8 +20,8 @@ export function decode(buffer) {
   return dst;
 }
 
-export function allocate() {
-  const data=new Uint8Array(PAGE*LAYERS);
+export function allocate(extra=0) {
+  const data=new Uint8Array(PAGE*(LAYERS+extra));
   data.fill(255,DEPTH*PAGE,BASE*PAGE);
   return data;
 }

@@ -1,11 +1,17 @@
 import * as T from 'three';
 import { json,unpack,inView } from './assets.js';
 import { mobile } from './device.js';
-import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,LAYERS,PAGE,allocate,layersFor,install,decode } from './field-pages.js';
+import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
+  GROUND_COLS,GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES,BAND_PAGES,
+  allocate,layersFor,install,decode } from './field-pages.js';
+
+import { groundDetail,detailLayers } from './ground-detail.js';
 
 const root='./finishes/field/';
 const home={x:-87.5,z:-70,yaw:-2.6529};
-export const FLAGS=26; // 16 hemisphere pairs + 64 ground tiles + 24 facades
+const chartsStart=CELLS+GROUND_PAGES;
+export const FLAGS=Math.ceil((chartsStart+24)/4);
+const revisionTag='?layout=ground16-v1';
 // Reserve two low-resolution hemispheres for every camera angle. The other
 // layers store exact, full-resolution bake samples, shared across facades.
 const MOBILE_LAYERS=48;
@@ -13,16 +19,16 @@ const MOBILE_LAYERS=48;
 function entries({gi,ground,facades}) {
   const out=[];
   for (let i=0;i<CELLS;i++) {
-    const dx=gi.step*W,dz=gi.step*H;
+    const dx=gi.step*W,dz=(gi.stepZ??gi.step)*H;
     const x=gi.origin[0]+i%COLS*dx,z=gi.origin[1]+Math.floor(i/COLS)*dz;
     out.push({name:'g'+i,page:i,box:[x,z,x+dx,z+dz],near:68,ahead:182});
   }
   // Transform the four page corners back from Main Mall's rotated grid.
   // The two seam rows in every band are real samples in the original bake.
   const a=.88294759,b=.46947156;
-  for (let i=0;i<CELLS*ground.tiles;i++) {
-    const x0=ground.origin[0]-79.63+i%COLS*W*ground.step;
-    const z0=ground.origin[1]+(Math.floor(i/COLS)*H-1-2*Math.floor(i/CELLS))*ground.step;
+  for (let i=0;i<GROUND_PAGES;i++) {
+    const x0=ground.origin[0]-79.63+i%GROUND_COLS*W*ground.step;
+    const z0=ground.origin[1]+(Math.floor(i/GROUND_COLS)*H-1-2*Math.floor(i/BAND_PAGES))*ground.step;
     const x=x0+W*ground.step/2,z=z0+H*ground.step/2;
     const cx=10.44009164+a*x-b*z,cz=-55.54872128-b*x-a*z;
     const dx=(a*W+b*H)*ground.step/2,dz=(b*W+a*H)*ground.step/2;
@@ -30,7 +36,8 @@ function entries({gi,ground,facades}) {
       ground:[x0,z0,x0+W*ground.step,z0+H*ground.step]});
   }
   facades.forEach(f=>out.push({...f,near:38,ahead:85}));
-  if (out.length>FLAGS*4 || gi.width!==WIDTH || gi.height!==HEIGHT || ground.tiles!==4)
+  if (out.length>FLAGS*4 || gi.width!==WIDTH || gi.height!==HEIGHT ||
+      ground.tiles!==GROUND_BANDS || ground.width!==GROUND_WIDTH)
     throw Error('光照分区尺寸错误');
   out.forEach((e,i)=>{e.index=i;});
   return out;
@@ -111,10 +118,11 @@ function mobilePool(pages,data) {
 }
 
 function bank(key,meta,reuse) {
-  const data=reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*MOBILE_LAYERS) : allocate());
+  const data=reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*(MOBILE_LAYERS+detailLayers)) : allocate(detailLayers));
   const tex=reuse ?? new T.DataArrayTexture(data,W+2,H+2,data.length/PAGE);
   tex.minFilter=tex.magFilter=T.LinearFilter;
   const pages=entries(meta);
+  const fine=groundDetail(key,tex,meta.ground.origin);
   const pool=mobile ? mobilePool(pages,data) : null;
   const coverage=new Float32Array(FLAGS*4);
   const fades=new Map();
@@ -129,6 +137,7 @@ function bank(key,meta,reuse) {
     // Do not overlap two large texture allocations during a sky change.
     // Outstanding requests for the old sky may still finish after reuse.
     retired=true;
+    fine.retire();
     tex.clearLayerUpdates();
     return tex;
   }
@@ -136,7 +145,7 @@ function bank(key,meta,reuse) {
   async function request(e,priority) {
     if (e.loaded || retired) return;
     if (!e.promise) {
-      const url=root+key+'-'+e.name+'.bin'+(key==='night' ? '?range='+meta.gi.nightRange : '');
+      const url=root+key+'-'+e.name+'.bin'+revisionTag;
       e.promise=unpack(url,priority).then(buffer=>{
         if (retired || (pool && e!==base && !e.wanted)) return;
         install(data,e,decode(buffer),i=>tex.addLayerUpdate(i),pool?.slot);
@@ -178,7 +187,7 @@ function bank(key,meta,reuse) {
     };
     preparing++;
     try {
-      await Promise.all([request(base,0),worker(),worker(),pool?null:worker()]);
+      await Promise.all([request(base,0),fine.near(point),worker(),worker(),pool?null:worker()]);
     } finally {preparing--;}
   }
 
@@ -214,27 +223,27 @@ function bank(key,meta,reuse) {
         }).finally(()=>active--);
       }
     }
-    const changed=redraw;
+    const changed=fine.stream() || redraw;
     redraw=false;
     return changed;
   }
 
   const [azimuth,elevation]=meta.gi.lights[key].map(T.MathUtils.degToRad);
-  return {key,tex,azimuth,elevation,range:key==='night' ? meta.gi.nightRange??1 : 1,near,stream,coverage,slots:pool?.slots,retire};
+  return {key,tex,detailTable:fine.table,azimuth,elevation,range:key==='night' ? meta.gi.nightRange??1 : 1,near,stream,coverage,slots:pool?.slots,retire};
 }
 
 export function fieldStream(uniforms) {
   const cache={},charts=new Map();
   let current,pending,revision=0;
-  // Match the metadata and night tiles even when the previous, lower-range
-  // bake is still in a browser cache. Daytime URLs stay unchanged.
-  const metadata=json(root+'index.json?lights=3&windows=1').then(meta=>{
+  // A page number can refer to a different position after a grid change.
+  // Keep the metadata and all tile requests on the same cache revision.
+  const metadata=json(root+'index.json'+revisionTag).then(meta=>{
     const {gi,ground,axes,step,facades}=meta;
-    uniforms.campusGrid.value.set(...gi.origin,1/(gi.step*WIDTH),1/(gi.step*HEIGHT));
+    uniforms.campusGrid.value.set(...gi.origin,1/(gi.step*WIDTH),1/((gi.stepZ??gi.step)*HEIGHT));
     uniforms.pavementGrid.value.set(...ground.origin,1/ground.step,ground.tiles);
     uniforms.chartFrame.value.fromArray(axes.flat());
     uniforms.chartScale.value=1/step;
-    facades.forEach((f,i)=>charts.set(f.tag,80+i));
+    facades.forEach((f,i)=>charts.set(f.tag,chartsStart+i));
     return meta;
   });
   return {
@@ -254,6 +263,7 @@ export function fieldStream(uniforms) {
         current=field;
         uniforms.campusField.value=field.tex;
         uniforms.fieldCoverage.value=field.coverage;
+        uniforms.groundDetailPages.value=field.detailTable;
         if (mobile) uniforms.fieldSlots.value=field.slots;
       }
       return field;

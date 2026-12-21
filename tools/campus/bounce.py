@@ -17,8 +17,10 @@ from scipy.spatial import ConvexHull
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW = Path(os.environ.get('CAMPUS_RAW', ROOT / 'test-results/modular/raw')).resolve()
-W, H, STEP = 1536, 1792, 2
-X0, Z0 = -896, -768
+# Fit both axes to the surveyed campus, including the outlying residences
+# and farm. Keep the same page and sampler budgets on mobile.
+W, H, STEP, STEP_Z = 1536, 1792, 1.7, 1.9
+X0, Z0 = -628, -726
 # Three azimuth runs east to south. July 15 2026, 20:15 PDT at UBC:
 # grid bearing 294.50202 minus 90 degrees, see the Blender July evening preset.
 # The 22:30 direction is a night sky key, in the same Three axes.
@@ -206,7 +208,7 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
     scene = EmbreeScene()
     ground, tint0 = mesh(scene, terrain())
     zz, xx = np.mgrid[:H,:W]
-    origins = np.stack([X0+(xx+.5)*STEP, np.full_like(xx, 220), Z0+(zz+.5)*STEP], -1)
+    origins = np.stack([X0+(xx+.5)*STEP, np.full_like(xx, 220), Z0+(zz+.5)*STEP_Z], -1)
     origins = origins.astype('f4').reshape(-1, 3)
     floor = 220-scene.run(origins, np.float32([[0,-1,0]]), query='DISTANCE')
     probes = np.flatnonzero(floor > -5)
@@ -271,7 +273,7 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
         data = gzip.compress(raw, compresslevel=6, mtime=0)
         (dest / (key+'-gi.bin')).write_bytes(data)
         log(key, len(data), 'bytes')
-    info = dict(width=W, height=H, step=STEP, origin=[X0,Z0], lights=LIGHTS,
+    info = dict(width=W, height=H, step=STEP, stepZ=STEP_Z, origin=[X0,Z0], lights=LIGHTS,
                 bounces=bounces, nightRange=NIGHT_RANGE, samples=[nup,ndown])
     (dest/'gi.json').write_text(json.dumps(info)+'\n')
 

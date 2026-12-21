@@ -26,7 +26,7 @@ else:
 
 STAGES = {
     'gi': (bounce, 'gi', 2),
-    'ground': (surface_light, 'surface', 4),
+    'ground': (surface_light, 'surface', surface_light.TILES),
     'wall': (facade_light, 'walls', 2),
 }
 
@@ -72,12 +72,14 @@ def verify(stage, folder):
     lights = {key: list(angles) for key, angles in bounce.LIGHTS.items()}
     if meta['lights'] != lights or meta['bounces'] != bounce.BOUNCES:
         raise ValueError(f'Wrong lighting settings for {name}')
-    page = bounce.W*bounce.H*4
+    page = (surface_light.W if stage == 'ground' else bounce.W)*bounce.H*4
     if stage == 'gi':
         if meta.get('nightRange', 1) not in (1, bounce.NIGHT_RANGE):
             raise ValueError('Incompatible night irradiance range')
         if [meta['width'], meta['height']] != [bounce.W,bounce.H]:
             raise ValueError('Invalid probe grid')
+    elif stage == 'ground' and (meta.get('width'), meta['step']) != (surface_light.W, surface_light.STEP):
+        raise ValueError('Invalid ground sampling grid')
     elif meta['tiles'] != planes:
         raise ValueError(f'Invalid tile count for {name}')
     alpha = None

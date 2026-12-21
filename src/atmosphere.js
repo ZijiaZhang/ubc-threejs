@@ -62,9 +62,9 @@ const air = rays + solarShader + /* glsl */`
 
 const temporal = rays + /* glsl */`
   uniform sampler2D hdr, atmosphere, history;
-  uniform float historyValid;
+  uniform float historyWeight;
   uniform mat4 previous;
-  uniform vec2 invSize, jitterDelta;
+  uniform vec2 invSize, jitterDelta, sampleOffset;
   uniform vec2 depthRange;
   // Blend only rays that reach a similar depth, especially beside trunks.
   vec3 upsample(float metres) {
@@ -102,23 +102,48 @@ const temporal = rays + /* glsl */`
       9.*smoothstep(.999974,.999993,towards)+1.25*pow(towards,420.));
     vec3 c=radianceAt(uv0);
     vec3 now=c+L;
-    vec4 prior=previous*vec4(eye+v,1.);
-    vec2 uv=prior.xy/prior.w*.5+.5-jitterDelta;
-    if (historyValid>.5 && prior.w>0. && all(lessThan(abs(uv-.5),vec2(.4998)))) {
-      vec4 old=texture2D(history,uv);
-      vec3 lo=opponent(c),hi=lo;
-      for(int i=0;i<4;i++) {
-        vec2 e=i<2?vec2(invSize.x,0.):vec2(0.,invSize.y);
-        vec3 n=opponent(radianceAt(uv0+((i%2)==0?e:-e)));
-        lo=min(lo,n); hi=max(hi,n);
+    // The history lives on the unjittered pixel grid. Work relative to the
+    // current eye so far-away world coordinates do not create false motion.
+    vec4 prior=previous*vec4(v,1.);
+    if (historyWeight>0. && prior.w>0.) {
+      vec2 uv=prior.xy/prior.w*.5+.5-jitterDelta;
+      vec2 edge=min(uv,1.-uv);
+      if (all(greaterThanEqual(edge,vec2(0.)))) {
+        float travel=length((uv-uv0)/invSize);
+        float moving=smoothstep(.025,.85,travel);
+        vec4 old=texture2D(history,mix(uv0,uv,smoothstep(.002,.05,travel)));
+        float blend=historyWeight;
+        vec3 retained=old.rgb;
+        if (moving>0.) {
+          // A moving silhouette may expose a new surface. Limit the previous
+          // colour to this neighbourhood, then reject mismatched depths.
+          vec3 lo=opponent(c),hi=lo;
+          for(int i=0;i<4;i++) {
+            vec2 e=i<2?vec2(invSize.x,0.):vec2(0.,invSize.y);
+            vec3 n=opponent(radianceAt(uv0+((i%2)==0?e:-e)));
+            lo=min(lo,n); hi=max(hi,n);
+          }
+          vec3 margin=(hi-lo)*.06+vec3(.002)+L.g*.20;
+          vec3 limited=rgb(clamp(opponent(old.rgb-L),lo-margin,hi+margin))+L;
+          float dz=abs(old.a-prior.w)/(.06+.036*prior.w);
+          float confidence=1.-smoothstep(.3,1.,dz);
+          float fast=smoothstep(1.,14.,travel);
+          float clipWeight=smoothstep(.025,.42,travel);
+          retained=mix(retained,max(vec3(0.),limited),clipWeight);
+          float movingWeight=mix(.82,.54,fast)*mix(.38,1.,confidence);
+          blend=mix(blend,min(blend,movingWeight),moving);
+          // Reconstruct the centre of the pixel when a moving edge needs
+          // fresh colour. A rejected sample should not show the raw jitter.
+          float rebuild=moving*(.42+.55*(1.-confidence));
+          now=mix(c,radianceAt(uv0-sampleOffset),rebuild)+L;
+        }
+        // At rest jitter deliberately samples both sides of a leaf or a
+        // window mullion. Integrate that coverage including sky scattering,
+        // even if the depth toggles between a few metres and infinity.
+        // Compress highlights during the blend to tame single bright taps.
+        vec3 result=mix(sqrt(max(now,vec3(0.))),sqrt(max(retained,vec3(0.))),blend);
+        now=result*result;
       }
-      vec3 margin=(hi-lo)*.075+vec3(.003)+L.g*.26;
-      vec3 priorColor=rgb(clamp(opponent(old.rgb-L),lo-margin,hi+margin))+L;
-      float motion=smoothstep(1.,18.,length((uv-uv0)/invSize));
-      float dz=abs(old.a-prior.w)/(.06+.036*prior.w);
-      float confidence=1.-smoothstep(.3,1.,dz);
-      float blend=mix(.84,.56,motion)*confidence;
-      now=mix(now,max(vec3(0.),priorColor),blend);
     }
     float axial=1./mix(depthRange.x,depthRange.y,depth);
     gl_FragColor=vec4(now,axial);
@@ -159,6 +184,7 @@ export class Atmosphere extends Pass {
     this.fog=target();
     this.phase=0;
     this.offset=new T.Vector2();
+    this.lastVP=new T.Matrix4();
     const u=this.u={};
     for(const name of ['hdr','history','image','lastReading','sceneZ','solarDepth','reading'])
       u[name]={value:null};
@@ -169,8 +195,9 @@ export class Atmosphere extends Pass {
       nearAtlas:{value:sun.shadow.getMatrix(0)},farAtlas:{value:sun.shadow.getMatrix(1)},
       unproject:{value:new T.Matrix4()}, previous:{value:new T.Matrix4()},
       invSize:{value:new T.Vector2()},atmosphere:{value:this.fog.texture},
-      phase:{value:0},dt:{value:0},late:{value:0},dark:{value:0},valid:{value:0},historyValid:{value:0},
+      phase:{value:0},dt:{value:0},late:{value:0},dark:{value:0},valid:{value:0},historyWeight:{value:0},
       depthRange:{value:new T.Vector2(1/camera.near,1/camera.far)},jitterDelta:{value:new T.Vector2()},
+      sampleOffset:{value:new T.Vector2()},
     });
     this.air=program(u,air);
     this.resolve=program(u,temporal);
@@ -197,7 +224,7 @@ export class Atmosphere extends Pass {
     this.resetHistory();
   }
   resetHistory() {
-    this.u.historyValid.value=0;
+    this.u.historyWeight.value=0;
     this.u.jitterDelta.value.set(0,0);
     this.u.phase.value=0;
     this.phase=0;
@@ -219,6 +246,7 @@ export class Atmosphere extends Pass {
     p.elements[9]+=([2,5,0,6,3,7,1,4][i]-3.5)*.225*size.y;
     this.u.jitterDelta.value.set(p.elements[8],p.elements[9]).sub(this.offset).multiplyScalar(.5);
     this.offset.set(p.elements[8],p.elements[9]);
+    this.u.sampleOffset.value.copy(this.offset).multiplyScalar(.5);
     this.camera.projectionMatrixInverse.copy(p).invert();
   }
   render(renderer, write, read, dt) {
@@ -230,6 +258,7 @@ export class Atmosphere extends Pass {
     u.cascadeEnd.value=split-.05*(split-near);
     camera.getWorldDirection(u.viewForward.value);
     u.unproject.value.copy(camera.matrixWorld).setPosition(0,0,0).multiply(camera.projectionMatrixInverse);
+    u.previous.value.makeTranslation(camera.position).premultiply(this.lastVP);
     u.hdr.value=read.texture;
     u.sceneZ.value=this.ao.beautyRenderTarget.depthTexture;
     u.fixedLighting.value=!this.sun.castShadow;
@@ -251,8 +280,9 @@ export class Atmosphere extends Pass {
     this.copy.render(renderer);
     this.readings.reverse();
     this.history.reverse();
-    u.previous.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    this.lastVP.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     u.valid.value=1;
-    u.historyValid.value=this.temporal ? 1 : 0;
+    // Give the first samples equal weight, then keep a bounded history.
+    u.historyWeight.value=this.temporal ? Math.min(.95,this.phase/(this.phase+1)) : 0;
   }
 }

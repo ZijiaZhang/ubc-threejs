@@ -1,4 +1,5 @@
 import { inside } from './walk.js';
+import { suggested } from './destinations.js';
 
 const $ = id=>document.getElementById(id);
 const distance = (a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -51,7 +52,8 @@ function mark(ctx,x,y,yaw,size) {
 
 export function atlas(data,view,walls,go) {
   const dialog=$('atlas'), plan=$('plan'), mini=$('mini'), search=$('search');
-  const {buildings,places,paths}=data;
+  const {buildings,places:allPlaces,paths}=data;
+  const places=allPlaces.filter(p=>suggested(p.name));
   let chosen,hover,current,transform,drawn;
   let mx=Infinity,mz=Infinity,heading=Infinity;
   const miniMap=document.createElement('canvas');
@@ -146,8 +148,8 @@ export function atlas(data,view,walls,go) {
     // Use the measured public approach when a building has a curated view.
     const approach = {IBLC:3,KLIB:4,CHAN:6,MOA:7,NITO:8,NEST:9,BOOK:10,
       TRAN:11,BETY:12,MAR3:13,ORCH:14,ACOM:15,STAD:16,BOT1:17,CLCK:20};
-    if (places[approach[p.code]]) {
-      const {x,z,yaw,pitch} = places[approach[p.code]];
+    if (allPlaces[approach[p.code]]) {
+      const {x,z,yaw,pitch} = allPlaces[approach[p.code]];
       return go({...p,x,z,yaw,pitch});
     }
     let best=Infinity, point;

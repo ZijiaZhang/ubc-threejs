@@ -147,12 +147,10 @@ export function daylight(scene, camera, renderer) {
     reflection.map.value = face ? previous : probe.texture;
     reflection.ready.value = reflection.map.value ? 1 : 0;
   }
-  function invalidate(probeToo = false) {
+  function invalidate(probeToo = false, resetHistory = probeToo) {
     renderer.shadowMap.needsUpdate = !fixed;
-    if (probeToo) {
-      refreshProbe = true;
-      post.reset();
-    }
+    if (probeToo) refreshProbe = true;
+    if (resetHistory) post.reset();
   }
   async function mode(key,point,full) {
     if (full && fixed?.key===key) return;

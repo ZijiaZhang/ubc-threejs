@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import {copyFileSync,existsSync,mkdirSync,readFileSync,statSync} from 'node:fs'
 import {dirname,join,resolve} from 'node:path'
+import {GROUND_PAGES} from '../../src/field-pages.js'
 
 const root=resolve('test-results/modular')
 const stage=join(root,'stage/public')
@@ -57,6 +58,12 @@ for(const [key] of garden.cells) save('beds/'+key+'.bin')
 for(const i of garden.models.keys()) for(const kind of ['m','v']) save('beds/'+kind+i+'.bin')
 const field=read('finishes/field/index.json')
 save('finishes/field/index.json')
+for (const key of ['sun','gold','night','sky']) {
+  for (let y=0;y<32;y++) for(let x=0;x<8;x++) {
+    const file=key+'-'+x+'-'+y+'.webp'
+    save('finishes/ground-detail/'+file,undefined,resolve('test-results/ground-5/packed'),file)
+  }
+}
 save('finishes/street-lamps.json',undefined,join(root,'raw'))
 save('finishes/lamp-depth.bin',undefined,join(root,'raw'))
 for(const meta of ['gi','surface','walls']) save('finishes/'+meta+'.json',undefined,join(root,'raw'))
@@ -64,7 +71,7 @@ for(const time of Object.keys(field.gi.lights)){
   const savePage=key=>save('finishes/field/'+time+'-'+key+'.bin')
   savePage('base')
   for(let i=0;i<16;i++) savePage('g'+i)
-  for(let i=0;i<16*field.ground.tiles;i++) savePage('p'+i)
+  for(let i=0;i<GROUND_PAGES;i++) savePage('p'+i)
   for(const {name} of field.facades) savePage(name)
 }
 // Only include pages in this release's index. Older bakes and debug

@@ -8,15 +8,18 @@ import numpy as np
 from embreex.rtcore_scene import EmbreeScene
 from scipy.ndimage import gaussian_filter
 if __package__:
-    from .bounce import W, H, RAW, LIGHTS, BOUNCES, radiance_range, log, mesh, terrain, occluders, sunlight
+    from .bounce import W as PROBE_WIDTH, H, RAW, LIGHTS, BOUNCES, radiance_range, log, mesh, terrain, occluders, sunlight
     from .transport import DiffuseTransport
 else:
-    from bounce import W, H, RAW, LIGHTS, BOUNCES, radiance_range, log, mesh, terrain, occluders, sunlight
+    from bounce import W as PROBE_WIDTH, H, RAW, LIGHTS, BOUNCES, radiance_range, log, mesh, terrain, occluders, sunlight
     from transport import DiffuseTransport
 
-# Four array slices share the campus field's sampler, including a one-row
+# Each of five bands is five pages wide (other atlases use four).
+# Preserve the old 307.2 m by 1432 m area and its original origin at a
+# finer 16 cm pitch. The array shares the campus field's sampler and a one-row
 # overlap on both sides so bilinear filtering is continuous at each join.
-TILES, STEP = 4, .2
+W = PROBE_WIDTH//4*5
+TILES, STEP = 5, .16
 ROWS = (H - 2) * TILES
 LEFT, SOUTH = -138., -1000.
 A, B = .88294759, .46947156
@@ -102,7 +105,7 @@ def bake(bounces=BOUNCES, dest=RAW/'finishes', *, gold_only=False):
         packed = gzip.compress(data,compresslevel=4,mtime=0)
         (dest/(key+'-ground.bin')).write_bytes(packed)
         log(key,len(packed),'bytes',np.mean(pix,axis=(0,1)))
-    info = dict(tiles=TILES,step=STEP,origin=[LEFT,SOUTH],samples=COUNT,lights=LIGHTS,bounces=bounces)
+    info = dict(tiles=TILES,width=W,step=STEP,origin=[LEFT,SOUTH],samples=COUNT,lights=LIGHTS,bounces=bounces)
     (dest/'surface.json').write_text(json.dumps(info)+'\n')
 
 

@@ -129,6 +129,10 @@ def sample(mat):
         return _OVERRIDES[name]
     finish = re.sub('[^a-z]+', ' ', name.rsplit('|', 1)[-1]).strip()
     linear, metal, tr = _source(mat)
+    if name in ('kaiser | white concrete paint', 'kaiser | red concrete paint'):
+        # The Engineers' Cairn is painted off-white and red. Keep the two
+        # authored paint values distinct from the muted facade palette.
+        return (*map(_srgb, linear), 4)
     kind = _kind(name, finish, metal, tr)
     if _default(linear):
         linear = ((.29,.27,.24), (.04,.08,.11), (.22,.23,.23),

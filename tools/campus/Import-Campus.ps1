@@ -52,6 +52,8 @@ try {
     Invoke-CampusTool $Python @('-B','-u','tools/campus/lamps.py')
     Invoke-CampusTool $Python @('-B','-u','tools/campus/lamp_depth.py')
     Invoke-CampusTool $Python @('-B','-u','tools/campus/bake_light.py')
+    Invoke-CampusTool $Python @('-B','-u','tools/campus/ground_detail.py')
+    Invoke-CampusTool $Python @('-B','-u','tools/campus/pack_ground_detail.py')
     Push-Location "$temp/stage"
     try {
         $tools = Join-Path $root 'tools'

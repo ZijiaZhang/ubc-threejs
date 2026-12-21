@@ -22,10 +22,13 @@ npm run test:display
 npm run test:ios
 ```
 
-导入先在 `test-results/modular` 生成原始数据、日间、20:15 和 22:30 三套四反弹光照及分包。`lamps.py` 从街具网格中提取灯位，`lamp_depth.py` 预计算每盏灯向下半球的 128 × 128 遮挡深度。更换灯具、建筑或植被后需重新导出并更新相应数据。光照复核命令为 `python tools/campus/bake_light.py --verify`。打包时逐字节检查地面、植被、建筑和光照。安装前会保留上一次的中间目录。安装时会把原有网页资源移到 `test-results/before-时间戳`，仅切换本次重建的目录和索引。
+导入先在 `test-results/modular` 生成原始数据、日间、20:15 和 22:30 三套四反弹光照及分包。`lamps.py` 从街具网格中提取灯位，`lamp_depth.py` 预计算每盏灯向下半球的 128 × 128 遮挡深度。更换灯具、建筑或植被后需重新导出并更新相应数据。光照复核命令为 `python tools/campus/bake_light.py --verify`。打包时逐字节检查地面、植被、建筑和无损光照数据。安装前会保留上一次的中间目录。安装时会把原有网页资源移到 `test-results/before-时间戳`，仅切换本次重建的目录和索引。
 
 全烘焙所需的附加资源由导入脚本在装配前生成。保留本次导出的 `test-results/modular/raw` 后，也可以在仓库根目录独立重算。
 
+- 全校间接光探针的水平间距为 1.7 × 1.9 米。Main Mall 的 16 厘米地面层每像素使用 48 条光线。打包时将平方根编码后的通道值取到最近的 3 的倍数，最大误差为一个色阶。
+- `python -B tools/campus/ground_detail.py` 在同一范围生成 5 厘米近景光照，每时段有效区域为 6,144 × 28,640 像素。每像素追踪 6 条光线，每个 3 × 3 邻域交错采集 54 个方向，使用四次漫反射和空间滤波。加 `--verify` 校验两个像素的相邻边界和三个时段的天空遮挡。
+- `python -B tools/campus/pack_ground_detail.py` 输出 8 × 32 组 WebP 分块到 `test-results/ground-5/packed`。每组包括三套 RGB 辐照度和一套共享天空遮挡。网页只请求当前时段和遮挡，解码后将四个小页写入已有纹理数组。
 - `python -B tools/campus/sun_atlas.py` 为三个时段生成太阳方向的可见性图，检查相邻分块的边界。追加 `--verify` 可只做校验。
 - `node tools/bake-sky.mjs` 按表面朝向预积分天空与方向光照度。默认读取已发布的光照索引。改变时段或亮度时需和 `src/light.js` 一起更新。
 - `python -B tools/campus/bake_lamps.py` 使用地形、路灯位置和遮挡深度生成分层灯光场。入口灯坐标来自 `src/entrances.js`。

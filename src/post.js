@@ -14,6 +14,15 @@ import { mobile } from './device.js'
 export function postProcessing(renderer,scene,camera,sun,floating) {
   let composer, daylight, simple, atmosphere, smaa, fxaa, advanced, direct
   let mode, w, h
+  // Fit the shadow cascades to the walking camera, independent of the
+  // temporal sample that happened to trigger a shadow update.
+  const stableView=Object.create(camera)
+  stableView.projectionMatrixInverse=new T.Matrix4()
+  const fit=sun.shadow.updateMatrices
+  sun.shadow.updateMatrices=function(light,view) {
+    const jittered=view===camera && advanced && atmosphere?.temporal
+    return fit.call(this,light,jittered ? stableView : view)
+  }
   function configure(high,aa,width,height) {
     const rich=high && floating
     if (mode===aa && advanced===rich && w===width && h===height) return
@@ -69,6 +78,7 @@ export function postProcessing(renderer,scene,camera,sun,floating) {
     draw() {
       if (direct) return renderer.render(scene,camera)
       if (!advanced) return composer.render()
+      if (atmosphere.temporal) stableView.projectionMatrixInverse.copy(camera.projectionMatrixInverse)
       atmosphere.start()
       try {composer.render()} finally {camera.updateProjectionMatrix()}
     },

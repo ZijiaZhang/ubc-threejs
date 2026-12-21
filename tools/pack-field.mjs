@@ -6,7 +6,8 @@ import { readFileSync as read, writeFileSync as write, mkdirSync } from 'node:fs
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { restoreTile } from '../src/tile-codec.js';
-import { W,H,WIDTH,HEIGHT,STRIDE,PAGE,COLS,CELLS,GROUND,WALL,DEPTH,BASE,
+import { W,H,WIDTH,HEIGHT,STRIDE,PAGE,CELLS,GROUND,WALL,DEPTH,BASE,
+         GROUND_WIDTH,GROUND_BANDS,BAND_PAGES,
          allocate,install,decode } from '../src/field-pages.js';
 
 const input=process.argv[2] || 'public/finishes';
@@ -19,7 +20,8 @@ const gi=meta('gi'), ground=meta('surface'), walls=meta('walls');
 assert.deepEqual(Object.keys(gi.lights),['sun','gold','night']);
 assert.equal(gi.bounces,4);
 const buildings=JSON.parse(read('public/buildings/index.json'));
-assert.deepEqual([gi.width,gi.height,ground.tiles,walls.tiles],[WIDTH,HEIGHT,4,2]);
+assert.deepEqual([gi.width,gi.height,ground.width,ground.tiles,walls.tiles],
+                 [WIDTH,HEIGHT,GROUND_WIDTH,GROUND_BANDS,2]);
 for (const plan of [ground,walls]) {
   assert.deepEqual(plan.lights,gi.lights);
   assert.equal(plan.bounces,gi.bounces);
@@ -51,7 +53,7 @@ function wallEntry([uid,faces],i) {
 }
 
 const facades=Object.entries(walls.faces).map(wallEntry);
-const plane=WIDTH*HEIGHT*4, depth=load('wall-depth');
+const plane=WIDTH*HEIGHT*4, bandBytes=GROUND_WIDTH*HEIGHT*4, depth=load('wall-depth');
 assert.equal(depth.length,plane);
 
 function encode(bytes) {
@@ -70,7 +72,8 @@ function encode(bytes) {
 // Duplicate one texel from each neighbour. Linear filtering is therefore
 // identical to the original even if only one side has arrived so far.
 function tile(bytes,index,width=WIDTH,height=HEIGHT) {
-  const x0=index%COLS*W-1,y0=(index>>2)*H-1;
+  const cols=width/W;
+  const x0=index%cols*W-1,y0=Math.floor(index/cols)*H-1;
   const out=Buffer.allocUnsafe(PAGE);
   for (let y=0;y<H+2;y++) {
     const row=Math.min(height-1,Math.max(0,y0+y))*width;
@@ -123,34 +126,48 @@ for (const key of Object.keys(gi.lights)) {
   }
   const upperLower=load(key+'-gi'), pavement=load(key+'-ground'), sides=load(key+'-wall');
   assert.equal(upperLower.length,2*plane);
-  assert.equal(pavement.length,ground.tiles*plane);
+  assert.equal(pavement.length,ground.tiles*bandBytes);
+  // The 16 cm fallback is sqrt encoded. Limit rounding error to one byte level.
+  for(let i=0;i<pavement.length;i++) pavement[i]=Math.round(pavement[i]/3)*3;
   assert.equal(sides.length,walls.tiles*plane);
   const upper=upperLower.subarray(0,plane), lower=upperLower.subarray(plane);
   save({name:'base',page:BASE},Buffer.concat([fallback(upper),fallback(lower)]));
   for (let i=0;i<CELLS;i++)
     save({name:'g'+i,page:i},Buffer.concat([tile(upper,i),tile(lower,i)]));
   for (let band=0;band<ground.tiles;band++) {
-    const src=pavement.subarray(band*plane,(band+1)*plane);
-    for (let i=0;i<CELLS;i++) {
-      const n=i+band*CELLS;
-      save({name:'p'+n,page:GROUND+n},tile(src,i));
+    const offset=band*bandBytes;
+    const src=pavement.subarray(offset,offset+bandBytes);
+    if (band) {
+      const seam=2*GROUND_WIDTH*4;
+      assert(src.subarray(0,seam).equals(pavement.subarray(offset-seam,offset)),
+        key+' ground seam '+band);
+    }
+    for (let i=0;i<BAND_PAGES;i++) {
+      const n=i+band*BAND_PAGES;
+      save({name:'p'+n,page:GROUND+n},tile(src,i,GROUND_WIDTH));
     }
   }
   for (const entry of facades) save(entry,wallPacket(sides,entry));
 
-  // Verify all nine full-size layers byte for byte, including empty areas.
-  const original=Buffer.concat([upperLower,pavement,sides,depth]);
-  assert.equal(original.length,9*plane);
-  for (let i=0;i<BASE;i++) {
-    const x=i%COLS*W,y=((i%CELLS)>>2)*H;
-    for (let row=0;row<H;row++) {
-      const p=i*PAGE+(row+1)*STRIDE+4;
-      const q=Math.floor(i/CELLS)*plane+((y+row)*WIDTH+x)*4;
-      const src=original.subarray(q,q+4*W);
-      assert(src.equals(data.subarray(p,p+4*W)),key+' mismatch page '+i+' row '+row);
+  // Compare decoded, scattered pixels with every row of the original
+  // planes. Ground bands have a wider stride than the other planes.
+  function verify(src,first,width) {
+    for (let y=0;y<src.length/(4*width);y++) {
+      const page=first+Math.floor(y/H)*(width/W);
+      for (let x=0;x<width;x+=W) {
+        const i=page+x/W;
+        const p=i*PAGE+(y%H+1)*STRIDE+4;
+        const q=(y*width+x)*4;
+        assert(src.subarray(q,q+4*W).equals(data.subarray(p,p+4*W)),
+          key+' mismatch page '+i+' row '+y);
+      }
     }
   }
-  console.log(key, 'verified',original.length,'bytes in 9 original planes, packed',total);
+  verify(upperLower,0,WIDTH);
+  verify(pavement,GROUND,GROUND_WIDTH);
+  verify(sides,WALL,WIDTH);
+  verify(depth,DEPTH,WIDTH);
+  console.log(key, 'verified',BASE*W*H*4,'raw bytes, packed',total);
 }
 
 write(join(output,'index.json'),JSON.stringify({gi,ground,axes:walls.axes,step:walls.step,facades}));

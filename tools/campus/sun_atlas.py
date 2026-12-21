@@ -2,10 +2,12 @@
 
 From the repository root: python -B tools/campus/sun_atlas.py
 Run with --verify to check an existing atlas, including its tile overlaps.
-No active WebGL scene, render target or deployed file is required.
+Use --patch X Y Z R to update a changed region in an existing offline bake.
+Coordinates and radius are expressed in world metres. Enclose both meshes,
+including any removed parts, within the sphere. Run a full bake if the
+map extent, lighting directions, or levels of detail have changed.
 """
 from concurrent.futures import ThreadPoolExecutor
-from itertools import islice
 from pathlib import Path
 import argparse
 import gzip
@@ -24,10 +26,11 @@ else:
 OUT = b.ROOT / 'test-results/sun-atlas/production'
 TILE, BORDER = 512, 2
 SPAN = TILE - 2*BORDER
-OFFSET, SCALE = 16, 250
-STEPS = (1.6, .4, .1)
+# Quantizing height to 2 cm keeps error below the 14 mm receiver bias.
+OFFSET, SCALE = 16, 50
+STEPS = (1.28, .32, .10, .05)
 CEILING = 230.
-BUDGET = 178_000_000
+BUDGET = 209_000_000
 
 
 def axes(azimuth, elevation):
@@ -37,32 +40,45 @@ def axes(azimuth, elevation):
     return np.stack((u, np.cross(u, d), d))
 
 
-def solid():
-    # Keep the same transparent-glass exclusions and detailed Main Mall oak
-    # triangles as the indirect bake. Upgrade all distant facades, and add
-    # the smaller prop tiers (these are disjoint, not duplicate meshes).
-    yield from b.terrain()
-    rows = json.loads((b.RAW/'buildings/index.json').read_bytes())
+def solid(visible=None):
+    """Opaque geometry, optionally restricted to objects intersecting a patch."""
+    if __package__:
+        from .oak_occluders import mall_meshes, planting
+    else:
+        from oak_occluders import mall_meshes, planting
+    for v,f,_ in b.terrain():
+        if visible is None or visible(v.min(axis=0),v.max(axis=0)):
+            yield v,f
+    # All detailed facades, using the same clear-glazing exclusions as GI.
+    for row in json.loads((b.RAW/'buildings/index.json').read_bytes()):
+        origin = np.float32(row['origin'])
+        if visible:
+            lo,hi = np.array(row['bounds']).reshape(2,3)+origin
+            if not visible(lo,hi):
+                continue
+        v,f,_ = b.opaque_building(row,True)
+        yield v+origin,f
     props = json.loads((b.RAW/'props/index.json').read_bytes())
-    oak = json.loads((b.RAW/'trees/mall.json').read_bytes())
-    end = len(rows) + sum(t[0] == 0 for t in props) + len(oak)
-    # Do not include the indirect bake's ellipsoids. Use real alpha cards
-    # below, so branches and gaps in a crown survive in the hard shadow.
-    for i, item in enumerate(islice(b.occluders(), end)):
-        if i < len(rows) and not b.detailed_facade(rows[i]):
-            v, f, c = b.opaque_building(rows[i], True)
-            item = v + np.float32(rows[i]['origin']), f, c
-        yield item[:2]
-    for tier, i, j, *_ in props:
-        if tier:
-            yield b.unpack(b.RAW/'props'/f'{tier}_{i}_{j}.bin', props=True)[:2]
+    for tier,i,j,left,top,right,bottom,*_ in props:
+        if visible and not visible([left,-OFFSET,top],[right,CEILING,bottom]):
+            continue
+        yield b.unpack(b.RAW/'props'/f'{tier}_{i}_{j}.bin', props=True)[:2]
+    # Use actual triangles for mall oaks. Other foliage is sampled from its
+    # alpha cards in leaf_depth, without the indirect bake's ellipsoids.
+    sites, roots, _ = planting(b.RAW/'trees')
+    if visible:
+        sites = [site for site in sites if visible(roots[site[0]]-max(site[1:3])*2,
+                                                   roots[site[0]]+max(site[1:3])*2)]
+    if sites:
+        for v,f,_ in mall_meshes(sites,roots):
+            if visible is None or visible(v.min(axis=0),v.max(axis=0)):
+                yield v,f
 
 
-def build_world(bases):
+def build_world(bases,visible=None):
     bounds = {k: np.array([[np.inf, np.inf], [-np.inf, -np.inf]]) for k in bases}
     def objects():
-        for item in solid():
-            v,f = item[:2]
+        for v,f in solid(visible):
             if not len(f):
                 continue
             if np.min(v[:,1]) <= -OFFSET or np.max(v[:,1]) >= CEILING:
@@ -124,7 +140,7 @@ def foliage(items, basis, origin, step):
         frame = np.floor(angle*(4/np.pi)+.5).astype('i4') % 8
         lo = np.floor((uv-.5*size-BORDER)/SPAN).astype('i4')
         hi = np.floor((uv+.5*size+BORDER)/SPAN).astype('i4')
-        # A few large mature trees span more than one 50.8 m tile.
+        # A few large mature trees span more than one detail tile.
         dx_max,dy_max = (hi-lo).max(axis=0)
         records = np.column_stack((uv,size,y,frame))
         for dy in range(dy_max+1):
@@ -210,40 +226,45 @@ def decode(path, width=TILE):
     q = np.frombuffer(gzip.decompress(path.read_bytes()),'<u2').reshape(-1,width)
     return np.cumsum(q,axis=1,dtype='u2')
 
+
 def focus_points():
-    """Prioritize Main Mall and entrances before progressively wider streets."""
+    """Keep all original starting locations and both rows of Main Mall oaks."""
+    if __package__:
+        from .oak_occluders import planting
+    else:
+        from oak_occluders import planting
+    sites, roots, _ = planting(b.RAW/'trees')
+    oaks = roots[[site[0] for site in sites]]
+    # Use the surveyed planting extent, not the whole north-south map.
+    z = np.arange(oaks[:,2].min()-90, oaks[:,2].max()+8, 8.)
+    mall = np.column_stack((z*.532-50, np.full(len(z),90.), z))
     data = json.loads((b.ROOT/'public/places.json').read_bytes())
-    z = np.arange(-550,1050,16.)
-    mall = np.column_stack((z*.532-50,z))
-    places = np.float64([[p['x'],p['z']] for p in data['places']])
-    roads = []
-    for line in data['roads']+data['paths']:
-        a = np.float64(line)
-        if len(a)<2:
-            continue
-        count = np.ceil(np.linalg.norm(np.diff(a,axis=0),axis=1)/28).astype('i4')
-        for i,n in enumerate(count):
-            if n:
-                roads.append(np.linspace(a[i],a[i+1],n,endpoint=False))
-    streets = np.concatenate(roads)
-    streets = streets[np.argsort(np.linalg.norm(streets,axis=1))]
-    return mall,places,streets
+    # Menu shortcuts are separate from the list of areas receiving light.
+    places = np.float64([[p['x'], 86., p['z']] for p in data['places']])
+    kaiser = np.array([[268.64, 92., 498.91]])
+    return np.vstack((kaiser, mall, oaks, places))
 
 
-def priorities(basis,origin):
-    mall,places,streets = focus_points()
-    ordered = {}
-    for points,radius,heights in [(mall,1,[85,110]),(places,1,[85,115]),
-                                    (mall,2,[85]),(streets,0,[85,60,115]),
-                                    (streets,1,[85,55,110])]:
-        projected = np.vstack([np.column_stack((points[:,0],np.full(len(points),y),
-                               points[:,1])) @ basis[:2].T for y in heights])
-        tiles = np.floor((projected-origin)/(STEPS[2]*SPAN)).astype('i4')
-        for x,y in tiles.tolist():
-            for dx in range(-radius,radius+1):
-                for dy in range(-radius,radius+1):
-                    ordered.setdefault((x+dx,y+dy),None)
-    return list(ordered)
+def priorities(points,basis,origin,step):
+    """Rank light-space squares by distance to the nearest central walkway."""
+    # Include nearby upper facades and tree crowns, not just the ground.
+    uv = (points @ basis[:2].T-origin) / (step*SPAN)
+    tops = uv + 18*basis[:2,1]/(step*SPAN)
+    anchors = np.vstack((uv,tops))
+    # One extra cell accounts for the far corner crossing a tile boundary.
+    radius = 100
+    n = math.ceil(radius/(step*SPAN))+1
+    candidates = {}
+    cells = np.floor(anchors).astype('i4')
+    for i in range(-n,n+1):
+        for j in range(-n,n+1):
+            xy = cells + [i,j]
+            gap = np.maximum(0,np.abs(xy+.5-anchors)-.5)
+            distance = np.linalg.norm(gap,axis=1)*(step*SPAN)
+            for (x,y),d in zip(xy.tolist(),distance):
+                if d<=radius and d<candidates.get((x,y),math.inf):
+                    candidates[x,y] = d
+    return candidates
 
 
 def bake(folder,workers):
@@ -253,20 +274,32 @@ def bake(folder,workers):
     items = list(plants())
     lights = {}
     index = dict(tile=TILE,border=BORDER,scale=SCALE,offset=OFFSET,lights=lights)
+    points = focus_points()
     tasks = {}
+    streets = {}
+    # Preserve the complete footprint of the first 10 cm release, including
+    # outlying routes. Pin to its physical grid even if the base gets finer.
+    previous = b.ROOT/'public/finishes/solar/index.json'
+    old = json.loads(previous.read_bytes())['lights'] if previous.exists() else {}
     used = 0
     for key,basis in bases.items():
         (folder/key).mkdir(exist_ok=True)
         lo,hi = bounds[key]
-        origin = np.floor((lo-32)/STEPS[0])*STEPS[0]
+        origin = np.floor((lo-32)/1.6)*1.6
         width,height = np.ceil((hi+32-origin)/STEPS[0]).astype(int).tolist()
-        if width>4096 or height>2560:
+        if width>5120 or height>3200:
             raise ValueError(f'{key} base too large: {width} x {height}')
         u,v,d = basis.tolist()
         base = dict(width=width,height=height,step=STEPS[0])
         levels = [dict(step=step,tiles=[]) for step in STEPS[1:]]
         lights[key] = dict(u=u,v=v,d=d,origin=origin.tolist(),base=base,levels=levels)
-        tasks[key] = priorities(basis,origin)
+        tasks[key] = priorities(points,basis,origin,STEPS[3])
+        prior = old.get(key)
+        if prior and prior['origin']==origin.tolist() and prior['levels'][1]['step']==STEPS[2]:
+            streets[key] = [tuple(tile) for tile in prior['levels'][1]['tiles']]
+        else:
+            rank = priorities(points,basis,origin,STEPS[2])
+            streets[key] = sorted(rank,key=rank.get)[:540]
         b.log(key,base,'origin',origin,'HD candidates',len(tasks[key]))
     with ThreadPoolExecutor(workers) as pool:
         medium = {}
@@ -289,18 +322,19 @@ def bake(folder,workers):
                            for x in range(math.ceil(4*w/SPAN))
                            if raster[max(0,y*127-1):y*127+128,max(0,x*127-1):x*127+128].any()]
             b.log(key,'base bytes',len(payload),'medium tiles',len(medium[key]))
-        for level,by_key in enumerate((medium,tasks)):
+        for level,by_key in enumerate((medium,streets,tasks)):
             step = STEPS[level+1]
             layers = {}
             for key,basis in bases.items():
                 layers[key] = foliage(items,basis,np.array(lights[key]['origin']),step)
-            order = [(key,by_key[key][i]) for i in range(max(map(len,by_key.values())))
-                     for key in bases if i<len(by_key[key])]
+            order = [(key,xy) for key in bases for xy in by_key[key]]
+            # Rank the finest pages across all directions by distance.
+            if level == 2:
+                order.sort(key=lambda job: by_key[job[0]][job[1]])
             def render_detail(job):
                 key,xy = job
                 image = depth(world,bases[key],np.array(lights[key]['origin']),xy,step,layers[key])
                 return job, encode(image) if image.any() else None
-            # Bake the same street for all three presets before moving on.
             # Only schedule small batches to respect a hard transfer budget.
             for start in range(0,len(order),workers*3):
                 for (key,xy),payload in pool.map(render_detail,order[start:start+workers*3]):
@@ -316,6 +350,73 @@ def bake(folder,workers):
             b.log('finished level',level,used,'bytes')
     (folder/'index.json').write_text(json.dumps(index,separators=(',',':')))
     b.log('baked',used,'bytes')
+
+
+def patch(folder, region):
+    """Recast a changed object's light-space footprint in an existing bake.
+
+    Region is an enclosing sphere in metres containing both the old and new
+    mesh. This includes distant receivers of long evening shadows and both
+    copies of every tile overlap. All other pixels remain bit exact.
+    """
+    meta = json.loads((folder/'index.json').read_bytes())
+    lights = meta['lights']
+    center,radius = np.array(region[:3]),region[3]
+    if not np.isfinite(region).all() or radius<=0 or meta['scale']!=SCALE or meta['offset']!=OFFSET:
+        raise ValueError('Expected positive radius and a current bake')
+    bases = {key:axes(*b.LIGHTS[key]) for key in lights}
+    for key,info in lights.items():
+        if not np.allclose([info['u'],info['v'],info['d']],bases[key]):
+            raise ValueError('Lighting directions changed, run a full bake')
+        if tuple(level['step'] for level in [info['base'],*info['levels']])!=STEPS:
+            raise ValueError('Resolution changed, run a full bake')
+    projection = np.stack([basis[:2] for basis in bases.values()])
+    def visible(lo,hi):
+        a,b = np.asarray(lo),np.asarray(hi)
+        gap = np.abs(projection @ ((a+b)*.5-center))
+        # Conservative AABB projection including partial coarse texels.
+        extent = np.abs(projection) @ ((b-a)*.5)
+        return np.any(np.all(gap<=extent+radius+STEPS[0],axis=1))
+    world,model,_ = build_world(bases,visible)
+    items = list(plants())
+    for key,info in lights.items():
+        basis = bases[key]
+        origin = np.array(info['origin'])
+        pos = basis[:2] @ center - origin
+        for level,entry in enumerate([info['base'],*info['levels']],-1):
+            step = entry['step']
+            left,bottom = np.floor((pos-radius)/step).astype(int)
+            right,top = np.ceil((pos+radius)/step).astype(int)
+            if level<0:
+                path = folder/key/'base.bin'
+                raster = decode(path,entry['width'])
+                left,bottom = max(0,left),max(0,bottom)
+                right,top = min(entry['width'],right),min(entry['height'],top)
+                grid = [(x,y) for x in range(left//SPAN,(right-1)//SPAN+1)
+                              for y in range(bottom//SPAN,(top-1)//SPAN+1)]
+            else:
+                grid = entry['tiles']
+            cards = None
+            for x,y in grid:
+                u,v = x*SPAN-BORDER,y*SPAN-BORDER
+                x0,x1 = max(u,left),min(u+TILE,right)
+                y0,y1 = max(v,bottom),min(v+TILE,top)
+                if x0>=x1 or y0>=y1:
+                    continue
+                if cards is None:
+                    cards = foliage(items,basis,origin,step)
+                image = depth(world,basis,origin,(x,y),step,cards)
+                section = np.s_[y0-v:y1-v,x0-u:x1-u]
+                if level<0:
+                    raster[y0:y1,x0:x1] = image[section]
+                else:
+                    path = folder/key/f'{level}-{x}-{y}.bin'
+                    tile = decode(path)
+                    tile[section] = image[section]
+                    path.write_bytes(encode(tile))
+                b.log('Patched',path)
+            if level<0:
+                path.write_bytes(encode(raster))
 
 
 def verify(folder):
@@ -341,7 +442,7 @@ def verify(folder):
                     assert np.array_equal(image[:n],edges[x,y-1][1]),path
                 edges[x,y] = (image[:,-n:].copy(),image[-n:].copy())
             b.log('Verified',name,entry['step'],len(edges),'tiles')
-    if total > 180000000:
+    if total > 210000000:
         raise ValueError(f'Atlas exceeds maximum size: {total}')
     b.log('Verified',total,'bytes')
 
@@ -350,8 +451,13 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,default=OUT)
     parser.add_argument('--workers',type=int,default=6)
-    parser.add_argument('--verify',action='store_true')
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument('--verify',action='store_true')
+    actions.add_argument('--patch',nargs=4,type=float,metavar=('X','Y','Z','R'),
+                         help='Recast a modified region in an existing bake')
     args = parser.parse_args()
-    if not args.verify:
+    if args.patch:
+        patch(args.output,args.patch)
+    elif not args.verify:
         bake(args.output,args.workers)
     verify(args.output)

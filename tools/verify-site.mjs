@@ -6,6 +6,7 @@ import { gunzipSync } from 'node:zlib'
 import { scanParts } from '../src/scan-parts.js'
 import { mobileMaps, mobileParts } from '../src/mobile-maps.js'
 import { oakParts } from '../src/oak-codec.js'
+import { GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES } from '../src/field-pages.js'
 
 const root=process.argv[2] || 'dist'
 const files=new Set()
@@ -66,6 +67,18 @@ for (const model of plants.models) {
 for (const part of oakParts) check('trees/red-oak/model/'+part+'.bin')
 
 const field=read('finishes/field/index.json')
+assert.deepEqual([field.ground.step,field.gi.step,field.gi.stepZ],[.16,1.7,1.9])
+for (const key of ['sun','gold','night','sky']) {
+  for (let y=0;y<32;y++) for(let x=0;x<8;x++) {
+    const file='finishes/ground-detail/'+key+'-'+x+'-'+y+'.webp'
+    check(file)
+    const bytes=readFileSync(root+'/'+file)
+    assert.equal(bytes.toString('ascii',8,16),'WEBPVP8 ',file)
+    assert.equal(bytes.readUInt16LE(26)&16383,772,file)
+    assert.equal(bytes.readUInt16LE(28)&16383,900,file)
+  }
+}
+assert.deepEqual([field.ground.width,field.ground.tiles],[GROUND_WIDTH,GROUND_BANDS])
 for(const key of ['sun','gold']) {
   check('finishes/'+key+'.json')
   check('finishes/'+key+'.bin')
@@ -89,7 +102,8 @@ for(const key of ['sun','gold','night']) {
   const {base,levels}=solar.lights[key]
   packet(path+'sky.bin',512*512*2)
   packet(path+'base.bin',base.width*base.height*2)
-  assert.deepEqual(levels.map(l=>l.step),[.4,.1])
+  assert.equal(base.step,1.28)
+  assert.deepEqual(levels.map(l=>l.step),[.32,.1,.05])
   for(const [i,{tiles}] of levels.entries()) {
     assert(tiles.length && new Set(tiles.map(t=>t.join('-'))).size===tiles.length)
     for(const [x,y] of tiles) check(path+i+'-'+x+'-'+y+'.bin')
@@ -99,7 +113,7 @@ for(const key of ['sun','gold','night']) {
   const prefix='finishes/field/'+key+'-'
   check(prefix+'base.bin')
   for (let i=0;i<16;i++) check(prefix+'g'+i+'.bin')
-  for (let i=0;i<16*field.ground.tiles;i++) check(prefix+'p'+i+'.bin')
+  for (let i=0;i<GROUND_PAGES;i++) check(prefix+'p'+i+'.bin')
   for (const facade of field.facades) check(prefix+facade.name+'.bin')
 }
 

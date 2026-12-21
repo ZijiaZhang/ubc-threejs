@@ -10,6 +10,7 @@
     "test": "node tools/verify-site.mjs && node tools/verify-glazing.mjs && node tools/tour.mjs",
     "measure": "node tools/measure-stream.mjs",
     "test:display": "node tools/display-test.mjs",
+    "test:taa": "node tools/temporal-test.mjs",
     "test:menu": "node tools/menu-test.mjs",
     "test:ios": "node tools/ios-test.mjs"
   },

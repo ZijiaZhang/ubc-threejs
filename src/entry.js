@@ -1,4 +1,5 @@
 import places from './starts.json'
+import { suggested } from './destinations.js'
 import { recovery } from './device.js'
 import { displayInputs, periods, preferences, savePreferences } from './display.js'
 import './menu.css'
@@ -11,7 +12,8 @@ const choices=menu.querySelectorAll('.pills button')
 let draft, session, picture, resume, starting=false
 
 // Only UI, location names and the selected still are needed before launch.
-places.forEach(([,zh],i)=>spawn.add(new Option(zh,String(i))))
+const stops=places.flatMap(([name],i)=>suggested(name) ? [i] : [])
+for (const i of stops) spawn.add(new Option(places[i][1],String(i)))
 const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('start-render-size'),(aa,scale)=>{
   Object.assign(draft,{aa,scale})
   syncDisplay(draft)
@@ -23,7 +25,7 @@ function update() {
   $('start-name').textContent=name
   $('start-name').classList.toggle('long-name',name.length>20)
   $('start-zh').textContent=places[place][1]
-  $('place-count').textContent=String(place+1).padStart(2,'0')+' / '+places.length
+  $('place-count').textContent=String(stops.indexOf(place)+1).padStart(2,'0')+' / '+stops.length
   $('start-time').textContent=periods[light].time
   for (const button of choices) {
     const {light:time,quality,distance,bake}=button.dataset
@@ -45,12 +47,12 @@ function update() {
   img.src=file
 }
 function changePlace(n) {
-  draft.place=(n+places.length)%places.length
+  draft.place=stops[(n+stops.length)%stops.length]
   update()
 }
-$('next-place').onclick=()=>changePlace(draft.place+1)
-$('prev-place').onclick=()=>changePlace(draft.place-1)
-spawn.onchange=()=>changePlace(Number(spawn.value))
+$('next-place').onclick=()=>changePlace(stops.indexOf(draft.place)+1)
+$('prev-place').onclick=()=>changePlace(stops.indexOf(draft.place)-1)
+spawn.onchange=()=>changePlace(spawn.selectedIndex)
 for (const button of choices) button.onclick=()=>{
   const {light,quality,distance,bake}=button.dataset
   if (light) draft.light=light
@@ -61,7 +63,7 @@ for (const button of choices) button.onclick=()=>{
 }
 function openMenu(options,back) {
   const {high,range,light,fullBake,aa,scale,place}=options
-  draft={high,range,light,fullBake,aa,scale,place:places[place]?place:2}
+  draft={high,range,light,fullBake,aa,scale,place:stops.includes(place)?place:2}
   resume=back
   $('resume').hidden=!back
   $('hud').hidden=true
@@ -80,7 +82,7 @@ $('resume').onclick=()=>{
 window.addEventListener('keydown',e=>{
   if (menu.hidden || e.target.tagName==='SELECT') return
   if (e.key==='Escape' && resume) $('resume').click()
-  if (e.key==='ArrowLeft' || e.key==='ArrowRight') changePlace(draft.place+(e.key==='ArrowLeft'?-1:1))
+  if (e.key==='ArrowLeft' || e.key==='ArrowRight') changePlace(stops.indexOf(draft.place)+(e.key==='ArrowLeft'?-1:1))
 })
 window.addEventListener('resize',()=>{if (!menu.hidden) syncDisplay(draft)})
 async function launch(options) {

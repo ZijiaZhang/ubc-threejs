@@ -364,7 +364,7 @@ export async function createProps(scene,renderer,reflection,attach) {
   attach(shoots);
   const fountain = createFountain(scene,renderer);
   const [rows, cells, heights, material] = await Promise.all([
-    json('./props/index.json'), json('./props/cells/index.json'), json('./props/cells/heights.json'),
+    json('./props/index.json?v=cairn'), json('./props/cells/index.json?v=cairn'), json('./props/cells/heights.json'),
     siteMaterial(renderer,reflection,fountain)
   ]);
   const pane = material.clone();
@@ -383,9 +383,11 @@ export async function createProps(scene,renderer,reflection,attach) {
     const key = tier+'_'+i+'_'+j;
     const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
+    // The old E occupied all three detail levels. Refresh them together.
+    const version = ['0_2_5','1_4_10','2_9_21'].includes(key) ? '?v=cairn' : '';
     parent.parts = parts.map(([left,top,right,bottom],id) => ({
       tier,left,top,right,bottom,parent,span:tier===2 ? 0 : heights[heightIndex++],
-      url:'./props/'+(cells[key] ? 'cells/'+key+'_'+id : key)+'.bin'
+      url:'./props/'+(cells[key] ? 'cells/'+key+'_'+id : key)+'.bin'+version
     }));
     return parent;
   });

@@ -314,7 +314,8 @@ export async function init(options,openMenu) {
       }
     }
     if (probeDue && now>=probeDue) {
-      light.invalidate(true);
+      // A newly streamed tile is not a camera cut. Keep exposure and TAA.
+      light.invalidate(true,false);
       probeDue=0;
     }
     if (trees.update(camera.position,state.distant)) light.invalidate();

@@ -4,6 +4,10 @@ import {mobile} from './device.js'
 
 const root='./finishes/solar/'
 const side=512, bytes=side*side*2
+const versionTag='?grid=128-32-10-5'
+const offsets=[0,128,256]
+const reach=mobile ? [340,112,55] : [670,202,104]
+const priority=[4.2,1.75,1]
 const slots=mobile ? 32 : 88
 
 // The first two layers are reserved for page addresses and the preintegrated
@@ -18,15 +22,15 @@ async function depth(url,w,h,rank=0) {
 }
 
 export async function solarBank(key,point) {
-  const index=await json(root+'index.json')
+  const index=await json(root+'index.json'+versionTag)
   const {base,levels,origin,u,v,d}=index.lights[key]
   const {width,height,step}=base
   const cols=Math.ceil(width/side), rows=Math.ceil(height/side)
   const start=2+cols*rows
-  if(index.tile!==side || index.border!==2 || start+slots>255 || levels.length!==2)
+  if(index.tile!==side || index.border!==2 || start+slots>255 || levels.length!==offsets.length)
     throw Error('光照分块布局不兼容')
   const [coarse,sky]=await Promise.all([
-    depth(root+key+'/base.bin',width,height), unpack(root+key+'/sky.bin')
+    depth(root+key+'/base.bin'+versionTag,width,height), unpack(root+key+'/sky.bin')
   ])
   if(sky.byteLength!==bytes) throw Error('天空辐照度表尺寸不匹配')
   const data=new Uint8Array(bytes*(start+slots))
@@ -48,10 +52,10 @@ export async function solarBank(key,point) {
   levels.forEach(({tiles,step},level)=>{
     const span=step*(side-4)
     for(const [x,y] of tiles) {
-      if(x<0 || y<0 || x>=side || y>=side/2) throw Error('光照分块坐标无效')
+      if(x<0 || y<0 || x>=side || y+offsets[level]>=(offsets[level+1]??side)) throw Error('光照分块坐标无效')
       pages.push({span,x:(x+.5)*span,y:(y+.5)*span,level,
-        url:root+key+'/'+level+'-'+x+'-'+y+'.bin',
-        address:2*(x+side*(y+level*side/2))})
+        url:root+key+'/'+level+'-'+x+'-'+y+'.bin'+versionTag,
+        address:2*(x+side*(y+offsets[level]))})
     }
   })
   const resident=new Map()
@@ -62,7 +66,8 @@ export async function solarBank(key,point) {
     solarV:new T.Vector4(...v,-origin[1]),
     solarD:new T.Vector3(...d),
     solarSize:new T.Vector4(width,height,cols,step),
-    solarScale:new T.Vector4(levels[0].step,levels[1].step,index.scale,index.offset)
+    solarScale:new T.Vector4(levels[0].step,levels[1].step,index.scale,index.offset),
+    solarFine:levels[2].step
   }
   function load(tile,rank) {
     if(resident.has(tile)) return
@@ -106,8 +111,8 @@ export async function solarBank(key,point) {
       const distance=Math.hypot(Math.max(0,dx-.5*tile.span),Math.max(0,dy-.5*tile.span))
       tile.wanted=false
       tile.distance=distance
-      if(distance < (tile.level ? (mobile?115:204) : (mobile?390:720))) {
-        tile.score=distance/(tile.level ? 1 : 3.2)+.005*(dx+dy)
+      if(distance < reach[tile.level]) {
+        tile.score=distance/priority[tile.level]+.005*(dx+dy)
         wanted.push(tile)
       }
     }
@@ -115,7 +120,7 @@ export async function solarBank(key,point) {
     if(wanted.length>slots) wanted.length=slots
     for(const t of wanted)t.wanted=true
     if(initial) {
-      await Promise.all(wanted.filter(t=>t.distance<45).map(t=>load(t,0)))
+      await Promise.all(wanted.filter(t=>t.distance<Math.min(45,.65*t.span)).map(t=>load(t,0)))
       first=false
     }
     // Prioritise the walking surface. Do not queue an entire region ahead
@@ -137,13 +142,14 @@ export async function solarBank(key,point) {
 
 export function solarUniforms() {
   return {solarField:{value:null},solarU:{value:new T.Vector4()},solarV:{value:new T.Vector4()},
-    solarD:{value:new T.Vector3()},solarSize:{value:new T.Vector4()},solarScale:{value:new T.Vector4()}}
+    solarD:{value:new T.Vector3()},solarSize:{value:new T.Vector4()},solarScale:{value:new T.Vector4()},solarFine:{value:0}}
 }
 
 export const solarShader=/* glsl */`
   uniform highp sampler2DArray solarField;
   uniform vec4 solarU,solarV,solarSize,solarScale;
   uniform vec3 solarD;
+  uniform float solarFine;
   int solarPage(vec2 coord,float pitch,int offset) {
     ivec2 cell=ivec2(floor(coord/(508.*pitch)));
     return int(texelFetch(solarField,ivec3(cell.x,cell.y+offset,0),0).r*255.+.5);
@@ -157,14 +163,19 @@ export const solarShader=/* glsl */`
     vec2 rg=texelFetch(solarField,ivec3(px,layer),0).rg;
     float blocker=dot(rg,vec2(255.,65280.))/solarScale.z-solarScale.w;
     float margin=elevation+dot(slope,delta)-blocker;
-    return smoothstep(-bias,-.15*bias,margin);
+    // Keep the full half-step quantization error in the lit interval.
+    return smoothstep(-bias,-max(.15*bias,.5/solarScale.z+.0005),margin);
   }
   float solarVisibility(vec3 p,vec3 n) {
     vec4 world=vec4(p,1.);
     vec2 pos=vec2(dot(solarU,world),dot(solarV,world));
     if(any(lessThan(pos,vec2(0.)))||any(greaterThanEqual(pos,solarSize.xy*solarSize.w))) return 1.;
-    float pitch=solarScale.y;
-    int layer=solarPage(pos,pitch,256);
+    float pitch=solarFine;
+    int layer=solarPage(pos,pitch,${offsets[2]});
+    if(layer==0) {
+      pitch=solarScale.y;
+      layer=solarPage(pos,pitch,${offsets[1]});
+    }
     if(layer==0) {
       pitch=solarScale.x;
       layer=solarPage(pos,pitch,0);
