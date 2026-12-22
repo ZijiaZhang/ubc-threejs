@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mobile, retryAt } from './device.js';
 import { makeRenderer, daylight } from './light.js';
 import { gpuMode } from './gpu-mode.js';
-import { setTarget } from './detail-budget.js';
+import { setLod } from './lod.js';
 import { createBeaty } from './beaty.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
@@ -70,7 +70,7 @@ async function setup(options,openMenu) {
     get gold() { return this.light==='gold'; },
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
-  setTarget(state.triangleTarget);
+  setLod(state);
   light.quality(state.high,state.distant,state.aa,state.scale);
   light.bake(state.baked);
   debug=monitor(renderer,readMemory,state,camera,light.display);
@@ -140,7 +140,7 @@ async function setup(options,openMenu) {
     resizeTimer=setTimeout(resize,140);
   });
   const last = new T.Vector3(Infinity,0,0);
-  let pending = null;
+  let pending = null, loadedLod;
   let nextStream=0, probeDue=0, scanDirty=true;
   function warmMaterials() {
     scanDirty=false;
@@ -152,6 +152,7 @@ async function setup(options,openMenu) {
       });
   }
   function loadAround(point,yaw=view.yaw) {
+    loadedLod=state.lod;
     point.yaw=yaw;
     // Lead the next terrain disk along the actual path, including strafing.
     // A map jump instead uses its selected camera heading.
@@ -251,6 +252,7 @@ async function setup(options,openMenu) {
     if (high===state.high && previous===state.distant) return;
     show(high===state.high ? '调整视距' : '调整画质');
     state.high = high;
+    setLod(state);
     try {
       await pending;
       light.quality(high,state.distant);
@@ -298,7 +300,7 @@ async function setup(options,openMenu) {
     await pending;
     const oldHigh=state.high,oldDistance=state.distant,oldLight=state.light;
     Object.assign(state,options);
-    setTarget(state.triangleTarget);
+    setLod(state);
     debug.sync();
     if (oldHigh!==state.high || oldDistance!==state.distant)
       light.quality(state.high,state.distant,state.aa,state.scale);
@@ -324,7 +326,8 @@ async function setup(options,openMenu) {
     const {x,z} = view.position;
     museumLocation();
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.museum);
-    if (!pending && Math.hypot(last.x-x,last.z-z)>8) loadAround(view.position.clone()).catch(fail);
+    if (!pending && (loadedLod!==state.lod || Math.hypot(last.x-x,last.z-z)>8))
+      loadAround(view.position.clone()).catch(fail);
     if (scanDirty) warmMaterials();
     const fieldChanged=light.stream(camera,state.distant);
     if (fieldChanged && !probeDue) probeDue=now+1800;

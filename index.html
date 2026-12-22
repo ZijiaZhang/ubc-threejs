@@ -60,9 +60,9 @@
       <div class="row"><b>视距</b><div class="pills" role="group" aria-label="视距">
         <button type="button" data-distance="auto">随画质</button><button type="button" data-distance="standard">标准</button><button type="button" data-distance="long">远景</button>
       </div></div>
-      <div class="row triangle-target" hidden>
-        <span><label for="start-triangles">三角形目标</label><small id="start-triangles-note">主画面 · 百万</small></span>
-        <span><input id="start-triangles" type="range" aria-describedby="start-triangles-note"><output id="start-triangles-value" for="start-triangles"></output></span>
+      <div class="row lod-control" hidden>
+        <b>LOD 细节</b>
+        <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings">分级距离 <span aria-hidden="true">›</span></button>
       </div>
       <div class="row" id="reflection-row"><b>倒影方式<small>仅精细</small></b><div class="pills" role="group" aria-label="倒影方式（仅精细）">
         <button type="button" data-reflection="baked">预制</button><button type="button" data-reflection="live">实时</button>
@@ -99,6 +99,21 @@
     <button type="button" id="apply-details">完成</button>
   </div>
 </dialog>
+<dialog id="lod-settings" aria-labelledby="lod-title" aria-describedby="lod-note">
+  <div class="detail-head">
+    <div class="menu-heading">
+      <h1 id="lod-title">LOD 分级距离</h1>
+      <span class="select-box"><select id="lod-jump" aria-label="跳转到分组"></select></span>
+    </div>
+    <p id="lod-note">距离越远，保留的细节越多。密集区域会根据设备预算提前简化。</p>
+  </div>
+  <div id="lod-list"></div>
+  <div class="detail-actions">
+    <button type="button" id="reset-lod">恢复默认</button>
+    <button type="button" id="cancel-lod">取消</button>
+    <button type="button" id="apply-lod">完成</button>
+  </div>
+</dialog>
 <canvas id="world" aria-label="UBC 校园三维步行视角" tabindex="0"></canvas>
 <div id="hud" hidden>
   <header>
@@ -117,9 +132,9 @@
       <button data-range="auto" title="精细画质使用远景，流畅画质使用标准">随画质</button>
       <button data-range="standard">标准</button><button data-range="long">远景</button>
     </div></div>
-    <div class="row triangle-target" hidden>
-      <span><label for="triangles">三角形目标</label><small id="triangles-note">主画面 · 百万</small></span>
-      <span><input id="triangles" type="range" aria-describedby="triangles-note"><output id="triangles-value" for="triangles"></output></span>
+    <div class="row lod-control" hidden>
+      <b>LOD 细节</b>
+      <button id="lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings">分级距离 <span aria-hidden="true">›</span></button>
     </div>
     <div class="display">
       <div class="row"><label for="antialias">抗锯齿</label><span class="select-box"><select id="antialias"></select></span></div>

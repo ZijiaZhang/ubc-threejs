@@ -42,7 +42,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       return
     }
     if (rate!=null) timing.report()
-    const {width,height,aa,effects,triangles,glassWalls,triangleTarget,farShadows,volume}=display()
+    const {width,height,aa,effects,triangles,glassWalls,lod,farShadows,volume}=display()
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
     const now=performance.now()
@@ -66,8 +66,9 @@ export function monitor(renderer,readMemory,state,camera,display) {
       const backend=renderer.backend
       const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'初始化中'
       const warm=backend.isWebGPUBackend ? (display().prewarmed?' · 已预热':' · 未预热') : ''
-      const lines=[api+' · 对照版'+warm,view,frame]
-      if (triangles) lines.push('主画面 '+(triangles.main/1e6).toFixed(2)+' / '+triangleTarget+
+      const adjusted=Object.keys(lod??state.lod??{}).length
+      const lines=[api+' · LOD '+(adjusted?'调整 '+adjusted+' 项':'默认')+warm,view,frame]
+      if (triangles) lines.push('主画面 '+(triangles.main/1e6).toFixed(2)+
         ' M · 阴影 '+(triangles.shadow/1e6).toFixed(2)+' · 倒影 '+(triangles.reflection/1e6).toFixed(2))
       if (timing.lines.length) lines.push(timing.lines[0])
       if (timing.slow) lines.push(timing.slow)

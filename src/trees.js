@@ -4,7 +4,7 @@ import { json, unpack, texture } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuMode } from './gpu-mode.js'
-import { detail } from './detail-budget.js'
+import { levels } from './lod.js'
 import { fields, restoreMeshes, restoreRows } from './plant-codec.js'
 import { geometry, plantUsage, sameInstances, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
@@ -582,10 +582,10 @@ export async function createTrees(scene, renderer, camera) {
     look.normalize()
     const lens = camera.projectionMatrix.elements[0]
     if (sunlight) shadow.set(-sunlight.x, -sunlight.z).divideScalar(Math.max(0.1, sunlight.y))
-    const moved = previousQuality !== high || previousDetail!==detail || last.distanceToSquared(position) >= 1.44
+    const moved = previousQuality !== high || previousDetail!==levels || last.distanceToSquared(position) >= 1.44
     if (!moved && lastLook.dot(look) > 0.996 && previousLens === lens && lastShadow.equals(shadow)) return mallDirty
     previousQuality = high
-    previousDetail = detail
+    previousDetail = levels
     previousLens = lens
     if (moved) last.copy(position)
     lastLook.copy(look)
@@ -593,12 +593,14 @@ export async function createTrees(scene, renderer, camera) {
     const budget = { ...(mobile ? high ? mobileDetailed : mobileReduced : high ? detailed : reduced) }
     // Trees and shrubs have distant silhouettes. Herbs and stones have
     // no card representation, so keep their original minimum coverage.
-    for (const kind of Object.keys(budget)) {
+    const close = high ? fullRange : lowRange
+    if (levels) for (const kind of Object.keys(budget)) {
       const cards=kind==='tree'||kind==='shrub'
-      const scale=detail>0 ? 1+detail*(mobile?3:.75) : cards ? 1+.64*detail : 1
+      const ratio=levels[kind]/close[kind]
+      const scale=ratio>1 ? 1+Math.min(mobile?7:1.5,(ratio-1)*(mobile?5.5:1.36))
+        : cards ? Math.max(.32,ratio*ratio) : 1
       budget[kind]=Math.round(budget[kind]*scale)
     }
-    const close = high ? fullRange : lowRange
     const ranges = high ? meshRange : shortMeshRange
     herbFade.value = ranges.herb
     shrubFade.value = high ? 185 : 122
@@ -685,7 +687,7 @@ export async function createTrees(scene, renderer, camera) {
       }
       for (const i of candidates) {
         const m = modelAt(i), lastTier = old.get(sourceID(i))
-        const limit = close[m.kind]*(1+.55*detail) + (lastTier === 2 ? (treesOnly ? 5 : 2) : 0)
+        const limit = (levels?.[m.kind]??close[m.kind]) + (lastTier === 2 ? (treesOnly ? 5 : 2) : 0)
         const mid = m.mid.length && (m.cost > budget[m.kind] ||
           (!treesOnly && m.cost - m.midCost > coverage[m.kind]) ||
           (roots[i*3] - position.x) ** 2 + (roots[i*3+2] - position.z) ** 2 > limit * limit)

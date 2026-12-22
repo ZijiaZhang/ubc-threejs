@@ -38,7 +38,7 @@ function enableSwap(state,view,first,params) {
       renderer:engine==='webgpu'?'webgl2':'webgpu',
       place:state.place,pose:[x,y,z,view.yaw,view.pitch].join(','),debug:Number(state.debug),
       light:state.light,range:state.range,quality:state.high?'high':'low',scale:state.scale,
-      aa:state.aa,triangles:state.triangleTarget,reflection:state.reflection,bake:state.baked?'on':'off',
+      aa:state.aa,lod:JSON.stringify(state.lod),reflection:state.reflection,bake:state.baked?'on':'off',
       off:disabled(state.features).join(','),on:enabledEffects(state.features).join(',')
     })
     for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
@@ -104,7 +104,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   scene.fog=new T.Fog(0xc6dae3,48,745)
   const direction=sun.position, horizon=gpuHorizon(scene)
   const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
-  const budgetDraw=gpuBudget(renderer,scene,camera,shadow)
+  const budgetDraw=gpuBudget(renderer,scene,shadow)
   const reflection=gpuReflections(renderer,scene,camera)
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)

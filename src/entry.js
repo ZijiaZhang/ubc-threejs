@@ -2,7 +2,8 @@ import places from './starts.json'
 import { suggested } from './destinations.js'
 import { mobile, recovery } from './device.js'
 import { engine, gpuMode } from './gpu-mode.js'
-import { displayInputs, periods, preferences, savePreferences, triangleInput } from './display.js'
+import { displayInputs, periods, preferences, savePreferences } from './display.js'
+import { lodMenu } from './lod-menu.js'
 import { features, featureSettings, featureVisible, originalFeatures, needsFeatureReload, disabled, enabledEffects, saveFeatures,
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
@@ -24,7 +25,7 @@ const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('st
   Object.assign(draft,{aa,scale})
   syncDisplay(draft)
 })
-const syncTriangles=triangleInput($('start-triangles'),value=>{draft.triangleTarget=value})
+const syncLod=lodMenu($('start-lod'),value=>{draft.lod=value;update()})
 const needsReload=()=>draft.renderer!==engine || session && ((draft.reflection==='baked')!==bakedReflections ||
   needsFeatureReload(draft.features))
 renderer.onchange=()=>{
@@ -45,7 +46,7 @@ function update() {
   const name=places[place][0]
   renderer.value=draft.renderer
   $('comparison-note').hidden=draft.renderer==='original'
-  syncTriangles(draft)
+  syncLod(draft)
   spawn.value=String(place)
   $('start-name').textContent=name
   $('start-name').classList.toggle('long-name',name.length>20)
@@ -91,9 +92,9 @@ for (const button of choices) button.onclick=()=>{
   update()
 }
 function openMenu(options,back) {
-  const {high,range,light,aa,scale,place,baked,triangleTarget}=options
+  const {high,range,light,aa,scale,place,baked,lod}=options
   defaultDebug=!back && !params.has('debug')
-  draft={renderer:engine,high,range,light,aa,scale,baked,triangleTarget,place:stops.includes(place)?place:2,
+  draft={renderer:engine,high,range,light,aa,scale,baked,lod,place:stops.includes(place)?place:2,
     features:{...initial.features,...options.features},reflection:options.reflection,debug:options.debug}
   resume=back
   $('resume').hidden=!back
@@ -163,9 +164,9 @@ async function launch(options) {
 }
 // A backend switch and a WebGPU fallback must replay the same selection,
 // including any in-world changes that superseded the original deep link.
-function startParams({place,light,high,range,aa,scale,debug,reflection,features,baked,triangleTarget},renderer) {
+function startParams({place,light,high,range,aa,scale,debug,reflection,features,baked,lod},renderer) {
   const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,reflection,
-    triangles:triangleTarget,off:disabled(features).join(','),bake:baked?'on':'off',debug:Number(debug)})
+    lod:JSON.stringify(lod),off:disabled(features).join(','),bake:baked?'on':'off',debug:Number(debug)})
   if (mobile) query.set('on',enabledEffects(features).join(','))
   return query
 }
@@ -203,4 +204,7 @@ if (params.has('restart')) {
 }
 if (retry) launch({...initial,...retry})
 else if (direct && !repeated) launch(initial)
-else openMenu(initial)
+else {
+  openMenu(initial)
+  if (gpuMode && params.get('panel')==='lod') $('start-lod').click()
+}

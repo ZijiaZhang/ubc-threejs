@@ -17,7 +17,7 @@ try {
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,300))})
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   url.search=new URLSearchParams({renderer:'webgpu',place:2,view:'mall-crossing',quality:'high',range:'long',
-    aa:'off',scale:100,light:'sun',reflection:'baked',triangles:6,debug:1,inspect:1,
+    aa:'off',scale:100,light:'sun',reflection:'baked',lod:process.env.LOD||'{}',debug:1,inspect:1,
     off:process.env.DISABLED||'',on:process.env.EFFECTS||''})
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   await page.waitForFunction(()=>window.campus?.renderer&&!campus.state.busy&&document.querySelector('#loading').hidden,

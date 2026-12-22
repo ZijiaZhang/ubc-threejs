@@ -8,7 +8,7 @@ import { json, unpack, unpackMesh, geometry as decode, finishMap, inView, static
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
-import { detail } from './detail-budget.js';
+import { levels } from './lod.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels } from './glazing.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
@@ -19,7 +19,16 @@ const structures = './buildings/';
 // Walking always takes priority over optional facade upgrades. The separate
 // shadow budget counts a building twice if it intersects both sun cascades.
 const mobileTriangles = 180000, shadowTriangles = 150000, entranceRadius = 34;
-const facadeBudget=()=>mobileTriangles+Math.max(detail,0)*175000;
+const mobileFacadeRadius = 68;
+function facadeBudget() {
+  if (!mobile || !levels) return mobileTriangles;
+  // Keep the default near 240k. Even at full range a dense block should
+  // not make every facade resident, or displace the entrance geometry.
+  const metres=levels.facade;
+  return Math.round(metres<=mobileFacadeRadius
+    ? T.MathUtils.mapLinear(metres,entranceRadius,mobileFacadeRadius,mobileTriangles,240000)
+    : T.MathUtils.mapLinear(metres,mobileFacadeRadius,300,240000,600000));
+}
 const skylineRadius = 275, skylineGrace = 1600, mobilePacketBytes = 8*1024*1024;
 
 function scans(name, renderer) {
@@ -631,6 +640,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   }
   function selectMobile(view,now,turning,initial=false,jump=false) {
     let left=facadeBudget();
+    const radius=levels?.facade ?? mobileFacadeRadius;
     const candidates=[];
     for (const row of wanted) {
       row.front=visible(view,row);
@@ -643,7 +653,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       const resident=row.mesh && row.full;
       // Keep the existing skyline mesh instead of upgrading distant walls
       // during each turn. Leave the resident shell a short exit margin.
-      if (!row.detail || row.d>(resident ? 83 : 68)) continue;
+      if (!features.facades || row.d>radius+(resident ? 15 : 0)) continue;
       if (row.front) {
         row.lastSeen=now;
         if (turning) row.visibleSince=null;
@@ -764,6 +774,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     },
     async update(position, high) {
       const immediate=[];
+      const radius=levels?.facade ?? (high ? 300 : 155);
       const jump=mobile && lens.position && Math.hypot(position.x-lens.position.x,position.z-lens.position.z)>=24;
       lens.position=position;
       lens.rotation.y=position.yaw;
@@ -777,14 +788,13 @@ export async function createBuildings(scene, renderer, reflection, camera) {
           if (row.mesh) {remove(row); stairs=null; dirty=true;}
           continue;
         }
-        // Entrance steps belong to the full shell. Keep them walkable in
-        // every preset, while allowing the rest of the skyline to stay light.
-        row.detail=features.facades ? d < (high ? 300 : 155) + (row.full && row.mesh ? 35 : 0)
-                                    : d < entranceRadius;
-        row.fullTarget=row.detail;
-        // On iOS the set of full buildings changes with the view even when
-        // stationary. Keep the skyline and all nearby entrances at every yaw.
-        if (!mobile && row.mesh && row.full===row.fullTarget) continue;
+        // iOS selects again on each turn. Only desktop decides here, so its
+        // preset range cannot restrict a longer mobile facade selection.
+        if (!mobile) {
+          row.fullTarget=features.facades ? d < radius + (row.full && row.mesh ? 35 : 0)
+                                         : d < entranceRadius;
+          if (row.mesh && row.full===row.fullTarget) continue;
+        }
         wanted.push(row);
       }
       if (mobile || !features.facades) {

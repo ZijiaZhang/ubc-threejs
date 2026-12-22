@@ -1,5 +1,6 @@
-import { displayInputs, periods, savePreferences, triangleInput } from './display.js';
-import { setTarget } from './detail-budget.js';
+import { displayInputs, periods, savePreferences } from './display.js';
+import { lodMenu } from './lod-menu.js';
+import { setLod } from './lod.js';
 import { effects, features, saveEffects, saveFeatures } from './features.js';
 import { gpuMode } from './gpu-mode.js';
 const $ = id => document.getElementById(id);
@@ -112,13 +113,13 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     }
     syncDisplay(state,display());
   });
-  const syncTriangles=triangleInput($('triangles'),millions=>{
+  const syncLod=lodMenu($('lod'),value=>{
     if (!state.busy) {
-      state.triangleTarget=millions;
-      setTarget(millions);
+      state.lod=value;
+      setLod(state);
       savePreferences(state);
     }
-    syncTriangles(state);
+    syncLod(state);
   });
   document.addEventListener('pointerdown',event=>{
     if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
@@ -126,7 +127,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   const settings = prefs.querySelectorAll('.switch button');
   function quality() {
     syncDisplay(state,display());
-    syncTriangles(state);
+    syncLod(state);
     syncEffects();
     for (const button of settings) {
       const active = button.dataset.range ? state.range===button.dataset.range :

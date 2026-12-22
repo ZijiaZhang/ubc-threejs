@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mobile } from '../src/device.js'
 import { gpuMode } from '../src/gpu-mode.js'
+import { levels } from '../src/lod.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -119,7 +120,7 @@ function makePatch(nursery, { cell, roots, layers }, quality) {
 
 export async function createTurf(scene) {
   const nursery = await new GLTFLoader().loadAsync('./ground/Fescue.glb')
-  const levels = [0, 1].map(q => patches.map(p => makePatch(nursery.scene, p, q)))
+  const patchesByQuality = [0, 1].map(q => patches.map(p => makePatch(nursery.scene, p, q)))
   const material = grassMaterial()
   const cells = new Map()
   const up = new THREE.Vector3(0, 1, 0)
@@ -201,8 +202,9 @@ export async function createTurf(scene) {
     const { min, max } = bounds.clone()
     const box=mobile && bounds.clone().expandByScalar(.26)
     if (mobile) mesh.intersectsFrustum=frustum=>frustum.intersectsBox(box)
-    // All cells of this density share one geometry. Draw only the layers
-    // that can still be visible at the nearest root in the cell.
+    // The first cut also defines the streaming radius. Keep it fixed, and
+    // scale the remaining cuts exactly as the TSL vertex shader does.
+    const coverage = cuts[0].radius
     function select(camera) {
       // The low-resolution window probe sees the continuous grass scan.
       // Avoid rasterizing subpixel blades in all six faces of the cube.
@@ -215,7 +217,8 @@ export async function createTurf(scene) {
       const d2 = dx * dx + dz * dz
       let indices = 0
       for (const cut of cuts) {
-        if (d2 >= cut.radius * cut.radius) break
+        const radius = gpuMode && cut.radius < coverage ? Math.min(coverage, cut.radius * levels.grassScale) : cut.radius
+        if (d2 >= radius * radius) break
         indices = cut.count
       }
       return indices
@@ -233,11 +236,21 @@ export async function createTurf(scene) {
         }
       }
     }
-    const budget=(mobile || gpuMode) && {select,count,cuts,cell,instances:count,limit:Infinity,box:box||bounds.clone()}
+    const budget=mobile && !gpuMode && {select,count,cuts,cell,limit:Infinity,box}
     if (budget) mesh.userData.turf=budget
+    if (gpuMode) mesh.userData.turf={select,count,cuts,cell}
+    const density = gpuMode && mobile && cell > 4 ? (cell === 16 ? .44 : .64) : 1
     mesh.onBeforeRender = (_, __, camera) => {
       const indices = Math.min(select(camera),budget ? budget.limit : Infinity)
-      mesh.count=indices ? (budget ? budget.instances : count) : 0
+      // A nested prefix of the shuffled grid keeps the same tufts when
+      // changing density. Near tufts and the verge always use all roots.
+      let instances = count
+      const scale = levels?.grassScale??1
+      if (density < 1 && scale < 1.6) {
+        const fraction = scale <= 1 ? density * scale : density + (1 - density) * (scale - 1) / .6
+        instances = Math.ceil(count * fraction)
+      }
+      mesh.count = indices ? instances : 0
       geometry.setDrawRange(0, indices)
     }
     mesh.onAfterRender = () => { mesh.count = count }
@@ -259,7 +272,7 @@ export async function createTurf(scene) {
     const quality = high ? 0 : 1
     const next = new Set()
     const queue = []
-    for (const patch of levels[quality]) {
+    for (const patch of patchesByQuality[quality]) {
       const { cell, cuts } = patch
       const radius = cuts[0].radius + MARGIN
       for (let i = Math.floor((x - radius) / cell); i <= Math.floor((x + radius) / cell); i++) {

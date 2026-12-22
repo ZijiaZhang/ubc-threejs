@@ -8,6 +8,7 @@ import { geometry, json, unpack, unpackMesh, promoteMesh, finishMap, inView, sta
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
+import { levels } from './lod.js';
 import { createFountain } from './fountain.js';
 import { tagEntrances, entranceLight } from './entrances.js';
 import { boxwoodMap } from './boxwood-map.js';
@@ -236,6 +237,7 @@ function distance(tile, x, z) {
 // dense planting and individually modelled pavers, without dropping a tier.
 const highRange = [366,212,118], highReduction = [0,70,58];
 const lowRange = [226,120,64], lowReduction = [0,36,28];
+const rangeKeys = ['structure','fittings','bevel'];
 const retain = [28,18,14];
 const lead = 10; // The walker requests another batch every 8 metres.
 // The first frame covers a full turn, every collision surface near the
@@ -247,8 +249,10 @@ const walkRadius=17, fittingBytes=24*1024*1024;
 
 function rangeFor(tile,high) {
   const {tier,density} = tile;
-  const metres = high ? highRange[tier]-highReduction[tier]*density
-                      : lowRange[tier]-lowReduction[tier]*density;
+  const span = (high ? highRange : lowRange)[tier];
+  const reduction = (high ? highReduction : lowReduction)[tier];
+  const metres = levels ? levels[rangeKeys[tier]]*(1-reduction/span*density)
+                        : span-reduction*density;
   return 2*Math.round(metres*.5);
 }
 
@@ -373,8 +377,9 @@ function configure(tile,high) {
   const {mesh,parent} = tile;
   // Keep the detail bands inside the useful depth range of the sun atlas.
   mesh.castShadow = casts(parent,high);
-  if (tile.high===high) return;
+  if (tile.high===high && tile.metres===parent.metres) return;
   tile.high = high;
+  tile.metres = parent.metres;
   const range = mesh.geometry.attributes.siteRange;
   range.array.fill(parent.metres/2);
   range.needsUpdate = true;

@@ -10,7 +10,7 @@ import { distantOak } from './oak-distance.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuMode } from './gpu-mode.js'
-import { detail as detailLevel } from './detail-budget.js'
+import { levels as lod } from './lod.js'
 
 const source = './trees/red-oak/'
 const quality = {
@@ -224,9 +224,9 @@ export async function createMallOaks(scene,renderer,camera) {
   for (const leaf of [false,true]) {
     const models=leaf?info.foliage:info.branches
     models.forEach((surface,i)=>{
-      // The first two wood tiers share the same full leaf geometry. On
-      // iOS use the 55k branch mesh for both.
-      if (mobile && !leaf && i===0) return
+      // The original iOS renderer keeps the 55k branch mesh. Both comparison
+      // backends can draw the finer branches already in this archive.
+      if (mobile && !gpuMode && !leaf && i===0) return
       const tier=leaf?i+1:i
       if (!detailed && tier<2) return
       const geo=geometry(data,surface)
@@ -239,7 +239,7 @@ export async function createMallOaks(scene,renderer,camera) {
       staticPlant(geo)
       const uniforms={walkerEye:{value:camera.position},oakTime:time,boundaries:{value:new T.Vector4()}}
       const material=oakMaterial(textures,uniforms,leaf,false,tier)
-      const nearest=detailed ? tier===1 && (leaf||mobile) : tier===2
+      const nearest=detailed ? tier===1 && (leaf||mobile&&!gpuMode) : tier===2
       sections.push({
         leaf,tier,first:nearest ? 0 : tier,last:tier+1,limits:uniforms.boundaries.value,
         strips:mobile ? oakEnvelope(geo,leaf) : null,
@@ -314,7 +314,7 @@ export async function createMallOaks(scene,renderer,camera) {
   let wasHigh, lastDetail
   function update(position,high) {
     time.value=performance.now()*.001
-    const moved=wasHigh!==high || lastDetail!==detailLevel || last.distanceToSquared(position)>=(mobile ? .16 : 1)
+    const moved=wasHigh!==high || lastDetail!==lod || last.distanceToSquared(position)>=(mobile ? .16 : 1)
     if (mobile) {
       camera.updateMatrixWorld()
       clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
@@ -323,14 +323,13 @@ export async function createMallOaks(scene,renderer,camera) {
       frustum.setFromProjectionMatrix(clip,camera.coordinateSystem,camera.reversedDepth)
     } else if (!moved) return false
     wasHigh=high
-    lastDetail=detailLevel
+    lastDetail=lod
     if (moved) last.copy(position)
     for(const s of sections) {
       const profiles=s.shadowOnly ? shadowQuality : mobile ? phoneQuality : quality
-      const {distance,fade}=high?profiles.high:profiles.low
+      const {distance,fade}=lod && !s.shadowOnly ? lod.oakProfile : high?profiles.high:profiles.low
       const a=s.first,b=s.last
-      const factor=s.shadowOnly ? 1 : 1+detailLevel*(detailLevel<0 ? .48 : mobile ? .62 : .34)
-      const start=distance[a]*factor, end=distance[b]*(b===distance.length-1?1:factor)
+      const start=distance[a], end=distance[b]
       s.limits.set(start===0?-2:start-fade[a],start===0?-1:start+fade[a],end-fade[b],end+fade[b])
     }
     for(const {rows,levels} of batches.values()) {
@@ -344,7 +343,7 @@ export async function createMallOaks(scene,renderer,camera) {
       for(const {m,s,active} of levels) {
         if (!moved && (s.shadowOnly || s.card)) continue
         active.length=0
-        if ((high||s.tier>0) && s.limits.w>0) for(const row of rows) {
+        if ((high||gpuMode||s.tier>0) && s.limits.w>0) for(const row of rows) {
           if (mobile && !s.shadowOnly && !s.card && !row.visible) continue
           const margin=mobile ? .45 : 1.5
           if (row.dist<s.limits.x-margin||row.dist>s.limits.w+margin) continue

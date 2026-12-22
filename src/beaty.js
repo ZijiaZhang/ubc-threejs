@@ -2,6 +2,7 @@ import * as T from 'three'
 import { reflectionShader } from './reflections.js'
 import { json, unpack } from './assets.js'
 import { mobile } from './device.js'
+import { levels } from './lod.js'
 import { registerAtlas } from './atlas-uv.js'
 import { atlasUniforms, atlasFragment, atlasVertex } from './atlas-light.js'
 
@@ -311,9 +312,10 @@ export function createBeaty(scene,state,reflection) {
     const forward=x*sin+z*cos
     const distance=Math.hypot(Math.max(0,Math.abs(x*cos-z*sin)-6.8),
       Math.max(0,-forward,forward-55.42))
-    if(distance>200 && group.visible)release()
+    const radius=levels?.museum ?? 160
+    if(distance>radius+40 && group.visible)release()
     proxy.visible=!group.visible && distance<(state.distant?780:590)
-    if(distance>160||group.visible)return
+    if(distance>radius||group.visible)return
     pending??=load(distance<54?0:1).catch(error=>{
       release()
       proxy.visible=true

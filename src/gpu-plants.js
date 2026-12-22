@@ -6,6 +6,7 @@ import {
   screenCoordinate, select, smoothstep, sRGBTransferEOTF, texture, time, uniform, uv, varying,
   vec2, vec3, vec4,
 } from 'three/tsl'
+import { levels } from './lod.js'
 
 // NodeMaterial evaluates positionNode after applying instanceMatrix. Build from
 // the original vertex, transforming it exactly once, even during shadow passes.
@@ -228,7 +229,13 @@ function bed(m,source) {
 
 function lawn(m) {
   const d=root.xz.sub(cameraPosition.xz).length()
-  const reach=attribute('reach','float').mul(root.xz.dot(vec2(5.412,7.831)).fract().mul(.12).add(.88))
+  // All six patch geometries share this material. The first blade's reach
+  // is the fixed coverage of the current patch, as in groundTurf.select.
+  const coverage=uniform(1).onObjectUpdate(({object})=>object.geometry.attributes.reach.getX(0))
+  const scale=uniform(1).onRenderUpdate(()=>levels.grassScale)
+  const radius=attribute('reach','float')
+  const limit=select(radius.lessThan(coverage),radius.mul(scale).min(coverage),coverage)
+  const reach=limit.mul(root.xz.dot(vec2(5.412,7.831)).fract().mul(.12).add(.88))
   const fade=smoothstep(reach.mul(.66),reach,d).oneMinus()
   const tip=smoothstep(0,.056,p.y)
   const moisture=root.xz.dot(vec2(1.47,.86)).add(root.z.mul(2.34).sin()).sin()

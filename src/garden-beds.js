@@ -3,7 +3,7 @@ import { inView, json, unpack } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuMode } from './gpu-mode.js'
-import { detail } from './detail-budget.js'
+import { levels } from './lod.js'
 import { leafLighting } from './leaf-light.js'
 import { plantBatch, sizePlantBatch } from './trees.js'
 import { sameInstances } from './plant-geometry.js'
@@ -151,7 +151,7 @@ export async function createGardenBeds(scene,camera) {
         const reach=close*Math.min(1,.38+.59*scale)
         next.push({x,y,z,words,offset:k,id:tile.first+k/8,model:models[id],reach})
         far.add(id)
-        if(features.plants && distance<=reach*(gpuMode?1.45:1)+12) near.add(id)
+        if(features.plants && distance<=reach*(levels?levels.bed/close:1)+12) near.add(id)
       }
     }
     await Promise.all([
@@ -187,9 +187,9 @@ export async function createGardenBeds(scene,camera) {
 
   function update() {
     const eye=camera.position,f=camera.projectionMatrix.elements[0]
-    if(lastDetail===detail && last.distanceToSquared(eye)<.36 && Math.abs(camera.rotation.y-yaw)<.1 && lens===f) return false
-    lastDetail=detail
-    const reach=1+.45*detail
+    if(lastDetail===levels && last.distanceToSquared(eye)<.36 && Math.abs(camera.rotation.y-yaw)<.1 && lens===f) return false
+    lastDetail=levels
+    const reach=levels?levels.bed/nearRange:1
     last.copy(eye)
     yaw=camera.rotation.y
     lens=f
@@ -215,7 +215,8 @@ export async function createGardenBeds(scene,camera) {
     // Preserve the entire planted bed when a dense patch exhausts the near
     // budget. Retain full geometry for the closest plants first.
     close.sort((a,b)=>a.rank-b.rank)
-    let remaining=Math.floor(budget*(baseBudget+detail*(detail<0?baseBudget*.6:maxBudget-baseBudget)))
+    const area=reach<1 ? Math.max(.35,reach*reach) : 1+(reach-1)*(mobile?10:1)
+    let remaining=Math.floor(budget*Math.min(maxBudget,baseBudget*area))
     // Reserve a six-triangle projection for every visible root first.
     // Promoting one only costs the extra faces above that projection.
     const card=mobile ? 6 : 0

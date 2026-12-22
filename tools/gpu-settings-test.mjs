@@ -13,7 +13,7 @@ const effects=['fog','bloom','ao','exposure']
 const details=['facades','fittings','paverEdges','textures','plants','grass','groundLight','atlas','shadows','glass','water']
 const nativeOnly=['volume','prewarm']
 const selected=Object.fromEntries([...details,...effects,'farShadows',...nativeOnly].map(key=>[key,key!=='grass']))
-const wanted={place:2,light:'gold',high:true,range:'long',aa:'taa',scale:'100',triangleTarget:6.5,
+const wanted={place:2,light:'gold',high:true,range:'long',aa:'taa',scale:'100',lod:{},
   debug:true,reflection:'live',baked:true}
 const sizes={100:[601,1088],150:[851,1539]}
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})
@@ -33,14 +33,26 @@ function monitor(){
 }
 const tap=id=>page.tap('#'+id)
 const select=(id,value)=>page.selectOption('#'+id,value)
-async function slider(id,expected,next){
-  const input=page.locator('#'+id)
-  assert(await input.isVisible()&&await input.isEnabled(),id+' unavailable')
-  assert.deepEqual(await input.evaluate(i=>[i.type,+i.min,+i.max,+i.step,i.valueAsNumber]),
-    ['range',2,10,.5,expected])
-  if(next!=null)await input.fill(String(next))
-  assert.equal(await input.inputValue(),String(next??expected))
-  assert.equal((await page.textContent('#'+id+'-value')).trim(),(next??expected)+' M')
+const mobileDefaults={oak:25,facade:68}
+async function checkLod(expected,desktop=false){
+  for(const [key,min,max] of [['oak',5,200],['facade',34,desktop?600:300]]){
+    const input=page.locator('#lod-'+key)
+    assert(await input.isVisible()&&await input.isEnabled(),key+' distance unavailable')
+    assert.deepEqual(await input.evaluate(i=>[i.type,+i.min,+i.max,+i.step]),['range',min,max,1])
+    if(key in expected)assert.equal(Number(await input.inputValue()),expected[key],key+' distance')
+  }
+}
+async function openLod(id,expected={...mobileDefaults,...wanted.lod}){
+  await page.tap('button#'+id)
+  await page.locator('#lod-settings[open]').waitFor()
+  await checkLod(expected)
+}
+async function applyLod(changes){
+  for(const [key,metres] of Object.entries(changes))await page.fill('#lod-'+key,String(metres))
+  wanted.lod={...wanted.lod,...changes}
+  await checkLod({...mobileDefaults,...wanted.lod})
+  await tap('apply-lod')
+  await page.locator('#lod-settings').waitFor({state:'hidden'})
 }
 async function previewSize(id,scale){
   const text=await page.textContent('#'+id)
@@ -68,9 +80,9 @@ async function sample(mode,stage){
     const d=light.display(),pick=(obj,names)=>Object.fromEntries(names.map(k=>[k,obj?.[k]]))
     return {api:backend.isWebGPUBackend?'webgpu':backend.isWebGLBackend?'webgl2':null,
       settings:pick(state,keys),features:pick(state.features,flags),aa:d.aa,effects:pick(d.effects,effects),
-      target:d.triangleTarget,main:d.triangles?.main,farShadows:d.farShadows,volume:d.volume,
+      lod:d.lod,main:d.triangles?.main,farShadows:d.farShadows,volume:d.volume,
       prewarmed:d.prewarmed,farMask:campus.scene.children.find(o=>o.isSunLight).shadow.getCamera(1).layers.mask,
-      saved:JSON.parse(localStorage.getItem('ubc-walk.display.v1'))?.triangleTarget,
+      saved:JSON.parse(localStorage.getItem('ubc-walk.display.v1'))?.lod,
       pose:[...view.position.toArray(),view.yaw,view.pitch],size:[d.width,d.height],
       canvas:[renderer.domElement.width,renderer.domElement.height],stats:document.querySelector('#stats').textContent,
       calls:render.drawCalls,triangles:render.triangles,error:backend.gl?.getError(),lost:backend.gl?.isContextLost()}
@@ -84,8 +96,8 @@ async function sample(mode,stage){
   assert.deepEqual(row.features,selected)
   assert.deepEqual(row.size,row.canvas)
   assert.deepEqual(row.size,sizes[wanted.scale])
-  assert.equal(row.saved,wanted.triangleTarget)
-  assert.equal(row.target,wanted.triangleTarget)
+  assert.deepEqual(row.saved,wanted.lod)
+  assert.deepEqual(row.lod,wanted.lod)
   assert(row.main>0,'No main-camera triangles submitted')
   assert.equal(row.aa,!wanted.high&&wanted.aa==='taa'?'fxaa':wanted.aa)
   assert.deepEqual(row.effects,Object.fromEntries(effects.map(k=>[k,wanted.high&&selected[k]])))
@@ -99,25 +111,38 @@ async function sample(mode,stage){
 async function menu(mode,initial){
   if(initial){
     assert.equal(await page.inputValue('#renderer'),'original')
-    assert(await page.isHidden('#start-triangles'))
+    assert(await page.isHidden('#start-lod'))
     await select('renderer',mode)
-    await slider('start-triangles',6,wanted.triangleTarget)
     await select('spawn',String(wanted.place))
     for(const key of ['light','quality','distance','reflection']){
       const value=({quality:'high',distance:wanted.range})[key]??wanted[key]
       await page.tap('[data-'+key+'="'+value+'"]')
     }
+    await openLod('start-lod')
+    assert.equal(await page.locator('#lod-list input[type=range]').count(),15)
+    await page.fill('#lod-structure','100')
+    assert.equal(await page.inputValue('#lod-fittings'),'100')
+    assert.equal(await page.inputValue('#lod-bevel'),'100')
+    await page.fill('#lod-grass','15.5')
+    assert.equal(await page.textContent('#lod-grass-value'),'15.5 米')
+    await page.fill('#lod-oak','80')
+    assert(Number(await page.inputValue('#lod-oakMid'))>80)
+    assert(Number(await page.inputValue('#lod-oakFar'))>Number(await page.inputValue('#lod-oakMid')))
+    await tap('reset-lod')
+    await checkLod(mobileDefaults)
+    await applyLod({oak:30,facade:104,structure:180,fittings:110,bevel:54,shrub:38,bed:24})
     await select('start-antialias',wanted.aa)
     await select('start-resolution','150')
     await previewSize('start-render-size','150')
     await select('renderer','original')
-    assert(await page.isHidden('#start-triangles'))
+    assert(await page.isHidden('#start-lod'))
     await previewSize('start-render-size','100')
     await select('renderer',mode)
     await select('start-resolution',wanted.scale)
     await page.check('#start-debug')
   }
-  await slider('start-triangles',wanted.triangleTarget)
+  await openLod('start-lod')
+  await tap('cancel-lod')
   await previewSize('start-render-size',wanted.scale)
   assert.equal(await page.inputValue('#renderer'),mode)
   assert.equal(await page.inputValue('#start-antialias'),wanted.aa)
@@ -152,10 +177,17 @@ async function toggle(key){
 
 async function edit(mode,restore=false){
   await tap('options')
-  const target=restore?7.5:3.5
-  await slider('triangles',wanted.triangleTarget,target)
-  wanted.triangleTarget=target
-  await sample(mode,'triangle-slider')
+  await openLod('lod')
+  if(restore){
+    await tap('reset-lod')
+    wanted.lod={}
+    await applyLod({})
+    await sample(mode,'lod-reset')
+    await openLod('lod')
+  }
+  // Changing one group must preserve other overrides, never serialize defaults.
+  await applyLod({oak:restore?30:80})
+  await sample(mode,'lod-distances')
   // Isolate the switches while real-time shadows and daytime fog are active.
   if(mode==='webgl2')assert(await page.isHidden('#effect-volume'))
   for(const key of mode==='webgpu'?['farShadows','volume']:['farShadows']){
@@ -195,7 +227,7 @@ try{
   })
   await page.addInitScript(monitor)
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
-  for(const key of ['renderer','view','pose','restart','triangles','scale'])url.searchParams.delete(key)
+  for(const key of ['renderer','view','pose','restart','lod','triangles','scale'])url.searchParams.delete(key)
   for(const [k,v] of Object.entries({menu:1,inspect:1,bake:'on',off:'',on:''}))url.searchParams.set(k,v)
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   await menu(modes[0],true)
@@ -217,7 +249,8 @@ try{
     const query=new URL(page.url()).searchParams
     const expected={inspect:1,place:wanted.place,debug:1,quality:'high',range:wanted.range,
       aa:wanted.aa,scale:wanted.scale,light:wanted.light,reflection:wanted.reflection,bake:'off',
-      triangles:wanted.triangleTarget,off:'grass',on:effects.filter(k=>selected[k]).join(',')}
+      off:'grass',on:effects.filter(k=>selected[k]).join(',')}
+    assert.deepEqual(JSON.parse(query.get('lod')),wanted.lod,'LOD distances missing from swap URL')
     for(const [key,value] of Object.entries(expected))assert.equal(query.get(key),String(value),key)
     await ready()
     const next=await sample(modes[1],'swapped')
@@ -230,8 +263,17 @@ try{
   // A clean menu URL must restore the last live adjustment from preferences.
   url.searchParams.set('renderer',modes.at(-1))
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
-  await slider('start-triangles',wanted.triangleTarget)
+  await openLod('start-lod')
+  await tap('cancel-lod')
   assert.deepEqual(errors,[])
+  // A fresh desktop menu has its own default. No third 3D session is needed.
+  await page.close()
+  page=await browser.newPage({viewport:{width:1280,height:800}})
+  await page.goto(url.href,{waitUntil:'domcontentloaded'})
+  await page.click('[data-quality="high"]')
+  await page.click('[data-distance="long"]')
+  await page.click('#start-lod')
+  await checkLod({oak:142,facade:300},true)
 } catch(error){
   console.error('#status',await page?.locator('#status').textContent({timeout:1000}).catch(()=>null))
   throw error

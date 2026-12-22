@@ -1,7 +1,7 @@
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { engine } from './gpu-mode.js'
-import { minTarget, maxTarget, targetStep, defaultTarget, normalizeTarget } from './detail-budget.js'
+import { readLod } from './lod.js'
 
 // Shared by the lightweight start menu and the in-world graphics controls.
 const modes = {
@@ -24,18 +24,19 @@ export function preferences(params) {
   const light=params.get('light')
   const option=name=>params.get(name)??saved?.[name]
   const aa=option('aa'), scale=option('scale'), range=option('range'), quality=option('quality')
-  return {
+  const result={
     high:['high','low'].includes(quality) ? quality==='high' : !matchMedia('(pointer:coarse)').matches,
     range:['standard','long'].includes(range) ? range : 'auto',
     aa:mobile && ['smaa','taa-smaa'].includes(aa) ? 'fxaa' : Object.hasOwn(modes,aa) ? aa : 'auto',
     scale:scales.includes(scale) ? scale : 'auto',
-    triangleTarget:normalizeTarget(Number(params.get('triangles') || saved?.triangleTarget || defaultTarget)),
     light:Object.hasOwn(periods,light) ? light : 'sun',
     place:Number(params.get('place')??2),
   }
+  result.lod=readLod(params,saved,result)
+  return result
 }
-export function savePreferences({high,range,aa,scale,triangleTarget}) {
-  try {localStorage.setItem(key,JSON.stringify({quality:high?'high':'low',range,aa,scale,triangleTarget}))} catch {}
+export function savePreferences({high,range,aa,scale,lod}) {
+  try {localStorage.setItem(key,JSON.stringify({quality:high?'high':'low',range,aa,scale,lod}))} catch {}
 }
 
 export function displayMode(aa,high,floating=true,post=features.post) {
@@ -65,25 +66,6 @@ export function sizeFor(high,scale,limit=Infinity,renderer=engine) {
   const ratio=Math.min(requested,Math.sqrt(budget/area),limit/Math.max(w,h))
   return {width:Math.max(2,Math.floor(w*ratio)),height:Math.max(2,Math.floor(h*ratio)),
     limited:!automatic && ratio<requested-1e-6}
-}
-
-export function triangleInput(input,commit) {
-  const row=input.closest('.triangle-target'), output=input.nextElementSibling
-  Object.assign(input,{min:minTarget,max:maxTarget,step:targetStep})
-  function show() {
-    output.value=input.value+' M'
-    input.setAttribute('aria-valuetext',input.value+' 百万个三角形')
-  }
-  input.oninput=show
-  input.onchange=()=>{
-    show()
-    commit(normalizeTarget(input.valueAsNumber))
-  }
-  return ({triangleTarget,renderer=engine})=>{
-    row.hidden=renderer==='original'
-    input.value=triangleTarget
-    show()
-  }
 }
 
 export function displayInputs(aa,scale,size,onChange) {
