@@ -132,6 +132,10 @@ function campus(source,u,site,edges,reflections) {
       2*(object.geometry.attributes.siteRange?.array?.[0] || 256))
     const cutoff=smoothstep(reach.mul(.88),reach,positionWorld.xz.sub(cameraPosition.xz).length())
     m.maskNode=interleavedGradientNoise(screenCoordinate.xy).greaterThanEqual(cutoff)
+    // Shadow passes bind the cascade camera, hundreds of metres from the
+    // walker. Reusing the view fade there makes nearby roofs stop casting
+    // as the view turns. props.js already limits opaque shadow casters.
+    if (!source.transparent) m.maskShadowNode=float(1).greaterThan(0)
   }
   if (source.transparent) {
     m.colorNode=site ? vec3(.033,.073,.08) : base.mul(vec3(.55,.65,.68))

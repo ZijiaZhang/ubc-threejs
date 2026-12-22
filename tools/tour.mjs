@@ -52,6 +52,7 @@ async function capture(name) {
 }
 try {
   const target = new URL(prefix);
+  target.searchParams.set('renderer','original');
   target.searchParams.set('inspect','1');
   if (shots.length) target.searchParams.set('place',shots[0]);
   const start = Date.now();

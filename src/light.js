@@ -155,14 +155,13 @@ export function daylight(scene, camera, renderer) {
   // The high preset also meters scene luminance. Match its dark adaptation
   // on the direct rendering path without lifting the whole daylight curve.
   const rich=()=>high && floating && !mobile && features.post;
-  const nightExposure=()=>rich() || (mobile && high && floating && features.exposure) ? 1.72 : 2.34;
+  const metering=()=>high && floating && (mobile || features.post) && features.exposure;
+  const nightExposure=()=>metering() ? 1.72 : 2.34;
   function configurePost() {
     if (sun.userData.night) renderer.toneMappingExposure=nightExposure();
     const effects=post.configure(high,display.aa,display.width,display.height);
-    if (mobile) {
-      display.effects=effects;
-      display.effectsSupported=floating;
-    }
+    display.effects=mobile ? effects : {exposure:metering()};
+    display.effectsSupported=floating;
   }
   function resize() {
     if (!innerWidth || !innerHeight) return;

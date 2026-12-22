@@ -15,7 +15,7 @@ async function test(place){
   const label=place===2?'Wyman Plaza':'Buck Fountain'
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   for(const key of ['menu','yaw','pitch','view'])url.searchParams.delete(key)
-  const params={inspect:1,place,light:period,quality:'high',scale:100,range:'long',aa:'off',
+  const params={renderer:'original',inspect:1,place,light:period,quality:'high',scale:100,range:'long',aa:'off',
     reflection:'baked',off:'',on:'',debug:0}
   if(place===2)params.view='wyman'
   for(const [k,v] of Object.entries(params))url.searchParams.set(k,v)

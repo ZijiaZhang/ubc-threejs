@@ -10,7 +10,7 @@ let browser
 try {
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   const view=process.env.VIEW||'beaty-window'
-  for(const [key,v] of Object.entries({inspect:1,debug:1,quality:'high',range:'long',aa:'off',
+  for(const [key,v] of Object.entries({renderer:'original',inspect:1,debug:1,quality:'high',range:'long',aa:'off',
     scale:100,light:'sun',reflection:'baked',place:view.startsWith('beaty')?12:3,view,
     off:phone?'':'post'}))url.searchParams.set(key,v)
   browser=apple?await webkit.launch():await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})

@@ -14,7 +14,7 @@
 
 ## WebGPU 性能对照
 
-主菜单默认使用原版 WebGL。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射、关闭抗锯齿和移动端可选后期。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
+主菜单默认使用 WebGPU。浏览器没有 WebGPU 接口或初始化失败时，自动改用原版 WebGL。可在 Renderer 菜单手动选择，也可通过 `?renderer=webgpu`、`?renderer=webgl2` 或 `?renderer=original` 指定。原版桌面端可在 Quality 画质和 Advanced post-processing 开启时单独切换 Auto exposure。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射、关闭抗锯齿和移动端可选后期。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
 
 两种对照模式共用 TSL 材质和光照，使用原版的间接光探针、5 cm 地面细节、WebP 表面光照、逐墙反射、喷泉倒影、路灯和博物馆室内灯光数据。WebGL 原版保留流畅和精细两种综合画质。
 

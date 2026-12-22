@@ -7,7 +7,7 @@ import {lightingViews} from '../src/lighting-views.js'
 const ios=process.env.ENGINE==='webkit'
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})
 const url=new URL(process.env.URL || server.resolvedUrls.local[0])
-url.search='?inspect=1&view=beaty-window&quality=high&aa=taa&scale=100&light=gold'
+url.search='?renderer=original&inspect=1&view=beaty-window&quality=high&aa=taa&scale=100&light=gold'
 const browser=ios ? await webkit.launch() :
   await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})
 const dir='test-results/beaty-'+(ios?'webkit':'chrome')+(process.env.URL?'-live':'')

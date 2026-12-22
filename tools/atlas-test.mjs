@@ -7,7 +7,7 @@ import {preview} from 'vite'
 const apple=process.env.ENGINE==='webkit'
 const server=process.env.URL ? null : await preview({preview:{host:'127.0.0.1',port:0}})
 const url=new URL(process.env.URL || server.resolvedUrls.local[0])
-url.search='?view=ladner-steps&inspect=1&quality=high&scale=100&light=gold'
+url.search='?renderer=original&view=ladner-steps&inspect=1&quality=high&scale=100&light=gold'
 const browser=apple ? await webkit.launch() : await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})
 try {
   const page=await browser.newPage(apple ? {

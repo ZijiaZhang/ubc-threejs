@@ -4,7 +4,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js'
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { gpuBudget } from './gpu-budget.js'
 import { pipelineSamples } from './gpu-warmup.js'
-import { engine } from './gpu-mode.js'
+import { engine, WebGPUUnavailable } from './gpu-mode.js'
 import { mobile } from './device.js'
 import { sizeFor } from './display.js'
 import { lodParam } from './lod.js'
@@ -23,13 +23,7 @@ import { features, disabled, enabledEffects } from './features.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
-function enableSwap(state,view,first,params) {
-  const values=params.get('pose')?.split(',')
-  if (!params.has('menu') && values?.length===5 && values.every(v=>v && Number.isFinite(Number(v)))) {
-    const [x,landing,z,yaw,pitch]=values.map(Number)
-    if (Math.max(Math.abs(x),Math.abs(landing),Math.abs(z))<5000 && Math.abs(pitch)<=Math.PI/2)
-      Object.assign(first,{x,landing,z,yaw,pitch})
-  }
+function enableSwap(state,view) {
   const button=document.getElementById('swap-renderer')
   button.parentElement.hidden=false
   button.textContent=engine==='webgpu'?'Use WebGL 2':'Use WebGPU'
@@ -72,7 +66,7 @@ function sceneMaterials(field,street,reflection) {
 
 export async function comparisonView(canvas,scene,camera,fail) {
   const native=engine==='webgpu'
-  if (native && !navigator.gpu) throw new Error('WebGPU requires a compatible browser and HTTPS.')
+  if (native && !navigator.gpu) throw new WebGPUUnavailable('WebGPU requires a compatible browser and HTTPS.')
   // The TSL scene pass calls compileAsync internally with its own render
   // target. Forward the renderer's work counts without a second compile.
   class WalkRenderer extends T.WebGPURenderer {
@@ -83,10 +77,16 @@ export async function comparisonView(canvas,scene,camera,fail) {
   const renderer=new WalkRenderer({
     canvas,forceWebGL:!native,antialias:false,powerPreference:'high-performance'
   })
-  await renderer.init()
+  try {
+    await renderer.init()
+  } catch (error) {
+    if (native) throw new WebGPUUnavailable(error.message,{cause:error})
+    throw error
+  }
   if (native ? !renderer.backend.isWebGPUBackend : !renderer.backend.isWebGLBackend) {
     renderer.dispose()
-    throw new Error('Could not start '+(native?'WebGPU':'WebGL 2'))
+    if (native) throw new WebGPUUnavailable('Could not start WebGPU')
+    throw new Error('Could not start WebGL 2')
   }
   renderer.onDeviceLost=()=>{
     renderer.setAnimationLoop(null)

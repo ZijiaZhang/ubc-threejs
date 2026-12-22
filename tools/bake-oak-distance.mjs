@@ -25,7 +25,7 @@ try {
     const type = {js:'text/javascript',json:'application/json',webp:'image/webp',png:'image/png'}
     return route.fulfill({body,contentType:type[pathname.split('.').pop()] ?? 'application/octet-stream'})
   })
-  await page.goto('http://oak.local/')
+  await page.goto('http://oak.local/?renderer=original')
   const {png,views,triangles} = await page.evaluate(render)
   assert.deepEqual(errors,[])
   assert(triangles>340000,'Expected the full wood and leaf meshes')

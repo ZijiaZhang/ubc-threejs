@@ -247,7 +247,7 @@ try{
   await page.addInitScript(monitor)
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   for(const key of ['renderer','view','pose','restart','lod','triangles','quality','scale'])url.searchParams.delete(key)
-  for(const [k,v] of Object.entries({menu:1,inspect:1,bake:'on',off:'',on:''}))url.searchParams.set(k,v)
+  for(const [k,v] of Object.entries({renderer:'original',menu:1,inspect:1,bake:'on',off:'',on:''}))url.searchParams.set(k,v)
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   await menu(modes[0],true)
   const launch=await sample(modes[0],'launch')

@@ -127,6 +127,7 @@ const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:
 const url=new URL(process.env.URL||server.resolvedUrls.local[0])
 url.search='?place=1&inspect=1&quality=high&scale=auto&aa=auto'
 if(process.env.MENU)url.search='?inspect=1&menu=1'
+url.searchParams.set('renderer','original')
 const apple=process.env.ENGINE==='webkit'
 let browser
 try{

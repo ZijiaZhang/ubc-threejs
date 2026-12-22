@@ -46,7 +46,7 @@ async function turn(page,touch,back) {
 
 async function test(name) {
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
-  for (const [k,v] of new URLSearchParams('place=1&inspect=1&debug=1&quality=high&range=long&scale=100&aa=off&off='+variants[name]))
+  for (const [k,v] of new URLSearchParams('renderer=original&place=1&inspect=1&debug=1&quality=high&range=long&scale=100&aa=off&off='+variants[name]))
     url.searchParams.set(k,v)
   const light=name==='nightPairWater'?'night':'sun'
   url.searchParams.set('light',light)

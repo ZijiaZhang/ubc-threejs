@@ -8,7 +8,7 @@ import {preview} from 'vite'
 const apple=process.env.ENGINE==='webkit'
 const server=process.env.URL?null:await preview({preview:{port:0,host:'127.0.0.1'}})
 const url=new URL(process.env.URL||server.resolvedUrls.local[0])
-url.search='?view=terrace&inspect=1&quality=high&scale=200&aa=taa-smaa'
+url.search='?renderer=original&view=terrace&inspect=1&quality=high&scale=200&aa=taa-smaa'
 const out='test-results/ios-'+(apple?'webkit':'chrome')
 await mkdir(out,{recursive:true})
 const browser=apple ? await webkit.launch() :

@@ -48,7 +48,7 @@ try {
   const page=await browser.newPage({viewport:{width:896,height:512}})
   page.on('pageerror',e=>console.warn('page error',e.message))
   page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.warn(m.text().slice(0,450))})
-  const url=server.resolvedUrls.local[0]+'?inspect=1&place='+place+'&quality=high&range=long&off=water,glass&light=sun'
+  const url=server.resolvedUrls.local[0]+'?renderer=original&inspect=1&place='+place+'&quality=high&range=long&off=water,glass&light=sun'
   console.log(url,{local})
   await page.goto(url,{waitUntil:'domcontentloaded'})
   for(const key of ['sun','gold','night']){

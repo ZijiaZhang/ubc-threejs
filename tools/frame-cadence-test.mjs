@@ -10,7 +10,7 @@ try{
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   const version=url.searchParams.get('v')
   const effects=['fog','bloom','ao','exposure']
-  url.search=new URLSearchParams({inspect:1,place:1,light:'gold',quality:'high',range:'long',
+  url.search=new URLSearchParams({renderer:'original',inspect:1,place:1,light:'gold',quality:'high',range:'long',
     aa:'off',scale:100,reflection:'baked',off:'',on:effects.join(',')})
   if(version)url.searchParams.set('v',version)
   browser=apple?await webkit.launch():await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})

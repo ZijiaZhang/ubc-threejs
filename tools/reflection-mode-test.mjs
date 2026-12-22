@@ -14,7 +14,7 @@ let browser
 try {
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   for (const key of ['reflection','debug','off','quality','restart']) url.searchParams.delete(key)
-  for (const [key,value] of Object.entries({menu:1,inspect:1,place:1,light:'sun',aa:'off'}))
+  for (const [key,value] of Object.entries({renderer:'original',menu:1,inspect:1,place:1,light:'sun',aa:'off'}))
     url.searchParams.set(key,value)
   browser=apple?await webkit.launch():await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})
   const page=await browser.newPage(phone?{

@@ -145,6 +145,7 @@
 #walk-effects .row {grid-column:1/-1;margin-bottom:3px}
 #effect-note {color:#c1d6d5;font-size:12px;text-align:right;text-wrap:balance}
 #preferences #walk-effects button {padding:9px 4px;border-radius:10px;overflow-wrap:anywhere}
+#walk-effects button:only-of-type {grid-column:1/-1}
 #walk-effects .paused {opacity:.65}
 #preferences .select-box {border-radius:11px}
 #preferences select {height:33px;font-size:13px}

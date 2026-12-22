@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
+import { features } from './features.js';
 
 function target(w=1,h=1) {
   return new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false});
@@ -304,9 +305,10 @@ export class Atmosphere extends Pass {
     this.air=program(u,air);
     this.copy=program(u,'uniform sampler2D image; void main(){gl_FragColor=vec4(texture2D(image,uv0).rgb,1.);}');
     output.uniforms.reading=this.exposure.reading;
+    this.meterEnabled=output.uniforms.meterEnabled={value:false};
     output.uniforms.invSize=u.invSize;
     output.material.fragmentShader=output.material.fragmentShader
-      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform vec2 invSize;')
+      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform bool meterEnabled; uniform vec2 invSize;')
       .replace('// tone mapping', `
         vec3 sides = texture2D(tDiffuse,vUv+vec2(invSize.x,0.)).rgb
           +texture2D(tDiffuse,vUv-vec2(invSize.x,0.)).rgb
@@ -316,7 +318,8 @@ export class Atmosphere extends Pass {
         vec3 bound=.085*gl_FragColor.rgb;
         gl_FragColor.rgb += clamp(delta*.30,-bound,bound);
         vec2 lens=vUv-.5;
-        gl_FragColor.rgb *= texture2D(reading,vec2(.5)).r*(1.-.38*dot(lens,lens));
+        float adaptation=meterEnabled ? texture2D(reading,vec2(.5)).r : 1.;
+        gl_FragColor.rgb *= adaptation*(1.-.38*dot(lens,lens));
       `);
   }
   reset() {
@@ -346,7 +349,9 @@ export class Atmosphere extends Pass {
     renderer.setRenderTarget(this.fog);
     this.air.render(renderer);
     u.image.value=this.accumulation.render(renderer,this.temporal);
-    this.exposure.render(renderer,u.image.value,dt);
+    if (features.exposure) this.exposure.render(renderer,u.image.value,dt);
+    else if (this.meterEnabled.value) this.exposure.reset();
+    this.meterEnabled.value=features.exposure;
     renderer.setRenderTarget(write);
     this.copy.render(renderer);
   }

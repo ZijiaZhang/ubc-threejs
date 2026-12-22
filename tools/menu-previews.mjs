@@ -33,7 +33,7 @@ try {
     if (msg.type() === 'error') errors.push(msg.text());
   });
   const url = new URL(server.resolvedUrls.local[0]);
-  url.search = '?inspect=1&place=2&quality=high&range=long';
+  url.search = '?renderer=original&inspect=1&place=2&quality=high&range=long';
   if (selected) url.searchParams.set('light', selected);
   // Leave a little more sky above the Main Mall banner, keeping the
   // viewpoint and the avenue's vanishing point close to the walking view.

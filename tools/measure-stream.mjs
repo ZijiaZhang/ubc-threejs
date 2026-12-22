@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 
 const server = process.env.URL ? null : await preview({preview:{port:0,host:'127.0.0.1'}})
 const target = new URL(process.env.URL || server.resolvedUrls.local[0])
+target.searchParams.set('renderer','original')
 target.searchParams.set('inspect','1')
 const out = 'test-results/' + (process.env.RUN || 'stream')
 await mkdir(out, {recursive:true})
@@ -51,7 +52,7 @@ const snapshot=async stage=>{
   console.log(stage,JSON.stringify(result),JSON.stringify(report[stage].details))
   await writeFile(out+'/requests.json',JSON.stringify(report,null,2))
   await page.screenshot({path:out+'/'+stage+'.jpg',quality:92})
-  if (stage==='start' && [...target.searchParams.keys()].every(k=>k==='inspect')) {
+  if (stage==='start' && [...target.searchParams.keys()].every(k=>k==='inspect'||k==='renderer')) {
     assert.equal(distance,745)
     assert.equal(shadow,240)
     assert(result.MiB<60,'Unexpected startup transfers')

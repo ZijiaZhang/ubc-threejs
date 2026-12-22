@@ -112,7 +112,9 @@ try{
   url.search='?menu=1&inspect=1&place=1&light=gold'
   if(version)url.searchParams.set('v',version)
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
-  assert.equal(await page.locator('#launch [data-preset]:visible').count(),0)
+  assert.equal(await page.inputValue('#renderer'),'webgpu')
+  assert.equal(await page.locator('#launch [data-preset]:visible').count(),3)
+  assert.equal(await page.isChecked('#start-debug'),false)
   await menu('webgl2')
   await menu('webgpu')
   await tap('start-walk')

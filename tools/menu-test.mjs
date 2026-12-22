@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 
 const server=process.env.URL?null:await preview({build:{outDir:process.env.DIST||'dist'},preview:{port:0,host:'127.0.0.1'}})
 const url=new URL(process.env.URL||server.resolvedUrls.local[0])
+url.searchParams.set('renderer','original')
 url.searchParams.set('inspect','1')
 url.searchParams.set('menu','1')
 await mkdir('test-results',{recursive:true})

@@ -44,7 +44,7 @@ async function run(name){
   const aa=name==='all'||name==='taa'?'taa':name==='fxaa'?'fxaa':'off'
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   for(const key of ['menu','view','on','yaw','pitch'])url.searchParams.delete(key)
-  const params={inspect:1,debug:0,place,light,aa,quality:'high',range:'long',scale:100,reflection:'baked',off:''}
+  const params={renderer:'original',inspect:1,debug:0,place,light,aa,quality:'high',range:'long',scale:100,reflection:'baked',off:''}
   if(enabled.length)params.on=enabled.join(',')
   if(place===2)params.view='wyman'
   for(const [key,value] of Object.entries(params))url.searchParams.set(key,value)

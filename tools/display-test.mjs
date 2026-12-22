@@ -6,6 +6,7 @@ import { preview } from 'vite';
 await mkdir('test-results', {recursive:true});
 const server = !process.env.URL && await preview({preview:{host:'127.0.0.1',port:0}});
 const url = new URL(process.env.URL || server.resolvedUrls.local[0]);
+url.searchParams.set('renderer','original');
 url.searchParams.set('inspect','1');
 const browser = await chromium.launch({
   channel:process.env.CHANNEL || 'chrome', headless:true,

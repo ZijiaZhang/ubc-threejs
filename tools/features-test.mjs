@@ -7,7 +7,7 @@ import {preview} from 'vite'
 const apple=process.env.ENGINE==='webkit'
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})
 const url=new URL(process.env.URL||server.resolvedUrls.local[0])
-url.search='?menu=1&inspect=1'
+url.search='?renderer=original&menu=1&inspect=1'
 let browser
 try {
   browser=apple?await webkit.launch():await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})
@@ -107,7 +107,8 @@ try {
   for(const key of ['facades','fittings','paverEdges','textures','grass','plants','shadows','groundLight','atlas','glass','water'])
     assert.equal(defaults[key],true,key)
   assert.equal(defaults.post,apple?undefined:true)
-  for(const key of ['fog','bloom','ao','exposure'])assert.equal(defaults[key],apple?false:undefined,key)
+  for(const key of ['fog','bloom','ao'])assert.equal(defaults[key],apple?false:undefined,key)
+  assert.equal(defaults.exposure,!apple)
   await click('#disable-details')
   const off=await choices()
   assert(Object.values(off).every(v=>!v))

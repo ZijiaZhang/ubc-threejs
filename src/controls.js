@@ -96,7 +96,8 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     $('effect-note').textContent=!effectsSupported?'Unavailable on this device.':
       !state.features.shadows && gpuMode?'Distant shadows and light shafts require real-time shadows.':
       !gpuMode && !state.high?'Post-processing is paused in Performance mode.':state.features.post===false?'Advanced post-processing is off.':
-      !state.features.shadows?'Light shafts require real-time shadows.':state.light==='night'?'Light shafts are off at night.':
+      effects.includes('fog') && !state.features.shadows?'Light shafts require real-time shadows.':
+      effects.includes('fog') && state.light==='night'?'Light shafts are off at night.':
       effects.includes('volume') && !state.features.fog?'Enable light shafts for volumetric lighting.':'Changes apply immediately.';
     for (const name of effects) {
       const button=$('effect-'+name);

@@ -36,7 +36,7 @@ try {
   const page=await browser.newPage({viewport:{width:528,height:288}})
   page.on('pageerror',e=>console.warn('page error',e.message))
   page.on('console',m=>{if(m.type()==='error')console.warn(m.text().slice(0,450))})
-  const url=server.resolvedUrls.local[0]+'?inspect=1&place='+places[0]+'&quality=low&range=long&aa=off&off=water,glass,atlas,post&light=sun'
+  const url=server.resolvedUrls.local[0]+'?renderer=original&inspect=1&place='+places[0]+'&quality=low&range=long&aa=off&off=water,glass,atlas,post&light=sun'
   console.log(url,snapshot)
   await page.goto(url,{waitUntil:'domcontentloaded'})
   async function ready(){

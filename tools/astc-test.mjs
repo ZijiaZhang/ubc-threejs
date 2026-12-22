@@ -17,7 +17,7 @@ const vite=await createViteServer({
   }],
 })
 const server=createServer((req,res)=>{
-  if(req.url!=='/')return vite.middlewares(req,res)
+  if(req.url.split('?')[0]!=='/')return vite.middlewares(req,res)
   res.writeHead(200,{'Content-Type':'text/html'})
   res.end('<!doctype html><link rel="icon" href="data:,"><canvas></canvas>')
 })
@@ -33,7 +33,7 @@ try{
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,400))})
-  await page.goto('http://127.0.0.1:'+server.address().port+'/')
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?renderer=original')
   const result=await page.evaluate(async()=>{
     const [T,{trackMemory},{astcMaps},{configureASTC},{gpuTexture,scan}]=await Promise.all([
       import('/test-three.js'),import('/src/gl-budget.js'),import('/src/astc-maps.js'),

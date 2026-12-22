@@ -14,7 +14,7 @@ const postEffects=['fog','bloom','ao','exposure']
 export function featureVisible(name,renderer=engine) {
   if (name==='volume' || name==='prewarm') return renderer==='webgpu'
   if (name==='farShadows') return renderer!=='original'
-  if (postEffects.includes(name)) return mobile || renderer!=='original'
+  if (postEffects.includes(name)) return name==='exposure' || mobile || renderer!=='original'
   return name!=='post' || !mobile
 }
 export function originalFeatures(settings) {
@@ -74,11 +74,20 @@ export function enabledEffects(settings) {
   return mobile ? postEffects.filter(name=>settings[name]===true) : []
 }
 
+function saveMobileEffects(settings) {
+  try {localStorage.setItem(effectsKey,enabledEffects(settings).join(','))} catch {}
+}
+
 export function saveEffects(settings) {
-  if (mobile) try {localStorage.setItem(effectsKey,enabledEffects(settings).join(','))} catch {}
+  if (mobile) return saveMobileEffects(settings)
+  // Original only exposes a subset of the comparison renderers' settings.
+  // Persist live switches without overwriting hidden preferences.
+  const saved=featureSettings(new URLSearchParams())
+  for (const name of effects) saved[name]=settings[name]
+  saveFeatures(saved)
 }
 
 export function saveFeatures(settings) {
   try {localStorage.setItem(preference,disabled(settings).join(','))} catch {}
-  saveEffects(settings)
+  if (mobile) saveMobileEffects(settings)
 }

@@ -96,6 +96,12 @@ async function setup(options,openMenu) {
     if (!params.has('menu') && params.has(key) && Number.isFinite(degrees))
       first[key]=T.MathUtils.degToRad(T.MathUtils.clamp(degrees,-limit,limit));
   }
+  const values=params.get('pose')?.split(',');
+  if (!params.has('menu') && values?.length===5 && values.every(v=>v && Number.isFinite(Number(v)))) {
+    const [x,landing,z,yaw,pitch]=values.map(Number);
+    if (Math.max(Math.abs(x),Math.abs(landing),Math.abs(z))<5000 && Math.abs(pitch)<=Math.PI/2)
+      Object.assign(first,{x,landing,z,yaw,pitch});
+  }
   if (options.pose) Object.assign(first,{landing:undefined},options.pose);
   const [ground,props,buildings,trees,beds] = await loadGroup('base',[
     createGround(scene,renderer),createProps(scene,renderer,light.reflection,light.attach),
@@ -107,7 +113,7 @@ async function setup(options,openMenu) {
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
   view = walker(camera,{ground,props,buildings,trees},walls);
-  comparison?.enableSwap(state,view,first,params);
+  comparison?.enableSwap(state,view);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
     display:light.display,changeDisplay,changeEffects:light.configurePost,menu:pause});

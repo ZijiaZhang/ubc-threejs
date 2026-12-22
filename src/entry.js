@@ -1,7 +1,7 @@
 import places from './starts.json'
 import { suggested } from './destinations.js'
 import { mobile, recovery } from './device.js'
-import { engine, gpuMode } from './gpu-mode.js'
+import { engine, gpuMode, autoRenderer, WebGPUUnavailable } from './gpu-mode.js'
 import { displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
 import { lodParam } from './lod.js'
 import { lodMenu } from './lod-menu.js'
@@ -18,7 +18,7 @@ const $=id=>document.getElementById(id)
 const menu=$('menu'), spawn=$('spawn'), vista=$('vista'), renderer=$('renderer')
 const params=new URLSearchParams(location.search)
 const initial={...preferences(params),features:featureSettings(params),reflection:reflectionSetting(params),
-  baked:params.get('bake')!=='off',debug:(gpuMode && !params.has('debug')) || debugEnabled(params)}
+  baked:params.get('bake')!=='off',debug:(!autoRenderer && gpuMode && !params.has('debug')) || debugEnabled(params)}
 const choices=menu.querySelectorAll('.pills:not(.lod-tiers,.presets) button')
 let draft, defaultDebug, session, picture, resume, starting=false
 
@@ -37,7 +37,7 @@ const needsReload=()=>draft.renderer!==engine || session && ((draft.reflection==
 renderer.onchange=()=>{
   draft.renderer=renderer.value
   if (draft.renderer!=='original') resolveRange(draft)
-  if (defaultDebug) draft.debug=draft.renderer!=='original' || debugEnabled(params)
+  if (defaultDebug) draft.debug=(!autoRenderer && draft.renderer!=='original') || debugEnabled(params)
   update()
 }
 detailMenu(()=>draft,update)
@@ -152,6 +152,10 @@ async function launch(options) {
       session=await init(options,openMenu)
     } else await session(options)
   } catch(error) {
+    if (autoRenderer && error instanceof WebGPUUnavailable) {
+      console.warn('WebGPU unavailable, starting WebGL (original).',error)
+      return retryRenderer(options,'original')
+    }
     console.error(error)
     stopLoad((engine==='webgpu'?'WebGPU failed to load':'Loading failed')+' · '+error.message)
     $('retry').hidden=false
@@ -161,15 +165,16 @@ async function launch(options) {
     if (engine==='webgpu' && !$('retry').hidden) {
       const fallback=$('try-webgl2')
       fallback.hidden=false
-      fallback.onclick=()=>{
-        // Keep an explicit benchmark's camera, orientation and inspect flag.
-        const query=new URLSearchParams(params)
-        if (query.has('menu')) for (const key of ['menu','view','yaw','pitch','pose']) query.delete(key)
-        for (const [key,value] of startParams(options,'webgl2')) query.set(key,value)
-        location.replace('?'+query)
-      }
+      fallback.onclick=()=>retryRenderer(options,'webgl2')
     }
   }
+}
+function retryRenderer(options,backend) {
+  // An explicit backend prevents a failed adapter request from looping.
+  const query=new URLSearchParams(params)
+  if (query.has('menu')) for (const key of ['menu','view','yaw','pitch','pose']) query.delete(key)
+  for (const [key,value] of startParams(options,backend)) query.set(key,value)
+  location.replace('?'+query)
 }
 // A backend switch and a WebGPU fallback must replay the same selection,
 // including any in-world changes that superseded the original deep link.

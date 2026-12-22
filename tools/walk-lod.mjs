@@ -2,6 +2,7 @@
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 const url = new URL(process.env.URL || 'http://127.0.0.1:4178/')
+url.searchParams.set('renderer','original')
 url.searchParams.set('inspect','1')
 const browser = await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})
 const p = await browser.newPage({viewport:{width:Number(process.env.WIDTH||1440),height:Number(process.env.HEIGHT||860)}})

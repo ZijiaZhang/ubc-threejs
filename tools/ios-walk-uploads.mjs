@@ -40,7 +40,7 @@ let browser
 try{
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   for(const key of ['menu','view','pitch','yaw'])url.searchParams.delete(key)
-  const params={inspect:1,debug:1,place:1,light:'gold',quality:'high',range:'long',
+  const params={renderer:'original',inspect:1,debug:1,place:1,light:'gold',quality:'high',range:'long',
     aa:'off',scale:100,reflection:'baked',off:'',on:'fog,bloom,ao,exposure'}
   for(const [key,value] of Object.entries(params))url.searchParams.set(key,value)
   browser=apple?await webkit.launch():await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})

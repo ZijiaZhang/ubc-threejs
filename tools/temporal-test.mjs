@@ -6,7 +6,7 @@ import {preview} from 'vite'
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}})
 const url=new URL(server.resolvedUrls.local[0])
-url.search='?inspect=1&view=scarfe&quality=high&scale=100&aa=taa'
+url.search='?renderer=original&inspect=1&view=scarfe&quality=high&scale=100&aa=taa'
 const browser=await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist']})
 const errors=[]
 try {

@@ -142,7 +142,7 @@ function follow({target,speed,oneWay}) {
 async function run(light) {
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
   url.searchParams.delete('menu')
-  for(const [k,v] of new URLSearchParams('inspect=1&place=1&quality=high&range=long&aa=off&scale=100&reflection=baked&debug=1&off=&light='+light))
+  for(const [k,v] of new URLSearchParams('renderer=original&inspect=1&place=1&quality=high&range=long&aa=off&scale=100&reflection=baked&debug=1&off=&light='+light))
     url.searchParams.set(k,v)
   const page=await browser.newPage({viewport:{width:393,height:711},deviceScaleFactor:3,isMobile:true,hasTouch:true,
     userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1'})
