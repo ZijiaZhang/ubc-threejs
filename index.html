@@ -54,16 +54,16 @@
         <option value="webgl2">WebGL 2 对照</option>
       </select></span></div>
       <p id="comparison-note" hidden>切换渲染器会保留设置，漫步时可原地对照。</p>
-      <div class="row"><b>画质</b><div class="pills" role="group" aria-label="画质">
+      <div class="row lod-control" hidden>
+        <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings">LOD 预设<small>查看距离 ›</small></button>
+        <div class="pills lod-tiers" role="group" aria-label="LOD 预设"></div>
+      </div>
+      <div class="row quality-control"><b>画质</b><div class="pills" role="group" aria-label="画质">
         <button type="button" data-quality="low">流畅</button><button type="button" data-quality="high">精细</button>
       </div></div>
       <div class="row"><b>视距</b><div class="pills" role="group" aria-label="视距">
         <button type="button" data-distance="auto">随画质</button><button type="button" data-distance="standard">标准</button><button type="button" data-distance="long">远景</button>
       </div></div>
-      <div class="row lod-control" hidden>
-        <b>LOD 细节</b>
-        <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings">分级距离 <span aria-hidden="true">›</span></button>
-      </div>
       <div class="row" id="reflection-row"><b>倒影方式<small>仅精细</small></b><div class="pills" role="group" aria-label="倒影方式（仅精细）">
         <button type="button" data-reflection="baked">预制</button><button type="button" data-reflection="live">实时</button>
       </div></div>
@@ -102,17 +102,12 @@
 <dialog id="lod-settings" aria-labelledby="lod-title" aria-describedby="lod-note">
   <div class="detail-head">
     <div class="menu-heading">
-      <h1 id="lod-title">LOD 分级距离</h1>
-      <span class="select-box"><select id="lod-jump" aria-label="跳转到分组"></select></span>
+      <h1 id="lod-title">LOD 距离对比</h1>
+      <button type="button" id="cancel-lod" aria-label="关闭距离对比"><svg><use href="#close"/></svg></button>
     </div>
-    <p id="lod-note">距离越远，保留的细节越多。密集区域会根据设备预算提前简化。</p>
+    <p id="lod-note"></p>
   </div>
   <div id="lod-list"></div>
-  <div class="detail-actions">
-    <button type="button" id="reset-lod">恢复默认</button>
-    <button type="button" id="cancel-lod">取消</button>
-    <button type="button" id="apply-lod">完成</button>
-  </div>
 </dialog>
 <canvas id="world" aria-label="UBC 校园三维步行视角" tabindex="0"></canvas>
 <div id="hud" hidden>
@@ -127,15 +122,15 @@
   </header>
   <section id="preferences" class="glass" hidden>
     <div class="row" hidden><b>原位对照</b><button id="swap-renderer"></button></div>
-    <div class="row"><b>画质</b><div class="switch"><button id="low">流畅</button><button id="high">精细</button></div></div>
+    <div class="row lod-control" hidden>
+      <button id="lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings">LOD 预设<small>查看距离 ›</small></button>
+      <div class="switch lod-tiers" role="group" aria-label="LOD 预设"></div>
+    </div>
+    <div class="row quality-control"><b>画质</b><div class="switch" role="group" aria-label="画质"><button id="low">流畅</button><button id="high">精细</button></div></div>
     <div class="row"><b>视距</b><div class="switch" role="group" aria-label="场景细节距离">
       <button data-range="auto" title="精细画质使用远景，流畅画质使用标准">随画质</button>
       <button data-range="standard">标准</button><button data-range="long">远景</button>
     </div></div>
-    <div class="row lod-control" hidden>
-      <b>LOD 细节</b>
-      <button id="lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings">分级距离 <span aria-hidden="true">›</span></button>
-    </div>
     <div class="display">
       <div class="row"><label for="antialias">抗锯齿</label><span class="select-box"><select id="antialias"></select></span></div>
       <div class="row"><label for="resolution">渲染分辨率</label><span class="select-box"><select id="resolution"></select></span></div>

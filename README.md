@@ -14,33 +14,33 @@
 
 ## WebGPU 性能对照
 
-主菜单默认使用原版 WebGL。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射、关闭抗锯齿和移动端可选后期。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
+主菜单默认使用原版 WebGL。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射、关闭抗锯齿和移动端可选后期。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
 
-三种模式共享画质设置。两种对照模式共用 TSL 材质和光照，使用原版的间接光探针、5 cm 地面细节、WebP 表面光照、逐墙反射、喷泉倒影、路灯和博物馆室内灯光数据。精细档可选预制或实时倒影。抗锯齿、分辨率、后期和细节开关遵循各平台的画质规则。移动端可单独开启体积光、辉光、环境遮蔽和自动曝光。
+两种对照模式共用 TSL 材质和光照，使用原版的间接光探针、5 cm 地面细节、WebP 表面光照、逐墙反射、喷泉倒影、路灯和博物馆室内灯光数据。WebGL 原版保留流畅和精细两种综合画质。
 
-在主菜单或漫步设置中点「LOD 细节 → 分级距离」，可以[逐类调整切换距离](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&menu=1&panel=lod&quality=high&range=long)。所有距离都以米显示。点「完成」应用修改，点「取消」放弃修改，点「恢复默认」后再点「完成」清除自定义距离。两种对照模式共用设置。调试信息显示实际绘制的主画面、阴影和倒影三角形数。原版保留独立的性能设置。
+WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预设。点「查看距离」可以[逐类比较四档的距离](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&menu=1&panel=lod&lod=high&range=long)。切换预设只调整模型细节，保留视距、阴影精度、倒影、抗锯齿、分辨率和光影开关。漫步时可在同一机位切档，调试信息显示当前预设和实际绘制的三角形数。
 
-下表是 iPhone 在精细画质、远景下恢复默认后的距离。调整了主轴精细树冠时，尚未手动指定的中远档会跟随调整。分级有过渡区间，近处碰撞和可通行的入口始终优先。视野、分块加载进度、实例数量和内存预算都会影响实际可见细节。
+下表是 iPhone 在「精细」预设和远景下的目标距离。「极致」对应原滑块的最大值。标准视距限制部分模型的可用范围。分级有过渡区间，近处碰撞和可通行的入口始终优先。视野、分块加载进度、实例数量和内存预算都会影响实际可见细节。
 
-| 模型 | 默认切换距离（米） | 规则 |
+| 模型 | 精细切换距离（米） | 规则 |
 | --- | --- | --- |
 | 建筑 | 34 / 68 / 83 / 780 | 近处入口、可升级的前方精模、精模保留上限、远景轮廓 |
 | Beaty 展厅 | 160 / 200 | 按展厅占地边界加载和释放 |
 | 街景大构件、街具和铺装、小构件和倒角 | 366 / 142–212 / 60–118 | 三层各自叠加。网格越密集，后两层消失得越近 |
 | 道路与地形 | 790 / 838 | 按地块边界加载和释放，未到齐时显示备用地形 |
-| 主轴橡树 | 25 / 57 / 119 / 780 | 精细、中等、简化树冠和远景贴片。最高精度枝干另设 0–20 米，默认关闭 |
+| 主轴橡树 | 25 / 57 / 119 / 780 | 精细、中等、简化树冠和远景贴片。极致档还会在 20 米内显示最高精度枝干 |
 | 普通乔木 | 61 / 156 / 780 | 精模、中模、远景贴片 |
 | 灌木 | 24 / 56 / 185 | 精模、中模、远景贴片。低矮植株更早淡出 |
 | 草本和景石 | 15 / 44，45 / 150 | 分别为精模和中模的目标范围 |
 | 花坛 | 18 / 140 | 按植株尺寸切换到交叉贴片 |
 | 草坪 | 5.6 / 20 / 48 / 108 | 最密草层、近、中、远草块 |
 
-旧链接和本地记录里的 `triangles` 会换算成近似距离。新链接用 `lod` 保存按类别设置的 JSON 米数，例如 [建筑 104 米、主轴精细树冠 30 米](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&menu=1&panel=lod&quality=high&range=long&lod=%7B%22facade%22%3A104%2C%22oak%22%3A30%7D)。未手动改动的项目随设备及视距变化。
+链接中的 `lod=low`、`balanced`、`high`、`ultra` 分别对应流畅、均衡、精细和极致。旧版 JSON 米数和 `triangles` 记录按「旧配置」读取，选用并保存预设后由新档位替代。在对照版中，`quality=low` 和 `quality=high` 选择每级阴影贴图的边长，iPhone 为 768 或 1536 像素，桌面为 2048 或 4096 像素。缺少独立 LOD 或视距设置的旧链接会按原画质初始化。
 
-在「细节与光影」中可逐项测试，手机还可点「增强光影」。[WebGPU 傍晚示例](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=gold&quality=high&range=long&lod=%7B%7D&scale=125&debug=1&aa=fxaa&reflection=baked&bake=on&off=&on=fog,bloom,ao,exposure) 开启全部光影选项。iPhone 在两种对照模式手选 125% 或 150% 及以上时，像素上限从 655,360 分别提高到 983,040 和 1,310,720。可在分辨率下方查看实际尺寸。
+在「细节与光影」中可逐项测试，手机还可点「增强光影」。[WebGPU 傍晚示例](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=gold&quality=high&range=long&lod=high&scale=125&debug=1&aa=fxaa&reflection=baked&bake=on&off=&on=fog,bloom,ao,exposure) 开启全部光影选项。iPhone 在两种对照模式手选 125% 或 150% 及以上时，像素上限从 655,360 分别提高到 983,040 和 1,310,720。可在分辨率下方查看实际尺寸。
 
 - 两种对照模式均支持两级实时阴影。标准视距的阴影最远到 175 米，远景到 240 米。关掉「远段阴影」会停止远段投影，保留贴图空间以便即时切换。
-- 精细档开启实时阴影和体积光后，WebGPU 可在日间或傍晚沿视线采样阴影 24 次。关闭「体积光阴影采样」则使用与 WebGL 2 对照相同的屏幕空间光束。自动曝光、辉光、环境遮蔽和光束可分别对比，夜晚暂停体积光。
+- 开启实时阴影和体积光后，WebGPU 可在日间或傍晚沿视线采样阴影 24 次。关闭「体积光阴影采样」则使用与 WebGL 2 对照相同的屏幕空间光束。自动曝光、辉光、环境遮蔽和光束可分别对比，夜晚暂停体积光。
 - WebGPU 默认提前编译常见树木、街具和建筑的材质变体。更改「着色器预热」需重新载入。可用 `off=prewarm` 做对照，用 `off=farShadows,volume` 关闭远段阴影与体积光阴影采样。预热会延长启动，仍可能遇到分块解压和上传造成的停顿。
 
 等待「加载」与「排队」归零、WebP 光照就绪后观察 FPS 和帧间毫秒数。调试信息会显示近 5 秒超过 33 毫秒的帧数和最长耗时。走动后也可打开设置点「原位对照」，在同一位置和方向、相同画质下重新载入另一后端。重载会清空渲染资源，比较持续掉帧时请用两个后端各走一遍相同路线。运行 `npm run build` 后，用 `npm run test:gpu` 验证实际后端、固定机位绘制量、光照页、墙面反射和触屏转向，用 `npm run test:gpu-settings` 验证设置和原位切换。用 `npm run test:gpu-walk` 沿 Main Mall 步行 25 秒并记录新建渲染管线、解压量和帧间隔，可设环境变量 `DISABLED=prewarm` 作对照。测试使用桌面 Chrome，手机视口模拟无法反映真机性能。
@@ -69,7 +69,7 @@
 
 视野内的近处玻璃按面积、朝向和距离排序，优先载入最多 24 段，显存固定为 3 MiB。iOS 最多缓存两张解码后的 512 × 256 分页，转动时暂缓更新。远处、未加载或加载失败的玻璃使用原来的 22 处区域全景。喷泉继续使用独立的 1024 × 512 全景，波纹和反射方向实时计算。
 
-更新场景后，依次执行 `node tools/glass-walls.mjs`、`node tools/wall-structures.mjs`、`node tools/wall-landscape.mjs` 和 `python tools/bake-walls.py`。Python 需要 numpy、Pillow、scipy 和 embreex。临时网格和未压缩像素存放在 `test-results/walls`。区域和喷泉全景分别用 `node tools/bake-reflections.mjs` 和 `node tools/bake-fountain.mjs` 生成。构建后运行 `npm run test:walls`，可以验证三个时段的贴图是否影响画面，以及降到流畅档后是否释放贴图。
+更新场景后，依次执行 `node tools/glass-walls.mjs`、`node tools/wall-structures.mjs`、`node tools/wall-landscape.mjs` 和 `python tools/bake-walls.py`。Python 需要 numpy、Pillow、scipy 和 embreex。临时网格和未压缩像素存放在 `test-results/walls`。区域和喷泉全景分别用 `node tools/bake-reflections.mjs` 和 `node tools/bake-fountain.mjs` 生成。构建后运行 `npm run test:walls`，可以验证三个时段的贴图是否影响画面，以及 WebGL 原版降到流畅档后是否释放贴图。
 
 实时模式用镜像相机绘制喷泉水面倒影，玻璃则保留两张环境反射图。后台拍完六面，生成完整的纹理层级后才将新倒影混入画面，通常用时约 0.42 秒。iOS 上首次绘制和快速转向时会暂缓更新。
 

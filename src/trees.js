@@ -590,10 +590,13 @@ export async function createTrees(scene, renderer, camera) {
     if (moved) last.copy(position)
     lastLook.copy(look)
     lastShadow.copy(shadow)
-    const budget = { ...(mobile ? high ? mobileDetailed : mobileReduced : high ? detailed : reduced) }
+    // Compare preset distances with one baseline. Switching to the shorter
+    // view must not increase the near-model allowance for the same preset.
+    const full = high || !!levels
+    const budget = { ...(mobile ? full ? mobileDetailed : mobileReduced : full ? detailed : reduced) }
     // Trees and shrubs have distant silhouettes. Herbs and stones have
     // no card representation, so keep their original minimum coverage.
-    const close = high ? fullRange : lowRange
+    const close = full ? fullRange : lowRange
     if (levels) for (const kind of Object.keys(budget)) {
       const cards=kind==='tree'||kind==='shrub'
       const ratio=levels[kind]/close[kind]

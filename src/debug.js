@@ -7,6 +7,7 @@ import { onAtlasStep, renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
 import { materialCompression } from './astc-textures.js'
 import { frameTiming } from './frame-timing.js'
+import { lodLabel } from './lod.js'
 
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const sum=values=>values.reduce((a,b)=>a+b,0)
@@ -52,13 +53,13 @@ export function monitor(renderer,readMemory,state,camera,display) {
       previousBytes=decoded
     }
     const where=stage || $('local').textContent || '漫步'
-    const view=where+' · '+(state.high?'精细':'流畅')+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase()
+    const view=where+' · '+(comparison?'':(state.high?'精细':'流畅')+' · ')+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase()
     const resources='几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张'
     const network='加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s'
     const position='X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')
     const {water,glass,waterMap,glassMap,pages,phase,lastFrame}=renderStats()
     const atlas=state.features.atlas && state.baked ? (phase || '等待')+' '+pages+' 页' : '关'
-    const map=(feature,loaded)=>!state.high || !state.features[feature]?'关':loaded?'预制':'待命'
+    const map=(feature,loaded)=>!comparison && !state.high || !state.features[feature]?'关':loaded?'预制':'待命'
     const reflection=bakedReflections ? '玻璃'+map('glass',glassMap)+' · 水面'+map('water',waterMap)
       : '实时 · 玻璃 '+glass+' 面 · 水面 '+water+' 帧'
     const lighting='WebP '+atlas+' · '+reflection+(glassWalls?' · 墙 '+glassWalls:'')
@@ -66,8 +67,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       const backend=renderer.backend
       const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'初始化中'
       const warm=backend.isWebGPUBackend ? (display().prewarmed?' · 已预热':' · 未预热') : ''
-      const adjusted=Object.keys(lod??state.lod??{}).length
-      const lines=[api+' · LOD '+(adjusted?'调整 '+adjusted+' 项':'默认')+warm,view,frame]
+      const lines=[api+' · LOD '+lodLabel(lod??state.lod)+warm,view,frame]
       if (triangles) lines.push('主画面 '+(triangles.main/1e6).toFixed(2)+
         ' M · 阴影 '+(triangles.shadow/1e6).toFixed(2)+' · 倒影 '+(triangles.reflection/1e6).toFixed(2))
       if (timing.lines.length) lines.push(timing.lines[0])

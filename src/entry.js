@@ -2,7 +2,8 @@ import places from './starts.json'
 import { suggested } from './destinations.js'
 import { mobile, recovery } from './device.js'
 import { engine, gpuMode } from './gpu-mode.js'
-import { displayInputs, periods, preferences, savePreferences } from './display.js'
+import { displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
+import { lodParam } from './lod.js'
 import { lodMenu } from './lod-menu.js'
 import { features, featureSettings, featureVisible, originalFeatures, needsFeatureReload, disabled, enabledEffects, saveFeatures,
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
@@ -15,7 +16,7 @@ const menu=$('menu'), spawn=$('spawn'), vista=$('vista'), renderer=$('renderer')
 const params=new URLSearchParams(location.search)
 const initial={...preferences(params),features:featureSettings(params),reflection:reflectionSetting(params),
   baked:params.get('bake')!=='off',debug:(gpuMode && !params.has('debug')) || debugEnabled(params)}
-const choices=menu.querySelectorAll('.pills button')
+const choices=menu.querySelectorAll('.pills:not(.lod-tiers) button')
 let draft, defaultDebug, session, picture, resume, starting=false
 
 // Only UI, location names and the selected still are needed before launch.
@@ -30,6 +31,7 @@ const needsReload=()=>draft.renderer!==engine || session && ((draft.reflection==
   needsFeatureReload(draft.features))
 renderer.onchange=()=>{
   draft.renderer=renderer.value
+  if (draft.renderer!=='original') resolveRange(draft)
   if (defaultDebug) draft.debug=draft.renderer!=='original' || debugEnabled(params)
   update()
 }
@@ -46,6 +48,8 @@ function update() {
   const name=places[place][0]
   renderer.value=draft.renderer
   $('comparison-note').hidden=draft.renderer==='original'
+  $('reflection-row').querySelector('small').hidden=draft.renderer!=='original'
+  $('reflection-row').querySelector('.pills').setAttribute('aria-label',draft.renderer==='original'?'倒影方式（仅精细）':'倒影方式')
   syncLod(draft)
   spawn.value=String(place)
   $('start-name').textContent=name
@@ -166,7 +170,7 @@ async function launch(options) {
 // including any in-world changes that superseded the original deep link.
 function startParams({place,light,high,range,aa,scale,debug,reflection,features,baked,lod},renderer) {
   const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,reflection,
-    lod:JSON.stringify(lod),off:disabled(features).join(','),bake:baked?'on':'off',debug:Number(debug)})
+    lod:lodParam(lod),off:disabled(features).join(','),bake:baked?'on':'off',debug:Number(debug)})
   if (mobile) query.set('on',enabledEffects(features).join(','))
   return query
 }

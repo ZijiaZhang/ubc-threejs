@@ -240,7 +240,7 @@ export function gpuReflections(renderer,scene,camera) {
   black.magFilter=T.LinearFilter
   black.needsUpdate=true
   const map=uniformTexture(black)
-  let sky, enabled=false
+  let sky
   function reset() {
     probes?.reset()
     walls?.reset()
@@ -252,14 +252,8 @@ export function gpuReflections(renderer,scene,camera) {
   function select(key) {
     if (key!==sky) { reset(); sky=key }
   }
-  function draw(high,key,dirty=false) {
+  function draw(key,dirty=false) {
     select(key)
-    if (!high) {
-      if (enabled) reset()
-      enabled=false
-      return
-    }
-    enabled=true
     if (probes) {
       probes.updateMaps(key,state.places ?? [])
       const u=probes.uniforms

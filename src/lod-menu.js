@@ -1,116 +1,90 @@
+import { mobile } from './device.js'
 import { engine } from './gpu-mode.js'
-import { lodRows } from './lod.js'
+import { lodNames, lodRows, lodLabel } from './lod.js'
 
-const $=id=>document.getElementById(id)
-function child(parent,tag,style) {
-  const el=document.createElement(tag)
-  if (style) el.className=style
-  parent.append(el)
-  return el
-}
-function text(el,value) {
-  if (el.textContent!==value) el.textContent=value
+function add(parent,tag,text) {
+  const node=document.createElement(tag)
+  if (text!=null) node.textContent=text
+  parent.append(node)
+  return node
 }
 
-// Build once per opening. One distance can affect several other distances
-// and notes, but the thumb under the user's finger must keep its DOM node.
-function mountRow(section,key,edit) {
-  const item=child(section,'div',key?'lod-item':'lod-item readonly')
-  const summary=child(item,'div','lod-summary')
-  const title=child(summary,key?'label':'span')
-  const output=child(summary,'output')
-  const note=child(item,'p')
-  let input,low,high
-  if (key) {
-    const track=child(item,'div','lod-track')
-    low=child(track,'span')
-    input=child(track,'input')
-    high=child(track,'span')
-    input.type='range'
-    input.id=title.htmlFor='lod-'+key
-    output.id=input.id+'-value'
-    output.setAttribute('for',input.id)
-    note.id=input.id+'-note'
-    input.setAttribute('aria-describedby',note.id)
-    input.oninput=()=>edit(key,input.valueAsNumber)
-  }
-  return ({label,hint,value,min,max,step,disabled})=>{
-    const distance=typeof value==='number' ? value+' 米' : value??''
-    text(title,label)
-    text(output,distance)
-    text(note,hint??'')
-    output.hidden=!distance
-    note.hidden=!hint
-    if (!input) return
-    item.classList.toggle('is-disabled',!!disabled)
-    input.disabled=!!disabled
-    text(low,String(min))
-    text(high,String(max))
-    if (input.min!==String(min)) input.min=min
-    if (input.max!==String(max)) input.max=max
-    if (input.step!==String(step)) input.step=step
-    if (input.valueAsNumber!==value) input.value=value
-    input.setAttribute('aria-valuetext',distance)
-    const fill=max>min ? (input.valueAsNumber-min)/(max-min) : 0
-    input.style.setProperty('--fill',100*fill+'%')
-  }
-}
-
-function open(settings,commit) {
-  const dialog=$('lod-settings'), list=$('lod-list'), jump=$('lod-jump')
-  const draft={...settings,lod:{...settings.lod}}
-  const groups=new Map(), rows=[]
-  function refresh() {
-    lodRows(draft).forEach((row,i)=>rows[i](row))
-  }
-  function edit(key,value) {
-    draft.lod[key]=value
-    refresh()
-  }
+// Build the comparison from the same clamped distances the renderer uses.
+function compare(settings) {
+  const dialog=document.getElementById('lod-settings'), list=document.getElementById('lod-list')
+  const tiers=Object.keys(lodNames)
+  if (typeof settings.lod!=='string') tiers.unshift(settings.lod)
+  const columns=tiers.map(lod=>lodRows({...settings,lod}))
   list.replaceChildren()
-  jump.replaceChildren(new Option('跳转分组',''))
-  for (const row of lodRows(draft)) {
-    if (!groups.has(row.group)) {
-      const section=child(list,'section')
-      child(section,'h2').textContent=row.group
-      groups.set(row.group,section)
-      jump.add(new Option(row.group,row.group))
+  const table=add(list,'table')
+  table.setAttribute('aria-label','模型切换距离，单位米')
+  const header=add(add(table,'thead'),'tr')
+  add(header,'th','单位 · 米').scope='col'
+  const mark=(node,tier)=>{
+    node.dataset.tier=typeof tier==='string'?tier:'legacy'
+    if (tier===settings.lod) node.className='active'
+  }
+  for (const tier of tiers) {
+    const th=add(header,'th',typeof tier==='string'?lodLabel(tier):'旧版')
+    th.scope='col'
+    mark(th,tier)
+  }
+  let section,group
+  columns[0].forEach(({key,group:name,label,disabled},i)=>{
+    if (name!==group) {
+      group=name
+      section=add(table,'tbody')
+      const title=add(add(section,'tr'),'th',name)
+      title.scope='rowgroup'
+      title.colSpan=tiers.length+1
     }
-    const update=mountRow(groups.get(row.group),row.key,edit)
-    update(row)
-    rows.push(update)
-  }
-  jump.parentElement.hidden=groups.size<2
-  jump.onchange=()=>{
-    const section=groups.get(jump.value)
-    if (section) list.scrollTop=section.offsetTop
-    jump.selectedIndex=0
-  }
-  // Keep the walk's settings open and let the dialog own keyboard input,
-  // including native slider navigation and Escape to discard the draft.
+    const row=add(section,'tr')
+    row.dataset.key=key
+    if (disabled) row.className='inactive'
+    add(row,'th',label).scope='row'
+    tiers.forEach((tier,j)=>mark(add(row,'td',columns[j][i].value),tier))
+  })
+  const view=settings.range==='long'?'远景':'标准视距'
+  document.getElementById('lod-note').textContent=lodLabel(settings.lod)+' · '+view+
+    '。密集区域可能提前简化。'+(columns[0].some(r=>r.disabled)?'灰色项已关闭。':'')
   dialog.onpointerdown=dialog.onkeydown=event=>event.stopPropagation()
-  $('reset-lod').onclick=()=>{
-    draft.lod={}
-    refresh()
-  }
-  $('cancel-lod').onclick=()=>dialog.close()
-  $('apply-lod').onclick=()=>{
-    // Keep manual ranges ordered even after moving an adjacent slider.
-    for (const {key,value} of lodRows(draft)) {
-      if (key && Object.hasOwn(draft.lod,key)) draft.lod[key]=value
-    }
-    dialog.close()
-    commit(draft.lod)
-  }
+  document.getElementById('cancel-lod').onclick=()=>dialog.close()
   dialog.showModal()
   list.scrollTop=0
 }
 
 export function lodMenu(button,commit) {
+  const row=button.closest('.lod-control'), container=row.parentElement
+  const group=row.querySelector('.lod-tiers')
+  const quality=container.querySelector('.quality-control')
+  const [low,high]=quality.querySelectorAll('button')
+  const auto=container.querySelector('[data-range="auto"],[data-distance="auto"]')
   let settings
-  button.onclick=()=>open(settings,commit)
+  for (const [tier,label] of Object.entries(lodNames)) {
+    const option=add(group,'button',label)
+    option.type='button'
+    option.dataset.lod=tier
+    option.onclick=()=>{if (tier!==settings.lod) commit(tier)}
+  }
+  button.onclick=()=>compare(settings)
   return next=>{
     settings=next
-    button.closest('.lod-control').hidden=(settings.renderer??engine)==='original'
+    const original=(settings.renderer??engine)==='original'
+    row.hidden=original
+    auto.hidden=!original
+    // The original renderer retains its two bundled quality modes.
+    const name=original?'画质':'阴影精度'
+    quality.querySelector('b').textContent=name
+    quality.lastElementChild.setAttribute('aria-label',name)
+    low.textContent=original?'流畅':mobile?'768':'2048'
+    high.textContent=original?'精细':mobile?'1536':'4096'
+    quality.hidden=!original && !settings.features.shadows
+    if (original) return
+    button.querySelector('small').textContent=typeof settings.lod==='string'?'查看距离 ›':'旧配置 ›'
+    for (const option of group.children) {
+      const active=settings.lod===option.dataset.lod
+      option.classList.toggle('chosen',active)
+      option.setAttribute('aria-pressed',String(active))
+    }
   }
 }

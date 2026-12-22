@@ -94,7 +94,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     const {effects:active={},effectsSupported}=display();
     $('effect-note').textContent=!effectsSupported?'设备暂不支持':
       !state.features.shadows && gpuMode?'远段阴影和体积光需实时阴影':
-      !state.high?'流畅档暂停后期':state.features.post===false?'高级后期已关闭':
+      !gpuMode && !state.high?'流畅档暂停后期':state.features.post===false?'高级后期已关闭':
       !state.features.shadows?'体积光需实时阴影':state.light==='night'?'夜晚暂停体积光':
       effects.includes('volume') && !state.features.fog?'阴影采样需开启体积光':'点击即时切换';
     for (const name of effects) {
@@ -124,7 +124,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   document.addEventListener('pointerdown',event=>{
     if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
   });
-  const settings = prefs.querySelectorAll('.switch button');
+  const settings = prefs.querySelectorAll('.switch:not(.lod-tiers) button');
   function quality() {
     syncDisplay(state,display());
     syncLod(state);

@@ -13,7 +13,8 @@ const effects=['fog','bloom','ao','exposure']
 const details=['facades','fittings','paverEdges','textures','plants','grass','groundLight','atlas','shadows','glass','water']
 const nativeOnly=['volume','prewarm']
 const selected=Object.fromEntries([...details,...effects,'farShadows',...nativeOnly].map(key=>[key,key!=='grass']))
-const wanted={place:2,light:'gold',high:true,range:'long',aa:'taa',scale:'100',lod:{},
+const tiers=['low','balanced','high','ultra']
+const wanted={place:2,light:'gold',high:true,range:'long',aa:'taa',scale:'100',lod:'high',
   debug:true,reflection:'live',baked:true}
 const sizes={100:[601,1088],150:[851,1539]}
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})
@@ -33,26 +34,33 @@ function monitor(){
 }
 const tap=id=>page.tap('#'+id)
 const select=(id,value)=>page.selectOption('#'+id,value)
-const mobileDefaults={oak:25,facade:68}
-async function checkLod(expected,desktop=false){
-  for(const [key,min,max] of [['oak',5,200],['facade',34,desktop?600:300]]){
-    const input=page.locator('#lod-'+key)
-    assert(await input.isVisible()&&await input.isEnabled(),key+' distance unavailable')
-    assert.deepEqual(await input.evaluate(i=>[i.type,+i.min,+i.max,+i.step]),['range',min,max,1])
-    if(key in expected)assert.equal(Number(await input.inputValue()),expected[key],key+' distance')
+async function preferences(){
+  if(await page.isHidden('#preferences'))await tap('options')
+}
+async function checkTier(panel,active){
+  for(const tier of tiers){
+    const button=page.locator('#'+panel+' [data-lod="'+tier+'"]')
+    assert(await button.isVisible()&&await button.isEnabled(),tier+' LOD unavailable')
+    assert.equal(await button.getAttribute('aria-pressed'),String(tier===active),tier+' LOD selection')
   }
 }
-async function openLod(id,expected={...mobileDefaults,...wanted.lod}){
-  await page.tap('button#'+id)
-  await page.locator('#lod-settings[open]').waitFor()
-  await checkLod(expected)
-}
-async function applyLod(changes){
-  for(const [key,metres] of Object.entries(changes))await page.fill('#lod-'+key,String(metres))
-  wanted.lod={...wanted.lod,...changes}
-  await checkLod({...mobileDefaults,...wanted.lod})
-  await tap('apply-lod')
-  await page.locator('#lod-settings').waitFor({state:'hidden'})
+async function distances(id,desktop=false){
+  await page.click('#'+id)
+  const dialog=page.locator('#lod-settings')
+  await dialog.waitFor()
+  assert.equal(await dialog.locator('input,#reset-lod,#apply-lod').count(),0,'Distance table must be read-only')
+  for(const [key,high,ultra] of [['oak',desktop?142:25,200],['facade',desktop?300:68,desktop?600:300]]){
+    const row=dialog.locator('tr[data-key="'+key+'"]')
+    for(const tier of tiers){
+      const text=(await row.locator('td[data-tier="'+tier+'"]').textContent()).trim()
+      const metres=Number(text)
+      assert(text&&Number.isFinite(metres)&&metres>=0,key+' '+tier+' distance')
+      if(tier==='high')assert.equal(metres,high)
+      if(tier==='ultra')assert.equal(metres,ultra)
+    }
+  }
+  await page.click('#cancel-lod')
+  await dialog.waitFor({state:'hidden'})
 }
 async function previewSize(id,scale){
   const text=await page.textContent('#'+id)
@@ -75,13 +83,14 @@ async function sample(mode,stage){
       &&stats.textContent.includes(width+'×'+height+' '+aa.toUpperCase())
   },prior,{timeout:20000})
   const row=await page.evaluate(async({keys,flags,effects})=>{
-    const {renderer,state,light,view}=campus,{backend,info:{render}}=renderer
+    const {renderer,state,light,view,scene}=campus,{backend,info:{render}}=renderer
+    const shadow=scene.children.find(o=>o.isSunLight).shadow
     await backend.device?.queue.onSubmittedWorkDone()
     const d=light.display(),pick=(obj,names)=>Object.fromEntries(names.map(k=>[k,obj?.[k]]))
     return {api:backend.isWebGPUBackend?'webgpu':backend.isWebGLBackend?'webgl2':null,
       settings:pick(state,keys),features:pick(state.features,flags),aa:d.aa,effects:pick(d.effects,effects),
       lod:d.lod,main:d.triangles?.main,farShadows:d.farShadows,volume:d.volume,
-      prewarmed:d.prewarmed,farMask:campus.scene.children.find(o=>o.isSunLight).shadow.getCamera(1).layers.mask,
+      prewarmed:d.prewarmed,farMask:shadow.getCamera(1).layers.mask,shadowSize:shadow.mapSize.x,far:scene.fog.far,
       saved:JSON.parse(localStorage.getItem('ubc-walk.display.v1'))?.lod,
       pose:[...view.position.toArray(),view.yaw,view.pitch],size:[d.width,d.height],
       canvas:[renderer.domElement.width,renderer.domElement.height],stats:document.querySelector('#stats').textContent,
@@ -96,42 +105,44 @@ async function sample(mode,stage){
   assert.deepEqual(row.features,selected)
   assert.deepEqual(row.size,row.canvas)
   assert.deepEqual(row.size,sizes[wanted.scale])
-  assert.deepEqual(row.saved,wanted.lod)
-  assert.deepEqual(row.lod,wanted.lod)
+  assert.equal(row.saved,wanted.lod)
+  assert.equal(row.lod,wanted.lod)
   assert(row.main>0,'No main-camera triangles submitted')
-  assert.equal(row.aa,!wanted.high&&wanted.aa==='taa'?'fxaa':wanted.aa)
-  assert.deepEqual(row.effects,Object.fromEntries(effects.map(k=>[k,wanted.high&&selected[k]])))
+  // Shadow quality is independent of AA, post-processing and model detail.
+  assert.equal(row.aa,wanted.aa)
+  assert.deepEqual(row.effects,Object.fromEntries(effects.map(k=>[k,selected[k]])))
   assert.equal(row.farShadows,selected.shadows&&selected.farShadows)
   assert.equal(row.farMask!==0,row.farShadows)
   assert.equal(row.prewarmed>0,mode==='webgpu'&&selected.prewarm)
   assert.equal(row.volume,mode==='webgpu'&&selected.volume&&row.effects.fog)
-  return row.pose
+  return row
+}
+
+function sameView(before,after){
+  assert.equal(after.far,before.far,'View distance changed')
+  assert(after.pose.every((v,i)=>Math.abs(v-before.pose[i])<.01),'Camera pose changed')
 }
 
 async function menu(mode,initial){
   if(initial){
     assert.equal(await page.inputValue('#renderer'),'original')
+    assert.equal(await page.locator('#launch [data-lod]:visible').count(),0)
     assert(await page.isHidden('#start-lod'))
     await select('renderer',mode)
+    await checkTier('launch','low')
     await select('spawn',String(wanted.place))
     for(const key of ['light','quality','distance','reflection']){
       const value=({quality:'high',distance:wanted.range})[key]??wanted[key]
       await page.tap('[data-'+key+'="'+value+'"]')
     }
-    await openLod('start-lod')
-    assert.equal(await page.locator('#lod-list input[type=range]').count(),15)
-    await page.fill('#lod-structure','100')
-    assert.equal(await page.inputValue('#lod-fittings'),'100')
-    assert.equal(await page.inputValue('#lod-bevel'),'100')
-    await page.fill('#lod-grass','15.5')
-    assert.equal(await page.textContent('#lod-grass-value'),'15.5 米')
-    await page.fill('#lod-oak','80')
-    assert(Number(await page.inputValue('#lod-oakMid'))>80)
-    assert(Number(await page.inputValue('#lod-oakFar'))>Number(await page.inputValue('#lod-oakMid')))
-    await tap('reset-lod')
-    await checkLod(mobileDefaults)
-    await applyLod({oak:30,facade:104,structure:180,fittings:110,bevel:54,shrub:38,bed:24})
+    await checkTier('launch','low')
     await select('start-antialias',wanted.aa)
+    // Inspect ultra without loading an ultra scene.
+    for(const tier of ['low','balanced','ultra','high']){
+      await page.tap('#launch [data-lod="'+tier+'"]')
+      await checkTier('launch',tier)
+      assert.equal(await page.getAttribute('[data-quality="high"]','aria-pressed'),'true')
+    }
     await select('start-resolution','150')
     await previewSize('start-render-size','150')
     await select('renderer','original')
@@ -141,8 +152,8 @@ async function menu(mode,initial){
     await select('start-resolution',wanted.scale)
     await page.check('#start-debug')
   }
-  await openLod('start-lod')
-  await tap('cancel-lod')
+  await distances('start-lod')
+  await checkTier('launch',wanted.lod)
   await previewSize('start-render-size',wanted.scale)
   assert.equal(await page.inputValue('#renderer'),mode)
   assert.equal(await page.inputValue('#start-antialias'),wanted.aa)
@@ -176,18 +187,22 @@ async function toggle(key){
 }
 
 async function edit(mode,restore=false){
-  await tap('options')
-  await openLod('lod')
-  if(restore){
-    await tap('reset-lod')
-    wanted.lod={}
-    await applyLod({})
-    await sample(mode,'lod-reset')
-    await openLod('lod')
+  await preferences()
+  await distances('lod')
+  await preferences()
+  await checkTier('preferences',wanted.lod)
+  const before=await sample(mode,'before-lod')
+  for(const tier of restore?['high']:['low','balanced']){
+    await page.tap('#preferences [data-lod="'+tier+'"]')
+    wanted.lod=tier
+    await ready()
+    await preferences()
+    await checkTier('preferences',tier)
+    assert.equal(await page.getAttribute('#high','aria-pressed'),'true')
+    const after=await sample(mode,'lod-'+tier)
+    sameView(before,after)
+    assert.equal(after.shadowSize,before.shadowSize,'LOD changed shadow quality')
   }
-  // Changing one group must preserve other overrides, never serialize defaults.
-  await applyLod({oak:restore?30:80})
-  await sample(mode,'lod-distances')
   // Isolate the switches while real-time shadows and daytime fog are active.
   if(mode==='webgl2')assert(await page.isHidden('#effect-volume'))
   for(const key of mode==='webgpu'?['farShadows','volume']:['farShadows']){
@@ -227,21 +242,24 @@ try{
   })
   await page.addInitScript(monitor)
   const url=new URL(process.env.URL||server.resolvedUrls.local[0])
-  for(const key of ['renderer','view','pose','restart','lod','triangles','scale'])url.searchParams.delete(key)
+  for(const key of ['renderer','view','pose','restart','lod','triangles','quality','scale'])url.searchParams.delete(key)
   for(const [k,v] of Object.entries({menu:1,inspect:1,bake:'on',off:'',on:''}))url.searchParams.set(k,v)
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   await menu(modes[0],true)
-  await sample(modes[0],'launch')
+  const launch=await sample(modes[0],'launch')
   for(const id of ['low','high']){
-    await tap('options')
+    await preferences()
     await tap(id)
     wanted.high=id==='high'
     await ready()
-    await sample(modes[0],id)
+    const changed=await sample(modes[0],'shadows-'+id)
+    sameView(launch,changed)
+    assert(wanted.high?changed.shadowSize===launch.shadowSize:changed.shadowSize<launch.shadowSize,
+      'Shadow resolution did not follow the shadow control')
   }
   // Change the camera so a reset to the spawn cannot pass the swap check.
   await page.evaluate(()=>{campus.view.yaw+=.31;campus.view.pitch-=.08})
-  const pose=await edit(modes[0])
+  const before=await edit(modes[0])
   if(modes[1]){
     await tap('options')
     await Promise.all([page.waitForURL(u=>u.searchParams.get('renderer')===modes[1]),tap('swap-renderer')])
@@ -249,12 +267,11 @@ try{
     const query=new URL(page.url()).searchParams
     const expected={inspect:1,place:wanted.place,debug:1,quality:'high',range:wanted.range,
       aa:wanted.aa,scale:wanted.scale,light:wanted.light,reflection:wanted.reflection,bake:'off',
-      off:'grass',on:effects.filter(k=>selected[k]).join(',')}
-    assert.deepEqual(JSON.parse(query.get('lod')),wanted.lod,'LOD distances missing from swap URL')
+      lod:wanted.lod,off:'grass',on:effects.filter(k=>selected[k]).join(',')}
     for(const [key,value] of Object.entries(expected))assert.equal(query.get(key),String(value),key)
     await ready()
     const next=await sample(modes[1],'swapped')
-    assert(next.every((v,i)=>Math.abs(v-pose[i])<.01),'Camera pose changed on backend switch')
+    sameView(before,next)
     await tap('options')
     await tap('home')
     await menu(modes[1],false)
@@ -263,17 +280,19 @@ try{
   // A clean menu URL must restore the last live adjustment from preferences.
   url.searchParams.set('renderer',modes.at(-1))
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
-  await openLod('start-lod')
-  await tap('cancel-lod')
+  await distances('start-lod')
+  await checkTier('launch',wanted.lod)
   assert.deepEqual(errors,[])
   // A fresh desktop menu has its own default. No third 3D session is needed.
   await page.close()
   page=await browser.newPage({viewport:{width:1280,height:800}})
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
+  await checkTier('launch','high')
   await page.click('[data-quality="high"]')
   await page.click('[data-distance="long"]')
-  await page.click('#start-lod')
-  await checkLod({oak:142,facade:300},true)
+  await page.click('#launch [data-lod="ultra"]')
+  await checkTier('launch','ultra')
+  await distances('start-lod',true)
 } catch(error){
   console.error('#status',await page?.locator('#status').textContent({timeout:1000}).catch(()=>null))
   throw error

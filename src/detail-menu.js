@@ -82,11 +82,13 @@ export function detailMenu(getDraft,refresh) {
     for (const [name,input] of inputs) {
       input.parentElement.hidden=!featureVisible(name,draft.renderer)
       input.checked=draft.features[name]
+      const badge=input.parentElement.querySelector('em')
+      if (badge) badge.hidden=draft.renderer!=='original'
     }
     for (const section of list.children) section.hidden=!section.querySelector('label:not([hidden])')
     for (const [hint,notes] of reflectionHints) hint.textContent=notes[draft.reflection]
     document.getElementById('details-note').textContent=
-      '重新开始漫步后生效。'+(draft.high?'关闭选项可减少载入或绘制。':'标有「仅精细」的效果在流畅档下不启用。')
+      '重新开始漫步后生效。'+(draft.renderer!=='original'||draft.high?'关闭选项可减少载入或绘制。':'标有「仅精细」的效果在流畅档下不启用。')
     dialog.showModal()
     list.scrollTop=0
   }

@@ -29,9 +29,9 @@ export function gpuPost(renderer,scene,camera,sun) {
     pipeline=temporal=layers=beauty=undefined
     history=false
   }
-  function configure(high,mode,display) {
-    const aa=displayMode(mode,high)
-    const rich=high && (mobile || features.post)
+  function configure(mode,display) {
+    const aa=displayMode(mode,true)
+    const rich=mobile || features.post
     const active={
       fog:rich && features.fog!==false && sun.castShadow && !sun.userData.night,
       bloom:rich && features.bloom!==false,

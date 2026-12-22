@@ -7,6 +7,7 @@ import { pipelineSamples } from './gpu-warmup.js'
 import { engine } from './gpu-mode.js'
 import { mobile } from './device.js'
 import { sizeFor } from './display.js'
+import { lodParam } from './lod.js'
 import { panorama } from './light.js'
 import { gpuField } from './gpu-field.js'
 import { gpuAtlas } from './gpu-atlas.js'
@@ -38,7 +39,7 @@ function enableSwap(state,view,first,params) {
       renderer:engine==='webgpu'?'webgl2':'webgpu',
       place:state.place,pose:[x,y,z,view.yaw,view.pitch].join(','),debug:Number(state.debug),
       light:state.light,range:state.range,quality:state.high?'high':'low',scale:state.scale,
-      aa:state.aa,lod:JSON.stringify(state.lod),reflection:state.reflection,bake:state.baked?'on':'off',
+      aa:state.aa,lod:lodParam(state.lod),reflection:state.reflection,bake:state.baked?'on':'off',
       off:disabled(state.features).join(','),on:enabledEffects(state.features).join(',')
     })
     for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
@@ -110,7 +111,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection,atlas)
   const post=gpuPost(renderer,scene,camera,sun)
-  let high,scale,display,samples,aa='auto'
+  let scale,display,samples,aa='auto'
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
@@ -127,12 +128,12 @@ export async function comparisonView(canvas,scene,camera,fail) {
       display.farShadows=far
       invalidate()
     }
-    post.configure(high,aa,display)
+    post.configure(aa,display)
     renderer.toneMappingExposure=sun.userData.night ? (display.effects.exposure?1.72:2.34) : sun.userData.gold?1.08:1.04
   }
   function resize() {
     if (!innerWidth || !innerHeight) return
-    const {width,height,limited}=sizeFor(high,scale,8192)
+    const {width,height,limited}=sizeFor(true,scale,8192)
     camera.aspect=innerWidth/innerHeight
     camera.fov=camera.aspect<.9 ? 72 : T.MathUtils.clamp(T.MathUtils.radToDeg(2*Math.atan(1.58/camera.aspect)),48,62)
     camera.updateProjectionMatrix()
@@ -155,13 +156,12 @@ export async function comparisonView(canvas,scene,camera,fail) {
       return field.stream(view,distant) || changed
     },
     bake(value){field.enabled(value);atlas.enabled(value);invalidate(true)},
-    quality(detail,distant,mode=aa,next=scale) {
-      high=detail
+    quality(highShadow,distant,mode=aa,next=scale) {
       scene.fog.near=distant?48:39
       scene.fog.far=distant?745:555
       // One atlas, two viewports. Keep its mobile footprint close to the
       // old 2048-square map. Both cascades share one comparison sampler.
-      const size=high ? mobile?1536:4096 : mobile?768:2048
+      const size=highShadow ? mobile?1536:4096 : mobile?768:2048
       shadow.camera.far=distant?240:175
       shadow.mapSize.set(size,size)
       this.graphics(mode,next)
@@ -224,7 +224,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
       }
       // Fit the depth atlas to the walker, never to a cube face or mirror.
       shadow.needsUpdate=false
-      reflection.draw(high,key,display.shadowUpdated)
+      reflection.draw(key,display.shadowUpdated)
       shadow.needsUpdate=display.shadowUpdated
       display.glassWalls=reflection.walls?.uniforms.wallCount.value ?? 0
       budgetDraw(post,display)

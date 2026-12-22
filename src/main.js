@@ -162,7 +162,7 @@ async function setup(options,openMenu) {
     pending = Promise.all([
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
-      beds.prepare(point,state.distant,state.high),beaty.update(point),
+      beds.prepare(point,state.distant,gpuMode ? state.lod!=='low' : state.high),beaty.update(point),
     ]).then(()=>{
       trees.mall.floor(point,ground.sample);
       scanDirty=true;
@@ -250,7 +250,7 @@ async function setup(options,openMenu) {
     const previous = state.distant;
     state.range = range;
     if (high===state.high && previous===state.distant) return;
-    show(high===state.high ? '调整视距' : '调整画质');
+    show(high===state.high ? '调整视距' : gpuMode ? '调整阴影精度' : '调整画质');
     state.high = high;
     setLod(state);
     try {
