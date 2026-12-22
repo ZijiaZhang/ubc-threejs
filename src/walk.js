@@ -39,13 +39,16 @@ export function footprints(buildings) {
   return (x,z,m=radius) => cells.get(key(x,z))?.some(p=>inside(p,x,z,m)) ?? false;
 }
 
-export function walker(camera, world, walls, covered = () => false) {
+export function walker(camera, world, walls, {covered = () => false, barrier = () => false} = {}) {
   const {trees,ground,props,buildings} = world;
   const position = new Vector3();
   const velocity = new Vector2(), wish = new Vector2();
   let phase = 0, swing = 0, floorY = 0, surface = 'stone';
   const turns = [.35,.7,1.05,1.4];
   let side = 1;
+  // The barriers cover what they fence in as well. They let a visitor who
+  // landed there walk out.
+  let loose = false, held = false, drop = .54;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const view = {position, yaw:0, pitch:0, speed:0, surface, museum:false};
   function floor(x,z,previous) {
@@ -61,14 +64,29 @@ export function walker(camera, world, walls, covered = () => false) {
     if (!Number.isFinite(y) || props.blocked(x,z,y)) return;
     // A bridge clears its pond. Pool shells in the building bank lie lower.
     if (hit?.surface==='water' && y-hit.y<(y===paving ? .04 : .7)) return;
-    if (outlined && !covered(x,z,y)) return;
+    if (outlined && !covered(x,z,y) || !loose && barrier(x,z,y)) return;
     return {y,surface:hit && y-hit.y<.04 ? hit.surface : 'stone'};
+  }
+  // Nowhere to go but through a barrier: a spot that the table left open in
+  // the middle of closed ground.
+  function shutIn() {
+    for (let i=0;i<8;i++) {
+      const dx = .1*Math.cos(i*Math.PI/4), dz = .1*Math.sin(i*Math.PI/4);
+      let y = floorY, n = 1;
+      for (;n<5;n++) {
+        const next = step(position.x+n*dx,position.z+n*dz,y);
+        if (!next) break;
+        y = next.y;
+      }
+      if (n===5) return false;
+    }
+    return true;
   }
   let tries = 0;
   function step(x,z,previous) {
     tries++;
     const underfoot = floor(x,z,previous);
-    if (!underfoot || previous!=null && (underfoot.y-previous>.36 || previous-underfoot.y>.54)) return;
+    if (!underfoot || previous!=null && (underfoot.y-previous>.36 || previous-underfoot.y>drop)) return;
     return underfoot;
   }
   function move(x,z,spawn,landing) {
@@ -83,15 +101,26 @@ export function walker(camera, world, walls, covered = () => false) {
     position.set(x,spawn ? floorY : position.y,z);
     return true;
   }
-  function enter(place) {
-    let found = move(place.x,place.z,true,place.landing);
+  function land(place) {
+    // Not on a ledge or a handrail that leads nowhere.
+    const free = () => loose || !shutIn();
+    let found = move(place.x,place.z,true,place.landing) && free();
     // A mapped destination may be occupied by a seat, planter or pole.
     for (let r=.6; !found && r<16; r+=.6) {
       for (let i=0;i<16 && !found;i++) {
-        found = move(place.x+r*Math.cos(i*Math.PI/8),place.z+r*Math.sin(i*Math.PI/8),true);
+        found = move(place.x+r*Math.cos(i*Math.PI/8),place.z+r*Math.sin(i*Math.PI/8),true) && free();
       }
     }
-    if (!found) return false;
+    return found;
+  }
+  function enter(place) {
+    loose = false;
+    drop = .54;
+    if (!land(place)) {
+      // The middle of a large fenced yard.
+      loose = true;
+      if (!land(place)) return false;
+    }
     view.yaw = place.yaw;
     view.pitch = place.pitch;
     velocity.set(0,0);
@@ -129,10 +158,16 @@ export function walker(camera, world, walls, covered = () => false) {
     velocity.lerp(wish,1-Math.exp(-dt*13));
     const x0 = position.x, z0 = position.z;
     const n = Math.max(1,Math.ceil(dt*velocity.length()/.095));
+    loose = false;
+    drop = .54;
+    loose = barrier(position.x,position.z,floorY) || held && shutIn();
+    // Still no way out: a ledge, climbed in two steps and too high for one down.
+    if (held && loose && shutIn()) drop = 1.2;
+    held = false;
     tries = 0;
     if (velocity.lengthSq()>.0001) for (let i=0;i<n;i++) {
       const x = position.x+velocity.x*dt/n, z = position.z+velocity.y*dt/n;
-      if (!move(x,z,false) && !slide(x-position.x,z-position.z)) break;
+      if (!move(x,z,false) && !slide(x-position.x,z-position.z)) { held = !i; break; }
     }
     const travel = Math.hypot(x0-position.x,z0-position.z);
     view.speed = travel/(dt || 1);

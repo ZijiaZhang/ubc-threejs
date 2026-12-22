@@ -86,7 +86,7 @@ async function setup(options,openMenu) {
     $('retry').onclick=()=>retryAt(state.place,state.light,point,state.baked);
   });
   loadStage('map');
-  const [data,covered]=await Promise.all([json('./places.json'),coveredGround()]);
+  const [data,open]=await Promise.all([json('./places.json'),coveredGround()]);
   const places=data.places;
   light.reflection.places=places;
   const first = {...(places[state.place] ?? places[2])};
@@ -113,7 +113,7 @@ async function setup(options,openMenu) {
   const beaty = createBeaty(scene,state,light.reflection);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
-  view = walker(camera,{ground,props,buildings,trees},walls,covered);
+  view = walker(camera,{ground,props,buildings,trees},walls,open);
   comparison?.enableSwap(state,view);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,

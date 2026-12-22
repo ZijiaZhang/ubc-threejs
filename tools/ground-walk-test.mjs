@@ -2,11 +2,16 @@
 // code and data.
 //   node tools/ground-walk-test.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { places, walkWorld } from './walk-world.mjs';
 
 const { walker, footprints } = await import('../src/walk.js');
+const { decodeCovered, decodeBarriers } = await import('../src/covered.js');
+const table = name => new Uint8Array(gunzipSync(readFileSync(new URL(`../public/ground/${name}.bin`,import.meta.url)))).buffer;
 const world = await walkWorld();
-const view = walker(world.camera,world,footprints(places.buildings));
+const view = walker(world.camera,world,footprints(places.buildings),
+  {covered:decodeCovered(table('covered')),barrier:decodeBarriers(table('barriers'))});
 
 // Steer through the points and return how many were reached.
 async function follow(points,landing) {
