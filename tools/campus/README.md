@@ -39,7 +39,13 @@ npm run test:ios
 - `atlas_bake.py` 每页写出 3 张不带透明通道的 WebP Q84 辐照度图和一张共享的 WebP Q88 天空遮挡图。二进制分片按编号拼接，图片直接解码，UV 和清单用 gzip 解码。分片上限 384 KiB，清单单独请求。设备同时保留 8 或 32 个精细页面，近处无可用页时使用原有照明。
 - 本地查看 `test-results/atlas/progress.json`、`bake.log`、`bake.err` 和 `publication.jsonl`。创建 `test-results/atlas/STOP` 可在页边界暂停，恢复时移走这个标记，重新运行同一命令。若更换了模型、UV 编码或烘焙参数，应使用新的版本目录和独立工作目录，保持已发布地址的内容不变。
 - `python -B tools/campus/publish_lightmaps.py --dry-run` 只做发布预检。去掉参数会将一批有效单元发布到光照仓库。网页每次开始漫步时重新验证索引，按位置下载当前时段与天空，不需要随每一批数据重新构建网页。
+- 第二版（`v2`）把每个网格的光照页合并成最大 1 MiB 的分包。`bake_campus.py` 从冻结的场景烘焙并调用 `stage_atlas.py`，在工作目录的 `bundled/` 生成待发布文件，在 `mobile/` 生成 iOS 索引。`python -B tools/campus/publish_bundles.py test-results/atlas-campus12/bundled/v2` 分批推送到光照仓库，最后才提交索引，中断后重新运行即可续传。加 `--dry-run` 只做检查。
+- 光照仓库推送完成后，再把 `bundled/BonesLight.bin` 复制到 `public/beaty/`，用 `mobile/` 下的 `public/finishes/ios-atlas/` 和 `src/ios-atlas-cells.js` 替换网页中的同名内容，并从 `test-results/campus-aux12/finishes` 更新 `public/finishes`。网页按 `src/ios-atlas-cells.js` 中的版本号选择 `v1` 或 `v2`。
 - `node tools/atlas-test.mjs` 使用已经构建的网页和线上光照仓库进行浏览器集成测试。设置 `ENGINE=webkit` 使用移动端视口，设置 `URL` 可测试线上网页。替换光照源时在构建前设置 `VITE_ATLAS_ROOT`，指向含 `index.bin` 的目录。
+
+## 楼下的可行走空间
+
+`places.json` 的测绘轮廓常沿屋顶或上层外墙走。`node tools/bake-covered.mjs` 用网页的地面、街具和建筑网格，从开阔地面出发按 `walk.js` 的步高搜索轮廓后能站人的位置，写入 `public/ground/covered.bin`。更换建筑、街具、地形或轮廓后需重新运行，约十分钟。留意新增的大面积区域，空壳建筑的缝隙会让搜索进入室内。这类区域写进脚本开头的 `indoors`，门洞写进 `plugs`。完成后运行 `npm run test:walk`。
 
 ## 混合光照
 

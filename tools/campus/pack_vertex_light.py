@@ -15,9 +15,14 @@ import struct
 import numpy as np
 from PIL import Image
 
-from atlas_layout import COLUMNS, PAGE
-from atlas_meshes import PUBLIC, read_mesh
-from publish_lightmaps import LAYERS, MAX_BATCH, check, decode, groups, read_unit
+if __package__:
+    from .atlas_layout import COLUMNS, PAGE
+    from .atlas_meshes import PUBLIC, _museum
+    from .publish_lightmaps import LAYERS, MAX_BATCH, check, decode, groups, read_unit
+else:
+    from atlas_layout import COLUMNS, PAGE
+    from atlas_meshes import PUBLIC, _museum
+    from publish_lightmaps import LAYERS, MAX_BATCH, check, decode, groups, read_unit
 
 
 def layout(data, faces, count):
@@ -80,7 +85,8 @@ def merge(points, faces, split, original, samples):
     return np.rint(merged).astype('u1')
 
 
-def pack(folder, output):
+def encode(folder, public=PUBLIC):
+    """Return the vertex stream for the geometry used by this bake."""
     done = folder/'done.json'
     if done.exists():
         row = json.loads(done.read_bytes())
@@ -94,11 +100,12 @@ def pack(folder, output):
     def packet(prefix):
         return b''.join(files[f'v1/{folder.name}/{prefix}-{i}.bin'] for i in range(parts[prefix]))
 
-    meta = json.loads((PUBLIC/'beaty/index.json').read_bytes())
+    meta = json.loads((public/'beaty/index.json').read_bytes())
     record = next(r for r in meta['meshes'] if r['name'] == 'Bones')
     mesh = dict(id=row[0], kind='museum', origin=meta['origin'], units=meta['units'],
                 vertices=record['vertices'])
-    xyz, faces, mask = read_mesh(mesh)
+    geometry = (public/(row[0]+'.bin')).read_bytes()
+    xyz, faces, mask, _ = _museum(gzip.decompress(geometry), mesh, False)
     check(mask.all() and len(faces) == record['triangles'], 'Unexpected receiver geometry')
     uv, original, split = layout(gzip.decompress(packet('uv')), faces, len(xyz))
     merged = merge(xyz, faces, split, original, sample(uv, packet))
@@ -107,14 +114,20 @@ def pack(folder, output):
     rgba = np.empty((3, len(xyz), 4), 'u1')
     rgba[:, :, :3] = merged[:, 1:].reshape(-1, 3, 3).transpose(1, 0, 2)
     rgba[:, :, 3] = merged[:, 0]
-    inputs = sha256((PUBLIC/(row[0]+'.bin')).read_bytes())
+    inputs = sha256(geometry)
     for path in sorted(files):
         inputs.update(files[path])
     header = struct.pack('<4sII32s', b'VGI1', len(xyz), len(faces), inputs.digest())
     packed = gzip.compress(header + rgba.tobytes(), compresslevel=9, mtime=0)
+    return packed
+
+
+def pack(folder, output):
+    packed = encode(folder)
     output.write_bytes(packed)
-    print(f'{row[0]}: {len(xyz)} vertices, {len(uv)-len(xyz)} chart copies, '
-          f'{len(faces)} faces, {len(packed)} bytes, input SHA256 {inputs.hexdigest()}')
+    _, vertices, faces, digest = struct.unpack_from('<4sII32s', gzip.decompress(packed))
+    print(f'beaty/Bones: {vertices} vertices, {faces} faces, {len(packed)} bytes, '
+          f'input SHA256 {digest.hex()}')
 
 
 if __name__ == '__main__':

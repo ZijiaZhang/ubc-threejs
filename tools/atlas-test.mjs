@@ -18,7 +18,7 @@ try {
   page.on('response',r=>{
     const path=new URL(r.url()).pathname
     if (r.ok() && path.includes('/finishes/ios-atlas/')) parts.push('area.bin')
-    if (r.ok() && path.includes('/v1/')) parts.push(path.split('/').pop())
+    if (r.ok() && /\/v[12]\//.test(path)) parts.push(path.split('/').pop())
   })
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{
@@ -48,7 +48,8 @@ try {
     assert.deepEqual(errors,[])
   }
   await check(1)
-  for (const name of [apple?'area.bin':'index.bin','uv-0.bin','-sky-0.bin','-gold-0.bin'])
+  const bundled=parts.some(p=>/^pack-\d+\.bin$/.test(p))
+  for (const name of [apple?'area.bin':'index.bin','uv-0.bin',...(bundled?[]:['-sky-0.bin','-gold-0.bin'])])
     assert(parts.some(p=>p.endsWith(name)),name)
   assert(!parts.some(p=>/-night-|-sun-/.test(p)))
   await page.keyboard.press('b')
@@ -58,7 +59,7 @@ try {
   await page.click('#sky')
   await page.waitForFunction(()=>campus.state.light==='night')
   await check(1)
-  assert(parts.some(p=>p.endsWith('-night-0.bin')))
+  if (!bundled) assert(parts.some(p=>p.endsWith('-night-0.bin')))
   await page.screenshot({path:'test-results/atlas-'+(apple?'webkit':'chrome')+'-night.jpg'})
 }finally{
   await browser.close()

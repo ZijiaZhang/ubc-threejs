@@ -29,7 +29,16 @@ SAMPLES = 6
 def atomic(file, data):
     tmp = file.with_suffix(file.suffix+'.tmp')
     tmp.write_bytes(data)
-    tmp.replace(file)
+    # Windows refuses to replace a file while the progress page or a virus
+    # scanner has it open. Wait for the reader instead of ending the bake.
+    for attempt in range(80):
+        try:
+            tmp.replace(file)
+            return
+        except PermissionError:
+            if attempt == 79:
+                raise
+            time.sleep(min(.5, .005*2**attempt))
 
 
 def save(file, data):

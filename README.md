@@ -79,9 +79,9 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 全校间接光探针的间距为 1.7 × 1.9 米。Main Mall 沿线 307.2 × 1,432 米的区域另有两层地面光照。脚边每像素 5 厘米，中远处及分块加载期间每像素 16 厘米。精细层按位置加载，三个时段与共享天空遮挡共 28.8 MB。桌面端从 29 至 47 米平滑过渡到中距离层，移动端从 7 至 15 米过渡。
 
-[全校表面光照](https://github.com/ZijiaZhang/ubc-lightmaps)按位置加载网格的独立 UV、当前时段的 WebP 和共享的天空遮挡。目标间距 5 厘米，每片文件最大 384 KiB。等待下载或网络失败时，继续使用原有探针和局部光照。
+[全校表面光照](https://github.com/ZijiaZhang/ubc-lightmaps)按位置加载网格的独立 UV、当前时段的 WebP 和共享的天空遮挡。目标间距 5 厘米。相邻的光照页合并成最大 1 MiB 的分包。等待下载或网络失败时，继续使用原有探针和局部光照。
 
-iPhone 和 iPad 只读取附近的光照索引。每块覆盖 256 米见方的区域，四边各多含 48 米，保留边界附近的光照页。更新全校索引后，用 Node 24 运行 `node tools/pack-ios-atlas.mjs ../ubc-lightmaps/v1/index.bin`，将生成的 `public/finishes/ios-atlas/` 和 `src/ios-atlas-cells.js` 一起发布。桌面端继续读取光照仓库的完整索引。
+iPhone 和 iPad 只读取附近的光照索引。每块覆盖 256 米见方的区域，四边各多含 48 米，保留边界附近的光照页。更新全校索引后，用 Node 24 运行 `node tools/pack-ios-atlas.mjs ../ubc-lightmaps/v2/index.bin`，将生成的 `public/finishes/ios-atlas/` 和 `src/ios-atlas-cells.js` 一起发布。桌面端继续读取光照仓库的完整索引。
 
 iOS 上，光照坐标使用每顶点 6 字节，保留原模型索引。需要拆分顶点的接缝和部分相邻三角形沿用基础间接光。转动时暂缓处理新的坐标和光照页。调试信息显示已载入的光照页数、预制贴图的加载状态或实时反射的累计绘制次数。构建后运行 `npm run test:ios-webp` 和 `npm run test:reflections` 可检查巴克喷泉的开关组合与倒影切换。
 
@@ -152,6 +152,7 @@ npm run dev
 - `npm run test:features` 验证细节开关、资源请求、调试面板、上次记录与重新载入。设置 `ENGINE=webkit` 可用桌面 WebKit 测试 iPhone 渲染路径。
 
 - `node tools/surface-test.mjs` 检查台阶、长椅、铺砖和入口灯四个机位，以及按时段加载的表面光照包。设置 `ENGINE=webkit` 可复查移动端。
+- `npm run test:walk` 用网页自身的碰撞代码走台阶、平台、桥、贴墙路线和楼下的架空层。22 个起始地点必须保持原位，空壳建筑必须关闭。
 - `npm run test:museum` 验证步行进馆、折返坡道、上下楼层、玻璃反射过渡和卸载资源。支持 `ENGINE=webkit`。
 - `npm run test:presets`、`npm run test:loading` 和 `npm run test:turn` 分别检查三档画质、进度统计和触屏转向。
 - `python tools/campus/bake_sedgewick.py --verify-only` 在烘焙机上校验六块平台光照及两处原先被错误遮挡的铺砖。重新烘焙时，接收光照和投射阴影都读取修正后的分块网格。
