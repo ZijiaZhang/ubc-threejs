@@ -30,11 +30,12 @@ await page.addInitScript(()=> {
 const mib=n=>Number((n/1048576).toFixed(2))
 const report={}
 const snapshot=async stage=>{
-  const {entries,readyAt,distance,shadow,oak,gl,pos,status}=await page.evaluate(()=>{
+  const {entries,readyAt,distance,shadow,oak,gl,pos,status,retryHidden}=await page.evaluate(()=>{
     const {scene,trees,view,renderer}=window.campus
     const entries=performance.getEntriesByType('resource').map(r=>[r.name,r.encodedBodySize,r.startTime,r.responseEnd])
     return {entries,readyAt:window.readyAt,distance:scene.fog.far,shadow:scene.children.find(o=>o.isSunLight).shadow.camera.far,
-      oak:trees.mall.radii.size,gl:renderer.getContext().getError(),pos:view.position.toArray(),status:document.querySelector('#status').textContent}
+      oak:trees.mall.radii.size,gl:renderer.getContext().getError(),pos:view.position.toArray(),
+      status:document.querySelector('#status').textContent,retryHidden:document.querySelector('#retry').hidden}
   })
   const rows=entries.filter(row=>stage!=='start'||row[3]<=readyAt)
   const kinds={}
@@ -58,7 +59,8 @@ const snapshot=async stage=>{
   }
   assert.equal(oak,214)
   assert.equal(gl,0)
-  assert(!status.includes('失败'),status)
+  assert(retryHidden,status)
+  assert.doesNotMatch(status,/\b(?:failed|error|unable|could not)\b/i)
   return pos
 }
 try{

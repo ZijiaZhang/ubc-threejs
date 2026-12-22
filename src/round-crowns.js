@@ -26,7 +26,7 @@ for(let i=0;i<60;i+=3) {
   triangles.push(a,ab,ca,b,bc,ab,c,ca,bc,ab,bc,ca)
 }
 
-export function roundCrowns(g, remap) {
+export function roundCrowns(g, remap, compact=false) {
   const {position,normal,finish}=g.attributes
   const p=position.array,idx=g.index.array
   const f=new DataView(finish.array.buffer,finish.array.byteOffset,finish.array.byteLength)
@@ -45,8 +45,9 @@ export function roundCrowns(g, remap) {
     groups.push(i)
     i+=57
   }
-  if(!groups.length) return 0
+  if(!groups.length && !compact) return 0
 
+  // This also compacts tiles where a moving fabric replaces static faces.
   // Reuse all non-crown vertices in their original order. Subdivision
   // needs just 42 shared vertices per crown vs 60 flat-shaded corners.
   const map=new Int32Array(position.count).fill(-1)

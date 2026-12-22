@@ -2,36 +2,36 @@ import { mobile } from './device.js'
 import { featureDefaults, featureVisible } from './features.js'
 
 const groups=[
-  ['建筑与路面',[
-    ['facades','远处建筑精模','关闭后只精绘 34 米内的建筑，远处保留轮廓'],
-    ['fittings','街具与铺装细节','关闭后略去小构件和砖边倒角'],
-    ['paverEdges','铺砖边缘磨损','独立砖块的接缝、缺角和磨损'],
-    ['textures','近景高清贴图','外墙、铺装和树皮的高清材质'],
+  ['Buildings and paths',[
+    ['facades','Distant buildings','When off, buildings beyond 34 m use simpler models.'],
+    ['fittings','Street furniture and paving','Adds small fixtures and bevelled paving edges.'],
+    ['paverEdges','Paver wear','Shows joints, chips and wear on individual pavers.'],
+    ['textures','High-resolution textures','Adds detail to nearby walls, paving and bark.'],
   ]],
-  ['植被',[
-    ['plants','精细树木与灌木','关闭后简化树冠和灌木，省去草本植物与落叶'],
-    ['grass','立体草坪','关闭后保留地面草坪贴图'],
+  ['Vegetation',[
+    ['plants','Detailed trees and shrubs','When off, trees and shrubs are simpler. Small plants and fallen leaves are hidden.'],
+    ['grass','3D grass','When off, lawns use a flat grass texture.'],
   ]],
-  ['光照与反射',[
-    ['groundLight','地面光照 · 5 cm','关闭后使用 16 厘米基础光照'],
-    ['atlas','表面光照 · WebP','分块载入附近模型的独立光照图和坐标'],
-    ['shadows','实时阴影','建筑、树木和街具投下的动态阴影'],
-    ['farShadows','远段阴影','标准视距最远 175 米，远景最远 240 米。需开启实时阴影。'],
-    ['glass','玻璃环境反射',{baked:'近处按玻璃墙面分段取样，远处使用区域全景',live:'实时采集周围建筑和天空的倒影'},true],
-    ['water','喷泉水面倒影',{baked:'预制倒影随视角和实时波纹变化',live:'随视角实时更新水中的建筑倒影'},true],
-    ...(mobile ? [] : [['post','高级后期','环境遮蔽、辉光、体积光与 TAA 支持',true]]),
+  ['Lighting and reflections',[
+    ['groundLight','Ground lighting · 5 cm','When off, ground lighting uses 16 cm spacing.'],
+    ['atlas','Surface lighting · WebP','Loads individual lightmaps for nearby surfaces as you walk.'],
+    ['shadows','Real-time shadows','Buildings, trees and street furniture cast shadows.'],
+    ['farShadows','Distant shadows','Extends shadows to 175 m on Standard or 240 m on Long. Requires real-time shadows.'],
+    ['glass','Glass reflections',{baked:'Uses individual glass panels up close and local panoramas farther away.',live:'Reflects nearby buildings and sky in real time.'},true],
+    ['water','Fountain reflections',{baked:'Baked reflections follow your view and the ripples.',live:'Updates reflected buildings as you move.'},true],
+    ...(mobile ? [] : [['post','Advanced post-processing','Enables ambient occlusion, bloom, light shafts and TAA.',true]]),
   ]],
-  ['启动选项',[
-    ['prewarm','着色器预热','提前编译树木、建筑和街具材质，减少走动时的卡顿。更改后需重新载入。'],
+  ['Startup',[
+    ['prewarm','Shader preloading','Compiles tree, building and street shaders up front to reduce stutter. Requires a reload.'],
   ]],
 ]
-groups.unshift(['高级效果',[
-  ['fog','体积光','日间或傍晚可见光束，需开启实时阴影',true],
-  ['volume','体积光阴影采样','沿视线采样 24 次阴影。需开启体积光，关闭采样后使用屏幕空间光束。',true],
-  ['bloom','辉光','让阳光和灯光的亮部向外柔和扩散',true],
-  ['ao','环境遮蔽（AO）','加深缝隙和物体接触处的阴影',true],
-  ['exposure','自动曝光','随视野明暗变化逐渐调整画面亮度',true],
-],mobile ? '开启会增加内存占用。TAA 可在抗锯齿中单独选择。' : '需开启高级后期。可在漫步设置中逐项调整。'])
+groups.unshift(['Advanced effects',[
+  ['fog','Light shafts','Shows sunbeams during the day and at sunset. Requires real-time shadows.',true],
+  ['volume','Volumetric lighting','Samples shadows at 24 points along each view ray. Turn off for screen-space shafts.',true],
+  ['bloom','Bloom','Adds a soft glow around sunlight and lamps.',true],
+  ['ao','Ambient occlusion (AO)','Deepens shadows in crevices and where objects touch.',true],
+  ['exposure','Auto exposure','Gradually adjusts brightness as the view changes.',true],
+],mobile ? 'These effects use more memory. Select TAA under Anti-aliasing.' : 'Requires advanced post-processing. Adjust each effect during your walk.'])
 
 export function detailMenu(getDraft,refresh) {
   const dialog=document.getElementById('detail-settings')
@@ -58,7 +58,7 @@ export function detailMenu(getDraft,refresh) {
       copy.append(label)
       if (highOnly) {
         const badge=document.createElement('em')
-        badge.textContent='仅精细'
+        badge.textContent='Quality only'
         copy.append(badge)
       }
       const hint=document.createElement('small')
@@ -88,7 +88,7 @@ export function detailMenu(getDraft,refresh) {
     for (const section of list.children) section.hidden=!section.querySelector('label:not([hidden])')
     for (const [hint,notes] of reflectionHints) hint.textContent=notes[draft.reflection]
     document.getElementById('details-note').textContent=
-      '重新开始漫步后生效。'+(draft.renderer!=='original'||draft.high?'关闭选项可减少载入或绘制。':'标有「仅精细」的效果在流畅档下不启用。')
+      'Changes apply on your next walk. '+(draft.renderer!=='original'||draft.high?'Turn off details to reduce loading or rendering time.':'Performance mode skips effects marked “Quality only”.')
     dialog.showModal()
     list.scrollTop=0
   }

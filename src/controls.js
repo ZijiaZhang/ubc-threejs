@@ -1,5 +1,6 @@
 import { displayInputs, periods, savePreferences } from './display.js';
 import { lodMenu } from './lod-menu.js';
+import { presetMenu } from './graphics-presets.js';
 import { setLod } from './lod.js';
 import { effects, features, saveEffects, saveFeatures } from './features.js';
 import { gpuMode } from './gpu-mode.js';
@@ -14,7 +15,7 @@ const icon = (id,symbol,title) => {
 export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,display,changeDisplay,changeEffects,menu}) {
   const canvas=$('world'), hud=$('hud'), prefs=$('preferences'), stick=$('stick');
   const keys=new Set();
-  let look, pad, timer, started=false, quiet=false, notice;
+  let timer, started=false, quiet=false, notice;
   const hideTips=()=>{clearTimeout(timer);timer=setTimeout(()=>$('guide').classList.add('fade'),2900);};
   const hint=text=>{
     let note=$('note');
@@ -29,31 +30,30 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   };
   function reset() {
     keys.clear();
-    look=pad=null;
+    pointers.reset();
     if (document.pointerLockElement===canvas) document.exitPointerLock();
-    stick.hidden=true;
     view.stop();
   }
   async function listen() {
     if (quiet || started && sound.ctx?.state==='running') return;
     const ok=await sound.unlock();
     started=ok && !quiet;
-    if (started) icon('audio','speaker','关闭声音');
+    if (started) icon('audio','speaker','Mute sound');
   }
   $('audio').onclick=async()=>{
     quiet=started;
     sound.setEnabled(!quiet);
     if (quiet) {
       started=false;
-      icon('audio','silent','开启声音');
+      icon('audio','silent','Enable sound');
     } else {
       await listen();
-      if (!started) hint('声音未能开启，请检查浏览器的音频权限');
+      if (!started) hint('Audio unavailable. Check your browser’s sound settings.');
     }
   };
   function skyIcon() {
     const current=periods[state.light], next=periods[current.next];
-    icon('sky',current.icon,('切换到'+next.label+' '+next.time).trim());
+    icon('sky',current.icon,('Switch to '+next.label+' '+next.time).trim());
   }
   skyIcon();
   $('sky').onclick=async()=>{
@@ -68,10 +68,10 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await document.documentElement.requestFullscreen();
-    } catch {hint('当前窗口不支持全屏');}
+    } catch {hint('Fullscreen is unavailable in this window.');}
   };
   document.addEventListener('fullscreenchange',()=>document.fullscreenElement ?
-    icon('full','shrink','退出全屏') : icon('full','expand','全屏'));
+    icon('full','shrink','Exit fullscreen') : icon('full','expand','Enter fullscreen'));
   const panel=$('walk-effects');
   panel.hidden=!effects.length;
   for (const name of effects) {
@@ -86,17 +86,18 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (gpuMode) saveFeatures(state.features);
       else saveEffects(state.features);
       syncEffects();
+      syncPreset(state);
     };
     panel.append(button);
   }
   function syncEffects() {
     if (panel.hidden) return;
     const {effects:active={},effectsSupported}=display();
-    $('effect-note').textContent=!effectsSupported?'设备暂不支持':
-      !state.features.shadows && gpuMode?'远段阴影和体积光需实时阴影':
-      !gpuMode && !state.high?'流畅档暂停后期':state.features.post===false?'高级后期已关闭':
-      !state.features.shadows?'体积光需实时阴影':state.light==='night'?'夜晚暂停体积光':
-      effects.includes('volume') && !state.features.fog?'阴影采样需开启体积光':'点击即时切换';
+    $('effect-note').textContent=!effectsSupported?'Unavailable on this device.':
+      !state.features.shadows && gpuMode?'Distant shadows and light shafts require real-time shadows.':
+      !gpuMode && !state.high?'Post-processing is paused in Performance mode.':state.features.post===false?'Advanced post-processing is off.':
+      !state.features.shadows?'Light shafts require real-time shadows.':state.light==='night'?'Light shafts are off at night.':
+      effects.includes('volume') && !state.features.fog?'Enable light shafts for volumetric lighting.':'Changes apply immediately.';
     for (const name of effects) {
       const button=$('effect-'+name);
       button.classList.toggle('chosen',state.features[name]);
@@ -112,6 +113,14 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       savePreferences(state);
     }
     syncDisplay(state,display());
+    syncPreset(state);
+  });
+  const syncPreset=presetMenu(prefs.querySelector('.preset-row'),async values=>{
+    if (state.busy) return;
+    prefs.hidden=true;
+    await changeQuality(values.high,values.range,values);
+    quality();
+    bakeLabel();
   });
   const syncLod=lodMenu($('lod'),value=>{
     if (!state.busy) {
@@ -120,12 +129,14 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       savePreferences(state);
     }
     syncLod(state);
+    syncPreset(state);
   });
   document.addEventListener('pointerdown',event=>{
     if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
   });
-  const settings = prefs.querySelectorAll('.switch:not(.lod-tiers) button');
+  const settings = prefs.querySelectorAll('.switch:not(.lod-tiers,.presets) button');
   function quality() {
+    syncPreset(state);
     syncDisplay(state,display());
     syncLod(state);
     syncEffects();
@@ -138,7 +149,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   }
   quality();
   function bakeLabel() {
-    $('bake').textContent=state.baked?'最多 4 次反弹':'已关闭';
+    $('bake').textContent=state.baked?'Up to 4 bounces':'Off';
     $('bake').classList.toggle('chosen',state.baked);
     $('bake').setAttribute('aria-pressed',String(state.baked));
   }
@@ -147,7 +158,8 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     if (state.busy) return;
     changeBake(!state.baked);
     bakeLabel();
-    hint(state.baked?'间接光已开启':'间接光已关闭');
+    syncPreset(state);
+    hint(state.baked?'Indirect light on':'Indirect light off');
   };
   for (const button of settings) button.onclick=async()=>{
     prefs.hidden=true;
@@ -190,7 +202,6 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (!event.repeat) {listen();hideTips();}
     } else if (!event.repeat) {
       if (code==='KeyM') open();
-      if (code==='KeyE' && !$('museum').hidden) $('museum').click();
       if (code==='KeyH') hud.hidden=!hud.hidden;
       if (code==='KeyF') $('full').click();
       if (code==='KeyP') $('debug').click();
@@ -202,70 +213,137 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));
 
-  const point=e=>({id:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0,moved:false});
-  canvas.addEventListener('pointerdown',e=>{
-    if (state.busy || map.visible()) return;
-    listen(); hideTips();
-    canvas.setPointerCapture(e.pointerId);
-    if (e.pointerType==='touch' && e.clientX<innerWidth*.42 && !pad) {
-      pad=point(e);
-      stick.style.left=pad.x+'px';
-      stick.style.top=pad.y+'px';
-      stick.firstElementChild.style.transform='';
-      stick.hidden=false;
-    } else if (!look) look=point(e);
-  });
-  // The canvas uses pointer capture for both thumbs. Don't let a fast
-  // swipe start a browser fling that consumes the next tap on the HUD.
-  canvas.addEventListener('touchmove',e=>{if (e.cancelable) e.preventDefault();},{passive:false});
+  const pointers=walkPointers(canvas,stick,hud,view,
+    ()=>!state.busy && !map.visible(),()=>{listen();hideTips();});
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
   canvas.addEventListener('dblclick',async e=>{
     if (!canvas.requestPointerLock || e.pointerType==='touch' || state.busy) return;
     try {
       await canvas.requestPointerLock();
-      hint('按 Esc 释放鼠标');
-    } catch { hint('可按住鼠标拖动环顾'); }
+      hint('Press Esc to release the mouse.');
+    } catch { hint('Click and drag to look around.'); }
   });
   document.addEventListener('mousemove',e=>{
     if (document.pointerLockElement!==canvas) return;
     view.yaw-=e.movementX*.002;
     view.pitch=Math.max(-1.47,Math.min(1.47,view.pitch-e.movementY*.002));
   });
-  canvas.addEventListener('pointermove',e=>{
-    if (document.pointerLockElement===canvas) return;
-    if (e.pointerId===look?.id) {
-      const dx=e.clientX-look.x,dy=e.clientY-look.y;
-      look.moved ||= Math.abs(dx)+Math.abs(dy)>1;
-      const radians = (e.pointerType==='touch' ? 2.7 : 2.2)/Math.max(470,innerHeight);
-      view.yaw-=dx*radians;
-      view.pitch=Math.max(-1.47,Math.min(1.47,view.pitch-dy*radians));
-      look.x=e.clientX;look.y=e.clientY;
-    }
-    if (e.pointerId===pad?.id) {
-      const dx=e.clientX-pad.x,dy=e.clientY-pad.y;
-      pad.dx=dx/Math.max(40,Math.hypot(dx,dy));
-      pad.dy=dy/Math.max(40,Math.hypot(dx,dy));
-      pad.moved ||= Math.hypot(dx,dy)>5;
-      stick.firstElementChild.style.transform='translate('+pad.dx*31+'px,'+pad.dy*31+'px)';
-    }
-  });
-  canvas.addEventListener('lostpointercapture',e=>{
-    if (e.pointerId===look?.id) {
-      if (!look.moved) hud.hidden=false;
-      look=null;
-    }
-    if (e.pointerId===pad?.id) {
-      if (!pad.moved) hud.hidden=false;
-      pad=null;stick.hidden=true;
-    }
-  });
   const held=(a,b)=>Number(keys.has(a)||keys.has(b));
   return {
     reset,hint,refresh(){quality();skyIcon();bakeLabel();},
     step(dt) {
+      const pad=pointers.step(dt);
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown')-(pad?.dy||0);
       const right=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft')+(pad?.dx||0);
       view.update(dt,right,forward,held('ShiftLeft','ShiftRight'));
     }
   };
+}
+
+// Keep ownership by pointer ID even if a thumb crosses the centre line.
+export function walkPointers(canvas,stick,hud,view,enabled,start) {
+  let look, pad, yaw=0, pitch=0, turnX=0, turnY=0;
+  const knob=stick.firstElementChild;
+  const clampPitch=value=>Math.max(-1.47,Math.min(1.47,value));
+  function clearTurn() { yaw=pitch=turnX=turnY=0; }
+  function reset() {
+    const held=[look,pad];
+    look=pad=null;
+    clearTurn();
+    stick.hidden=true;
+    for (const p of held) {
+      if (p && canvas.hasPointerCapture?.(p.id)) canvas.releasePointerCapture(p.id);
+    }
+  }
+  canvas.addEventListener('pointerdown',e=>{
+    if (!enabled()) return;
+    const touch=e.pointerType==='touch';
+    // A new primary contact starts a fresh sequence even if the browser
+    // interrupted the previous one without delivering its final event.
+    if (touch && e.isPrimary && (look?.touch || pad)) reset();
+    const joystick=touch && !pad && e.clientX<innerWidth*.42;
+    if (!joystick && look) return;
+    const point={id:e.pointerId,x:e.clientX,y:e.clientY,touch,moved:false,dx:0,dy:0};
+    if (joystick) {
+      pad=point;
+      stick.style.left=pad.x+'px';
+      stick.style.top=pad.y+'px';
+      knob.style.transform='';
+      stick.hidden=false;
+    } else {
+      look=point;
+      if (touch) look.gain=2.7/Math.max(470,innerHeight);
+    }
+    // A queued down can arrive after the native contact has ended.
+    // Window listeners still receive the remaining events if capture fails.
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    start();
+  });
+  function move(e) {
+    if (e.pointerId===look?.id) {
+      const dx=e.clientX-look.x, dy=e.clientY-look.y;
+      look.moved ||= Math.abs(dx)+Math.abs(dy)>1;
+      if (look.touch) {
+        turnX-=dx*look.gain;
+        turnY-=dy*look.gain;
+      } else {
+        if (document.pointerLockElement===canvas) return;
+        const radians=2.2/Math.max(470,innerHeight);
+        view.yaw-=dx*radians;
+        view.pitch=clampPitch(view.pitch-dy*radians);
+      }
+      look.x=e.clientX; look.y=e.clientY;
+    } else if (e.pointerId===pad?.id) {
+      pad.xNow=e.clientX-pad.x;
+      pad.yNow=e.clientY-pad.y;
+      pad.moved ||= pad.xNow**2+pad.yNow**2>25;
+      pad.dirty=true;
+    }
+  }
+  function end(e) {
+    const up=e.type==='pointerup';
+    if (e.pointerId===look?.id) {
+      // A fast swipe can deliver its last position only on pointerup.
+      if (look.touch) {
+        if (up) move(e);
+        else clearTurn();
+      }
+      if (up && !look.moved) hud.hidden=false;
+      look=null;
+    } else if (e.pointerId===pad?.id) {
+      if (up && !pad.moved) hud.hidden=false;
+      pad=null;
+      stick.hidden=true;
+    }
+  }
+  // #world has touch-action:none. Never block the compositor on touchmove.
+  const passive={capture:true,passive:true};
+  window.addEventListener('pointermove',move,passive);
+  window.addEventListener('pointerup',end,passive);
+  window.addEventListener('pointercancel',end,passive);
+  canvas.addEventListener('lostpointercapture',end);
+  function step(dt) {
+    if (pad?.dirty) {
+      const radius=Math.max(40,Math.hypot(pad.xNow,pad.yNow));
+      pad.dx=pad.xNow/radius;
+      pad.dy=pad.yNow/radius;
+      knob.style.transform='translate('+pad.dx*31+'px,'+pad.dy*31+'px)';
+      pad.dirty=false;
+    }
+    if (turnX || turnY || yaw || pitch) {
+      // Ordinary swipes apply in one frame. Spread a backlog over frames,
+      // dropping the unfinished part of an axis when the user reverses it.
+      yaw=turnX+(turnX*yaw<0 ? 0 : yaw);
+      pitch=clampPitch(view.pitch+turnY+(turnY*pitch<0 ? 0 : pitch))-view.pitch;
+      turnX=turnY=0;
+      const limit=Math.max(.26,Math.min(.46,dt*10));
+      const fraction=Math.min(1,limit/Math.hypot(yaw,pitch));
+      view.yaw+=yaw*fraction;
+      view.pitch=clampPitch(view.pitch+pitch*fraction);
+      yaw*=1-fraction;
+      pitch*=1-fraction;
+    }
+    return pad;
+  }
+  return {reset,step};
 }

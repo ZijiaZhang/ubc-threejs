@@ -154,6 +154,14 @@ def main():
             colours = read(stream, "u1", vertices, 3) if tinted else None
             if not count or name.startswith("Road markings |"):
                 continue
+            if name == "Crescent | Flag and plinth":
+                # The browser integrates the cloth in the wind. Keep the
+                # plinth and hardware without freezing a second pose here.
+                cloth = [i for i, row in enumerate(source["materials"])
+                         if row[0] in {"Plaza | Maple", "Plaza | Linen"}]
+                keep = ~np.isin(ids, cloth)
+                faces, normals, ids = faces[keep], normals[keep], ids[keep]
+                count = len(faces)
             if name == HEDGE:
                 xyz, faces, normals, ids = shell
                 vertices, count = len(xyz), len(faces)

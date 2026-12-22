@@ -51,11 +51,11 @@ try {
     // The overlay is sampled periodically while uploads can change every frame.
     await page.waitForFunction(()=>{
       const text=document.querySelector('#stats').textContent
-      const current=text.match(/WebGL\D*([\d.]+)\s*MiB/)
-      const peak=text.match(/峰值\D*([\d.]+)/)
+      // The timing section may also report a peak, measured in milliseconds.
+      const usage=text.match(/WebGL estimate ([\d.]+) MiB · Peak ([\d.]+)/)
       const memory=campus.readMemory()
-      return current&&peak&&Math.abs(+current[1]-memory.total/1048576)<1&&
-        Math.abs(+peak[1]-memory.peak/1048576)<1
+      return usage&&Math.abs(+usage[1]-memory.total/1048576)<1&&
+        Math.abs(+usage[2]-memory.peak/1048576)<1
     },null,{timeout:15000})
     const memory=await page.evaluate(()=>campus.readMemory())
     assert(memory.buffers>0&&memory.textures>0&&memory.renderbuffers>=0)
@@ -148,7 +148,7 @@ try {
   await check(shadows)
   await checkHud()
   if(apple){
-    assert.match(await page.textContent('#stats'),/高级效果 · 体积光/)
+    assert.match(await page.textContent('#stats'),/Effects · Light shafts/)
     await click('#options')
     await click('#effect-fog')
     assert.equal(await page.evaluate(()=>campus.light.display().effects.fog),false)

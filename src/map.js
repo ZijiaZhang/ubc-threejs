@@ -1,9 +1,14 @@
 import { inside } from './walk.js';
 import { lightingViews } from './lighting-views.js';
 import { suggested } from './destinations.js';
+import { locationCode, locationLabel } from './location-label.js';
 
 const $ = id=>document.getElementById(id);
 const distance = (a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+const exhibits=[lightingViews.beaty,lightingViews['beaty-gallery']];
+const galleries=new Map([[exhibits[0].zh,'Blue Whale Hall'],[exhibits[1].zh,'Lower Gallery']]);
+const label=p=>galleries.get(p.zh) || locationLabel(p.name,p.code);
+const normalize=s=>s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 
 function drawMap(ctx,data,scale,cx,cz) {
   const {width:w,height:h}=ctx.canvas;
@@ -55,6 +60,25 @@ export function atlas(data,view,walls,go) {
   const dialog=$('atlas'), plan=$('plan'), mini=$('mini'), search=$('search');
   const {buildings,places:allPlaces,paths}=data;
   const places=allPlaces.filter(p=>suggested(p.name));
+  // The public approach and the building polygon often have different
+  // names. Index both names, but show a single destination for that door.
+  const approaches=new Map(), aliases=new Map();
+  for (const place of allPlaces) {
+    const code=locationCode(place.name);
+    if (code) approaches.set(code,place);
+  }
+  const searchable=[...allPlaces,...exhibits];
+  for (const building of buildings) {
+    const place=approaches.get(building.code);
+    if (place) aliases.set(place,building.name);
+    else searchable.push(building);
+  }
+  const index=searchable.map(place=>{
+    const code=place.code || locationCode(place.name);
+    const terms=[place.name,place.zh,code,aliases.get(place),galleries.get(place.zh)];
+    if (code==='IBLC') terms.push('IKB','IKBLC');
+    return {place,terms:terms.filter(Boolean).map(normalize)};
+  });
   let chosen,hover,current,transform,drawn;
   let mx=Infinity,mz=Infinity,heading=Infinity;
   const miniMap=document.createElement('canvas');
@@ -65,7 +89,7 @@ export function atlas(data,view,walls,go) {
   function locate(place) {
     chosen=place;
     $('name').textContent=place.name;
-    $('local').textContent=place.zh || place.code;
+    $('local').textContent=label(place);
   }
   function update() {
     const {x,z}=view.position;
@@ -84,7 +108,7 @@ export function atlas(data,view,walls,go) {
     if (chosen && distance(chosen,view.position)>90) {
       const near = [...places,...buildings].sort((a,b)=>distance(a,drawn)-distance(b,drawn))[0];
       if (distance(near,drawn)<75) locate(near);
-      else if (chosen.name!=='Point Grey') locate({name:'Point Grey',zh:'温哥华校区',x,z});
+      else if (chosen.name!=='Point Grey') locate({name:'Point Grey',x,z});
     }
   }
   const toScreen=({x,z})=>[transform.ox+x*transform.s,transform.oz+z*transform.s];
@@ -111,8 +135,8 @@ export function atlas(data,view,walls,go) {
     if (!focus) return;
     const [x,y]=toScreen(focus);
     ctx.fillStyle='#db6939';ctx.beginPath();ctx.arc(x,y,12,0,Math.PI*2);ctx.fill();ctx.stroke();
-    ctx.font='600 26px Segoe UI, Microsoft YaHei';
-    const name=focus.zh || focus.name;
+    ctx.font='600 26px Segoe UI, sans-serif';
+    const name=galleries.get(focus.zh) || focus.name;
     const w=Math.min(plan.width-16,ctx.measureText(name).width+40);
     const left=Math.max(8,Math.min(plan.width-w-8,x-w/2));
     const top=y<85 ? y+22 : y-73;
@@ -141,18 +165,14 @@ export function atlas(data,view,walls,go) {
     if (p) return go(p);
     const target=walls(x,z) && buildings.find(b=>inside(b.polygons,x,z,0));
     if (target) return visit(target);
-    go({x,z,name:'Point Grey',zh:'温哥华校区',yaw:view.yaw,pitch:.03});
+    go({x,z,name:'Point Grey',yaw:view.yaw,pitch:.03});
   };
   // Pick a point on a mapped walkway, facing the requested building.
   function visit(p) {
     if (!p.code) return go(p);
     // Use the measured public approach when a building has a curated view.
-    const approach = {IBLC:3,KLIB:4,CHAN:6,MOA:7,NITO:8,NEST:9,BOOK:10,
-      TRAN:11,BETY:12,MAR3:13,ORCH:14,ACOM:15,STAD:16,BOT1:17,CLCK:20};
-    if (allPlaces[approach[p.code]]) {
-      const {x,z,yaw,pitch} = allPlaces[approach[p.code]];
-      return go({...p,x,z,yaw,pitch});
-    }
+    const approach=approaches.get(p.code);
+    if (approach) return go(approach);
     let best=Infinity, point;
     for (const line of paths) for (const [x,z] of line) {
       const d=Math.hypot(p.x-x,p.z-z);
@@ -167,21 +187,22 @@ export function atlas(data,view,walls,go) {
   function results() {
     const list=$('destinations');
     list.replaceChildren();
-    let q=search.value.toLowerCase().trim();
-    if (q==='ikb') q='iblc';
-    // Keep the default list of starts compact. The exhibits are searchable.
-    const matches=q ? [...places,lightingViews.beaty,lightingViews['beaty-gallery'],...buildings].filter(p=>
-      [p.zh,p.code,p.name].some(s=>s?.toLowerCase().includes(q))) : places;
+    const q=normalize(search.value);
+    // Keep translated aliases searchable without drawing them. Exact names
+    // and building codes take precedence when Enter visits the first result.
+    const matches=q ? index.filter(row=>row.terms.some(t=>t.includes(q)))
+      .sort((a,b)=>Number(b.terms.includes(q))-Number(a.terms.includes(q)))
+      .map(row=>row.place) : places;
     current=matches[0];
-    if (!matches.length) list.textContent='没有匹配的地点';
+    if (!matches.length) list.textContent='No matching places';
     for (const p of matches) {
       const b=document.createElement('button');
       b.innerHTML='<svg><use href="#pin"/></svg><span></span>';
-      b.querySelector('span').textContent=p.zh || p.code;
-      const label=document.createElement('small');
-      label.textContent=p.name;
-      b.lastElementChild.append(label);
-      if (p.name===chosen.name) b.classList.add('current');
+      b.querySelector('span').textContent=label(p);
+      const name=document.createElement('small');
+      name.textContent=p.name;
+      b.lastElementChild.append(name);
+      if (p.name===chosen?.name && label(p)===label(chosen)) b.classList.add('current');
       b.onmouseenter=b.onfocus=()=>{hover=p;drawPins();};
       b.onclick=()=>visit(p);
       list.appendChild(b);

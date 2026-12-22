@@ -11,6 +11,7 @@ import { features } from './features.js';
 import { levels } from './lod.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels } from './glazing.js';
+import { buildingWater } from './building-water.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
 import windowFinishes from './window-finishes.json' with {type:'json'};
 
@@ -408,12 +409,12 @@ function entrancePaving(g, uid) {
   paverEdges(g);
 }
 
-function meshFor(row, buffer, material, full) {
+function meshFor(row, buffer, material, full, siteMaterial) {
   const geometry = decode(buffer);
   // Separate genuine see-through sheets from simulated rooms at both LODs.
-  let opaque = geometry.index.count;
+  let opaque = geometry.index.count, counts;
   if (row.panes) {
-    const counts = row.glazing?.map(group => 3*group[full ? 1 : 2]) ?? [];
+    counts = row.glazing?.map(group => 3*group[full ? 1 : 2]) ?? [];
     opaque -= counts.reduce((a,b)=>a+b,0);
     if (row.clear) {
       // Ranges are half-open triangle numbers for this exact LOD. Keep
@@ -422,6 +423,10 @@ function meshFor(row, buffer, material, full) {
       counts.push(count);
       opaque -= count;
     }
+  }
+  const water=buildingWater(geometry,row,opaque,siteMaterial);
+  if (water) opaque-=water.geometry.attributes.position.count;
+  if (row.panes) {
     geometry.addGroup(0,opaque,0);
     let offset = opaque;
     counts.forEach((count,i)=>{
@@ -445,11 +450,17 @@ function meshFor(row, buffer, material, full) {
   mesh.name = row.code;
   mesh.position.fromArray(row.origin);
   mesh.castShadow = mesh.receiveShadow = true;
+  if (water) {
+    // Keep the pool hidden while the parent becomes a shadow-only proxy.
+    water.layers=mesh.layers;
+    mesh.add(water);
+  }
   if (row.panes) {
     // The depth pass otherwise turns the entire greenhouse roof opaque.
     // Only the frames and solids should shadow the benches and plants.
+    const visible=geometry.drawRange.count;
     mesh.onBeforeShadow = ()=>geometry.setDrawRange(0,opaque);
-    mesh.onAfterShadow = ()=>geometry.setDrawRange(0,Infinity);
+    mesh.onAfterShadow = ()=>geometry.setDrawRange(0,visible);
   }
   mesh.matrixAutoUpdate = false;
   mesh.updateMatrix();
@@ -617,17 +628,20 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       row.lit.userData.facadeLight = chart.map(rect=>new T.Vector4(...rect));
     }
   }
+  function disposeMesh(mesh) {
+    scene.remove(mesh);
+    mesh.traverse(part=>{
+      part.geometry.dispose();
+      part.dispose();
+    });
+  }
   function remove(row) {
     if (row.shadowMesh) {
-      scene.remove(row.shadowMesh);
-      row.shadowMesh.geometry.dispose();
-      row.shadowMesh.dispose();
+      disposeMesh(row.shadowMesh);
       row.shadowMesh=null;
     }
     if (row.mesh) {
-      scene.remove(row.mesh);
-      row.mesh.geometry.dispose();
-      row.mesh.dispose();
+      disposeMesh(row.mesh);
       row.mesh = null;
       row.treads = null;
     }
@@ -719,15 +733,15 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     const task=full ? fullBuffer(row,priority) : silhouette(row,priority);
     const extra=useProxy && !row.mesh ? silhouette(row,priority).catch(error=>{
       // Missing shadow data should not prevent walking into the building.
-      console.warn('建筑投影简模加载失败',row.code,error);
+      console.warn('Could not load the building shadow proxy',row.code,error);
     }) : null;
     row.pending=Promise.all([task,extra]).then(([buffer,shadowBuffer])=>{
       if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
-      const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full);
+      const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full,reflection.siteMaterial);
       let proxy=useProxy ? row.mesh : null;
       if (proxy) row.mesh=null; // Keep the existing silhouette on the GPU.
       else if (shadowBuffer) {
-        proxy=meshFor(row,shadowBuffer,material,false);
+        proxy=meshFor(row,shadowBuffer,material,false,reflection.siteMaterial);
         packPositions(proxy);
         scene.add(proxy);
       }
@@ -744,7 +758,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         // A UV seam may need the original arrays after upload. Repeat
         // the same panel sorting and paving tags only for that operation.
         registerAtlas(mesh,'buildings/'+row.uid,{
-          restore:async()=>meshFor(row,await fullBuffer(row,2),row.lit??material,true).geometry
+          restore:async()=>meshFor(row,await fullBuffer(row,2),row.lit??material,true,reflection.siteMaterial).geometry
         });
       }
       if (mobile) packPositions(mesh);
@@ -844,7 +858,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         running++;
         fetchRow(row,full,Math.max(1,priority)).catch(error=>{
           row.retryAt=performance.now()+10000;
-          console.warn('建筑稍后重试',row.code,error);
+          console.warn('Could not load the building. Retrying later.',row.code,error);
         }).finally(()=>running--);
       }
       return changed;

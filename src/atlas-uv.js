@@ -50,9 +50,9 @@ export async function ensureUV(id,mesh) {
     const g = r.geometry
     if (version !== 1 || !n || (!!k !== !!m) || n !== (r.options.count ?? g.attributes.position.count) ||
         data.byteLength !== 16 + 4*(n + 2*m + 6*k) || !(base > 0))
-      throw Error('光照 UV 数据与网格版本不符')
+      throw Error('Lightmap UVs do not match the mesh version')
     if (mobile) {
-      const installed=await atlasStep('写入光照坐标',()=>{
+      const installed=await atlasStep('Applying lightmap UVs',()=>{
         if (live.get(id)!==r || used+r.estimate>mobileBytes) return false
         installMobile(r,{base,data,n,m,k})
         r.cost=r.estimate
@@ -76,7 +76,7 @@ export async function ensureUV(id,mesh) {
     return true
   }).catch(error => {
     if (live.get(id) === r) {
-      console.warn('光照 UV 稍后重试', id, error)
+      console.warn('Will retry lightmap UVs', id, error)
       r.retry = performance.now() + 15000
     }
     return false
@@ -89,9 +89,9 @@ export async function ensureUV(id,mesh) {
 // Zero selects the ordinary irradiance for unmapped or generated vertices.
 function installMobile({geometry:g,options:{removed}}, {base,data,n,m,k}) {
   const count=g.attributes.position.count, slot=(base-1)/416+1
-  if (!Number.isInteger(slot) || slot>65535) throw Error('光照分页基址无效')
+  if (!Number.isInteger(slot) || slot>65535) throw Error('Invalid lightmap page offset')
   if (removed && (!(removed instanceof Uint8Array) || removed.length!==Math.ceil(n/8) ||
-      (n%8 && removed[removed.length-1]>>(n%8)))) throw Error('光照顶点掩码无效')
+      (n%8 && removed[removed.length-1]>>(n%8)))) throw Error('Invalid lightmap vertex mask')
   const map=removed && k ? new Int32Array(n) : null
   const uv=new Uint16Array(3*count)
   const size=n+m, bytes=new Uint8Array(data,16,4*size)
@@ -104,14 +104,14 @@ function installMobile({geometry:g,options:{removed}}, {base,data,n,m,k}) {
     const dst=removed && (removed[i>>3] & (1<<(i&7))) ? -1 : kept++
     if (map) map[i]=dst
     if (dst<0) continue
-    if (dst>=count) throw Error('光照顶点映射越界')
+    if (dst>=count) throw Error('Lightmap vertex mapping out of range')
     const u=ul+256*uh, v=vl+256*vh
     if (u===65535 && v===65535) continue
     uv[3*dst]=u
     uv[3*dst+1]=v
     uv[3*dst+2]=slot
   }
-  if (removed && kept!==g.userData.crownStart) throw Error('光照顶点映射与植被不匹配')
+  if (removed && kept!==g.userData.crownStart) throw Error('Lightmap vertices do not match the vegetation mesh')
   if (k) {
     const copies=new Uint32Array(data,16+4*size,m)
     const patches=new Uint32Array(data,16+4*(size+m),6*k)
@@ -129,19 +129,19 @@ function installMobile({geometry:g,options:{removed}}, {base,data,n,m,k}) {
 function maskSeams(uv,n,map,copies,patches) {
   const hits=new Uint16Array(n)
   for (let i=0;i<copies.length;i++) {
-    if (copies[i]>=n) throw Error('光照 UV 顶点越界')
+    if (copies[i]>=n) throw Error('Lightmap UV vertex out of range')
   }
   for (let i=0;i<patches.length;i+=6) {
     let changed=false
     for (let j=i;j<i+3;j++) {
       const src=patches[j], dst=patches[j+3]
-      if (src>=n || src!==(dst<n ? dst : copies[dst-n])) throw Error('光照 UV 接缝顶点不匹配')
+      if (src>=n || src!==(dst<n ? dst : copies[dst-n])) throw Error('Lightmap UV seam vertex mismatch')
       if (dst>=n) {
         changed=true
         if (hits[src]<65535) hits[src]++
       }
     }
-    if (!changed) throw Error('光照 UV 接缝缺少复制顶点')
+    if (!changed) throw Error('Missing duplicate vertex at lightmap UV seam')
   }
   for (let i=0;i<patches.length;i+=6) {
     let winner=-1, best=0
@@ -247,11 +247,11 @@ function stitch(g,n,map,splits,copies,patches,uv) {
     // A chart cut may only reference a copy of that exact corner.
     for (let j=p; j<p+3; j++) {
       const dst=patches[j+3]
-      if (patches[j] !== (dst<n ? dst : copies[dst-n])) throw Error('光照 UV 接缝顶点不匹配')
+      if (patches[j] !== (dst<n ? dst : copies[dst-n])) throw Error('Lightmap UV seam vertex mismatch')
     }
     for (let j=p; j<p+6; j++) {
       const a = patches[j]
-      if (a>=n+copies.length || (j<p+3 && a>=n)) throw Error('光照 UV 三角形越界')
+      if (a>=n+copies.length || (j<p+3 && a>=n)) throw Error('Lightmap UV triangle out of range')
       if (a<n && map && map[a]<0) skip=true
       patches[j] = a>=n ? count+a-n : map ? map[a] : a
     }
@@ -262,7 +262,7 @@ function stitch(g,n,map,splits,copies,patches,uv) {
     remaining++
   }
   for (let i=0; i<copies.length; i++) {
-    if (copies[i]>=n) throw Error('光照 UV 顶点越界')
+    if (copies[i]>=n) throw Error('Lightmap UV vertex out of range')
     if (map) copies[i] = Math.max(0,map[copies[i]])
   }
   const extra=[], values=[]
@@ -325,6 +325,6 @@ function stitch(g,n,map,splits,copies,patches,uv) {
       }
     }
   }
-  if (remaining) throw Error('光照 UV 接缝与原始三角形不一致')
+  if (remaining) throw Error('Lightmap UV seams do not match the source triangles')
   return {index:index??src,extra,values}
 }

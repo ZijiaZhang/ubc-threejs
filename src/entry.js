@@ -5,6 +5,9 @@ import { engine, gpuMode } from './gpu-mode.js'
 import { displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
 import { lodParam } from './lod.js'
 import { lodMenu } from './lod-menu.js'
+import { presetMenu } from './graphics-presets.js'
+import { locationLabel } from './location-label.js'
+import { startLoad, stopLoad } from './loading.js'
 import { features, featureSettings, featureVisible, originalFeatures, needsFeatureReload, disabled, enabledEffects, saveFeatures,
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
@@ -16,16 +19,18 @@ const menu=$('menu'), spawn=$('spawn'), vista=$('vista'), renderer=$('renderer')
 const params=new URLSearchParams(location.search)
 const initial={...preferences(params),features:featureSettings(params),reflection:reflectionSetting(params),
   baked:params.get('bake')!=='off',debug:(gpuMode && !params.has('debug')) || debugEnabled(params)}
-const choices=menu.querySelectorAll('.pills:not(.lod-tiers) button')
+const choices=menu.querySelectorAll('.pills:not(.lod-tiers,.presets) button')
 let draft, defaultDebug, session, picture, resume, starting=false
 
 // Only UI, location names and the selected still are needed before launch.
 const stops=places.flatMap(([name],i)=>suggested(name) ? [i] : [])
-for (const i of stops) spawn.add(new Option(places[i][1],String(i)))
+for (const i of stops) spawn.add(new Option(places[i][0],String(i)))
 const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('start-render-size'),(aa,scale)=>{
   Object.assign(draft,{aa,scale})
   syncDisplay(draft)
+  syncPreset(draft)
 })
+const syncPreset=presetMenu(menu.querySelector('.preset-row'),values=>{Object.assign(draft,values);update()})
 const syncLod=lodMenu($('start-lod'),value=>{draft.lod=value;update()})
 const needsReload=()=>draft.renderer!==engine || session && ((draft.reflection==='baked')!==bakedReflections ||
   needsFeatureReload(draft.features))
@@ -49,19 +54,20 @@ function update() {
   renderer.value=draft.renderer
   $('comparison-note').hidden=draft.renderer==='original'
   $('reflection-row').querySelector('small').hidden=draft.renderer!=='original'
-  $('reflection-row').querySelector('.pills').setAttribute('aria-label',draft.renderer==='original'?'倒影方式（仅精细）':'倒影方式')
+  $('reflection-row').querySelector('.pills').setAttribute('aria-label',draft.renderer==='original'?'Reflections (Quality only)':'Reflections')
+  syncPreset(draft)
   syncLod(draft)
   spawn.value=String(place)
   $('start-name').textContent=name
   $('start-name').classList.toggle('long-name',name.length>20)
-  $('start-zh').textContent=places[place][1]
+  $('start-zh').textContent=locationLabel(name)
   $('place-count').textContent=String(stops.indexOf(place)+1).padStart(2,'0')+' / '+stops.length
   $('start-time').textContent=periods[light].time
   $('start-debug').checked=draft.debug
   const count=disabled(draft.features).filter(name=>featureVisible(name,draft.renderer)).length
   const extra=enabledEffects(draft.features).length
-  $('detail-count').textContent=extra ? '已改 '+(count+extra) : count ? '关 '+count : ''
-  $('start-walk').querySelector('span').textContent=needsReload()?'重新载入并漫步':'开始漫步'
+  $('detail-count').textContent=extra || count ? String(count+extra) : ''
+  $('start-walk').querySelector('span').textContent=needsReload()?'Reload & walk':'Start walk'
   for (const button of choices) {
     const {light:time,quality,distance,reflection}=button.dataset
     const selected=time===light || quality===(high?'high':'low') || distance===range || reflection===draft.reflection
@@ -136,8 +142,7 @@ async function launch(options) {
   starting=true
   if (!gpuMode) options={...options,features:originalFeatures(options.features)}
   closeMenu()
-  $('loading').hidden=false
-  $('loading').classList.remove('fade')
+  startLoad(session?'restart':'start',places[options.place]?.[0]??'UBC Vancouver')
   try {
     Object.assign(features,options.features)
     if (!session) {
@@ -148,7 +153,7 @@ async function launch(options) {
     } else await session(options)
   } catch(error) {
     console.error(error)
-    $('status').textContent=(engine==='webgpu'?'WebGPU 载入失败':'载入失败')+' · '+error.message
+    stopLoad((engine==='webgpu'?'WebGPU failed to load':'Loading failed')+' · '+error.message)
     $('retry').hidden=false
     $('retry').onclick=()=>location.reload()
   } finally {

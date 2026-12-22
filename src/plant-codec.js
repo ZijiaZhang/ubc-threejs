@@ -30,20 +30,20 @@ export function restoreMeshes(data, models, encoded, offset=0, length=encoded.by
       start += count * width
     }
   }
-  if (start !== src.length) throw Error('植被网格数据不完整')
+  if (start !== src.length) throw Error('Incomplete vegetation mesh data')
 }
 
 // A compact destination keeps the source IDs for LOD seeds and history.
 export function restoreRows(data, manifest, encoded, first) {
   // A 4-byte ID delta, species byte, 3 floats and 9 signed shorts per row.
   const src = new Uint8Array(encoded), n = src.length / 35
-  if (!Number.isInteger(n)) throw Error('植被位置数据不完整')
+  if (!Number.isInteger(n)) throw Error('Incomplete vegetation position data')
   const dst = new Uint8Array(data)
   const rows = new Uint32Array(n)
   let id = 0
   for (let i = 0; i < n; i++) {
     id += src[i] | src[n+i] << 8 | src[2*n+i] << 16 | src[3*n+i] << 24
-    if (id < 0 || id >= manifest.count) throw Error('树位超出清单')
+    if (id < 0 || id >= manifest.count) throw Error('Tree index is outside the manifest range')
     rows[i] = id
     const row = first == null ? id : first + i
     dst[manifest.species + row] = src[4*n+i]

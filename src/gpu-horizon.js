@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, cameraProjectionMatrix, cameraViewMatrix, clamp, dot, exp2,
   float, floor, fract, fwidth, length, max, min, mix, normalize, positionGeometry,
-  select, smoothstep, step, texture, uniform, varying, vec2, vec3, vec4,
+  select, smoothstep, step, texture, time, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { ridgelines } from './horizon.js'
 
@@ -61,14 +61,16 @@ export function gpuHorizon(scene) {
     const height=max(observer.y,0)
     const blur=max(.00065,fwidth(elevation)).toVar()
     const shore=height.div(-10500)
+    const tide=time.mul(.55).sin().mul(.0013)
     const t=u.add(lateral.div(76000)).toVar()
     const alpha=smoothstep(.018,.24,u).mul(smoothstep(.79,.99,u).oneMinus()).toVar()
     const color=vec3(0).toVar()
     If(elevation.lessThan(shore),()=>{
       const surf=smoothstep(0,.09,shore.sub(elevation)).mul(.5).add(.5)
-      const ripple=sample(u.mul(.09).add(elevation.mul(3.6))).a
+      const wake=sample(u.mul(.16).add(.13,tide).sub(elevation.mul(.72))).a
+      const ripple=sample(u.mul(.09).add(.63,elevation.mul(3.6),wake.mul(.0013)).sub(tide)).a
       const water=palette(vec3(.205,.337,.46),vec3(.39,.368,.343),vec3(.006,.012,.024))
-      color.assign(mix(water.mul(ripple.mul(.12).add(.94)),haze,surf))
+      color.assign(mix(water.mul(ripple.mul(.083).add(.935,wake.mul(.047))),haze,surf))
       alpha.mulAssign(smoothstep(.15,.264,elevation.negate()).oneMinus())
     }).Else(()=>{
       const crest=sample(t).rgb.mul(.135).sub(vec3(height).div(vec3(28000,19000,12200)))
@@ -98,7 +100,7 @@ export function gpuHorizon(scene) {
         color.addAssign(settlement(t,rise.sub(band),blur,district.mul(.53),37.37))
         color.addAssign(settlement(t,rise.sub(band.mul(1.65)),blur,district.mul(.21),119.68))
       }).Else(()=>{
-        const ripple=sample(t.add(rise.mul(.81))).a
+        const ripple=sample(t.add(rise.mul(.81),tide)).a
         const lights=settlement(t,float(0),blur,district.mul(.7),0)
         color.addAssign(lights.mul(ripple.mul(.20).add(.06),exp2(rise.mul(225))))
       })

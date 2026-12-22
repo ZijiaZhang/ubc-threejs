@@ -12,11 +12,14 @@ import { mobile } from './device.js'
 // share a single depth-tested additive draw, including the distant globes.
 function haloMaterial() {
   const m = new T.NodeMaterial()
+  m.name = 'Street lamp halos'
+  m.lights = false
   m.transparent = true
   m.blending = T.AdditiveBlending
   m.depthWrite = false
   m.fog = false
   const origin = attribute('origin','vec3'), profile = attribute('profile','vec2')
+  m.positionNode = origin
   const eye = cameraViewMatrix.mul(vec4(origin,1)).xyz, d = eye.length().max(.01)
   const width = profile.x.mul(6.5).add(.15), size = width.max(d.mul(.013))
   const globe = profile.y.lessThan(.5)
@@ -30,7 +33,9 @@ function haloMaterial() {
   const tint = select(profile.y.greaterThan(1.5),vec3(1,.61,.28),vec3(1,.72,.41))
   const radius = varying(xy.mul(2)).length()
   const energy = radius.mul(-5).exp().mul(.135).add(radius.pow2().mul(-99).exp().mul(.35))
-  m.fragmentNode = vec4(varying(tint.mul(attenuation)).mul(energy,radius.oneMinus().max(0)),1)
+  // A raw fragment output bypasses NodeMaterial's MRT builder and fails
+  // validation when temporal AA requests a second (motion) attachment.
+  m.colorNode = vec4(varying(tint.mul(attenuation)).mul(energy,radius.oneMinus().max(0)),1)
   return m
 }
 

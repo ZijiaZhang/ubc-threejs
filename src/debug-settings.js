@@ -17,9 +17,14 @@ export function showLastSample() {
   try {
     const data=JSON.parse(localStorage.getItem(sampleKey))
     if (typeof data?.text!=='string' || !Number.isFinite(data.time)) return
-    item.querySelector('summary').textContent='上次调试记录 · '+new Date(data.time).toLocaleTimeString('zh-CN',{hour12:false})
-    item.querySelector('pre').textContent=data.text+(data.text.includes('WebGL 估算') ?
-      '\n仅估算 WebGL 资源，不含浏览器和解码内存。' : '')
+    item.querySelector('summary').textContent='Last debug report · '+new Date(data.time).toLocaleTimeString('en-GB',{hour12:false})
+    // Older versions saved preformatted text. Show any portable measurements
+    // without rewriting the original report or guessing at its labels.
+    const lines=data.text.split('\n')
+    const report=lines.filter(line=>!/\p{Script=Han}/u.test(line))
+    if (report.length!==lines.length) report.push('Some details from an older report are unavailable in English.')
+    if (data.text.includes('WebGL estimate')) report.push('WebGL estimates exclude browser and decoding memory.')
+    item.querySelector('pre').textContent=report.join('\n')
     item.open=false
     item.hidden=false
   } catch {}

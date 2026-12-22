@@ -6,14 +6,14 @@ import { mobile } from './device.js'
 // share one sampler. This fits the terrain pass on 16-sampler mobile GPUs.
 const W=1024, H=576, top=H+3, S=128
 function bakeAtlas(lamps,depth) {
-  if (lamps.length>W || depth.length!==lamps.length*S*S) throw Error('路灯深度数据与灯位不匹配')
+  if (lamps.length>W || depth.length!==lamps.length*S*S) throw Error('Streetlight depth data does not match the light positions')
   const rows=top+S*Math.ceil(lamps.length/32)
   const data=new Uint8Array(W*rows*4)
   const grid=new Map()
   for(const [i,[x,y,z,h,r,type]] of lamps.entries()) {
     const j=4*(H*W+3*i)
     function word(k,num) {
-      if(num<0 || num>65535) throw Error('路灯坐标超出编码范围')
+      if(num<0 || num>65535) throw Error('Streetlight coordinate exceeds the encoding range')
       data[k]=num&255
       data[k+1]=num>>8
     }

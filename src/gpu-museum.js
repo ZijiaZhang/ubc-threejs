@@ -1,6 +1,6 @@
-import { NodeMaterial } from 'three/webgpu'
+import { NodeMaterial, PhysicalLightingModel } from 'three/webgpu'
 import {
-  Fn, If, Loop, attribute, cameraPosition, faceDirection, float, int, ivec2, mix,
+  Fn, If, Loop, attribute, cameraPosition, diffuseColor, faceDirection, float, int, ivec2, mix,
   positionLocal, positionWorld, reflect, smoothstep, sRGBTransferEOTF, texture,
   uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -50,21 +50,60 @@ function ceilingLights({cells,wash,falloff}) {
   }
 }
 
-function exhibit(source,type,reflections,atlas,field,lights) {
+// With shadow maps disabled there is no roof test for the sun. Keep the
+// campus ambient and baked light instead of shining through solid ceilings.
+class InteriorLighting extends PhysicalLightingModel {
+  direct(input,builder) {
+    const light=input.lightNode.light
+    if (light?.isSunLight && (!light.castShadow || !builder.renderer.shadowMap.enabled)) return
+    super.direct(input,builder)
+  }
+}
+
+// Opaque exhibits use the campus PBR path. sceneMaterials applies the same
+// sun, shadow, field and surface atlas as it does for the surrounding shell.
+// Only light from the surveyed ceiling fixtures is added locally.
+function exhibit(source,type,standard,lights) {
+  const m=standard(source)
+  const bone=type==='Bone', alloy=type==='Alloy'
+  const night=uniform(0).onRenderUpdate(()=>source.uniforms.night.value)
+  const point=positionLocal, ink=attribute('finish','vec4')
+  const access=mix(bone?.43:.24,1,ink.a)
+  m.setupLightingModel=()=>new InteriorLighting()
+  m.roughness=source.roughness
+  m.metalness=source.metalness
+  m.aoNode=access
+  m.colorNode=Fn(()=>{
+    const color=sRGBTransferEOTF(ink.rgb).toVar()
+    if (bone) {
+      const footprint=point.fwidth().length().toVar()
+      const octave=scale=>mottling(point,footprint,scale)
+      const patina=octave(13).mul(.27).add(octave(66).mul(.17),octave(340).mul(.26))
+      color.mulAssign(vec3(.67,.9,1.15).mul(patina).add(1))
+    }
+    return vec4(color,1)
+  })()
+  m.emissiveNode=Fn(()=>{
+    const n=attribute('normal','vec3').normalize().mul(faceDirection)
+    const v=cameraPosition.sub(positionWorld).normalize()
+    const {diffuse,spec}=lights(point,n,v,alloy?55:22)
+    const warm=vec3(1,.755,.562).mul(night.mul(.32).oneMinus())
+    const lit=diffuseColor.rgb.mul(diffuse,1-m.metalness).add(spec.mul(alloy?.34:.047))
+    return warm.mul(lit,access)
+  })()
+  return m
+}
+
+function panesAndFixtures(source,type,reflections) {
   const m=new NodeMaterial()
-  m.name='GPU Beaty '+type
   m.side=source.side
   m.transparent=source.transparent
   m.depthWrite=source.depthWrite
-  // The exhibit has its own directional sky term and local light rig. Avoid
-  // applying the outdoor sun, street lamps or ambient probes a second time.
   m.lights=false
   const night=uniform(0).onRenderUpdate(()=>source.uniforms.night.value)
   const sunset=uniform(0).onRenderUpdate(()=>source.uniforms.sunset.value)
-  const chart=atlas.sample(m,source)
-  const bone=type==='Bone', alloy=type==='Alloy'
   m.colorNode=Fn(()=>{
-    const point=positionLocal, n=attribute('normal','vec3').normalize().mul(faceDirection)
+    const n=attribute('normal','vec3').normalize().mul(faceDirection)
     const v=cameraPosition.sub(positionWorld).normalize()
     function environment(lod) {
       const ray=reflect(v.negate(),n)
@@ -81,37 +120,12 @@ function exhibit(source,type,reflections,atlas,field,lights) {
       const f=n.dot(v).saturate().oneMinus().pow(5)
       return vec4(mix(color.mul(.11),environment(1.2),f.mul(.38).add(.61)),mix(.105,.81,f))
     }
-    if (type==='Lamp') return vec4(color.mul(mix(3.6,1.85,night)),1)
-    const gallery=smoothstep(-2.2,.5,point.y)
-    const day=mix(vec3(.34,.40,.49),vec3(.48,.29,.18),sunset)
-    const sky=mix(day,vec3(.013,.021,.047),night).mul(gallery)
-    const access=mix(bone?.43:.24,1,ink.a)
-    if (bone) {
-      const footprint=point.fwidth().length().toVar()
-      const octave=scale=>mottling(point,footprint,scale)
-      const patina=octave(13).mul(.27).add(octave(66).mul(.17),octave(340).mul(.26))
-      color.mulAssign(vec3(.67,.9,1.15).mul(patina).add(1))
-    }
-    const side=n.dot(vec3(-.883,0,.469)).abs()
-    let ambient=vec3(.156,.131,.107).add(sky.mul(n.y.mul(.3).add(.68,side.mul(.27)))).mul(access)
-    if (chart) {
-      const {incident,weight}=chart
-      const baked=sky.mul(incident.a.mul(.92).add(.08)).add(incident.rgb.pow2().mul(.25,field.bounce))
-      ambient=mix(ambient,baked,weight.mul(field.amount))
-    }
-    const {diffuse,spec}=lights(point,n,v,alloy?55:22)
-    const warm=vec3(1,.755,.562).mul(night.mul(.32).oneMinus())
-    let reflected=warm.mul(spec,alloy?.34:.047)
-    if (alloy) {
-      reflected=reflected.add(environment(3).mul(.23,color)).toVar()
-      color.mulAssign(.69)
-    }
-    return vec4(ambient.add(warm.mul(diffuse,access)).mul(color).add(reflected.mul(access)),1)
+    return vec4(color.mul(mix(3.6,1.85,night)),1)
   })()
   return m
 }
 
-export function gpuMuseum(reflections,atlas,field) {
+export function gpuMuseum(reflections,standard) {
   // A return trip creates a new light grid. Tie material lifetime to the
   // loader's source so no node retains a disposed texture after eviction.
   const cache=new WeakMap(), grids=new WeakMap()
@@ -119,7 +133,10 @@ export function gpuMuseum(reflections,atlas,field) {
     if (cache.has(source)) return cache.get(source)
     const grid=source.uniforms.cells?.value
     if (grid && !grids.has(grid)) grids.set(grid,ceilingLights(source.uniforms))
-    const m=exhibit(source,type,reflections,atlas,field,grids.get(grid))
+    const m=type==='Glass' || type==='Proxy' || type==='Lamp'
+      ? panesAndFixtures(source,type,reflections)
+      : exhibit(source,type,standard,grids.get(grid))
+    m.name='GPU Beaty '+type
     cache.set(source,m)
     source.addEventListener('dispose',function release() {
       source.removeEventListener('dispose',release)

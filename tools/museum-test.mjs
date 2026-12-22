@@ -62,9 +62,12 @@ try {
   await page.keyboard.up('a')
   console.log('Reflection transition',stats)
   assert(stats.complete && !stats.stale && stats.count>=7 && stats.worst<.20 && !stats.gl)
-  await page.click('#museum')
+  assert.equal(await page.locator('#museum').count(),0)
+  await page.evaluate(p=>campus.go(p),lightingViews.beaty)
   await shot('atrium',true)
   await page.keyboard.press('e')
+  assert.equal(await page.evaluate(()=>campus.view.museum && !campus.state.busy),true)
+  await page.evaluate(p=>campus.go(p),lightingViews['beaty-door'])
   await shot('door',false)
   await page.keyboard.down('w')
   try {
@@ -75,7 +78,7 @@ try {
   await page.evaluate(p=>campus.go(p),lightingViews.boxwood)
   await ready()
   assert.deepEqual(await page.evaluate(()=>[campus.view.museum,campus.beaty.group.children.length,
-    document.getElementById('museum').hidden]),[false,0,true])
+    !document.getElementById('museum')]),[false,0,true])
   assert.deepEqual(errors,[])
 }finally{
   await browser.close()

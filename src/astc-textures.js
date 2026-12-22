@@ -71,7 +71,7 @@ export async function loadPacked(key,priority,unpack) {
         offset=data.byteLength
       }
     }
-    if (offset!==size) throw Error('材质数据长度错误')
+    if (offset!==size) throw Error('Invalid ASTC texture data length')
     for (let i=0;i<mips.length;i++) mips[i].data=bytes.subarray(mips[i].offset,mips[i+1]?.offset)
     const format=T.RGBA_ASTC_4x4_Format
     const texture=depth===1 ? new T.CompressedTexture(mips,width,height,format) :
@@ -83,7 +83,7 @@ export async function loadPacked(key,priority,unpack) {
     return texture
   } catch (error) {
     fallback=true
-    console.warn('ASTC 读取失败，使用原始贴图',key,error)
+    console.warn('Could not load the ASTC texture. Using the original texture instead.',key,error)
     return null
   }
 }

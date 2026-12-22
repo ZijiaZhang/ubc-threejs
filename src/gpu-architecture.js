@@ -2,7 +2,7 @@ import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { gpuPaver } from './gpu-ground.js'
 import { gpuMuseum } from './gpu-museum.js'
 import {
-  attribute, cameraPosition, cameraViewMatrix, faceDirection, float, fract, fwidth,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, faceDirection, float, fract, fwidth,
   interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, screenCoordinate,
   sin, smoothstep, step, texture, time,
   uniform, varying, vec2, vec3, vec4,
@@ -34,25 +34,84 @@ function standard(source) {
   return m
 }
 
-function ring(point,x,z,phase) {
-  const delta=point.sub(vec2(x,z)), r=delta.length()
-  const angle=r.mul(28.5).sub(time.mul(8.2)).add(phase)
-  const pulse=angle.cos().mul(.036).add(angle.mul(1.74).cos().mul(.014))
-  return delta.div(max(r,.05)).mul(pulse).mul(smoothstep(.12,1.95,r).oneMinus())
-}
-
-function siteWater(m,raw,water,bump) {
-  const p=positionWorld.xz
-  const wave=p.dot(vec2(9.4,4.9)).sub(time.mul(4.1))
-  const chop=p.dot(vec2(-7.8,22.7)).add(time.mul(6.8)).add(wave.sin().mul(.35))
-  const ripples=vec2(.016,.008).mul(wave.cos()).add(vec2(-.004,.012).mul(chop.cos()))
-    .add(ring(p,30.842,-43.122,.4)).add(ring(p,29.631,-45.400,1.7)).add(ring(p,28.410,-47.696,3.2))
-  // Keep water displacement in the position graph so the shadow pass uses
-  // the same jet silhouette. The fountain and all furniture share packets.
-  const phase=positionLocal.dot(vec3(3.9,9.7,6.4)).sub(time.mul(10))
-  const offset=vec3(phase.mul(.73).sin().mul(.006),phase.sin().mul(.012),phase.mul(.91).cos().mul(.006))
-  m.positionNode=positionLocal.add(offset.mul(is(raw,7)))
-  return bump.add(vec3(ripples.x,0,ripples.y).mul(water))
+function siteWater(m,raw,water,jet,u,base,n) {
+  // Tag 7 is only the moving spray. Avoid evaluating three oscillators on
+  // the millions of ordinary vertices that use this same site material.
+  m.positionNode=Fn(()=>{
+    const moved=positionLocal.toVar()
+    If(raw.sub(7).abs().lessThan(.5),()=>{
+      const phase=positionLocal.dot(vec3(3.9,9.7,6.4)).sub(time.mul(10))
+      moved.addAssign(vec3(phase.mul(.73).sin().mul(.006),phase.sin().mul(.012),phase.mul(.91).cos().mul(.006)))
+    })
+    return moved
+  })()
+  const P=positionWorld, p=P.xz, eye=cameraPosition.sub(P)
+  const pixel=eye.dot(eye).mul(.00125).div(max(eye.y.abs(),eye.length().mul(.14)))
+  const plaza=p.sub(vec2(72.3015,228.8995)), disc=p.sub(vec2(76.6755,228.3065))
+  const local=p.sub(vec2(29.683,-45.451))
+  const buck=local.x.abs().lessThan(5.5).and(local.y.abs().lessThan(6.2)).and(P.y.sub(86.63696).abs().lessThan(.015))
+  const piper=plaza.dot(plaza).lessThan(86).and(P.y.sub(91.862).abs().lessThan(.015))
+  const calm=disc.dot(disc).lessThan(2.9).and(P.y.sub(91.996).abs().lessThan(.015))
+  const sample=(uv,lod)=>texture(u.siteDetail.value,uv).depth(1).level(lod).sub(128/255)
+  // Match spillUv in pool-surface.js. Height unfolds the waterfalls onto
+  // their downstream axis, including the vertical sections between steps.
+  const run=P.x.lessThan(0).select(vec2(0,1),vec2(.883,-.469))
+  const spillUv=p.sub(run.mul(P.y.mul(.79).add(time.mul(1.05))))
+  const spill=base.r.greaterThan(.049)
+  // Keep the animated texture fetches inside the water branch. xy stores
+  // the perturbed normal, z the shallow-water mix and w the visible bed.
+  const layer=Fn(()=>{
+    const result=vec4(0).toVar()
+    If(water.greaterThan(.5),()=>{
+      const lod=max(0,max(.001,pixel).mul(53).log2()).toVar()
+      const uv=spill.select(spillUv,p).toVar()
+      const a=sample(uv.mul(.103).add(time.mul(vec2(-.019,.013))),lod).rg.toVar()
+      const b=sample(uv.yx.mul(.241).add(time.mul(vec2(.031,.017)),a.mul(.021)),lod.add(1)).gr.toVar()
+      const c=sample(uv.mul(.476).add(time.mul(vec2(.025,-.036)),b.mul(.013)),lod.add(2)).rg.toVar()
+      const slope=a.mul(.093).add(b.mul(.078),c.mul(.042)).toVar()
+      If(buck.or(piper).or(calm),()=>{
+        const edge=min(plaza.length().negate().add(9.1875),disc.length().sub(1.918)).toVar()
+        If(buck,()=>{
+          const d=vec2(local.dot(vec2(.88294759,-.46947156)),local.dot(vec2(.46947156,.88294759))).abs()
+          edge.assign(min(min(d.x.negate().add(3.75),d.y.negate().add(5.85)),vec2(3.75,4.55).sub(d).dot(vec2(.6306,.7761))))
+        })
+        If(calm,()=>{
+          edge.assign(min(disc.length().negate().add(1.661),disc.length().sub(.418)))
+          slope.mulAssign(.20)
+        }).Else(()=>{
+          const at=buck.select(local.div(.068).add(vec2(416,160)),plaza.div(.06).add(vec2(160)))
+            .add(a.mul(1.18),b.mul(.63)).toVar()
+          const angle=time.mul(6.15).add(a.x.mul(.84),b.y.mul(.55))
+          const spin=vec2(angle.cos(),angle.sin())
+          const difference=d=>sample(at.add(d).div(512),0).ba.sub(sample(at.sub(d).div(512),0).ba).dot(spin)
+          slope.addAssign(vec2(difference(vec2(.65,0)),difference(vec2(0,.65))).mul(.135,smoothstep(.026,.105,pixel).oneMinus()))
+        })
+        const shoal=smoothstep(.025,1.15,edge).oneMinus()
+        const bed=p.sub(eye.xz.div(max(eye.length(),.001)).mul(shoal.mul(-.15).add(.23))).add(slope.mul(.25))
+        const grain=texture(u.stone.value,bed.div(2.7)).level(lod.add(1)).g.div(u.stoneMean.value.y).clamp(.45,1.65)
+        const caustic=smoothstep(.18,.57,a.sub(b).add(c.mul(.54)).length())
+        const light=mix(1,grain,shoal.mul(.19).add(.28)).mul(caustic.mul(.31).add(.89),smoothstep(0,.15,edge).mul(.45).add(.55))
+        result.assign(vec4(slope,shoal,light))
+      }).Else(()=>{
+        // Outside the two fountains, z in [-2,-1] encodes local flow.
+        const flow=spill.select(1,n.xz.length().mul(11).saturate())
+        const gust=smoothstep(.11,.55,a.add(b.mul(.66)).length())
+        slope.mulAssign(gust.mul(.48).add(flow.mul(.52),.34))
+        result.assign(vec4(slope,flow.sub(2),gust))
+      })
+    }).ElseIf(jet.greaterThan(.5),()=>{
+      const spray=sample(spillUv.mul(.56).add(time.mul(vec2(.017,-.042))),1).rg
+      result.w.assign(smoothstep(-.42,.42,spray.x.add(spray.y)))
+    })
+    return result
+  })().toVar()
+  const deep=mix(vec3(.014,.062,.076),base,.24)
+  const tint=mix(deep,vec3(.074,.148,.12),layer.z.mul(.76)).mul(layer.w)
+  const flow=layer.z.add(2), gust=layer.w, pond=layer.z.lessThan(0)
+  const current=base.mul(gust.mul(.22).add(.67)).add(vec3(.023,.048,.051).mul(flow,gust))
+  const rough=calm.select(.118,smoothstep(.009,.06,pixel).mul(.055).add(.152))
+  return {bump:vec3(layer.x,0,layer.y),color:pond.select(current,tint),foam:layer.w,
+    rough:rough.add(pond.select(flow.mul(.073).sub(.016),0))}
 }
 
 function campus(source,u,site,edges,reflections) {
@@ -141,17 +200,17 @@ function campus(source,u,site,edges,reflections) {
     const lamp=mix(vec3(1,.56,.27),vec3(.93,.88,.84),fract(room.mul(.618).add(.24)))
     emission=lamp.mul(glass).mul(mix(evening.mul(dusk).mul(.12),float(.112),night))
   } else {
-    bump=siteWater(m,raw,water,bump)
-    const foam=P.dot(vec3(13.2,48,19)).add(time.mul(25)).sin().mul(.5).add(.5)
-    color=mix(color,base.mul(.70),water)
+    const surface=siteWater(m,raw,water,jet,u,base,n)
+    bump=bump.add(surface.bump)
+    const foam=surface.foam
+    color=mix(color,surface.color,water)
     color=mix(color,mix(vec3(.09,.18,.21),vec3(.69,.82,.84),foam),jet)
-    metallic=metallic.add(water.mul(.27))
-    rough=mix(rough,.085,water)
+    rough=mix(rough,surface.rough,water)
     rough=mix(rough,foam.mul(.15).add(.12),jet)
     emission=vec3(2.4,1.44,.65).mul(is(tag,64)).mul(evening)
       .add(vec3(.087,.054,.035).mul(night).mul(glass))
-    if (u.boxwood?.value) {
-      const leaf=texture(u.boxwood.value,st.div(.64))
+    if (u.siteDetail?.value) {
+      const leaf=texture(u.siteDetail.value,st.div(.64)).depth(0)
       const body=is(tag.div(16).floor().mod(4),1)
       color=mix(color,base.mul(mix(vec3(.66,.83,.82),vec3(1.17,1.04,.73),leaf.a)).mul(leaf.b).mul(1.67),body)
       bump=bump.add(T.mul(leaf.r.sub(.5)).add(B.mul(leaf.g.sub(.5))).mul(body))
@@ -176,9 +235,9 @@ function campus(source,u,site,edges,reflections) {
   return m
 }
 
-export function gpuArchitecture(reflections,atlas,field) {
+export function gpuArchitecture(reflections) {
   const cache=new Map(), uniforms=new Map()
-  const museum=gpuMuseum(reflections,atlas,field)
+  const museum=gpuMuseum(reflections,standard)
   return function convert(mesh,material) {
     const a=mesh.geometry?.attributes
     const beaty=material.name?.match(/^Beaty (Glass|Proxy|Lamp|Alloy|Bone|Surface)$/)?.[1]

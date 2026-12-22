@@ -270,7 +270,7 @@ export async function createMallOaks(scene,renderer,camera) {
   if (mobile) for (const s of sections) if (!s.card) oakBounds.union(s.geometry.boundingBox)
   function place(roots) {
     for (const [index,height,width,yaw,id] of sites) {
-      if (radii.has(index) || index<0 || index*3>=roots.length) throw Error('主街树位重复或超出清单')
+      if (radii.has(index) || index<0 || index*3>=roots.length) throw Error('Duplicate or out-of-range tree index on Main Mall')
       const x=roots[index*3],y=roots[index*3+1],z=roots[index*3+2]
       const v=height/info.height, h=width/info.width
       radii.set(index,.26*h)

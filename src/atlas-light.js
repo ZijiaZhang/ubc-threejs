@@ -132,7 +132,7 @@ export function atlasLight(renderer) {
         }).catch(error=>{
           if (sector!==area) return
           retryIndex=performance.now()+45000
-          console.warn('保留现有间接光照',error)
+          console.warn('Keeping current indirect lighting',error)
         }).finally(()=>{indexing=null})
       }
       return
@@ -172,13 +172,13 @@ export function atlasLight(renderer) {
     pending.set(page,task)
     task.then(data=>{
       if (pending.get(page)!==task || !wanted.has(page)) return
-      if (!(data instanceof Uint8Array) || data.length!==bytes) throw Error('表面光照包尺寸错误')
+      if (!(data instanceof Uint8Array) || data.length!==bytes) throw Error('Invalid lightmap packet size')
       ready.set(page,data)
     }).catch(error=>{
       if (pending.get(page)!==task) return
       retry.set(page,performance.now()+15000)
       nextPlan=0
-      console.warn('暂用后备光照',page,error)
+      console.warn('Using fallback lighting',page,error)
     }).finally(()=>{
       decoding--
       if (pending.get(page)===task) pending.delete(page)
@@ -199,7 +199,7 @@ export function atlasLight(renderer) {
         if (uvJobs.has(id) || uvJobs.size>=limit) continue
         uvJobs.add(id)
         ensureUV(id,mesh).then(ok=>{if (ok) changed=true})
-          .catch(error=>console.warn('暂用无图集光照',id,error))
+          .catch(error=>console.warn('Skipping lightmap',id,error))
           .finally(()=>uvJobs.delete(id))
         if (mobile) return
       }
@@ -224,7 +224,7 @@ export function atlasLight(renderer) {
         atlasMap.value=tex
       }
       const tex=atlasMap.value
-      reserveAtlas('上传光照')
+      reserveAtlas('Uploading lightmap')
       if (copy) copy(tex,slot,pixels)
       else {
         tex.image.data.set(pixels,bytes*slot)
@@ -312,8 +312,8 @@ export function atlasLight(renderer) {
       if (wanted.size || !atlasMap.value) idleSince=0
       else if (!idleSince) idleSince=now
       else if (now-idleSince>5000) clear(true)
-      setAtlasState(!enabled?'关闭':indexing?'索引':uvJobs.size?'坐标':decoding?'贴图':
-        ready.size?'待上传':retryIndex>now?'回退':!index?'等待':'就绪',resident.size)
+      setAtlasState(!enabled?'Off':indexing?'Indexing':uvJobs.size?'UVs':decoding?'Textures':
+        ready.size?'Queued':retryIndex>now?'Fallback':!index?'Waiting':'Ready',resident.size)
       const refresh=changed
       changed=false
       return refresh

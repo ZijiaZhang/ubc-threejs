@@ -42,11 +42,11 @@ export function panoramaBank(camera) {
       const bytes=await unpack('./finishes/reflections/'+id+'-'+key+'.bin',1)
       if (ticket!==generation || id!==wanted) return
       const width=id===1?1024:512
-      if (bytes.byteLength!==width*width*3/2) throw Error('反射贴图尺寸错误')
+      if (bytes.byteLength!==width*width*3/2) throw Error('Invalid reflection map size')
       queued={id,width,bytes}
     } catch(error) {
       if (ticket===generation && id===wanted) {
-        console.warn('暂用天空反射',error)
+        console.warn('Temporarily using sky reflections',error)
         retry=performance.now()+15000
       }
     } finally {loading=false}

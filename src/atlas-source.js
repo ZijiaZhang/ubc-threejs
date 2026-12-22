@@ -1,6 +1,7 @@
 import {mobile} from './device.js'
 import {atlasStep} from './capture-budget.js'
 import {atlasCells} from './ios-atlas-cells.js'
+import landingRows from './sedgewick-atlas.json' with {type:'json'}
 
 // The manifest can grow as new meshes are published. Within one version the
 // numbered parts are immutable. Do no work until the walk asks for the atlas.
@@ -9,6 +10,7 @@ const root=(import.meta.env?.VITE_ATLAS_ROOT ||
 const side=642, maxPart=384*1024
 const channels=['sky','sun','gold','night']
 const pending=new Map(), waiting=[]
+const landings=new Map(landingRows.map(row=>[row[0],row]))
 let active=0
 
 export function atlasTraffic() {
@@ -34,7 +36,7 @@ async function download(path,manifest=false,local=false) {
           throw Error('HTTP '+response.status)
         }
         const bytes=await response.arrayBuffer()
-        if (!bytes.byteLength || (!manifest && bytes.byteLength>maxPart)) throw Error('分片大小异常')
+        if (!bytes.byteLength || (!manifest && bytes.byteLength>maxPart)) throw Error('Invalid lightmap chunk size')
         return bytes
       } catch(error) {
         if (permanent || attempt===2) throw Error(path+' · '+error.message)
@@ -136,23 +138,36 @@ export async function atlasIndex(area) {
     data=await download(url,true,true)
   }
   const {version,meshes:source}=await gunzip([data]).json()
-  if (version!==1 || !Array.isArray(source)) throw Error('光照索引版本不兼容')
+  if (version!==1 || !Array.isArray(source)) throw Error('Unsupported lightmap index version')
   // Keep the original numeric rows, shared by the planner and downloader.
   // Splitting every page into two arrays and two objects at startup used to
   // duplicate the entire campus index while the JSON was still in memory.
   const byMesh=new Map(), seen=new Set()
-  for (const [id,base,uv,regions] of source) {
+  for (const original of source) {
+    const landing=!import.meta.env?.VITE_ATLAS_ROOT && landings.get(original[0])
+    const [id,base,uv,regions]=landing || original
     if (typeof id!=='string' || !id || byMesh.has(id) || !positive(base) || !positive(uv) || !Array.isArray(regions))
-      throw Error('光照网格索引无效')
-    byMesh.set(id,{base,uv,regions})
+      throw Error('Invalid lightmap mesh index')
+    // The joint museum rebake keeps v1's charts and UV addresses. Use new
+    // URLs only for those colour and sky packets, including on iOS.
+    const mesh={base,uv,regions}
+    if (id.startsWith('beaty/') && !import.meta.env?.VITE_ATLAS_ROOT)
+      mesh.pagePath='../beaty12/'+base
+    if (landing) {
+      mesh.pagePath='../sedgewick12/'+base
+      // Raising Stair C changed the two southern chart layouts. Bind the
+      // new coordinates and colours together, even with v1 in the cache.
+      if (base===261249 || base===261665) mesh.uvPath=mesh.pagePath
+    }
+    byMesh.set(id,mesh)
     for (const row of regions) {
       const local=row[0], page=base+local
       if (!Number.isSafeInteger(local) || local<0 || !positive(page) || seen.has(page) ||
           !Array.isArray(row) || row.length!==11)
-        throw Error('光照分页索引无效 · '+id)
+        throw Error('Invalid lightmap page index · '+id)
       for (let i=1;i<11;i++) {
         // Six coordinates, then the packet count for each of four channels.
-        if (i<7 ? !Number.isFinite(row[i]) : !positive(row[i])) throw Error('光照分页索引无效 · '+id)
+        if (i<7 ? !Number.isFinite(row[i]) : !positive(row[i])) throw Error('Invalid lightmap page index · '+id)
       }
       seen.add(page)
     }
@@ -160,8 +175,8 @@ export async function atlasIndex(area) {
   return byMesh
 }
 
-export async function loadAtlasUV({base,uv}) {
-  const data=await packet(base+'/uv-',uv,parts=>atlasStep('解压坐标',()=>gunzip(parts).arrayBuffer()))
+export async function loadAtlasUV({base,uv,uvPath=base}) {
+  const data=await packet(uvPath+'/uv-',uv,parts=>atlasStep('Unpacking lightmap UVs',()=>gunzip(parts).arrayBuffer()))
   return {base,data}
 }
 
@@ -179,7 +194,7 @@ async function pixels(parts) {
       image.src=url
       await image.decode()
     }
-    if (image.width!==side || image.height!==side) throw Error('光照分页尺寸错误')
+    if (image.width!==side || image.height!==side) throw Error('Invalid lightmap page dimensions')
     if (!context) {
       const canvas=document.createElement('canvas')
       canvas.width=canvas.height=side
@@ -201,9 +216,9 @@ export async function loadAtlasPage(page,key,mesh) {
   // v1 has at most 416 local pages per mesh. Only look up the few pages
   // being downloaded, so the duplicate-page set can go after validation.
   const tile=mesh?.regions.find(row=>mesh.base+row[0]===page)
-  if (!tile || channel<1) throw Error('光照分页不存在 · '+page+' '+key)
-  const get=i=>packet(mesh.base+'/'+tile[0]+'-'+channels[i]+'-',tile[7+i],
-    parts=>atlasStep(i?'解码光照':'解码天空',()=>pixels(parts)))
+  if (!tile || channel<1) throw Error('Missing lightmap page · '+page+' '+key)
+  const get=i=>packet((mesh.pagePath??mesh.base)+'/'+tile[0]+'-'+channels[i]+'-',tile[7+i],
+    parts=>atlasStep(i?'Decoding lightmap':'Decoding skylight',()=>pixels(parts)))
   // One decoder surface at a time on iOS. Release the first bitmap
   // before opening the second and keep just its channel bytes.
   const [color,sky]=mobile ? [await get(channel),await get(0)] :

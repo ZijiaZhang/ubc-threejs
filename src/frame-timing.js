@@ -94,22 +94,22 @@ export function frameTiming(gl) {
     peak=0
     for (const event of stalls) peak=Math.max(peak,event.interval)
     if (frames && intervals) {
-      const gpu=checks?busy+'/'+checks+' @'+Math.round(delay/checks)+'ms':supported?'–':'不支持'
+      const gpu=checks?busy+'/'+checks+' @'+Math.round(delay/checks)+' ms':'–'
       const interval=elapsed/intervals
-      const costs=' · 更新 '+(update/frames).toFixed(1)+' · 提交 '+(draw/frames).toFixed(1)+' ms'
+      const costs=' · Update '+(update/frames).toFixed(1)+' · Submit '+(draw/frames).toFixed(1)+' ms'
       // Compare with one full early window from this visit, never with a
       // partial window after enabling the overlay or returning from a menu.
       if (!initial && elapsed>=600) initial={interval, costs}
       lines=[
-        '帧间 '+interval.toFixed(1)+costs,
-        'GPU 未完 '+gpu+(retries?' · '+late+'/'+retries+' @'+Math.round(retryDelay/retries)+'ms':''),
-        '跨帧未完 '+(checks?crossed+'/'+checks:'–')+' · 阴影重绘 '+shadows+' 次',
+        'Frame '+interval.toFixed(1)+costs,
+        supported||checks?'GPU pending '+gpu+(retries?' · '+late+'/'+retries+' @'+Math.round(retryDelay/retries)+' ms':''):'GPU timing unavailable',
+        'Pending at next frame '+(checks?crossed+'/'+checks:'–')+' · Shadow updates '+shadows,
       ]
       if (initial && interval>initial.interval*1.35)
-        lines.push('起步 '+Math.round(1000/initial.interval)+' fps'+initial.costs)
+        lines.push('Start '+Math.round(1000/initial.interval)+' fps'+initial.costs)
     }
     clear()
   }
   return {begin,beforeDraw,end,report,reset,get lines(){return lines},
-    get slow(){return peak ? '近 5 秒 >33 ms · '+stalls.length+' 帧 · 最慢 '+Math.round(peak)+' ms' : ''}}
+    get slow(){return peak ? 'Last 5 s · '+stalls.length+' over 33 ms · Peak '+Math.round(peak)+' ms' : ''}}
 }

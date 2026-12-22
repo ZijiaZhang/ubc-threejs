@@ -311,7 +311,7 @@ export async function createTrees(scene, renderer, camera) {
       pendingSurfaces.set(s, { buffer, local })
       start = end
     }
-    if (start !== input.byteLength) throw Error('植被网格数据不完整')
+    if (start !== input.byteLength) throw Error('Incomplete vegetation mesh data')
     if (mobile) input.transfer?.(0)
   }
   const requests = new Map()
@@ -430,7 +430,7 @@ export async function createTrees(scene, renderer, camera) {
       const oakRadius = mall.radii.get(i)
       // tools/trees.py reserves code 127 for the separate avenue renderer.
       // Reject a stale manifest before any street tree can be drawn twice.
-      if ((types[i] === 127) !== (oakRadius !== undefined)) throw Error('主街树位与植被数据不匹配')
+      if ((types[i] === 127) !== (oakRadius !== undefined)) throw Error('Main Mall tree locations do not match the vegetation data')
       if (oakRadius !== undefined) {
         radius2[i] = (0.23 + oakRadius) ** 2
         collisionReach = Math.max(collisionReach, 0.23 + oakRadius)

@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#162e34">
 <meta name="description" content="Walk through UBC Vancouver in Three.js, from Main Mall to the Rose Garden. Explore 17 starting locations in daylight, at sunset or at night. Independent project.">
 <link rel="icon" href="data:,">
-<title>UBC Vancouver · 校园漫步</title>
+<title>UBC Vancouver · Campus Walk</title>
 <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
@@ -33,154 +33,164 @@
       <div class="location-label"><svg><use href="#pin"/></svg><span id="start-zh"></span></div>
       <div id="start-name" lang="en" aria-live="polite"></div>
       <div class="browse">
-        <button id="prev-place" aria-label="上一个起点"><svg><use href="#go"/></svg></button>
+        <button id="prev-place" aria-label="Previous starting point"><svg><use href="#go"/></svg></button>
         <span id="place-count"></span>
-        <button id="next-place" aria-label="下一个起点"><svg><use href="#go"/></svg></button>
+        <button id="next-place" aria-label="Next starting point"><svg><use href="#go"/></svg></button>
       </div>
     </div>
   </div>
   <form id="launch">
-    <div class="menu-heading"><h1>校园漫步</h1><button id="resume" type="button" hidden>继续漫步 <svg><use href="#go"/></svg></button></div>
-    <div class="row"><label for="spawn">起点</label><span class="select-box"><select id="spawn"></select></span></div>
-    <div class="row"><b>时段<span id="start-time" aria-live="polite"></span></b><div class="pills" role="group" aria-label="时段">
-      <button type="button" data-light="sun"><svg><use href="#sun"/></svg>日间</button>
-      <button type="button" data-light="gold" title="傍晚 20:15"><svg><use href="#evening"/></svg>傍晚</button>
-      <button type="button" data-light="night" title="夜晚 22:30"><svg><use href="#night"/></svg>夜晚</button>
+    <div class="menu-heading"><h1>Campus Walk</h1><button id="resume" type="button" hidden>Resume <svg><use href="#go"/></svg></button></div>
+    <div class="row"><label for="spawn">Start at</label><span class="select-box"><select id="spawn"></select></span></div>
+    <div class="row"><b>Time<span id="start-time" aria-live="polite"></span></b><div class="pills" role="group" aria-label="Time">
+      <button type="button" data-light="sun"><svg><use href="#sun"/></svg>Day</button>
+      <button type="button" data-light="gold" title="Sunset · 20:15"><svg><use href="#evening"/></svg>Sunset</button>
+      <button type="button" data-light="night" title="Night · 22:30"><svg><use href="#night"/></svg>Night</button>
     </div></div>
     <div class="menu-graphics">
-      <div class="row"><label for="renderer">渲染器</label><span class="select-box"><select id="renderer" aria-describedby="comparison-note">
-        <option value="original">WebGL 原版</option>
-        <option value="webgpu">WebGPU 对照</option>
-        <option value="webgl2">WebGL 2 对照</option>
+      <div class="row"><label for="renderer">Renderer</label><span class="select-box"><select id="renderer" aria-describedby="comparison-note">
+        <option value="original">WebGL (original)</option>
+        <option value="webgpu">WebGPU</option>
+        <option value="webgl2">WebGL 2</option>
       </select></span></div>
-      <p id="comparison-note" hidden>切换渲染器会保留设置，漫步时可原地对照。</p>
-      <div class="row lod-control" hidden>
-        <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings">LOD 预设<small>查看距离 ›</small></button>
-        <div class="pills lod-tiers" role="group" aria-label="LOD 预设"></div>
+      <p id="comparison-note" hidden>Pick a preset, then adjust individual settings.</p>
+      <div class="row preset-row" hidden>
+        <b>Preset<small>Custom</small></b>
+        <div class="pills presets" role="group" aria-label="Graphics preset"></div>
       </div>
-      <div class="row quality-control"><b>画质</b><div class="pills" role="group" aria-label="画质">
-        <button type="button" data-quality="low">流畅</button><button type="button" data-quality="high">精细</button>
+      <div class="row lod-control" hidden>
+        <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings" aria-label="Compare LOD distances">LOD<small>Distances ›</small></button>
+        <div class="pills lod-tiers" role="group" aria-label="Level of detail"></div>
+      </div>
+      <div class="row quality-control"><b>Quality</b><div class="pills" role="group" aria-label="Quality">
+        <button type="button" data-quality="low">Performance</button><button type="button" data-quality="high">Quality</button>
       </div></div>
-      <div class="row"><b>视距</b><div class="pills" role="group" aria-label="视距">
-        <button type="button" data-distance="auto">随画质</button><button type="button" data-distance="standard">标准</button><button type="button" data-distance="long">远景</button>
+      <div class="row"><b>View distance</b><div class="pills" role="group" aria-label="View distance">
+        <button type="button" data-distance="auto">Auto</button><button type="button" data-distance="standard">Standard</button><button type="button" data-distance="long">Long</button>
       </div></div>
-      <div class="row" id="reflection-row"><b>倒影方式<small>仅精细</small></b><div class="pills" role="group" aria-label="倒影方式（仅精细）">
-        <button type="button" data-reflection="baked">预制</button><button type="button" data-reflection="live">实时</button>
+      <div class="row" id="reflection-row"><b>Reflections<small>Quality only</small></b><div class="pills" role="group" aria-label="Reflections (Quality mode only)">
+        <button type="button" data-reflection="baked">Baked</button><button type="button" data-reflection="live">Live</button>
       </div></div>
     <div class="display">
-      <div class="row"><label for="start-antialias">抗锯齿</label><span class="select-box"><select id="start-antialias"></select></span></div>
-      <div class="row"><label for="start-resolution">渲染分辨率</label><span class="select-box"><select id="start-resolution"></select></span></div>
+      <div class="row"><label for="start-antialias">Anti-aliasing</label><span class="select-box"><select id="start-antialias"></select></span></div>
+      <div class="row"><label for="start-resolution">Render scale</label><span class="select-box"><select id="start-resolution"></select></span></div>
       <output class="render-size" id="start-render-size" aria-live="polite"></output>
       <p class="fallback" hidden></p>
     </div>
     </div>
     <div class="extra-row">
-      <button type="button" id="advanced" aria-haspopup="dialog" aria-controls="detail-settings"><svg><use href="#settings"/></svg>细节与光影<span id="detail-count"></span><i></i></button>
-      <label class="toggle"><span>调试信息</span><input id="start-debug" type="checkbox" role="switch"></label>
+      <button type="button" id="advanced" aria-haspopup="dialog" aria-controls="detail-settings"><svg><use href="#settings"/></svg>Details &amp; lighting<span id="detail-count"></span><i></i></button>
+      <label class="toggle"><span>Debug</span><input id="start-debug" type="checkbox" role="switch"></label>
     </div>
     <details id="last-debug" hidden><summary></summary><pre></pre></details>
-    <button type="submit" id="start-walk"><span>开始漫步</span><svg><use href="#go"/></svg></button>
+    <button type="submit" id="start-walk"><span>Start walk</span><svg><use href="#go"/></svg></button>
   </form>
-  <nav class="menu-links"><a href="./compare/" target="_blank" rel="noopener">光照对比</a><span></span><a href="./credits.html" target="_blank" rel="noopener">素材与署名</a></nav>
+  <nav class="menu-links"><a href="./compare/" target="_blank" rel="noopener">Compare lighting</a><span></span><a href="./credits.html" target="_blank" rel="noopener">Credits</a></nav>
 </main>
 <dialog id="detail-settings" aria-labelledby="details-title">
   <div class="detail-head">
     <div class="menu-heading">
-      <h1 id="details-title">细节与光影</h1>
-      <button type="button" id="cancel-details" aria-label="取消更改"><svg><use href="#close"/></svg></button>
+      <h1 id="details-title">Details &amp; lighting</h1>
+      <button type="button" id="cancel-details" aria-label="Discard changes"><svg><use href="#close"/></svg></button>
     </div>
     <p id="details-note"></p>
   </div>
   <div id="detail-list"></div>
   <div class="detail-actions">
-    <button type="button" id="disable-details">全部关闭</button>
-    <button type="button" id="reset-details">恢复默认</button>
-    <button type="button" id="enhance-details" hidden>增强光影</button>
-    <button type="button" id="apply-details">完成</button>
+    <button type="button" id="disable-details">All off</button>
+    <button type="button" id="reset-details">Reset</button>
+    <button type="button" id="enhance-details" hidden>Enhance lighting</button>
+    <button type="button" id="apply-details">Apply</button>
   </div>
 </dialog>
 <dialog id="lod-settings" aria-labelledby="lod-title" aria-describedby="lod-note">
   <div class="detail-head">
     <div class="menu-heading">
-      <h1 id="lod-title">LOD 距离对比</h1>
-      <button type="button" id="cancel-lod" aria-label="关闭距离对比"><svg><use href="#close"/></svg></button>
+      <h1 id="lod-title">LOD distances</h1>
+      <button type="button" id="cancel-lod" aria-label="Close LOD distances"><svg><use href="#close"/></svg></button>
     </div>
     <p id="lod-note"></p>
   </div>
   <div id="lod-list"></div>
 </dialog>
-<canvas id="world" aria-label="UBC 校园三维步行视角" tabindex="0"></canvas>
+<canvas id="world" aria-label="First-person view of UBC Vancouver" tabindex="0"></canvas>
 <div id="hud" hidden>
   <header>
     <div id="brand"><strong>UBC</strong><span>VANCOUVER</span></div>
     <div class="glass tools">
-      <button id="sky" title="切换到傍晚 20:15" aria-label="切换到傍晚 20:15"><svg><use href="#sun"/></svg></button>
-      <button id="audio" title="开启声音" aria-label="开启声音"><svg><use href="#silent"/></svg></button>
-      <button id="options" title="漫步设置" aria-label="漫步设置"><svg><use href="#settings"/></svg></button>
-      <button id="full" title="全屏" aria-label="全屏"><svg><use href="#expand"/></svg></button>
+      <button id="sky" title="Switch to Sunset at 20:15" aria-label="Switch to Sunset at 20:15"><svg><use href="#sun"/></svg></button>
+      <button id="audio" title="Turn sound on" aria-label="Turn sound on"><svg><use href="#silent"/></svg></button>
+      <button id="options" title="Walk settings" aria-label="Walk settings" aria-controls="preferences"><svg><use href="#settings"/></svg></button>
+      <button id="full" title="Full screen" aria-label="Full screen"><svg><use href="#expand"/></svg></button>
     </div>
   </header>
-  <section id="preferences" class="glass" hidden>
-    <div class="row" hidden><b>原位对照</b><button id="swap-renderer"></button></div>
-    <div class="row lod-control" hidden>
-      <button id="lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings">LOD 预设<small>查看距离 ›</small></button>
-      <div class="switch lod-tiers" role="group" aria-label="LOD 预设"></div>
+  <section id="preferences" class="glass" aria-label="Walk settings" hidden>
+    <div class="row" hidden><b>Renderer</b><button id="swap-renderer"></button></div>
+    <div class="row preset-row" hidden>
+      <b>Preset<small>Custom</small></b>
+      <div class="switch presets" role="group" aria-label="Graphics preset"></div>
     </div>
-    <div class="row quality-control"><b>画质</b><div class="switch" role="group" aria-label="画质"><button id="low">流畅</button><button id="high">精细</button></div></div>
-    <div class="row"><b>视距</b><div class="switch" role="group" aria-label="场景细节距离">
-      <button data-range="auto" title="精细画质使用远景，流畅画质使用标准">随画质</button>
-      <button data-range="standard">标准</button><button data-range="long">远景</button>
+    <div class="row lod-control" hidden>
+      <button id="lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings" aria-label="Compare LOD distances">LOD<small>Distances ›</small></button>
+      <div class="switch lod-tiers" role="group" aria-label="Level of detail"></div>
+    </div>
+    <div class="row quality-control"><b>Quality</b><div class="switch" role="group" aria-label="Quality"><button id="low">Performance</button><button id="high">Quality</button></div></div>
+    <div class="row"><b>View distance</b><div class="switch" role="group" aria-label="View distance">
+      <button data-range="auto" title="Long in Quality mode, Standard in Performance mode">Auto</button>
+      <button data-range="standard">Standard</button><button data-range="long">Long</button>
     </div></div>
     <div class="display">
-      <div class="row"><label for="antialias">抗锯齿</label><span class="select-box"><select id="antialias"></select></span></div>
-      <div class="row"><label for="resolution">渲染分辨率</label><span class="select-box"><select id="resolution"></select></span></div>
+      <div class="row"><label for="antialias">Anti-aliasing</label><span class="select-box"><select id="antialias"></select></span></div>
+      <div class="row"><label for="resolution">Render scale</label><span class="select-box"><select id="resolution"></select></span></div>
       <output class="render-size" id="render-size" aria-live="polite"></output>
       <p class="fallback" hidden></p>
     </div>
-    <section id="walk-effects" hidden aria-label="高级效果">
-      <div class="row"><b>高级效果</b><small id="effect-note" aria-live="polite"></small></div>
+    <section id="walk-effects" hidden aria-label="Effects">
+      <div class="row"><b>Effects</b><small id="effect-note" aria-live="polite"></small></div>
     </section>
-    <div class="row"><b>间接光 <kbd class="desktop">B</kbd></b><button id="bake" title="开关间接光 (B)" aria-label="间接光">最多 4 次反弹</button></div>
-    <div class="row"><b>调试信息 <kbd class="desktop">P</kbd></b><button id="debug" aria-label="调试信息" aria-pressed="false">已关闭</button></div>
-    <div class="row"><b>漫步提示</b><button id="tips">显示操作</button></div>
-    <div class="row"><b>沉浸模式</b><button id="hide">隐藏界面</button></div>
-    <p>按 H 或轻触画面恢复界面</p>
-    <button id="home"><svg><use href="#go"/></svg>返回主菜单</button>
-    <nav class="links"><a href="./compare/" target="_blank" rel="noopener">光照对比</a><a href="./credits.html" target="_blank" rel="noopener">素材与署名</a></nav>
+    <div class="row"><b>Indirect light <kbd class="desktop">B</kbd></b><button id="bake" title="Toggle indirect light (B)" aria-label="Indirect light">Up to 4 bounces</button></div>
+    <div class="row"><b>Debug <kbd class="desktop">P</kbd></b><button id="debug" aria-label="Debug" aria-pressed="false">Off</button></div>
+    <div class="row"><b>Controls</b><button id="tips">Show tips</button></div>
+    <div class="row"><b>Immersive mode</b><button id="hide">Hide controls</button></div>
+    <p>Press H or tap the scene to show the controls.</p>
+    <button id="home"><svg><use href="#go"/></svg>Back to main menu</button>
+    <nav class="links"><a href="./compare/" target="_blank" rel="noopener">Compare lighting</a><a href="./credits.html" target="_blank" rel="noopener">Credits</a></nav>
   </section>
-  <button id="where" title="打开校园地图 (M)" aria-label="打开校园地图">
+  <button id="where" title="Open campus map (M)" aria-label="Open campus map" aria-describedby="name" aria-controls="atlas" aria-haspopup="dialog">
     <canvas id="mini" width="320" height="320"></canvas>
     <span class="location"><span id="local"></span><span id="name"></span>
-    <span id="maplink"><svg><use href="#map"/></svg> 校园地图 <kbd>M</kbd></span></span>
+    <span id="maplink"><svg><use href="#map"/></svg> Campus map <kbd>M</kbd></span></span>
   </button>
-  <button id="museum" class="glass" hidden><span>进入蓝鲸展厅</span><kbd class="desktop">E</kbd><svg><use href="#go"/></svg></button>
   <div id="guide" class="glass">
-    <span class="desktop"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 行走</span>
-    <span class="desktop"><svg><use href="#mouse"/></svg> 拖动环顾</span>
-    <span class="desktop"><kbd>Shift</kbd> 快走</span>
-    <span class="touch">左侧滑动行走　右侧拖动环顾</span>
+    <span class="desktop"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span>
+    <span class="desktop"><svg><use href="#mouse"/></svg> Drag to look around</span>
+    <span class="desktop"><kbd>Shift</kbd> Walk faster</span>
+    <span class="touch">Drag on the left to move and on the right to look.</span>
   </div>
 </div>
 <output id="stats" hidden aria-live="off"></output>
 <div id="stick" hidden><i></i></div>
-<dialog id="atlas">
+<dialog id="atlas" aria-label="Campus map">
   <div class="panel">
-    <div class="maphead"><h1>校园地图</h1><button id="close-map" aria-label="关闭地图"><svg><use href="#close"/></svg></button></div>
-    <input id="search" type="search" placeholder="搜索地标、楼名或缩写" aria-label="搜索地标、楼名或缩写">
+    <div class="maphead"><h1>Campus map</h1><button id="close-map" aria-label="Close map"><svg><use href="#close"/></svg></button></div>
+    <input id="search" type="search" placeholder="Search places or building codes" aria-label="Search places or building codes">
     <div id="destinations"></div>
   </div>
-  <section id="overview"><canvas id="plan"></canvas>
-    <a class="attribution" href="./credits.html" target="_blank" rel="noopener">© OpenStreetMap contributors · 数据来源</a>
-    <div id="legend">选择地标或点击地图前往</div>
+  <section id="overview"><canvas id="plan" aria-label="Interactive campus map"></canvas>
+    <a class="attribution" href="./credits.html" target="_blank" rel="noopener">© OpenStreetMap contributors · Sources</a>
+    <div id="legend">Choose a place or tap the map</div>
   </section>
 </dialog>
 <div id="loading" role="status" hidden>
   <div class="loadcontent">
     <div class="seal">UBC</div><div class="campus">VANCOUVER</div>
-    <div id="track"><div></div></div><p id="status">正在载入校园</p>
+    <p id="load-title"></p>
+    <div class="load-line"><span id="status">Loading campus</span><strong id="load-percent"></strong></div>
+    <div id="track" role="progressbar" aria-label="Scene loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div></div></div>
+    <div class="load-line" aria-live="off"><span id="load-detail"></span><span id="load-count"></span></div>
     <p id="transfer" aria-live="off"></p>
-    <button id="retry" hidden>重新载入</button>
-    <button id="try-webgl2" hidden>改用 WebGL 2 对照</button>
+    <button id="retry" hidden>Reload</button>
+    <button id="try-webgl2" hidden>Switch to WebGL 2</button>
   </div>
 </div>
 <script type="module" src="./src/entry.js"></script>

@@ -58,7 +58,7 @@ export function gpuAtlas(scene,renderer,field) {
   const surface={incident,weight:lookup.w}
   function sample(material,source=material) {
     const data=source?.userData
-    return pages && (data?.atlasLight || data?.surfaceLight || /^Beaty (Surface|Alloy|Bone)$/.test(source?.name))
+    return pages && (data?.atlasLight || data?.surfaceLight)
       ? surface : null
   }
   field?.setAtlas(sample)

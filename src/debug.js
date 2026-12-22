@@ -8,6 +8,7 @@ import { atlasTraffic } from './atlas-source.js'
 import { materialCompression } from './astc-textures.js'
 import { frameTiming } from './frame-timing.js'
 import { lodLabel } from './lod.js'
+import { currentPreset } from './graphics-presets.js'
 
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const sum=values=>values.reduce((a,b)=>a+b,0)
@@ -28,9 +29,9 @@ export function monitor(renderer,readMemory,state,camera,display) {
     lastWrite=now
     const inactive=enabledEffects(state.features).filter(name=>!effects?.[name])
     const off=disabled(state.features).filter(name=>featureVisible(name)).map(label)
-    saveSample(stats.textContent+(lastFrame?'\n最近的光照或反射操作 · '+lastFrame:'')+
-      (off.length?'\n已关 '+off.join('、'):'\n细节选项全部开启')+
-      (inactive.length?'\n已选但未生效 '+inactive.map(label).join('、'):''))
+    saveSample(stats.textContent+(lastFrame?'\nLast lighting or reflection task · '+lastFrame:'')+
+      (off.length?'\nDisabled · '+off.join(', '):'\nAll details enabled')+
+      (inactive.length?'\nSelected but inactive · '+inactive.map(label).join(', '):''))
   }
   function sample(stage,rate) {
     if (rate!=null) fps=rate
@@ -52,31 +53,33 @@ export function monitor(renderer,readMemory,state,camera,display) {
       previousTime=now
       previousBytes=decoded
     }
-    const where=stage || $('local').textContent || '漫步'
-    const view=where+' · '+(comparison?'':(state.high?'精细':'流畅')+' · ')+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase()
-    const resources='几何 '+memory.geometries+' 个 · 纹理 '+memory.textures+' 张'
-    const network='加载 '+(sum(active)+requests.active)+' · 排队 '+(sum(waiting)+requests.waiting)+' · 解压 '+mib(speed)+' MiB/s'
-    const position='X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'远景':'标准')
+    const where=stage || $('local').textContent || $('name').textContent || 'Campus walk'
+    const quality=comparison ? ({low:'Low',medium:'Medium',high:'High'}[currentPreset(state)]??'Custom') : state.high?'Quality':'Performance'
+    const view=where+' · '+quality+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase()
+    const resources='Geometries '+memory.geometries+' · Textures '+memory.textures
+    const network='Loading '+(sum(active)+requests.active)+' · Queued '+(sum(waiting)+requests.waiting)+' · Decode '+mib(speed)+' MiB/s'
+    const position='X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'Long':'Standard')
     const {water,glass,waterMap,glassMap,pages,phase,lastFrame}=renderStats()
-    const atlas=state.features.atlas && state.baked ? (phase || '等待')+' '+pages+' 页' : '关'
-    const map=(feature,loaded)=>!comparison && !state.high || !state.features[feature]?'关':loaded?'预制':'待命'
-    const reflection=bakedReflections ? '玻璃'+map('glass',glassMap)+' · 水面'+map('water',waterMap)
-      : '实时 · 玻璃 '+glass+' 面 · 水面 '+water+' 帧'
-    const lighting='WebP '+atlas+' · '+reflection+(glassWalls?' · 墙 '+glassWalls:'')
+    const atlas=state.features.atlas && state.baked ? (phase || 'waiting')+' '+pages+(pages===1?' page':' pages') : 'off'
+    const map=(feature,loaded)=>!comparison && !state.high || !state.features[feature]?'off':loaded?'baked':'idle'
+    const reflection=bakedReflections ? 'Glass '+map('glass',glassMap)+' · Water '+map('water',waterMap)
+      : 'Live · Glass '+glass+' faces · Water '+water+' frames'
+    const lighting='WebP '+atlas+' · '+reflection+(glassWalls?' · Walls '+glassWalls:'')
+    const bake=state.baked?'GI on':'GI off'
+    const passes=triangles && 'Main '+(triangles.main/1e6).toFixed(2)+' · Shadows '+(triangles.shadow/1e6).toFixed(2)+
+      ' · Reflections '+(triangles.reflection/1e6).toFixed(2)+' M'
     if (comparison) {
       const backend=renderer.backend
-      const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'初始化中'
-      const warm=backend.isWebGPUBackend ? (display().prewarmed?' · 已预热':' · 未预热') : ''
+      const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'Starting'
+      const warm=backend.isWebGPUBackend ? (display().prewarmed?' · Preloaded':' · Not preloaded') : ''
       const lines=[api+' · LOD '+lodLabel(lod??state.lod)+warm,view,frame]
-      if (triangles) lines.push('主画面 '+(triangles.main/1e6).toFixed(2)+
-        ' M · 阴影 '+(triangles.shadow/1e6).toFixed(2)+' · 倒影 '+(triangles.reflection/1e6).toFixed(2))
+      if (passes) lines.push(passes)
       if (timing.lines.length) lines.push(timing.lines[0])
       if (timing.slow) lines.push(timing.slow)
       if (timing.lines[3]) lines.push(timing.lines[3])
-      const bake=state.baked?'间接光开':'间接光关'
       const extra=['fog','bloom','ao','exposure'].filter(name=>effects?.[name])
-        .map(name=>name==='fog'?volume?'体积光 24 步':'屏幕光束':label(name)).join('、')
-      const shading=[position,bake,farShadows?'两级阴影':state.features.shadows?'近景阴影':'阴影关']
+        .map(name=>name==='fog'?volume?'Volumetric · 24 steps':'Screen-space shafts':label(name)).join(', ')
+      const shading=[position,bake,farShadows?'2 cascades':state.features.shadows?'Near shadows':'Shadows off']
       stats.textContent=[...lines,resources,network,lighting,shading.join(' · '),extra].filter(Boolean).join('\n')
       record(now,rate,effects,lastFrame)
       return
@@ -86,25 +89,24 @@ export function monitor(renderer,readMemory,state,camera,display) {
       view,
       frame,
       ...timing.lines,
-      ...(triangles ? ['主画面 '+(triangles.main/1e6).toFixed(2)+' · 阴影 '+(triangles.shadow/1e6).toFixed(2)+
-        ' · 倒影 '+(triangles.reflection/1e6).toFixed(2)+' M'] : []),
+      ...(passes ? [passes] : []),
       ...(value ? [
-        'WebGL 估算 '+mib(value.total)+' MiB · 峰值 '+mib(value.peak),
-        '模型 '+mib(value.buffers)+' · 纹理 '+mib(value.textures)+' · 渲染缓冲 '+mib(value.renderbuffers),
-      ] : ['WebGL 占用不可用']),
+        'WebGL estimate '+mib(value.total)+' MiB · Peak '+mib(value.peak),
+        'Buffers '+mib(value.buffers)+' · Textures '+mib(value.textures)+' · Renderbuffers '+mib(value.renderbuffers),
+      ] : ['WebGL memory unavailable']),
       resources+' · '+materialCompression(),
       network,
       lighting,
-      position+' · 间接光'+(state.baked?'开':'关'),
+      position+' · '+bake,
     ]
-    if (mobile) lines.push('高级效果 · '+(enabledEffects(effects??{}).map(label).join('、') || '未启用'))
+    if (mobile) lines.push('Effects · '+(enabledEffects(effects??{}).map(label).join(', ') || 'off'))
     stats.textContent=lines.join('\n')
     record(now,rate,effects,lastFrame)
   }
   function sync() {
     timing.reset()
     stats.hidden=!state.debug
-    button.textContent=state.debug?'已开启':'已关闭'
+    button.textContent=state.debug?'On':'Off'
     button.classList.toggle('chosen',state.debug)
     button.setAttribute('aria-pressed',String(state.debug))
     previousTime=performance.now()
@@ -113,7 +115,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     // If iOS terminates the tab before the next FPS sample, keep the last
     // UV, decode or upload that was about to run. Never write per frame.
     onAtlasStep(state.debug && !comparison ? ()=>sample() : null)
-    if (state.debug) sample(state.busy?'准备载入':null)
+    if (state.debug) sample(state.busy?'Preparing':null)
   }
   function loading(stage) {
     timing.reset()

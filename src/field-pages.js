@@ -12,7 +12,7 @@ export const LAYERS=BASE+2;
 // Restore modulo 256 and interleave to the original RGBA layout.
 export function decode(buffer,scratch) {
   const src=new Uint8Array(buffer);
-  if (src.length%4) throw Error('光照包长度无效');
+  if (src.length%4) throw Error('Invalid lighting packet length');
   // A caller that consumes the pixels immediately may lend a workspace.
   // Larger packets retain the normal, independently owned output.
   const dst=scratch instanceof Uint8Array && scratch.buffer!==src.buffer && scratch.length>=src.length
@@ -89,7 +89,7 @@ export function wallCache(scratch,upload) {
       put(colour,part);
       put(depth,part);
     });
-    if (length!==bytes.length) throw Error('墙面光照尺寸错误');
+    if (length!==bytes.length) throw Error('Invalid wall lighting data size');
     active.set(entry,{parts,bytes});
     for (const id of parts.keys()) {
       const depth=id>=DEPTH;
@@ -115,11 +115,11 @@ export function install(data,entry,bytes,dirty=()=>{},slot=id=>id) {
       dirty(tile);
       dirty(z);
     });
-    if (length!==bytes.length) throw Error('墙面光照尺寸错误');
+    if (length!==bytes.length) throw Error('Invalid wall lighting data size');
     return;
   }
   const layers=layersFor(entry);
-  if (bytes.length!==PAGE*layers.length) throw Error('区域光照尺寸错误');
+  if (bytes.length!==PAGE*layers.length) throw Error('Invalid area lighting data size');
   for (const [i,id] of layers.entries()) {
     const tile=slot(id);
     const pixels=bytes.subarray(i*PAGE,(i+1)*PAGE);

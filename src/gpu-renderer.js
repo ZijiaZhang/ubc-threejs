@@ -8,6 +8,7 @@ import { engine } from './gpu-mode.js'
 import { mobile } from './device.js'
 import { sizeFor } from './display.js'
 import { lodParam } from './lod.js'
+import { compileProgress } from './loading.js'
 import { panorama } from './light.js'
 import { gpuField } from './gpu-field.js'
 import { gpuAtlas } from './gpu-atlas.js'
@@ -31,12 +32,18 @@ function enableSwap(state,view,first,params) {
   }
   const button=document.getElementById('swap-renderer')
   button.parentElement.hidden=false
-  button.textContent=engine==='webgpu'?'切到 WebGL 2':'切到 WebGPU'
+  button.textContent=engine==='webgpu'?'Use WebGL 2':'Use WebGPU'
   button.onclick=()=>{
     if (state.busy) return
+    reloadView(state,view,engine==='webgpu'?'webgl2':'webgpu')
+  }
+}
+
+export function reloadView(state,view,renderer=engine) {
+    const params=new URLSearchParams(location.search)
     const {x,y,z}=view.position
     const query=new URLSearchParams({
-      renderer:engine==='webgpu'?'webgl2':'webgpu',
+      renderer,
       place:state.place,pose:[x,y,z,view.yaw,view.pitch].join(','),debug:Number(state.debug),
       light:state.light,range:state.range,quality:state.high?'high':'low',scale:state.scale,
       aa:state.aa,lod:lodParam(state.lod),reflection:state.reflection,bake:state.baked?'on':'off',
@@ -44,11 +51,10 @@ function enableSwap(state,view,first,params) {
     })
     for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
     location.replace('?'+query)
-  }
 }
 
-function sceneMaterials(field,street,reflection,atlas) {
-  const ground=gpuGround(), plants=gpuPlants(), architecture=gpuArchitecture(reflection,atlas,field)
+function sceneMaterials(field,street,reflection) {
+  const ground=gpuGround(), plants=gpuPlants(), architecture=gpuArchitecture(reflection)
   function convert(mesh,source) {
     if (!source || source.isNodeMaterial) return source
     const material=ground(mesh,source) ?? architecture(mesh,source) ?? plants(mesh,source) ?? source
@@ -66,18 +72,25 @@ function sceneMaterials(field,street,reflection,atlas) {
 
 export async function comparisonView(canvas,scene,camera,fail) {
   const native=engine==='webgpu'
-  if (native && !navigator.gpu) throw new Error('当前浏览器没有提供 WebGPU，请使用支持 WebGPU 的浏览器和 HTTPS')
-  const renderer=new T.WebGPURenderer({
+  if (native && !navigator.gpu) throw new Error('WebGPU requires a compatible browser and HTTPS.')
+  // The TSL scene pass calls compileAsync internally with its own render
+  // target. Forward the renderer's work counts without a second compile.
+  class WalkRenderer extends T.WebGPURenderer {
+    compileAsync(scene,camera,target=null,progress=compileProgress) {
+      return super.compileAsync(scene,camera,target,progress)
+    }
+  }
+  const renderer=new WalkRenderer({
     canvas,forceWebGL:!native,antialias:false,powerPreference:'high-performance'
   })
   await renderer.init()
   if (native ? !renderer.backend.isWebGPUBackend : !renderer.backend.isWebGLBackend) {
     renderer.dispose()
-    throw new Error('无法启动所选渲染器 '+(native?'WebGPU':'WebGL 2'))
+    throw new Error('Could not start '+(native?'WebGPU':'WebGL 2'))
   }
   renderer.onDeviceLost=()=>{
     renderer.setAnimationLoop(null)
-    fail(new Error('图形设备已断开，请重新载入'))
+    fail(new Error('Graphics device lost. Please reload.'))
   }
   // All campus texture loaders use the same small capabilities interface.
   renderer.capabilities={getMaxAnisotropy:()=>Math.min(16,renderer.getMaxAnisotropy())}
@@ -109,7 +122,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   const reflection=gpuReflections(renderer,scene,camera)
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)
-  const prepareMaterial=sceneMaterials(field,street,reflection,atlas)
+  const prepareMaterial=sceneMaterials(field,street,reflection)
   const post=gpuPost(renderer,scene,camera,sun)
   let scale,display,samples,aa='auto'
   function invalidate(probes=false) {
@@ -196,7 +209,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
     },
     async compile(reflect,key) {
       horizon.update(camera.position,key)
-      reflect(camera,false,key,true)
+      reflect(camera,false,key,true,native && features.prewarm)
       scene.traverse(prepareMaterial)
       scene.updateMatrixWorld()
       camera.updateMatrixWorld()
@@ -230,5 +243,5 @@ export async function comparisonView(canvas,scene,camera,fail) {
       budgetDraw(post,display)
     }
   }
-  return {renderer,light,enableSwap}
+  return {renderer,light,enableSwap,reloadView}
 }

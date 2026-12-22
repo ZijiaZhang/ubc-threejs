@@ -1,0 +1,35 @@
+// Keep this lookup independent of the scene and map data. The launch menu
+// needs only the selected landmark, before the walking bundle is loaded.
+const codes=new Map([
+  ['Irving K. Barber Learning Centre','IBLC'],
+  ['Koerner Library','KLIB'],
+  ['Chan Centre','CHAN'],
+  ['Museum of Anthropology','MOA'],
+  ['Nitobe Memorial Garden','NITO'],
+  ['AMS Student Nest','NEST'],
+  ['UBC Bookstore','BOOK'],
+  ['UBC Exchange','TRAN'],
+  ['Beaty Biodiversity Museum','BETY'],
+  ['Marine Drive Residence','MAR3'],
+  ['Orchard Commons','ORCH'],
+  ['Acadia Commonsblock','ACOM'],
+  ['Thunderbird Stadium','STAD'],
+  ['UBC Botanical Garden','BOT1'],
+  ['Ladner Clock Tower','CLCK'],
+])
+
+const categories=new Map([
+  ['Library Garden','Green space'],
+  ['Buck Fountain','Landmark'],
+  ['Main Mall','Promenade'],
+  ['Main Mall South','Promenade'],
+  ['Rose Garden','Viewpoint'],
+  ['Wesbrook Village','Neighbourhood'],
+  ['UBC Farm','Research site'],
+  ['Point Grey','Vancouver'],
+  ['Engineering Cairn','Landmark'],
+  ['Neville Scarfe Building','SCRF'],
+])
+
+export const locationCode=name=>codes.get(name)
+export const locationLabel=(name,code)=>code || locationCode(name) || categories.get(name) || 'Campus'

@@ -19,12 +19,17 @@ const background = !mobile ? 8 : features.atlas && (features.glass || features.w
 // A cached street can decode faster than WebKit retires the previous view's
 // GL uploads. Space background packets by their decoded cost during a walk.
 // The collision ring has its own priority and never waits for this timer.
-let walking=false, nextPacket=0, wake
+let walking=false, nextPacket=0, wake, lastBackground=-Infinity, turning=false
+export function turningStream(active) {
+  turning=active
+}
 export function walkingStream(active) {
   if (!mobile) return
   walking=active
   if (!active) {
     nextPacket=0
+    lastBackground=-Infinity
+    turning=false
     clearTimeout(wake)
     wake=null
     pump()
@@ -37,11 +42,15 @@ function pump() {
       queues[2].length && active[2]<(mobile ? 1 : 3) && active[1]+active[2]<background ? 2 : -1
     if (rank<0) return
     if (walking && rank>0) {
-      const wait=nextPacket-performance.now()
+      // Keep making progress through long turns. A cached burst must not
+      // monopolise the thread that consumes pointer events.
+      const now=performance.now()
+      const wait=Math.max(nextPacket,turning ? lastBackground+120 : 0)-now
       if (wait>0) {
         wake??=setTimeout(()=>{ wake=null; pump() },Math.ceil(wait))
         return
       }
+      lastBackground=now
     }
     const job = queues[rank].shift()
     active[rank]++
@@ -74,15 +83,15 @@ export const traffic=()=>({active:[...active],waiting:queues.map(q=>q.length),de
 
 async function retry(url,read) {
   for (let attempt=0;;attempt++) {
-    try { return await read() }
+    try { return await read(attempt) }
     catch (error) {
-      if (attempt>=2 || error.permanent) throw new Error(url+' · '+(error.message||'网络异常'))
+      if (attempt>=2 || error.permanent) throw new Error(url+' · '+(error.message||'Network error'))
       await new Promise(resolve=>setTimeout(resolve,500*2**attempt+Math.random()*250))
     }
   }
 }
-async function load(url,priority) {
-  const response = await fetch(url, {priority:priority?'low':'high'})
+async function load(url,priority,attempt) {
+  const response = await fetch(url, {priority:priority?'low':'high',cache:attempt?'reload':'default'})
   if (!response.ok) {
     const e=new Error('HTTP '+response.status)
     e.permanent=response.status<500 && ![408,429].includes(response.status)
@@ -91,11 +100,11 @@ async function load(url,priority) {
   return response
 }
 export function json(url,priority=0) {
-  return request(url,priority,()=>retry(url,async()=>(await load(url,priority)).json()))
+  return request(url,priority,()=>retry(url,async attempt=>(await load(url,priority,attempt)).json()))
 }
 function gzip(id,url,priority) {
-  return request(id,priority,()=>retry(url,async()=>{
-    const {body}=await load(url,priority)
+  return request(id,priority,()=>retry(url,async attempt=>{
+    const {body}=await load(url,priority,attempt)
     const buffer=await new Response(body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
     decoded+=buffer.byteLength
     if (walking) {
@@ -132,7 +141,7 @@ export async function texture(url,priority=0,raw=false) {
   if (!pieces) return request(url,priority,()=>retry(url,()=>loader.loadAsync(url)))
   // Don't hold a network slot while waiting on the child requests.
   const parts=await Promise.all(pieces.map(path=>request(path,priority,
-    ()=>retry(path,async()=>(await load(path,priority)).arrayBuffer()))))
+    ()=>retry(path,async attempt=>(await load(path,priority,attempt)).arrayBuffer()))))
   const blob=URL.createObjectURL(new Blob(parts,{type:url.endsWith('.jpg')?'image/jpeg':'image/webp'}))
   try { return await loader.loadAsync(blob) }
   finally { URL.revokeObjectURL(blob) }

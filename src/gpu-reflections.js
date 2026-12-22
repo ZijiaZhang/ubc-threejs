@@ -221,7 +221,7 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin) {
     const uv=q.xy.div(max(q.w,.001)).mul(vec2(.5,-.5)).add(.5)
     const edge=min(uv,uv.oneMinus())
     coverage.assign(smoothstep(0,.055,min(edge.x,edge.y)).mul(basin))
-    color.assign(mirror.sample(uv).level(.7).rgb)
+    color.assign(mirror.sample(uv).level(1.11).rgb)
   }
   return {draw,reset,environment,planar,request(){wanted=true}}
 }
@@ -265,6 +265,22 @@ export function gpuReflections(renderer,scene,camera) {
   }
   const pano=(ray,lod)=>radiance(map.sample(equirect(ray)).level(lod))
   function apply(material,normal,glazing,liquid,facade=false) {
+    const offset=liquid && positionWorld.sub(vec3(29.683,86.63696,-45.451))
+    const pool=liquid && offset.x.abs().lessThan(5.5).and(offset.z.abs().lessThan(6.2)).and(offset.y.abs().lessThan(.015))
+    if (liquid) {
+      // Standard dielectric F0 is .04. Water is .0204. As the measured
+      // reflection arrives it replaces the sky lobe instead of adding to it.
+      class PoolLighting extends T.PhysicalLightingModel {
+        indirect(builder) {
+          super.indirect(builder)
+          const light=builder.context.reflectedLight
+          const mapped=water ? pool.select(basin,weight) : float(0)
+          light.directSpecular.mulAssign(mix(1,.51,liquid))
+          light.indirectSpecular.mulAssign(mix(1,mapped.oneMinus().mul(.51),liquid))
+        }
+      }
+      material.setupLightingModel=()=>new PoolLighting()
+    }
     if (!(glass && glazing) && !(water && liquid)) return
     material.outputNode=Fn(()=>{
       const base=output.rgb.toVar(), incident=positionWorld.sub(cameraPosition).normalize()
@@ -281,22 +297,20 @@ export function gpuReflections(renderer,scene,camera) {
       }
       if (water && liquid) {
         If(liquid.greaterThan(.5),()=>{
-          const offset=positionWorld.sub(vec3(29.683,86.63696,-45.451))
-          const pool=offset.x.abs().lessThan(5.5).and(offset.z.abs().lessThan(6.2)).and(offset.y.abs().lessThan(.015))
           const color=output.rgb.toVar(), coverage=float(0).toVar()
           If(pool.and(basin.greaterThan(0)),()=>{
             if (baked) {
               const bend=smoothstep(.15,.65,ray.y).oneMinus().div(30)
               const dir=vec3(ray.x,max(ray.y,.01),ray.z).add(offset.mul(bend)).normalize()
-              color.assign(pano(dir,.7))
+              color.assign(pano(dir,1.28))
               coverage.assign(basin)
             } else live.planar(ray,incident,color,coverage)
           })
           if (glass) If(pool.not().and(weight.greaterThan(0)),()=>{
-            color.assign(baked ? pano(ray,1) : live.environment(ray,1))
+            color.assign(baked ? pano(ray,1.32) : live.environment(ray,1.32))
             coverage.assign(weight)
           })
-          const fresnel=pool.select(grazing.pow(5).mul(.979).add(.021),grazing.pow(4).mul(.73).add(.11))
+          const fresnel=grazing.pow(5).mul(.9796).add(.0204)
           base.assign(mix(base,color,coverage.mul(fresnel)))
         })
       }

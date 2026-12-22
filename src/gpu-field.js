@@ -3,7 +3,7 @@ import {
   Fn, If, attribute, cameraPosition, diffuseColor, dot, faceDirection,
   float, floor, int, materialAO, materialEmissive, min, mix, normalWorld,
   normalWorldGeometry, positionWorld, select, smoothstep, texture, uniform,
-  uniformArray, vec2, vec3, vec4,
+  uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fieldStream, FLAGS, receiverLayer } from './field-stream.js'
 import { receiverLight } from './receiver-light.js'
@@ -166,10 +166,17 @@ export function gpuField(scene,renderer) {
     applied.add(material)
     const paving=data.surfaceLight==='paving', ground=paving || data.surfaceLight===true
     const building=!ground && (data.atlasLight || data.facadeLight)
-    const surface=atlas?.(material,source)
+    const surface=!data.vertexLight && atlas?.(material,source)
     // Red, green and blue hold indirect irradiance; alpha attenuates the
     // environment only. Share the result between the AO and emission nodes.
     const irradiance=Fn(builder=>{
+      if (data.vertexLight) {
+        // Vertex-baked surfaces already cover every corner. Decode in the
+        // vertex stage and replace both probe terms without a page lookup.
+        const light=attribute('bakedLight','vec4')
+        const baked=varying(vec4(light.rgb.pow2().mul(.25),light.a.mul(.92).add(.08)))
+        return vec4(baked.rgb.mul(bounce,amount),mix(1,baked.a,amount))
+      }
       const p=positionWorld, n=normalWorld, range=cameraPosition.sub(p).length()
       const offset=paving?vec2(0):n.xz.mul(n.y.abs().oneMinus(),1.5)
       const cell=p.xz.add(offset).sub(grid.xy).mul(grid.zw)

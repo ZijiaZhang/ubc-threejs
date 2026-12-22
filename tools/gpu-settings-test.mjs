@@ -48,6 +48,7 @@ async function distances(id,desktop=false){
   await page.click('#'+id)
   const dialog=page.locator('#lod-settings')
   await dialog.waitFor()
+  assert.doesNotMatch(await dialog.innerText(),/\p{Script=Han}/u,'Expected English distance table')
   assert.equal(await dialog.locator('input,#reset-lod,#apply-lod').count(),0,'Distance table must be read-only')
   for(const [key,high,ultra] of [['oak',desktop?142:25,200],['facade',desktop?300:68,desktop?600:300]]){
     const row=dialog.locator('tr[data-key="'+key+'"]')
@@ -64,7 +65,7 @@ async function distances(id,desktop=false){
 }
 async function previewSize(id,scale){
   const text=await page.textContent('#'+id)
-  assert(text.includes(sizes[scale].join(' × ')),id+' unexpected size '+text)
+  assert(text.replace(/\s*×\s*/g,'×').includes(sizes[scale].join('×')),id+' unexpected size '+text)
 }
 async function ready(){
   await page.waitForFunction(()=>window.campus?.renderer&&!campus.state.busy&&document.querySelector('#loading').hidden
@@ -79,8 +80,9 @@ async function sample(mode,stage){
   await page.waitForFunction(n=>{
     const {render}=campus.renderer.info,stats=document.querySelector('#stats')
     const {aa,width,height}=campus.light.display()
-    return render.calls>n&&render.drawCalls>0&&render.triangles>0&&!stats.hidden&&/\d+ fps/.test(stats.textContent)
-      &&stats.textContent.includes(width+'×'+height+' '+aa.toUpperCase())
+    const hud=stats.textContent.replace(/\s*×\s*/g,'×').toUpperCase()
+    return render.calls>n&&render.drawCalls>0&&render.triangles>0&&!stats.hidden&&/\d+ FPS\b/.test(hud)
+      &&hud.includes(width+'×'+height+' '+aa.toUpperCase())
   },prior,{timeout:20000})
   const row=await page.evaluate(async({keys,flags,effects})=>{
     const {renderer,state,light,view,scene}=campus,{backend,info:{render}}=renderer
@@ -223,7 +225,9 @@ async function edit(mode,restore=false){
   await select('resolution',wanted.scale)
   await previewSize('render-size',wanted.scale)
   await select('antialias',wanted.aa)
-  await tap('options')
+  // On a cold ANGLE cache the first motion-vector pass compiles the scene
+  // again. Allow that transition the same window as an initial load.
+  await page.tap('#options',{timeout:120000})
   return sample(mode,'edited')
 }
 

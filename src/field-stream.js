@@ -43,7 +43,7 @@ function entries({gi,ground,facades}) {
   facades.forEach(f=>out.push({...f,near:38,ahead:85}));
   if (out.length>FLAGS*4 || gi.width!==WIDTH || gi.height!==HEIGHT ||
       ground.tiles!==GROUND_BANDS || ground.width!==GROUND_WIDTH)
-    throw Error('光照分区尺寸错误');
+    throw Error('Invalid lighting grid dimensions');
   out.forEach((e,i)=>{e.index=i;});
   return out;
 }
@@ -80,7 +80,7 @@ function mobilePool(pages,data) {
     if (id>=BASE) return id-BASE;
     if (slots[id]) return slots[id];
     const n=free.pop();
-    if (n==null) throw Error('光照分页超出容量');
+    if (n==null) throw Error('No free slots for lighting pages');
     slots[id]=n;
     // Ground and hemisphere packets replace their whole layer. Only wall
     // charts need empty pixels, including the unset depth pair at seams.
@@ -235,7 +235,7 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
         active++;
         request(target,1).catch(error=>{
           target.retry=performance.now()+15000;
-          console.warn('保留区域基础光照',error);
+          console.warn('Continuing to use the base lighting for this area',error);
         }).finally(()=>active--);
       }
     }
@@ -274,7 +274,7 @@ export function fieldStream(uniforms,renderer) {
   return {
     chart(rect) {
       const index=charts.get(rect.toArray().join(','));
-      if (index==null) throw Error('建筑光照索引不匹配');
+      if (index==null) throw Error('Building lighting index mismatch');
       return index;
     },
     async select(key,point=home) {

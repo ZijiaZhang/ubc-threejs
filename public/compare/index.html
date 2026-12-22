@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Main Mall · 光照与材质对比</title>
+<title>Main Mall · Lighting and materials</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--sand:#eac48c;--muted:#aec5be;--edge:#365047}
@@ -36,13 +36,13 @@ p{color:var(--muted);text-align:center;margin:0;flex:1}
 @media(max-width:540px){main{padding-top:14px}.group{gap:4px}strong{flex-basis:100%;font-size:12px}.bar b{width:30px;height:30px;font-size:18px}button{font-size:12px;padding:4px 7px}header a{font-size:13px}h1 small{display:block;padding:4px 0 0}}
 </style>
 <main>
-<header><h1>Main Mall <small>光照与材质对比</small></h1><a id="walk">进入校园 ↗</a></header>
-<nav aria-label="选择对比场景">
+<header><h1>Main Mall <small>Lighting and materials</small></h1><a id="walk">Open walk ↗</a></header>
+<nav aria-label="Choose a comparison scene">
 <div class="group" id="modes">
-  <button data-show="foliage">主街红橡</button>
-  <button data-show="bounce">反弹次数</button>
-  <button data-show="illumination">烘焙开关</button>
-  <button data-show="updates">版本对比</button>
+  <button data-show="foliage">Red oaks</button>
+  <button data-show="bounce">Light bounces</button>
+  <button data-show="illumination">Baked lighting</button>
+  <button data-show="updates">Before and after</button>
 </div>
 <div class="group" id="foliage"></div>
 <div class="group" id="bounce"></div>
@@ -53,7 +53,7 @@ p{color:var(--muted);text-align:center;margin:0;flex:1}
 <img id="right" alt="">
 <img id="left" alt="">
 <div class="bar"><b>↔</b></div>
-<input aria-label="拖动比较同机位画面" type="range" min="0" max="100" value="47">
+<input aria-label="Drag the divider to compare both views from the same spot" type="range" min="0" max="100" value="47">
 </figure>
 <footer><a id="a"></a><p id="caption" aria-live="polite"></p><a id="b"></a></footer>
 </main>
@@ -62,29 +62,29 @@ const $=id=>document.getElementById(id)
 const live='../'
 const backlight='?place=21&light=gold&yaw=157&pitch=13'
 const scenes=[
- [24,'南段树列','?view=southrow&light=gold','南段两侧原先的山毛榉也换成红橡了。拖动白线对比同一地点的树冠和树影。'],
- [25,'南端环路','?view=southloop','环路内外都使用新橡树。树位、树高和冠幅保持原有测量值。'],
- [20,'逆光叶脉','?view=veins&light=gold','拖动白线，观察叶脉和叶肉的透光差异。两侧都使用黄昏光照，最多反弹四次。'],
- [21,'日光近看','?view=leaves','比较叶缘的裂片、叶脉和蜡质表面的高光。进入校园后移动视角，可以看到高光随之变化。'],
- [22,'树冠透光','?view=canopy&light=gold','透过枝叶观察夕阳。叶片轮廓用于实时投影，叶片反射和透射也参与了重新烘焙。'],
- [23,'树下光斑','?view=oak','两套叶片在同一时刻投下不同的树影。留意草地、树根和铺路砖。'],
- ['dlam-sun','背光墙角','?view=dlam','留意墙面反射到内侧的暖光。拖动白线或按住空格看单次反弹，松开看多次。'],
- ['brick-sun','砖墙','?view=brick','光从向阳的墙面反射到左右两侧的砖墙。比较暗处的砖缝和颜色。'],
- ['aerl-gold','门廊夕照','?view=aerl&light=gold','比较门廊内的墙脚和地面。两版使用相同的太阳、材质和采样点。'],
- ['facade-sun','窗沿','?view=facade','比较窗沿下的暗部。日光直射处的差异很小。'],
- ['facade-gold','花坛夕照','?view=facade&light=gold','观察窗下的墙面和树荫内的植被。'],
- ['oak-gold','橡树下','?view=oak&light=gold','观察树根附近的暗部和树荫内的地面。'],
- ['library-sun','图书馆','?place=3','对比台阶下方和门廊里的反射光。按 B 可在校园中开关整层烘焙光。'],
- ['day','主路日光','?place=21','拖动白线，观察树荫下的砖路和草地。进入校园后按 B 原地切换。'],
- ['gold','傍晚逆光',backlight,'树影和光束实时计算。留意背光面的亮度和墙面反光。'],
- ['oak','树下日光','?view=oak','比较树根周围的草地和身后建筑的阴影层次。'],
- ['west','树下夕照','?view=oak&light=gold','同一个时段、同一个机位，比较树下阴影里的暖色反弹。'],
- [16,'树皮','?view=oak','新树使用红橡模型。近处可见树皮凹槽、侧根、裸土和散落的叶片。'],
- [0,'主路','?place=2','看两排树冠之间的空隙、远处的灯杆、长椅和建筑细节。'],
- [15,'路缘','?place=2&pitch=-21','草叶按距离渐隐。砖块的高光随倾角、磨损和粗糙度变化。'],
- [6,'花园','?place=0&pitch=-4.3','看图书馆前的树篱、石块和草地，以及钟楼两侧的楼面。'],
- [8,'灌木','?place=7','观察人类学博物馆入口前的灌木、石材和阴影。'],
- [2,'傍晚',backlight,'相同太阳方向。新树冠改变了枝叶空隙、透光和投影。']
+ [24,'South row','?view=southrow&light=gold','Red oaks now replace the beeches on both sides of southern Main Mall. Drag the divider to compare the canopies and their shadows.'],
+ [25,'South loop','?view=southloop','The oaks inside and outside the loop keep their surveyed positions, heights and canopy widths.'],
+ [20,'Backlit veins','?view=veins&light=gold','Compare how light passes through the veins and the rest of the leaf. Both views use sunset light with up to four bounces.'],
+ [21,'Leaf detail','?view=leaves','Look at the lobes, veins and highlights on the waxy leaf surface. Open the walk and move to see the highlights shift.'],
+ [22,'Canopy','?view=canopy&light=gold','Watch the setting sun through the leaves. Each leaf casts a real-time shadow. The baked light also accounts for reflection and transmission through the leaves.'],
+ [23,'Dappled light','?view=oak','Compare the shadows each set of leaves casts at the same time of day. Look at the grass, roots and paving stones.'],
+ ['dlam-sun','Shaded corner','?view=dlam','Notice the warm light bouncing into the corner. Drag the divider or hold Space to see one bounce, then release it to see multiple bounces.'],
+ ['brick-sun','Brick walls','?view=brick','The sunlit wall reflects light onto the brick walls on either side. Compare the colours and mortar joints in the shade.'],
+ ['aerl-gold','Porch at sunset','?view=aerl&light=gold','Compare the ground and the base of the porch walls. The sun, materials and sample positions are identical in both views.'],
+ ['facade-sun','Window sills','?view=facade','Look in the shadows beneath the sills. The areas in direct sunlight change very little.'],
+ ['facade-gold','Flower bed','?view=facade&light=gold','Compare the wall below the windows and the plants in the shade at sunset.'],
+ ['oak-gold','Oak at sunset','?view=oak&light=gold','Look at the shadows around the roots and the ground beneath the canopy.'],
+ ['library-sun','Library','?place=3','Compare the reflected light below the steps and inside the porch. Press B during the walk to toggle baked lighting.'],
+ ['day','Main Mall by day','?place=21','Drag the divider across the shaded brick path and lawn. Press B during the walk to switch baked lighting on or off.'],
+ ['gold','Backlit at sunset',backlight,'Tree shadows and light shafts update in real time. Compare the brightness of shaded surfaces and the light reflected off the walls.'],
+ ['oak','Oak by day','?view=oak','Compare the grass around the roots and the layers of shadow on the building behind the tree.'],
+ ['west','Oak at sunset','?view=oak&light=gold','Compare the warm light reflected into the shade beneath the tree at the same time and from the same viewpoint.'],
+ [16,'Bark','?view=oak','Look closely at the new red oak to see furrows in the bark, exposed roots, bare soil and fallen leaves.'],
+ [0,'Main Mall','?place=2','Look between the two rows of trees and compare the distant lampposts, benches and building details.'],
+ [15,'Path edge','?place=2&pitch=-21','Grass blades fade with distance. Highlights on the pavers vary with the angle, wear and roughness of each surface.'],
+ [6,'Library Garden','?place=0&pitch=-4.3','Compare the hedges, rocks and lawn outside the library and the buildings on either side of the clock tower.'],
+ [8,'Shrubs','?place=7','Look at the shrubs, stonework and shadows outside the Museum of Anthropology.'],
+ [2,'Sunset',backlight,'The sun stays in the same position. Compare the gaps in the new canopy, the light that filters through and the shadows below.']
 ]
 const slider=document.querySelector('input')
 slider.oninput=()=>slider.parentNode.style.setProperty('--p',slider.value+'%')
@@ -108,10 +108,10 @@ for(const [id,name,link,caption] of scenes){
    active.setAttribute('aria-pressed','true')
    $('walk').href=live+link
    $('caption').textContent=caption
-   $('a').textContent=multi?'左 · 1 次反弹':bake?'左 · 关闭烘焙':'左 · 更新前'
-   $('b').textContent=multi?'右 · 最多 4 次':bake?'右 · 开启烘焙':'右 · 更新后'
-   $('left').alt=name+' '+$('a').textContent
-   $('right').alt=name+' '+$('b').textContent
+   $('a').textContent=multi?'Left · 1 bounce':bake?'Left · Baked light off':'Left · Before'
+   $('b').textContent=multi?'Right · Up to 4 bounces':bake?'Right · Baked light on':'Right · After'
+   $('left').alt=name+' · '+$('a').textContent
+   $('right').alt=name+' · '+$('b').textContent
    $('left').src=$('a').href=(multi?'one-'+id:bake?id+'off':'before'+id)+'.jpg'
    $('right').src=$('b').href=(multi?'four-'+id:bake?id+'on':'after'+id)+'.jpg'
    // Start with the sunlit blade visible to the right of the divider.

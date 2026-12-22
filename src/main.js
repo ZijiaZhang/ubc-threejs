@@ -3,6 +3,9 @@ import { mobile, retryAt } from './device.js';
 import { makeRenderer, daylight } from './light.js';
 import { gpuMode } from './gpu-mode.js';
 import { setLod } from './lod.js';
+import { startLoad, loadStage, loadGroup, stopLoad } from './loading.js';
+import { savePreferences } from './display.js';
+import { features, needsFeatureReload, saveFeatures, saveReflection } from './features.js';
 import { createBeaty } from './beaty.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
@@ -11,7 +14,7 @@ import { createTrees } from './trees.js';
 import { createGardenBeds } from './garden-beds.js';
 import { Soundscape } from './sound.js';
 import { walker, footprints } from './walk.js';
-import { json, traffic, streamScans, walkingStream } from './assets.js';
+import { json, traffic, streamScans, walkingStream, turningStream } from './assets.js';
 import { atlas } from './map.js';
 import { controls } from './controls.js';
 import { createHorizon } from './horizon.js';
@@ -26,37 +29,24 @@ const params = new URLSearchParams(location.search);
 const canvas = $('world');
 let failed = false;
 let debug;
-function progress(percent, text) {
-  if (failed) return;
-  $('track').firstElementChild.style.width = percent + '%';
-  $('status').textContent = text;
-}
 function fail(error) {
   if (failed) return;
-  debug?.done('载入失败');
+  debug?.done('Loading failed');
   console.error(error);
   failed = true;
   $('loading').hidden = false;
   $('loading').classList.remove('fade');
-  $('status').textContent = '载入失败 · ' + error.message;
+  stopLoad('Loading failed · '+error.message);
   $('retry').hidden = false;
   $('retry').onclick = () => location.reload();
 }
 
 export async function init(options,openMenu) {
   try {return await setup(options,openMenu);}
-  catch (error) {debug?.done('载入失败');throw error;}
+  catch (error) {debug?.done('Loading failed');throw error;}
 }
 async function setup(options,openMenu) {
-  // Count completed same-origin transfers while the first view is loading.
-  // Include cached resources, so revisiting a walk still shows progress.
-  const meter = $('transfer');
-  let totalBytes=0;
-  const observer = new PerformanceObserver(list=>{
-    for (const r of list.getEntries()) if(r.name.startsWith(location.origin+'/')) totalBytes+=r.encodedBodySize||0;
-    if(totalBytes) meter.textContent='已读取 '+(totalBytes/1048576).toFixed(1)+' MiB';
-  });
-  observer.observe({entryTypes:['resource']});
+  loadStage('renderer');
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62,1,.11,900);
   const comparison = gpuMode ? await (await import('./gpu-renderer.js')).comparisonView(canvas,scene,camera,fail) : null;
   const renderer = comparison?.renderer ?? makeRenderer(canvas);
@@ -74,27 +64,27 @@ async function setup(options,openMenu) {
   light.quality(state.high,state.distant,state.aa,state.scale);
   light.bake(state.baked);
   debug=monitor(renderer,readMemory,state,camera,light.display);
-  debug.loading('读取地形与植被');
+  debug.loading('Loading campus');
 
   let view;
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
     renderer.setAnimationLoop(null);
     sound.setEnabled(false);
-    if (!mobile) return fail(new Error('显卡上下文已断开，请重新载入'));
+    if (!mobile) return fail(new Error('Graphics context lost. Please reload.'));
     failed=true;
-    debug.done('WebGL 已中断');
+    debug.done('WebGL context lost');
     const point=state.busy ? null : view;
     state.busy=true;
     $('menu').hidden=true;
     $('loading').hidden=false;
     $('loading').classList.remove('fade');
-    $('status').textContent='图形渲染已中断';
-    $('retry').textContent=point ? '用流畅画质回到原位' : '用流畅画质重新载入';
+    stopLoad('Graphics context lost');
+    $('retry').textContent=point ? 'Resume in Performance mode' : 'Reload in Performance mode';
     $('retry').hidden=false;
     $('retry').onclick=()=>retryAt(state.place,state.light,point,state.baked);
   });
-  progress(10,'读取地形与植被');
+  loadStage('map');
   const data=await json('./places.json');
   const places=data.places;
   light.reflection.places=places;
@@ -107,7 +97,7 @@ async function setup(options,openMenu) {
       first[key]=T.MathUtils.degToRad(T.MathUtils.clamp(degrees,-limit,limit));
   }
   if (options.pose) Object.assign(first,{landing:undefined},options.pose);
-  const [ground,props,buildings,trees,beds] = await Promise.all([
+  const [ground,props,buildings,trees,beds] = await loadGroup('base',[
     createGround(scene,renderer),createProps(scene,renderer,light.reflection,light.attach),
     createBuildings(scene,renderer,light.reflection,camera),createTrees(scene,renderer,camera),
     createGardenBeds(scene,camera),
@@ -147,7 +137,7 @@ async function setup(options,openMenu) {
     const point=view.position.clone();
     Promise.all([streamScans(scene,renderer,camera,point),ground.prepareScans(point),trees.mall.prepareBark(point)])
       .catch(error=>{
-        console.warn('材质稍后重试',error);
+        console.warn('Retrying textures',error);
         setTimeout(()=>{scanDirty=true;},12000);
       });
   }
@@ -159,7 +149,7 @@ async function setup(options,openMenu) {
     const dx=point.x-last.x,dz=point.z-last.z,d=Math.hypot(dx,dz);
     point.travelYaw=d>1 && d<24 && !state.busy ? Math.atan2(-dx,-dz) : yaw;
     last.copy(point);
-    pending = Promise.all([
+    pending = loadGroup('nearby',[
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
       beds.prepare(point,state.distant,gpuMode ? state.lod!=='low' : state.high),beaty.update(point),
@@ -171,33 +161,22 @@ async function setup(options,openMenu) {
     }).finally(()=>{pending=null;});
     return pending;
   }
-  function show(text) {
+  function show(text,kind) {
     state.busy = true;
     walkingStream(false);
     debug.loading(text);
     input.reset();
-    $('loading').hidden = false;
-    $('loading').classList.remove('fade');
-    progress(46,text);
+    if (kind) startLoad(kind,text);
   }
-  const museumButton=$('museum');
   let insideMuseum=false;
-  museumButton.onclick=()=>{
-    $('preferences').hidden=true;
-    go(insideMuseum ? lightingViews['beaty-door'] : lightingViews.beaty);
-  };
   function museumLocation() {
-    const {x,z}=view.position;
-    const door=lightingViews['beaty-door'], facade=lightingViews['beaty-window'];
-    const nearby=view.museum || Math.hypot(x-door.x,z-door.z)<27 || Math.hypot(x-facade.x,z-facade.z)<23;
-    if (nearby===museumButton.hidden) museumButton.hidden=!nearby;
     if (insideMuseum!==view.museum) {
       insideMuseum=view.museum;
-      museumButton.querySelector('span').textContent=insideMuseum?'回到馆外':'进入蓝鲸展厅';
-      if (!state.busy) map.locate(insideMuseum ? lightingViews.beaty : door);
+      if (!state.busy) map.locate(insideMuseum ? lightingViews.beaty : lightingViews['beaty-door']);
     }
   }
   async function reveal() {
+    loadStage('view');
     museumLocation();
     if (failed) return;
     beaty.setSky(state.light);
@@ -205,20 +184,25 @@ async function setup(options,openMenu) {
     horizon?.update(camera.position,state.light);
     light.invalidate(true);
     if (comparison) {
-      progress(92,'准备材质与光照')
+      loadStage('compile')
       await light.compile(props.reflect,state.light)
       if (failed) return
     }
-    debug.sample('绘制首帧');
+    loadStage('draw');
+    debug.sample('Drawing first frame');
     walkingStream(true);
+    lastYaw=view.yaw;
+    lastPitch=view.pitch;
+    turnUntil=scanDue=nextStream=streamPhase=0;
+    vegetationDirty=false;
     draw();
     debug.done();
     start=performance.now();
     frames=0;
-    progress(100,'准备就绪');
     $('hud').hidden = false;
     requestAnimationFrame(()=>{
       if (failed) return;
+      stopLoad();
       state.busy = false;
       $('loading').classList.add('fade');
       setTimeout(()=>{if (!state.busy && !failed) $('loading').hidden=true;},420);
@@ -227,15 +211,15 @@ async function setup(options,openMenu) {
   async function go(place,initial=false) {
     if (!initial && state.busy) return;
     map.close();
-    show('正在前往' + (place.zh || place.name));
+    show(place.name || 'Campus walk',initial?null:'move');
     try {
       await pending;
       await loadAround(new T.Vector3(place.x,0,place.z),place.yaw);
-      progress(85,gpuMode ? '准备对照场景和着色器' : '计算光影与环境反射');
+      loadStage('view');
       if (!view.enter(place)) {
-        if (initial) throw new Error('起点缺少可行走地面');
+        if (initial) throw new Error('No walkable surface at this location');
         await loadAround(view.position.clone());
-        input.hint('此处无法落脚，请选择附近的步道');
+        input.hint('Choose a nearby path to walk on.');
       } else {
         const index=places.findIndex(p=>p.name===place.name);
         if (index>=0) state.place=index;
@@ -245,17 +229,32 @@ async function setup(options,openMenu) {
       await reveal();
     } catch(error) { fail(error); }
   }
-  async function changeQuality(high,range=state.range) {
+  async function changeQuality(high,range=state.range,preset) {
     if (state.busy) return;
-    const previous = state.distant;
-    state.range = range;
-    if (high===state.high && previous===state.distant) return;
-    show(high===state.high ? '调整视距' : gpuMode ? '调整阴影精度' : '调整画质');
-    state.high = high;
-    setLod(state);
+    if (preset) {
+      savePreferences(preset);
+      saveFeatures(preset.features);
+      saveReflection(preset.reflection);
+      if (preset.reflection!==state.reflection || needsFeatureReload(preset.features)) {
+        state.busy=true;
+        input.reset();
+        comparison.reloadView({...state,...preset},view);
+        return;
+      }
+    } else if (high===state.high && state.distant===(range==='auto'?high:range==='long')) {
+      state.range=range;
+      return;
+    }
+    show(preset?'Graphics preset':high===state.high?'View distance':gpuMode?'Shadow size':'Graphics quality','graphics');
     try {
       await pending;
-      light.quality(high,state.distant);
+      Object.assign(state,preset??{high,range});
+      if (preset) {
+        Object.assign(features,preset.features);
+        light.bake(state.baked);
+      }
+      setLod(state);
+      light.quality(high,state.distant,state.aa,state.scale);
       await loadAround(view.position.clone());
       trees.update(camera.position,state.distant);
       await reveal();
@@ -267,7 +266,7 @@ async function setup(options,openMenu) {
   }
   async function changeSky(next) {
     if (state.busy) return;
-    show('读取附近的光照');
+    show('Time of day','time');
     state.light = next;
     try {
       await pending;
@@ -295,7 +294,7 @@ async function setup(options,openMenu) {
     });
   }
   async function restart(options) {
-    show('正在准备漫步');
+    show('Preparing walk');
     sound.setEnabled(restoreAudio);
     await pending;
     const oldHigh=state.high,oldDistance=state.distant,oldLight=state.light;
@@ -312,7 +311,7 @@ async function setup(options,openMenu) {
     await go(destination,true);
   }
   let time=0, frames=0, start=0;
-  let lastYaw;
+  let lastYaw,lastPitch,turnUntil=0,scanDue=0,streamPhase=0,vegetationDirty=false;
   function draw() {
     light.draw(props.reflect,state.light);
   }
@@ -323,23 +322,38 @@ async function setup(options,openMenu) {
     const dt = Math.min(.085,(now-time)/1000);
     time=now;
     input.step(dt);
+    // Detect even a short swipe between two tile scans, including a vertical
+    // look. The small tail prevents a trickle of loads between touch events.
+    if (mobile) {
+      const delta=Math.hypot(view.yaw-lastYaw,view.pitch-lastPitch);
+      if (delta>Math.max(.004,.65*dt)) turnUntil=now+140;
+      lastYaw=view.yaw;
+      lastPitch=view.pitch;
+      turningStream(now<turnUntil);
+    }
+    const turning=now<turnUntil;
     const {x,z} = view.position;
     museumLocation();
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.museum);
     if (!pending && (loadedLod!==state.lod || Math.hypot(last.x-x,last.z-z)>8))
       loadAround(view.position.clone()).catch(fail);
-    if (scanDirty) warmMaterials();
+    if (scanDirty) {
+      if (!scanDue) scanDue=now+500;
+      if (!turning || now>=scanDue) {
+        scanDue=0;
+        warmMaterials();
+      }
+    }
     const fieldChanged=light.stream(camera,state.distant);
     if (fieldChanged && !probeDue) probeDue=now+1800;
     if (now>=nextStream && !pending) {
-      nextStream=now+170;
-      // Allow a glimpse to use the resident skyline before downloading its
-      // facade, while continuing to stream collisions and the walker's path.
-      const turning=mobile && lastYaw!=null && Math.abs(view.yaw-lastYaw)>.14;
-      lastYaw=view.yaw;
-      const exterior=buildings.stream(camera,state.distant,turning);
-      const street=props.stream(camera,state.distant,turning);
-      const terrain=ground.stream(camera,state.distant,turning);
+      // Spread the three visibility scans over separate mobile frames.
+      // loadAround above still handles immediate path and collision data.
+      nextStream=now+(mobile ? 170/3 : 170);
+      const exterior=(!mobile || streamPhase===0) && buildings.stream(camera,state.distant,turning);
+      const street=(!mobile || streamPhase===1) && props.stream(camera,state.distant,turning);
+      const terrain=(!mobile || streamPhase===2) && ground.stream(camera,state.distant,turning);
+      if (mobile) streamPhase=(streamPhase+1)%3;
       const rootsChanged=terrain && trees.mall.floor(camera.position,ground.sample);
       if (exterior || street || terrain) {
         light.bind();
@@ -353,12 +367,19 @@ async function setup(options,openMenu) {
       light.refreshProbes();
       probeDue=0;
     }
-    if (trees.update(camera.position,state.distant)) light.invalidate();
-    if (beds.update()) light.invalidate();
+    // During a swipe the camera already refreshes the sun map every ~4°.
+    // Fold nearby foliage changes into that draw, flushing on release.
+    if (trees.update(camera.position,state.distant)) vegetationDirty=true;
+    if (beds.update()) vegetationDirty=true;
+    if (vegetationDirty && !turning) {
+      light.invalidate();
+      vegetationDirty=false;
+    }
     horizon?.update(camera.position,state.light);
     map.update();
     if (state.debug) debug.timing.beforeDraw();
     draw();
+    if (vegetationDirty && light.display().shadowUpdated) vegetationDirty=false;
     if (state.debug) debug.timing.end(light.display().shadowUpdated);
     frames++;
     if (now-start>750) {
@@ -372,8 +393,6 @@ async function setup(options,openMenu) {
   }
 
   await go(first,true);
-  observer.disconnect();
-  meter.textContent='';
   if (!failed) await renderer.setAnimationLoop(tick);
   return restart;
 }

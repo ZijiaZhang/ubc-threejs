@@ -182,7 +182,7 @@ async function groundMaterial(renderer, oakUniforms) {
       damage = ctx.getImageData(0, 0, width, height).data
     }
     layers.forEach(({image}, i) => {
-      if (image.width !== width || image.height !== height) throw Error('地表细节层尺寸不一致')
+      if (image.width !== width || image.height !== height) throw Error('Ground detail layer dimensions do not match')
       ctx.drawImage(image, 0, 0)
       pixels.set(ctx.getImageData(0, 0, width, height).data, i * layer)
       if (!damage) return
@@ -606,13 +606,26 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
     albedo = side * mix(vec3(1.16,1.11,1.08),vec3(.53,.44,.29),lower) * (.82+.32*medium);
     finishRoughness = .72 + .17*lower;
   } else if (k == 18 || k == 19) {
-    // Ponds and open water reflect the same HDR sky as the glazing.
-    vec2 uv = p * .57;
-    vec2 roll = textureGrad(surfaceDetail, vec3(uv + waterTime * vec2(.021, .014),2.), dx*.57, dy*.57).xy;
-    vec2 wind = textureGrad(surfaceDetail, vec3(uv * .63 - waterTime * vec2(.013, .018),2.), dx*.36, dy*.36).xy;
-    slope = (roll + wind - 1.) * .13 + sin(p * 2. + waterTime) * .021;
-    albedo = k == 18 ? vec3(.024,.081,.076) : vec3(.014,.058,.084);
-    finishRoughness = .16;
+    // Short, sheltered ripples on ponds. A longer swell and crossing chop
+    // offshore. Filter unresolved waves into roughness at grazing angles.
+    bool sea = k == 19;
+    vec2 gx = garden * dx, gy = garden * dy;
+    float scale = sea ? .68 : 2.1;
+    vec2 q = g * scale;
+    float t = waterTime * (sea ? 1. : .78);
+    vec2 phase = vec2(dot(q,vec2(2.18,1.06)),dot(q,vec2(3.14,-2.81)))
+      - t*vec2(3.93,5.23) + vec2(coarse,medium)*2.5;
+    vec2 wave = sin(phase) * (1.-smoothstep(vec2(.12,.055),vec2(.68,.38),vec2(pixel*scale)));
+    vec2 swell = vec2(.90,.438)*wave.x + vec2(.56,-.50)*wave.y;
+    vec2 a = textureGrad(surfaceDetail,vec3(q*.24+vec2(-.087,.019)*t,2.),gx*(scale*.24),gy*(scale*.24)).xy;
+    vec2 b = textureGrad(surfaceDetail,vec3(rotateUV*q*.61+vec2(.023,-.142)*t,2.),
+                         rotateUV*gx*(scale*.61),rotateUV*gy*(scale*.61)).xy;
+    float small = 1.-smoothstep(.016,.15,pixel*scale);
+    slope = transpose(garden)*(swell*(sea ? .043 : .017)
+      + ((a-.5)+transpose(rotateUV)*(b-.5)*.61)*small*(sea ? .165 : .098));
+    albedo = mix(sea ? vec3(.009,.046,.072) : vec3(.012,.057,.056),
+                 sea ? vec3(.025,.103,.12) : vec3(.052,.118,.084),.19+.52*age);
+    finishRoughness = (sea ? .147 : .105) + .082*(1.-small);
   } else {
     vec3 detail = textureGrad(surfaceDetail, vec3(p/1.51,2.), dx/1.51, dy/1.51).rgb;
     albedo = textureGrad(gritColor, p/1.51, dx/1.51, dy/1.51).rgb;

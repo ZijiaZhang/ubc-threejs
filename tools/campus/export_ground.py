@@ -4,9 +4,9 @@ blender -b --factory-startup /path/to/Modular/Campus.blend --python-exit-code 1
     -P tools/campus/export_ground.py -- --out test-results/modular/raw/ground
 
 Feed the output directory to tools/pack-terrain.mjs. Walkway slabs, steps
-and furniture belong to the props
-exporter. The Library Garden landing is levelled by src/sedgewick-grade.js on
-the unpacked vertices so the corresponding scatter can follow the same delta.
+and furniture belong to the props exporter. src/sedgewick-grade.js levels
+the Library Garden landing and its scatter, and also upgrades older terrain
+packets from before the Stair C grade was applied to Paving_015.blend.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor

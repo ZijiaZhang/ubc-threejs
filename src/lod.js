@@ -1,9 +1,9 @@
 import { mobile } from './device.js'
 import { gpuMode } from './gpu-mode.js'
 
-export const lodNames={low:'流畅',balanced:'均衡',high:'精细',ultra:'极致'}
+export const lodNames={low:'Low',balanced:'Balanced',high:'High',ultra:'Ultra'}
 export const lodParam=value=>typeof value==='string'?value:JSON.stringify(value)
-export const lodLabel=value=>typeof value==='string'?lodNames[value]:'旧配置'
+export const lodLabel=value=>typeof value==='string'?lodNames[value]:'Custom'
 
 // Targets are in metres. The last column uses the previous sliders' upper
 // bounds. The view distance still limits which cells and mesh tiers exist.
@@ -24,32 +24,32 @@ function profile(settings) {
   }
   const plants=features.plants!==false
   const horizon=far?780:580
-  group='建筑与场地'
-  level('facade','建筑精模',34,mobile?300:far?600:550,mobile?[44,56,68]:[155,225,300],features.facades===false)
-  level('museum','Beaty 展厅',60,300,[96,128,160])
-  const structure=level('structure','街景大构件',64,510,[226,296,366],false,2)
-  const fittings=level('fittings','街具与铺装',36,Math.min(360,structure),[120,166,212],false,2)
-  level('bevel','小件与倒角',20,Math.min(240,fittings),[64,90,118],features.fittings===false,2)
+  group='Buildings and grounds'
+  level('facade','Buildings',34,mobile?300:far?600:550,mobile?[44,56,68]:[155,225,300],features.facades===false)
+  level('museum','Beaty gallery',60,300,[96,128,160])
+  const structure=level('structure','Structures',64,510,[226,296,366],false,2)
+  const fittings=level('fittings','Fixtures',36,Math.min(360,structure),[120,166,212],false,2)
+  level('bevel','Fine details',20,Math.min(240,fittings),[64,90,118],features.fittings===false,2)
 
-  group='Main Mall 红橡树'
-  const oak=level('oak','精细树冠',5,200,mobile?[11,18,25]:[75,108,142],!plants)
-  const mid=level('oakMid','中等树冠',oak+5,400,
+  group='Main Mall red oaks'
+  const oak=level('oak','Full crown',5,200,mobile?[11,18,25]:[75,108,142],!plants)
+  const mid=level('oakMid','Mid crown',oak+5,400,
     mobile?[oak*26/9,42,oak*48/21]:[oak*156/75,216,oak*282/142])
-  if (mobile) level('oakFar','简化树冠',mid+12,540,[oak*68/9,100,oak*100/21])
-  const wood=level('wood','高精枝干',0,Math.min(oak-3,mobile?20:90),mobile?[0,0,0]:[0,24,58],!plants)
+  if (mobile) level('oakFar','Far crown',mid+12,540,[oak*68/9,100,oak*100/21])
+  const wood=level('wood','Branches',0,Math.min(oak-3,mobile?20:90),mobile?[0,0,0]:[0,24,58],!plants)
   const distance=mobile?[0,wood,oak,mid,values.oakFar,horizon]:[0,wood,oak,mid,horizon]
   const widths=mobile?[0,1,2,4,9,22]:[0,5,10,18,22]
   const fade=widths.map((w,i)=>i===0?0:Math.min(w,(distance[i]-distance[i-1])*.45,
     i===distance.length-1?Infinity:(distance[i+1]-distance[i])*.45))
   values.oakProfile={distance,fade}
 
-  group='其他植被与景石'
-  level('tree','乔木精模',1,far?156:88,mobile?[38,50,61]:[32,42,52],!plants)
-  level('shrub','灌木精模',1,far?56:34,mobile?[14,19,24]:[12,16,20],!plants)
-  level('herb','草本精模',1,far?44:27,mobile?[9,12,15]:[8,10,13],!plants)
-  level('stone','景石精模',1,far?150:95,mobile?[27,36,45]:[23,30,38])
-  level('bed','花坛精模',2,64,mobile?[14,16,18]:[18,22,26],!plants)
-  level('grass','最密草层',.5,far?20:16,[4.6,5.1,5.6],features.grass===false,.1)
+  group='Other plants and rocks'
+  level('tree','Trees',1,far?156:88,mobile?[38,50,61]:[32,42,52],!plants)
+  level('shrub','Shrubs',1,far?56:34,mobile?[14,19,24]:[12,16,20],!plants)
+  level('herb','Herbs',1,far?44:27,mobile?[9,12,15]:[8,10,13],!plants)
+  level('stone','Rocks',1,far?150:95,mobile?[27,36,45]:[23,30,38])
+  level('bed','Flower beds',2,64,mobile?[14,16,18]:[18,22,26],!plants)
+  level('grass','Dense grass',.5,far?20:16,[4.6,5.1,5.6],features.grass===false,.1)
   values.grassScale=values.grass/(far?5.6:4.6)
   return {rows,values}
 }

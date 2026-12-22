@@ -10,13 +10,16 @@ import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
 import { levels } from './lod.js';
 import { createFountain } from './fountain.js';
+import { fountainJets, removeFountainSpray } from './fountain-jets.js';
 import { tagEntrances, entranceLight } from './entrances.js';
 import { boxwoodMap } from './boxwood-map.js';
+import { siteSurfaceMap, poolShader } from './pool-surface.js';
 import { plantSurfaces, shootMaterial, updateShoots } from './hedges.js';
 import { nightGlazing, separatePanels } from './glazing.js';
 import { roundCrowns } from './round-crowns.js';
 import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
+import { campusFlag, removeStaticFlag } from './campus-flag.js';
 
 // Each mesh contains its world-space coordinates, sRGB swatch and finish family.
 // Two of the facade scans also cover the smaller concrete slabs and cedar slats.
@@ -28,7 +31,7 @@ async function siteMaterial(renderer, reflection, fountain) {
     texture('base0'), texture('base2'), texture('normal0'), texture('normal2'),
     json('./finishes/scans.json'), paverWear(renderer)
   ]);
-  const now = { value:0 }, boxwood = {value:boxwoodMap()};
+  const now = { value:0 }, siteDetail = {value:siteSurfaceMap(boxwoodMap())};
   const material = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:.78 });
   material.userData.surfaceLight = 'paving';
   material.userData.atlasLight = true;
@@ -36,7 +39,7 @@ async function siteMaterial(renderer, reflection, fountain) {
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, fountain.uniforms, {
-      stone, wood, stoneN, woodN, paverWear:{value:wear}, seconds:now, boxwood, evening:reflection.evening,
+      stone, wood, stoneN, woodN, paverWear:{value:wear}, seconds:now, siteDetail, evening:reflection.evening,
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       ...reflection.uniforms
     });
@@ -58,7 +61,8 @@ async function siteMaterial(renderer, reflection, fountain) {
       `);
     decodePosition(shader);
     shader.fragmentShader = vary + `
-      uniform sampler2D stone, wood, stoneN, woodN, boxwood;
+      uniform sampler2D stone, wood, stoneN, woodN;
+      uniform highp sampler2DArray siteDetail;
       uniform float evening;
       ${entranceLight}
       ${nightGlazing}
@@ -67,12 +71,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       ${paverShader}
       ${bakedReflections?'':'uniform sampler2D basinMap; uniform mat4 basinView;'}
       uniform float basinHeight, basinWeight;
-      vec2 fountainRing(vec2 delta, float phase) {
-        float radius = length(delta);
-        float angle = radius*28.5 - seconds*8.2 + phase;
-        return delta/max(.05,radius) * (.036*cos(angle)+.014*cos(angle*1.74)) *
-               (1.-smoothstep(.12,1.95,radius));
-      }
+      ${poolShader}
       ` + shader.fragmentShader.replace('#include <clipping_planes_fragment>', `
       #include <clipping_planes_fragment>
       // Each tile is an additive layer. Fade only its outermost sliver in
@@ -95,7 +94,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         vec3 T = axis.x > max(axis.y,axis.z) ? vec3(0.,0.,1.) : vec3(1.,0.,0.);
         vec3 B = axis.y >= max(axis.x,axis.z) ? vec3(0.,0.,1.) : vec3(0.,1.,0.);
         vec2 uv = vec2(dot(vSite,T),dot(vSite,B))/.64;
-        vec4 leaf = texture2D(boxwood,uv);
+        vec4 leaf = texture(siteDetail,vec3(uv,0.));
         float growth = leaf.a;
         vec2 slope = (leaf.rg*2.-1.)*.84;
         vec3 bend = mat3(viewMatrix)*(T*slope.x+B*slope.y);
@@ -112,23 +111,14 @@ async function siteMaterial(renderer, reflection, fountain) {
         normal=normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
         roughnessFactor=.96;
       } else if (finishId == 6) {
-        // Short wind ripples in metres, projected into the camera's normal basis.
-        vec2 p = vSite.xz;
-        float wave = dot(p,vec2(9.4,4.9))-seconds*4.1;
-        float chop = dot(p,vec2(-7.8,22.7))-seconds*6.8+.35*sin(wave);
-        vec2 slope = vec2(.016,.008)*cos(wave) + vec2(-.004,.012)*cos(chop);
-        if (inBasin) {
-          // Concentric ripples originate at the measured jet centres.
-          slope = slope*.59 + fountainRing(p-vec2(30.842,-43.122),.4)
-                            + fountainRing(p-vec2(29.631,-45.400),1.7)
-                            + fountainRing(p-vec2(28.410,-47.696),3.2);
-          normal = mix(mat3(viewMatrix)*vec3(0.,1.,0.),normal,.16);
-        }
+        vec2 slope;
+        poolSurface(vSite,inBasin,cameraPosition-vSite,diffuseColor.rgb,slope,roughnessFactor);
+        if (inBasin) normal = mat3(viewMatrix)*vec3(0.,1.,0.);
         normal = normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
-        roughnessFactor = .085;
-        diffuseColor.rgb *= .7;
+        metalnessFactor = 0.;
       } else if (finishId == 7) {
-        float foam = .5+.5*sin(dot(vSite,vec3(13.2,48.,19.))+seconds*25.);
+        vec2 spray=currentAt(spillUv(vSite)*.56+vec2(.017,-.042)*seconds,1.).rg;
+        float foam = smoothstep(-.42,.42,spray.x+spray.y);
         diffuseColor.rgb = mix(vec3(.09,.18,.21),vec3(.69,.82,.84),foam);
         roughnessFactor = .12+.15*foam;
       } else if (finishId == 1) {
@@ -193,8 +183,13 @@ async function siteMaterial(renderer, reflection, fountain) {
         vec3 V = normalize(vViewPosition);
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
         float grazing = clamp(1.-abs(dot(V,normal)),0.,1.);
-        if (hasReflection>0. ${bakedReflections || !features.water?'&& !inBasin':''}) {
-          outgoingLight = mix(outgoingLight,localEnvironment(R,1.,outgoingLight),.11+.73*pow(grazing,4.));
+        float fresnel=.0204+.9796*pow(grazing,5.);
+        // Water's F0 is about half the standard material's dielectric F0.
+        vec3 sunGlint=reflectedLight.directSpecular*.51;
+        outgoingLight=totalDiffuse+sunGlint+reflectedLight.indirectSpecular*.51;
+        if (!inBasin && hasReflection>0. && ${features.water?'true':'false'}) {
+          vec3 reflected=localEnvironment(R,1.32,vec3(0.));
+          outgoingLight=mix(outgoingLight,totalDiffuse*(1.-fresnel)+sunGlint,hasReflection)+reflected*fresnel;
         }
         if (inBasin && basinWeight>0.) {
           ${bakedReflections ? `
@@ -204,7 +199,7 @@ async function siteMaterial(renderer, reflection, fountain) {
           vec3 offset = vec3(vSite.x-29.683,0.,vSite.z+45.451);
           vec3 ray = normalize(vec3(R.x,max(R.y,.01),R.z) +
                                offset*((1.-smoothstep(.15,.65,R.y))/30.));
-          vec3 mirrored = panoramaRadiance(ray,.7);
+          vec3 mirrored = panoramaRadiance(ray,1.28);
           float fade = 1.;
           ` : `
           // Project a world point through the previous reflected view. Bending
@@ -216,15 +211,16 @@ async function siteMaterial(renderer, reflection, fountain) {
           vec2 uv = .5+.5*q.xy/max(.001,q.w);
           vec2 edge = min(uv,1.-uv);
           float fade = smoothstep(.0,.055,min(edge.x,edge.y));
-          vec3 mirrored = textureLod(basinMap,uv,.7).rgb;
+          vec3 mirrored = textureLod(basinMap,uv,1.11).rgb;
           `}
-          float fresnel = .021+.979*pow(grazing,5.);
-          vec3 surface = mix(totalDiffuse,mirrored,fresnel) + reflectedLight.directSpecular;
+          vec3 surface = mix(totalDiffuse,mirrored,fresnel) + sunGlint;
           outgoingLight = mix(outgoingLight,surface,fade*basinWeight);
         }
       }
       #include <opaque_fragment>`);
   };
+  // Building courtyard pools reuse the same program, probe and wave map.
+  reflection.siteMaterial = material;
   return material;
 }
 
@@ -388,13 +384,8 @@ function configure(tile,high) {
 function siteGeometry(data,tile,options) {
   const g = geometry(data);
   if (options) options.count = g.attributes.position.count;
-  if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
-  roundCrowns(g,options && (map=>{
-    // Keep one bit per original corner, not the entire temporary Int32 map.
-    const removed = options.removed = new Uint8Array(Math.ceil(options.count/8));
-    for (let i=0; i<options.count; i++) if (map[i]<0) removed[i>>3] |= 1<<(i&7);
-  }));
-  const shrubs=plantSurfaces(g);
+  // Paving intervals refer to original exported vertices. Apply them before
+  // removing old spray, cloth and crown vertices from the same packet.
   const ranges=tile.paving;
   const ink=g.attributes.finish;
   if (ranges && ranges[0]===ink.count) {
@@ -404,6 +395,15 @@ function siteGeometry(data,tile,options) {
       for (;v<end;v++) ink.array[4*v+3]=11;
     }
   }
+  const sprayRemoved=removeFountainSpray(g,tile);
+  const flagRemoved=removeStaticFlag(g,tile);
+  if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
+  roundCrowns(g,options && (map=>{
+    // Keep one bit per original corner, not the entire temporary Int32 map.
+    const removed = options.removed = new Uint8Array(Math.ceil(options.count/8));
+    for (let i=0; i<options.count; i++) if (map[i]<0) removed[i>>3] |= 1<<(i&7);
+  }),flagRemoved || sprayRemoved);
+  const shrubs=plantSurfaces(g);
   paverEdges(g);
   mapReceivers(g,tile);
   const clear = tagEntrances(g) ? separatePanels(g) : 0;
@@ -563,13 +563,16 @@ function collisions(active) {
   };
 }
 
+
 export async function createProps(scene,renderer,reflection,attach) {
   const views=mobile ? mobilePropViews(scene.children.find(o=>o.isSunLight)) : null;
   const shoots=shootMaterial();
   attach(shoots);
   const fountain = createFountain(scene,renderer);
+  const updateJets = fountainJets(scene);
+  const updateFlag = campusFlag(scene);
   const [rows, cells, heights, material, paving] = await Promise.all([
-    json('./props/index.json?v=barber'), json('./props/cells/index.json?v=barber'), json('./props/cells/heights.json?v=barber'),
+    json('./props/index.json?v=terrace'), json('./props/cells/index.json?v=terrace'), json('./props/cells/heights.json?v=terrace'),
     siteMaterial(renderer,reflection,fountain),
     unpack('./props/paving.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer)))
   ]);
@@ -593,7 +596,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     const key = tier+'_'+i+'_'+j;
     const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
-    const version = '?v=barber';
+    const version = '?v=terrace';
     parent.parts = parts.map(([left,top,right,bottom],id) => ({
       tier,left,top,right,bottom,parent,span:tier===2 ? 0 : heights[heightIndex++],
       // The packer splits at triangle quantiles. Estimate before the
@@ -604,9 +607,11 @@ export async function createProps(scene,renderer,reflection,attach) {
     }));
     return parent;
   });
-  if (heightIndex!==heights.length) throw new Error('街景分块与投影高度不匹配');
+  if (heightIndex!==heights.length) throw new Error('Prop tiles do not match the shadow height data');
   const resident = new Set(), nearby = new Set();
-  function reflect(camera,high,gold,defer) {
+  function reflect(camera,high,gold,defer,warm=false) {
+    updateJets(camera,warm);
+    updateFlag(camera,warm);
     // A prefetched or retained tile can sit entirely beyond the last visible
     // fragment. Don't upload it or submit its triangles for the mirror, cube
     // probe or main camera until at least one corner is within range.
@@ -722,7 +727,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       load(tile,tile.priority).then(added=>{
         if (added) dirty=true;
       },error=>{
-        if (!tile.retryAt) console.warn('街景载入稍后重试',tile.url,error);
+        if (!tile.retryAt) console.warn('Could not load the prop tile. Retrying later.',tile.url,error);
         tile.retryAt=performance.now()+15000;
       }).finally(()=>{
         running--;

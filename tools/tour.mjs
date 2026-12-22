@@ -91,7 +91,11 @@ try {
     await page.mouse.up();
     assert(await page.evaluate(()=>Math.abs(window.campus.view.yaw-window.campus.places[2].yaw)>.4));
     await page.keyboard.press('m');
-    await page.fill('#search','喷泉');
+    // The translated alias should still find the English destination.
+    await page.fill('#search',await page.evaluate(()=>campus.places[1].zh));
+    assert.equal(await page.textContent('#destinations button:first-child small'),'Buck Fountain');
+    assert.doesNotMatch(await page.innerText('#destinations'),/\p{Script=Han}/u);
+    await page.fill('#search','Fountain');
     await page.keyboard.press('Enter');
     await ready();
     await capture('fountain');

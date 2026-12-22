@@ -44,7 +44,7 @@ export function createHorizon(scene) {
     side:T.BackSide, depthWrite:false, blending:T.CustomBlending,
     blendSrc:T.SrcAlphaFactor, blendDst:T.OneMinusSrcAlphaFactor, blendSrcAlpha:T.OneFactor,
     uniforms: {
-      profile:{value:ridgelines()}, dusk:{value:0}, night:{value:0},
+      profile:{value:ridgelines()}, dusk:{value:0}, night:{value:0}, tide:{value:0},
       haze:{value:scene.fog.color}, observer:{value:new T.Vector3()},
     },
     vertexShader:`
@@ -58,7 +58,7 @@ export function createHorizon(scene) {
     fragmentShader:`
       varying vec3 ray;
       uniform vec3 haze, observer;
-      uniform float dusk, night;
+      uniform float dusk, night, tide;
       uniform sampler2D profile;
 
       // A few discontinuous rows of tiny North Shore lights. Use angular
@@ -94,10 +94,11 @@ export function createHorizon(scene) {
           // Continue the surveyed ocean between the last tiles and the
           // opposite shore. Match the scene fog at the streaming boundary.
           float surf = .50+.50*smoothstep(.0,.09,shore-elevation);
-          float ripple = texture2D(profile,vec2(u*.09+elevation*3.6,.5)).a;
+          float wake = texture2D(profile,vec2(.13+u*.16-elevation*.72+tide,.5)).a;
+          float ripple = texture2D(profile,vec2(.63+u*.09+elevation*3.6+.0013*wake-tide,.5)).a;
           vec3 water = mix(vec3(.205,.337,.46),vec3(.39,.368,.343),dusk);
           if (night>0.) water = vec3(.006,.012,.024);
-          col = mix(water*(.94+.12*ripple),haze,surf);
+          col = mix(water*(.935+.083*ripple+.047*wake),haze,surf);
           alpha *= 1.-smoothstep(.15,.264,-elevation);
         } else {
           vec3 crest = texture2D(profile,vec2(t,.5)).rgb*.135;
@@ -138,7 +139,7 @@ export function createHorizon(scene) {
             col += settlement(t,rise-band,blur,district*.53,37.37);
             col += settlement(t,rise-band*1.65,blur,district*.21,119.68);
           } else {
-            float ripple = texture2D(profile,vec2(t+rise*.81,.5)).a;
+            float ripple = texture2D(profile,vec2(t+rise*.81+tide,.5)).a;
             col += settlement(t,0.,blur,district*.7,0.)*
                    (.06+.20*ripple)*exp2(rise*225.);
           }
@@ -156,6 +157,7 @@ export function createHorizon(scene) {
   scene.add(horizon);
   return {
     update(position,light) {
+      material.uniforms.tide.value = Math.sin(performance.now()*.00055)*.0013;
       material.uniforms.observer.value.copy(position);
       material.uniforms.dusk.value = light==='gold' ? 1 : 0;
       material.uniforms.night.value = light==='night' ? 1 : 0;

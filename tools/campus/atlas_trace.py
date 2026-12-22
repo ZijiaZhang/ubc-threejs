@@ -5,7 +5,6 @@ The ten returned float32 channels are sky access and three linear RGBs in
 sun, gold, night order. Filter before clamping and square-root encoding.
 """
 from concurrent.futures import ThreadPoolExecutor
-import json
 import operator
 
 import numpy as np
@@ -21,31 +20,30 @@ else:
     from transport import DiffuseTransport
 
 
-def _museum():
-    # The interior has its own compact vertex stream, in addition to the
-    # opaque BETY exterior already present in the building inventory.
+def _surveyed(kind):
     if __package__:
-        from .atlas_meshes import list_meshes, read_mesh_rgb
+        from .atlas_meshes import list_meshes, read_occluders
     else:
-        from atlas_meshes import list_meshes, read_mesh_rgb
+        from atlas_meshes import list_meshes, read_occluders
     for row in list_meshes():
-        if row['kind'] == 'museum' and row['id'] != 'beaty/Glazing':
-            xyz, faces, _, colors = read_mesh_rgb(row)
-            yield xyz, faces, colors
+        if row['kind'] == kind and row['id'] != 'beaty/Glazing':
+            xyz, faces, colors = read_occluders(row)
+            if len(faces):
+                yield xyz, faces, colors
 
 
 def _world():
     """All building and prop faces, including separately streamed detail."""
     b.log('Atlas: ground and full building meshes')
-    yield from b.terrain()
-    for item in json.loads((b.RAW/'buildings/index.json').read_bytes()):
-        p, f, c = b.opaque_building(item, detailed=True)
-        yield p + np.float32(item['origin']), f, c
+    # Trace the same graded landings and recessed lawn edges as the atlas
+    # receivers. The raw .ubg surface can sit above them, blocking the sky.
+    # The split cells replace all parent tiles, never overlap them.
+    yield from _surveyed('ground')
+    yield from _surveyed('building')
     b.log('Atlas: prop tiers 0, 1, 2 and museum')
-    folder = b.RAW/'props'
-    for tier, i, j, *_ in json.loads((folder/'index.json').read_bytes()):
-        yield b.unpack(folder/f'{tier}_{i}_{j}.bin', props=True)
-    yield from _museum()
+    yield from _surveyed('prop')
+    # The interior is separate from the opaque BETY exterior.
+    yield from _surveyed('museum')
     sites, roots, proxies = oaks.planting(b.RAW/'trees')
     b.log('Atlas: Main Mall oaks', len(sites), 'other tree crowns', len(proxies))
     yield from oaks.mall_meshes(sites, roots)

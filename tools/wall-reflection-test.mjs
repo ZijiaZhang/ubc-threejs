@@ -22,7 +22,7 @@ try {
   page.on('pageerror',e=>errors.push(e.message))
   page.on('crash',()=>errors.push('Context crashed'))
   page.on('console',m=>{
-    if (m.type()==='error'||/区域反射|WebGL.*INVALID/.test(m.text())) errors.push(m.text().slice(0,600))
+    if (m.type()==='error'||/Using regional reflections|WebGL.*INVALID/.test(m.text())) errors.push(m.text().slice(0,600))
   })
   page.on('response',r=>{
     if(r.url().includes('/finishes/walls/')) {

@@ -2,9 +2,9 @@ import * as T from 'three'
 import { reflectionShader } from './reflections.js'
 import { json, unpack } from './assets.js'
 import { mobile } from './device.js'
+import { features } from './features.js'
 import { levels } from './lod.js'
 import { registerAtlas } from './atlas-uv.js'
-import { atlasUniforms, atlasFragment, atlasVertex } from './atlas-light.js'
 
 const root='./beaty/'
 const pivot=new T.Vector3(193.6621117,93.106,379.1004846)
@@ -13,7 +13,7 @@ const cos=.88294759,sin=.46947156
 function geometry(record,buffer,units) {
   const count=record.vertices, length=3*record.triangles
   const data=new Uint8Array(buffer)
-  if(data.length!==14*count+3*length) throw Error('博物馆分块尺寸不符')
+  if(data.length!==14*count+3*length) throw Error('Unexpected museum mesh size: '+record.file)
   let cursor=0
   function restore(target,offset,stride,n,mul) {
     let value=0
@@ -41,12 +41,37 @@ function geometry(record,buffer,units) {
   g.setAttribute('normal',new T.BufferAttribute(normal,3,true))
   g.setAttribute('finish',new T.BufferAttribute(tint,4,true))
   g.setIndex(new T.BufferAttribute(index,1))
+  let start=0
+  for(const [slot,[,size]] of record.groups.entries()) {
+    g.addGroup(start,size,slot)
+    start+=size
+  }
   g.computeBoundingSphere()
   if(mobile) {
     for(const attribute of [g.index,...Object.values(g.attributes)])
       attribute.onUpload(function(){this.array=null})
   }
   return g
+}
+
+// pack_vertex_light.py combines the atlas seam copies in linear light.
+// VGI1: magic, vertex and triangle counts, source digest, then three blocks
+// of RGBA8 in mesh order. Only one normalized attribute is resident on GPU.
+function vertexLight(g,packet) {
+  const n=g.attributes.position.count, bytes=4*n
+  const header=new DataView(packet)
+  if(packet.byteLength!==44+3*bytes || header.getUint32(0)!==0x56474931 ||
+     header.getUint32(4,true)!==n || header.getUint32(8,true)*3!==g.index.count)
+    throw Error('Lighting does not match the museum mesh')
+  const views=[0,1,2].map(i=>new Uint8Array(packet,44+i*bytes,bytes))
+  const attr=new T.BufferAttribute(views[0],4,true)
+  g.setAttribute('bakedLight',attr)
+  return key=>{
+    const view=views[key==='night'?2:key==='gold'?1:0]
+    if(attr.array===view)return
+    attr.array=view
+    attr.needsUpdate=true
+  }
 }
 
 // Two storeys, four strongest local luminaires per square metre. Entries are
@@ -77,42 +102,13 @@ function lighting(lights) {
   return {wash:{value:wash},falloff:{value:range},cells:{value:grid}}
 }
 
-const vertexShader=/* glsl */ `
-  #include <fog_pars_vertex>
-  attribute vec4 finish;
-  #ifdef LIGHT_COUNT
-    attribute vec3 atlasUV;
-    varying highp vec3 vAtlasUV;
-    flat varying highp float vAtlasBase;
-  #endif
+const exhibitPars=/* glsl */ `
   varying vec4 tint;
-  varying vec3 point,face,eye;
-  void main(){
-    tint=finish;
-    #ifdef LIGHT_COUNT
-      ${atlasVertex}
-    #endif
-    point=position;
-    face=normal;
-    eye=cameraPosition-(modelMatrix*vec4(position,1.)).xyz;
-    vec4 mvPosition=modelViewMatrix*vec4(position,1.);
-    gl_Position=projectionMatrix*mvPosition;
-    #include <fog_vertex>
-  }
-`
-
-const fragmentShader=/* glsl */ `
-  #include <fog_pars_fragment>
-  varying vec4 tint;
-  varying vec3 point,face,eye;
-  uniform float sunset,night;
-  ${reflectionShader}
-  #ifdef LIGHT_COUNT
-    ${atlasFragment}
-    uniform highp sampler2D cells;
-    uniform vec4 wash[LIGHT_COUNT];
-    uniform float falloff[LIGHT_COUNT];
-  #endif
+  varying vec3 point;
+  uniform float night;
+  uniform highp sampler2D cells;
+  uniform vec4 wash[LIGHT_COUNT];
+  uniform float falloff[LIGHT_COUNT];
   #ifdef BONE
     // Sample in object space so the fine speckle follows the curved ribs.
     // Fade each octave once its period approaches a screen pixel.
@@ -132,78 +128,132 @@ const fragmentShader=/* glsl */ `
       return (mix(mix(a,b,t.y),mix(c,d,t.y),t.z)-.5)*(1.-smoothstep(.3,1.,footprint));
     }
   #endif
-  vec3 reflection(vec3 ray,float blur) {
-    vec3 sky=mix(vec3(.30,.46,.70),vec3(.58,.36,.21),sunset);
-    vec3 fallback=mix(vec3(.065,.055,.043),sky,smoothstep(-.16,.23,ray.y))*(1.-.94*night);
-    return localEnvironment(ray,blur,fallback);
+  vec3 ceilingLight(vec3 n,vec3 v,vec3 albedo,float access) {
+    ivec2 cell=ivec2(floor(point.xz+vec2(10.,36.)));
+    if(point.y< -1.05)cell.y+=96;
+    ivec4 lamps=ivec4(texelFetch(cells,cell,0)*255.+.5);
+    float lit=0.,spec=0.;
+    #ifdef ALLOY
+      const float gloss=55.,strength=.34;
+    #else
+      const float gloss=22.,strength=.047;
+    #endif
+    for(int i=0;i<4;i++) {
+      int id=lamps[i];
+      vec4 source=wash[id];
+      vec3 delta=source.xyz-point;
+      float d2=max(.0001,dot(delta,delta));
+      vec3 l=delta*inversesqrt(d2);
+      float cut=max(0.,1.-d2*falloff[id]);
+      float light=source.w*cut*cut/(d2+1.25);
+      float nl=max(0.,dot(n,l));
+      lit+=light*(.14+.86*nl);
+      vec3 h=l+v;
+      h*=inversesqrt(max(1.e-10,dot(h,h)));
+      spec+=light*nl*pow(max(0.,dot(n,h)),gloss);
+    }
+    vec3 warm=vec3(1.,.755,.562)*(1.-.32*night);
+    return warm*access*(lit*albedo+strength*spec);
   }
-  void main(){
-    vec3 n=normalize(face)*(gl_FrontFacing?1.:-1.);
-    vec3 v=normalize(eye);
-    vec3 color=sRGBTransferEOTF(tint).rgb;
-    float alpha=1.;
-    #if defined(GLASS) || defined(PROXY)
-      float fresnel=pow(1.-clamp(dot(v,n),0.,1.),5.);
-      vec3 env=reflection(reflect(-v,n),1.2);
-      #ifdef PROXY
-        color=mix(mix(vec3(.023,.035,.045),vec3(.087,.062,.046),sunset),vec3(.115,.078,.044),night)+.22*env;
-      #else
-        color=mix(color*.11,env,.61+.38*fresnel);
-        alpha=mix(.105,.81,fresnel);
-      #endif
-    #elif defined(LAMP)
-      color*=3.6-1.75*night;
-    #elif defined(LIGHT_COUNT)
-      // The upper gallery uses daylight from the long glazed walls. The
-      // subterranean collection floor is lit by the imported ceiling grid.
-      float gallery=smoothstep(-2.2,.5,point.y);
-      vec3 day=mix(vec3(.34,.40,.49),vec3(.48,.29,.18),sunset);
-      vec3 sky=mix(day,vec3(.013,.021,.047),night);
-      float access=.24+.76*tint.a;
+`
+
+// The same standard shader as the campus handles the sun, shadow cascades,
+// sky, probes and baked surface pages. Only the local fixtures need extra
+// lighting. The exhibit axes are world-aligned, translated by the group.
+function exhibit(type,shared,lighting) {
+  const alloy=type==='Alloy'
+  const surface=new T.MeshStandardMaterial({
+    name:'Beaty '+type,side:T.DoubleSide,
+    roughness:alloy ? .38 : type==='Bone' ? .72 : .79,metalness:alloy ? .31 : 0
+  })
+  surface.userData.atlasLight=type!=='Bone'
+  surface.defines[type.toUpperCase()]=1
+  surface.defines.LIGHT_COUNT=lighting.wash.value.length
+  // gpu-museum reads the same light grid and time controls on conversion.
+  surface.uniforms={...shared,...lighting}
+  surface.onBeforeCompile=function(shader) {
+    Object.assign(shader.uniforms,this.uniforms)
+    shader.vertexShader=/* glsl */ `
+      attribute vec4 finish;
+      varying vec4 tint;
+      varying vec3 point;
+    `+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      tint=finish;
+      point=position;
+    `)
+    shader.fragmentShader=exhibitPars+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      diffuseColor.rgb*=sRGBTransferEOTF(tint).rgb;
       #ifdef BONE
         float footprint=length(fwidth(point));
         float patina=.27*mottling(point*13.,13.*footprint)+.17*mottling(point*66.,66.*footprint)
                     +.26*mottling(point*340.,340.*footprint);
-        color*=1.+patina*vec3(.67,.9,1.15);
-        access=.43+.57*tint.a;
-      #endif
-      vec3 ambient=vec3(.156,.131,.107)+gallery*sky*(.68+.3*n.y+.27*abs(dot(n,vec3(-.883,0.,.469))));
-      // The scan supplies local occlusion until the indirect light arrives.
-      // Retain the actual ceiling lights, even in the underground gallery.
-      vec4 incident;
-      float blend=sampleAtlas(length(eye),incident);
-      ambient=mix(ambient*access,(.08+.92*incident.a)*gallery*sky+.25*incident.rgb*incident.rgb*atlasBounce,blend);
-      ivec2 cell=ivec2(floor(point.xz+vec2(10.,36.)));
-      if(point.y< -1.05)cell.y+=96;
-      ivec4 lamps=ivec4(texelFetch(cells,cell,0)*255.+.5);
-      float diffuse=0.,spec=0.;
-      #ifdef ALLOY
-        const float gloss=55.;
+        diffuseColor.rgb*=1.+patina*vec3(.67,.9,1.15);
+        float localAccess=.43+.57*tint.a;
       #else
-        const float gloss=22.;
+        float localAccess=.24+.76*tint.a;
       #endif
-      for(int i=0;i<4;i++) {
-        int id=lamps[i];
-        vec4 source=wash[id];
-        vec3 delta=source.xyz-point;
-        float d2=max(.0001,dot(delta,delta));
-        vec3 l=delta*inversesqrt(d2);
-        float cut=max(0.,1.-d2*falloff[id]);
-        float light=source.w*cut*cut/(d2+1.25);
-        float nl=max(0.,dot(n,l));
-        diffuse+=light*(.14+.86*nl);
-        vec3 h=normalize(l+v);
-        spec+=light*nl*pow(max(0.,dot(n,h)),gloss);
-      }
-      vec3 warm=vec3(1.,.755,.562)*(1.-.32*night);
-      vec3 reflected=warm*spec;
-      #ifdef ALLOY
-        reflected=.34*reflected+.23*reflection(reflect(-v,n),3.)*color;
-        color*=.69;
+    `).replace('#include <lights_fragment_end>',`
+      #ifndef USE_SHADOWMAP
+        // Without a roof depth test an unshadowed sun reaches the basement.
+        reflectedLight.directDiffuse=vec3(0.);
+        reflectedLight.directSpecular=vec3(0.);
+      #endif
+      // Occlude fill and sky before the campus shader adds the baked bounce.
+      // The latter already accounts for the geometry around each texel.
+      irradiance*=localAccess;
+      iblIrradiance*=localAccess;
+      radiance*=mix(1.,localAccess,.48);
+      vec3 exhibitNormal=(vec4(normal,0.)*viewMatrix).xyz;
+      vec3 exhibitView=normalize((vec4(vViewPosition,0.)*viewMatrix).xyz);
+      totalEmissiveRadiance+=ceilingLight(exhibitNormal,exhibitView,material.diffuseColor,localAccess);
+      #include <lights_fragment_end>
+    `)
+  }
+  return surface
+}
+
+const vertexShader=/* glsl */ `
+  #include <fog_pars_vertex>
+  attribute vec4 finish;
+  varying vec4 tint;
+  varying vec3 face,eye;
+  void main(){
+    tint=finish;
+    face=normal;
+    eye=cameraPosition-(modelMatrix*vec4(position,1.)).xyz;
+    vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+    gl_Position=projectionMatrix*mvPosition;
+    #include <fog_vertex>
+  }
+`
+
+const fragmentShader=/* glsl */ `
+  #include <fog_pars_fragment>
+  varying vec4 tint;
+  varying vec3 face,eye;
+  uniform float sunset,night;
+  ${reflectionShader}
+  void main(){
+    vec3 color=sRGBTransferEOTF(tint).rgb;
+    float alpha=1.;
+    #ifdef LAMP
+      color*=3.6-1.75*night;
+    #else
+      vec3 n=normalize(face)*(gl_FrontFacing?1.:-1.);
+      vec3 v=normalize(eye);
+      vec3 ray=reflect(-v,n);
+      vec3 sky=mix(vec3(.30,.46,.70),vec3(.58,.36,.21),sunset);
+      vec3 fallback=mix(vec3(.065,.055,.043),sky,smoothstep(-.16,.23,ray.y))*(1.-.94*night);
+      vec3 env=localEnvironment(ray,1.2,fallback);
+      #ifdef PROXY
+        color=mix(mix(vec3(.023,.035,.045),vec3(.087,.062,.046),sunset),vec3(.115,.078,.044),night)+.22*env;
       #else
-        reflected*=.047;
+        float fresnel=pow(1.-clamp(dot(v,n),0.,1.),5.);
+        color=mix(color*.11,env,.61+.38*fresnel);
+        alpha=mix(.105,.81,fresnel);
       #endif
-      color=(ambient+warm*diffuse*access)*color+reflected*access;
     #endif
     gl_FragColor=vec4(color,alpha);
     #include <tonemapping_fragment>
@@ -213,20 +263,15 @@ const fragmentShader=/* glsl */ `
 `
 
 function material(type,shared,lighting) {
+  if(type==='Surface'||type==='Alloy'||type==='Bone')return exhibit(type,shared,lighting)
   const glass=type==='Glass'
   const defines={[type.toUpperCase()]:1}
-  if(type==='Surface'||type==='Alloy'||type==='Bone')defines.LIGHT_COUNT=lighting.wash.value.length
-  const surface=new T.ShaderMaterial({
+  return new T.ShaderMaterial({
     name:'Beaty '+type, vertexShader,fragmentShader,defines,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),...shared,...lighting},
     side:glass?T.FrontSide:T.DoubleSide,fog:true,
     transparent:glass,depthWrite:!glass,
   })
-  if(defines.LIGHT_COUNT) {
-    Object.assign(surface.uniforms,atlasUniforms)
-    surface.defaultAttributeValues.atlasUV=[0,0,0]
-  }
-  return surface
 }
 
 // Keep the four exterior panes present when only the shell LOD is resident.
@@ -259,10 +304,11 @@ export function createBeaty(scene,state,reflection) {
   group.visible=false
   scene.add(group,proxy)
   const materials=new Map()
-  let pending,lightingData
+  let pending,lightingData,selectLight
   function setSky(key) {
     shared.sunset.value=key==='gold'?1:0
     shared.night.value=key==='night'?1:0
+    selectLight?.(key)
   }
   setSky(state.light)
   function release() {
@@ -276,26 +322,43 @@ export function createBeaty(scene,state,reflection) {
     materials.clear()
     lightingData?.cells.value.dispose()
     lightingData=null
+    selectLight=null
   }
   async function load(priority) {
     const index=await json(root+'index.json',priority)
-    const packets=await Promise.all(index.meshes.map(mesh=>unpack(root+mesh.file,priority)))
+    const fallback=error=>console.warn('Using campus probes for the whale skeleton',error)
+    const [packets,baked]=await Promise.all([
+      Promise.all(index.meshes.map(mesh=>unpack(root+mesh.file,priority))),
+      features.atlas ? unpack(root+'BonesLight.bin',priority).catch(fallback) : null,
+    ])
     group.position.fromArray(index.origin)
     lightingData=lighting(index.lights)
     for(const [i,record] of index.meshes.entries()) {
       const g=geometry(record,packets[i],index.units)
-      let start=0
-      const finishes=record.groups.map(([type,count],slot)=>{
+      if(record.name==='Bones' && baked) {
+        try {
+          selectLight=vertexLight(g,baked)
+          selectLight(state.light)
+        } catch(error) { fallback(error) }
+      }
+      const finishes=record.groups.map(([type])=>{
         if(record.name==='Bones' && type==='Surface')type='Bone'
         if(!materials.has(type))materials.set(type,material(type,shared,lightingData))
-        g.addGroup(start,count,slot)
-        start+=count
+        if(type==='Bone')materials.get(type).userData.vertexLight=g.hasAttribute('bakedLight')
         return materials.get(type)
       })
       const mesh=new T.Mesh(g,finishes)
-      // Glass and emissive fixtures never sample diffuse irradiance.
-      // Avoid evicting a gallery page just to shade an unused material.
-      if(finishes.some(surface=>surface.defines.LIGHT_COUNT)) {
+      // The exporter sorts glass last. A mixed mesh still casts its opaque
+      // groups. Restrict only the depth pass and leave the UV indices intact.
+      const glass=record.groups.findIndex(([type])=>type==='Glass')
+      mesh.castShadow=mesh.receiveShadow=glass!==0
+      if(glass>0) {
+        const opaque=g.groups[glass].start
+        mesh.onBeforeShadow=()=>g.setDrawRange(0,opaque)
+        mesh.onAfterShadow=()=>g.setDrawRange(0,Infinity)
+      }
+      // Glass, lamps and vertex-baked geometry never occupy atlas slots.
+      if(finishes.some(surface=>surface.userData.atlasLight)) {
         registerAtlas(mesh,'beaty/'+record.file.slice(0,-4),{
           restore:async()=>geometry(record,await unpack(root+record.file,2),index.units)
         })

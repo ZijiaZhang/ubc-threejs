@@ -13,6 +13,11 @@ import struct
 
 import numpy as np
 
+if __package__:
+    from .atlas_surfaces import building_faces, prop_faces, optical_palette
+else:
+    from atlas_surfaces import building_faces, prop_faces, optical_palette
+
 ROOT = Path(__file__).resolve().parents[2]
 PUBLIC = ROOT / 'public'
 
@@ -128,7 +133,9 @@ def _terrain(buf):
 def _grade_sedgewick(xyz, classes):
     """Match the in-place landing adjustment in src/sedgewick-grade.js."""
     x, _, z = xyz.T
-    ids = np.flatnonzero((x >= -75) & (x <= -46) & (z >= -46) & (z <= -16))
+    north = (x >= -75) & (x <= -46) & (z >= -46) & (z <= -16)
+    south = (x >= -43) & (x <= -20) & (z >= 5) & (z <= 32)
+    ids = np.flatnonzero(north | south)
     x, y, z = xyz[ids].astype('f8').T
     u = .88294759 * (x - 10.44009164) - .46947156 * (z + 55.54872128)
     v = -.46947156 * (x - 10.44009164) - .88294759 * (z + 55.54872128)
@@ -141,7 +148,13 @@ def _grade_sedgewick(xyz, classes):
          smooth((v-.75)/5.3) * smooth((22.2-v)/5.3))
     for a, b, r in ((-64.92976,19.90005,4.69), (-64.66566,2.59301,5.26061)):
         w *= smooth((np.hypot(u-a, v-b)-r+1.2)/.95)
+    # Upper landing at Stair C, between tree wells 605 and 74.
+    w += (smooth((u+78)/5) * smooth((-65.65-u)/.8) *
+          smooth((v+57)/5) * smooth((-34-v)/5))
     upper = classes[ids] == 17
+    core = (z > 0.) & upper & (w == 1.)
+    if np.any(core) and np.all(y[core] == 89.50):
+        w[z > 0.] = 0.  # New Blender export with the transitions already graded.
     curb = np.flatnonzero((classes[ids] == 20) & (w > 0.))
     bottom = {}
     for i in curb:
@@ -149,7 +162,8 @@ def _grade_sedgewick(xyz, classes):
         bottom[key] = min(bottom.get(key,np.inf), y[i])
     for i in curb:
         upper[i] = y[i] - bottom[x[i],z[i]] > .0075
-    target = 89.34 - .188*np.maximum(0., u+66.27) - np.where(upper, 0., .015)
+    level = np.where(z > 0., 89.50, 89.34 - .188*np.maximum(0., u+66.27))
+    target = level - np.where(upper, 0., .015)
     xyz[ids,1] = y + (target-y)*w
 
 
@@ -168,7 +182,8 @@ def _lawn_edges():
 
 def _shape_ground(row, xyz, classes):
     x0, z0, x1, z1 = row['box']
-    if x0 < -46 and x1 > -75 and z0 < -16 and z1 > -46:
+    if ((x0 < -46 and x1 > -75 and z0 < -16 and z1 > -46) or
+            (x0 < -20 and x1 > -43 and z0 < 32 and z1 > 5)):
         _grade_sedgewick(xyz, classes)
     # src/lawn-edge.js adds runtime-only corner and edge splits after the
     # packet's vertices. Keep original topology and adjust the shared prefix.
@@ -208,10 +223,9 @@ def _vegetation():
 
 
 def _static(xyz,faces,ink):
-    # Raw finish, before display-only high bits and clear panel partition.
-    # 6/7: water and moving spray. 8/10: foliage and boxwood. Keep 0x81.
+    # Foliage and boxwood cast shadows but do not receive a lightmap.
     key = ink.view('>u4').ravel().astype('u4')
-    skip = np.isin(ink[:,3]&15,[6,7,8,10])
+    skip = np.isin(ink[:,3]&15,[8,10])
     x,_,z = xyz.T
     skip |= (key==0x334c2600) & (((x > -174)&(x < -163)&(z > -228)&(z < -220)) |
                                 ((x>1447)&(x<1480)&(z>874)&(z<918)))
@@ -221,7 +235,7 @@ def _static(xyz,faces,ink):
     return ~(skip[a] | (planted[a] & (key[a]==key[b]) & (key[a]==key[c])))
 
 
-def _read(row,rgb):
+def _read(row,rgb,*,occluders=False):
     buf = _data(row)
     kind = row['kind']
     if kind=='museum':
@@ -242,13 +256,18 @@ def _read(row,rgb):
         return xyz,faces,mask,tint
     xyz,faces,ink = _vertex_tile(buf)
     if kind=='building':
+        mask = building_faces(row,xyz,faces,ink,buf)
         xyz += row['origin']
-        mask = np.ones(len(faces),bool)
     elif kind=='prop':
-        mask = _static(xyz,faces,ink)
+        mask = prop_faces(row,xyz,faces,ink)
+        if not occluders:
+            mask &= _static(xyz,faces,ink)
     else:
         raise ValueError(kind)
-    tint = ink[faces[:,0],:3] if rgb else None
+    if occluders:
+        tint = optical_palette(row,ink[faces[:,0]])
+    else:
+        tint = ink[faces[:,0],:3] if rgb else None
     return xyz,faces,mask,tint
 
 
@@ -260,3 +279,11 @@ def read_mesh(row):
 def read_mesh_rgb(row):
     """As read_mesh, with a fourth uint8 array of per-face sRGB swatches."""
     return _read(row,True)
+
+
+def read_occluders(row):
+    """Trace the original indexed faces without the receiver-only vegetation mask."""
+    xyz,faces,mask,colors = _read(row,True,occluders=True)
+    if not mask.all():
+        faces,colors = faces[mask],colors[mask]
+    return xyz,faces,colors

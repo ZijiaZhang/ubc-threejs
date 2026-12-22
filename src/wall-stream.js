@@ -65,14 +65,14 @@ export function wallStream(renderer,camera,uniforms) {
       if (ticket!==generation) return
       await map.image.decode()
       if (ticket!==generation) return
-      if (map.image.width!==512 || map.image.height!==256) throw Error('墙面反射分页尺寸错误')
+      if (map.image.width!==512 || map.image.height!==256) throw Error('Invalid wall reflection page dimensions')
       if (pages.size>=pageLimit) drop(pages.keys().next().value)
       pages.set(page,map)
       map=null
     } catch(error) {
       if (ticket===generation) {
         retry.set(page,performance.now()+30000)
-        console.warn('暂用区域反射',page,error)
+        console.warn('Using regional reflections',page,error)
       }
     } finally {
       if (map) {
@@ -171,7 +171,7 @@ export function wallStream(renderer,camera,uniforms) {
       pages.set(page,map)
       // With WebP lighting disabled there is no atlas tick to clear a
       // reservation. The local upload timer still limits the wall stream.
-      if (features.atlas) reserveAtlas('上传墙面反射')
+      if (features.atlas) reserveAtlas('Uploading wall reflections')
       nextUpload=now+(mobile?95:25)
       try {
         upload(map.image,wall,slot)
@@ -180,7 +180,7 @@ export function wallStream(renderer,camera,uniforms) {
       } catch(error) {
         retry.set(page,now+30000)
         drop(page)
-        console.warn('暂用区域反射',page,error)
+        console.warn('Using regional reflections',page,error)
       }
       return
     }

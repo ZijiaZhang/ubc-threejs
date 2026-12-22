@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { inView, unpack } from './assets.js'
 import { decodeTerrain } from './terrain-codec.js'
 import { boundTerrain } from './terrain-fallback.js'
-import { gradeSedgewick } from './sedgewick-grade.js'
+import { gradeSedgewick, touchesSedgewick } from './sedgewick-grade.js'
 import { edgeIndex, shapeLawn } from './lawn-edge.js'
 import { registerAtlas } from './atlas-uv.js'
 import { mobile } from './device.js'
@@ -306,7 +306,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       if (d > radius + 48) return // Completed after a jump.
       const data = decodeTerrain(bytes)
       if (mobile) bytes.transfer?.(0)
-      if (cell.x0 < -46 && cell.x1 > -75 && cell.z0 < -16 && cell.z1 > -46) gradeSedgewick(data,cell.name)
+      if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
       const options = shapeForAtlas(data, margins.get(cell.name))
       cell.mesh = meshFor(cell, data, material, options)
       if (mobile) cell.lastSeen=performance.now()

@@ -71,13 +71,25 @@ export function irradiance(scene, lighting, renderer) {
     const ground = m.userData.surfaceLight===true || paving;
     const fineGround = ground && features.groundLight;
     const wall = m.userData.facadeLight;
-    const charted = atlas && (ground || m.userData.atlasLight===true);
+    const vertexLight = m.userData.vertexLight===true;
+    const charted = !vertexLight && atlas && (ground || m.userData.atlasLight===true);
     if (charted) m.defaultAttributeValues={...m.defaultAttributeValues,atlasUV:[0,0,0]};
-    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'')+(charted?'-atlas':'');
+    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'')+(vertexLight?'-vertex':charted?'-atlas':'');
     m.onBeforeCompile = function(shader, renderer) {
       compile.call(this,shader,renderer);
       Object.assign(shader.uniforms,uniforms);
-      if (charted) {
+      if (vertexLight) {
+        // Decode the same radiance and sky mask as the atlas, but before
+        // interpolation. No second UV stream or probe lookup is needed.
+        shader.vertexShader=`
+          attribute vec4 bakedLight;
+          varying vec4 vBakedLight;
+        `+shader.vertexShader.replace('#include <begin_vertex>',`
+          #include <begin_vertex>
+          vBakedLight=vec4(.25*bakedLight.rgb*bakedLight.rgb,.08+.92*bakedLight.a);
+        `);
+        shader.fragmentShader='varying vec4 vBakedLight;\n'+shader.fragmentShader;
+      } else if (charted) {
         // Use a flat base so interpolation cannot change large page IDs.
         shader.vertexShader=`
           attribute vec3 atlasUV;
@@ -146,6 +158,10 @@ export function irradiance(scene, lighting, renderer) {
         {
           vec3 p = cameraPosition - (vec4(vViewPosition,0.) * viewMatrix).xyz;
           vec3 n = (vec4(geometryNormal,0.) * viewMatrix).xyz;
+          ${vertexLight ? `
+          float access=mix(1.,vBakedLight.a,bakeAmount);
+          vec3 indirect=vBakedLight.rgb*bakeAmount;
+          ` : `
           // Bias towards the exterior cell on walls. Offset fades along the
           // horizontal to keep bumpy paving from modulating the lookup.
           vec2 cellUV = (p.xz${paving?'':' + n.xz*(1.-abs(n.y))*1.5'} - campusGrid.xy)*campusGrid.zw;
@@ -203,6 +219,7 @@ export function irradiance(scene, lighting, renderer) {
               indirect=mix(indirect,receiver.rgb*receiver.rgb*.25*reach,weight);
             }
           ` : ''}
+          `}
           reflectedLight.indirectDiffuse *= access;
           reflectedLight.indirectSpecular *= mix(1.,access,.48);
           reflectedLight.indirectDiffuse += material.diffuseColor*campusBounce*indirect;

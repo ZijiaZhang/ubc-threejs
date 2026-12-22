@@ -405,12 +405,22 @@ function groundNode(source,hasMargin) {
       rough.assign(lower.mul(.17).add(.72))
       up.assign(fade(0,.52,verge).mul(2.18).add(.29))
     }).ElseIf(k.equal(18).or(k.equal(19)),()=>{
-      const uv = p.mul(.57)
-      const roll = detail(2,uv.add(time.mul(vec2(.021,.014))),dx.mul(.57),dy.mul(.57)).xy
-      const wind = detail(2,uv.mul(.63).sub(time.mul(vec2(.013,.018))),dx.mul(.36),dy.mul(.36)).xy
-      slope.assign(roll.add(wind).sub(1).mul(.13).add(sin(p.mul(2).add(time)).mul(.021)))
-      color.assign(select(k.equal(18),vec3(.024,.081,.076),vec3(.014,.058,.084)))
-      rough.assign(.16)
+      const sea=k.equal(19), scale=select(sea,.68,2.1)
+      const q=g.mul(scale), t=time.mul(select(sea,1,.78))
+      const phase=vec2(dot(q,vec2(2.18,1.06)),dot(q,vec2(3.14,-2.81)))
+        .sub(t.mul(vec2(3.93,5.23))).add(vec2(coarse,medium).mul(2.5))
+      const footprint=pixel.mul(scale)
+      const wave=sin(phase).mul(fade(vec2(.12,.055),vec2(.68,.38),vec2(footprint)))
+      const swell=vec2(.90,.438).mul(wave.x).add(vec2(.56,-.50).mul(wave.y))
+      const a=detail(2,q.mul(.24).add(vec2(-.087,.019).mul(t)),gx.mul(scale,.24),gy.mul(scale,.24)).xy
+      const b=detail(2,rotate(q).mul(.61).add(vec2(.023,-.142).mul(t)),
+        rotate(gx).mul(scale,.61),rotate(gy).mul(scale,.61)).xy
+      const small=fade(.016,.15,footprint)
+      const chop=a.sub(.5).add(unRotate(b.sub(.5)).mul(.61)).mul(small,select(sea,.165,.098))
+      slope.assign(unGarden(swell.mul(select(sea,.043,.017)).add(chop)))
+      color.assign(mix(select(sea,vec3(.009,.046,.072),vec3(.012,.057,.056)),
+        select(sea,vec3(.025,.103,.12),vec3(.052,.118,.084)),age.mul(.52).add(.19)))
+      rough.assign(select(sea,.147,.105).add(small.oneMinus().mul(.082)))
     }).Else(()=>{
       const uv = p.div(1.51), ax = dx.div(1.51), ay = dy.div(1.51)
       const tint = select(k.equal(9),vec3(1.82,1.84,1.66),vec3(.84,.78,.66))

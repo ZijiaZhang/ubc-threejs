@@ -53,11 +53,11 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 ## 比蒂生物多样性博物馆
 
-从[西侧玻璃幕墙](https://zijiazhang.github.io/ubc-threejs/?view=beaty-window)能看到悬挂的蓝鲸骨架。[正门](https://zijiazhang.github.io/ubc-threejs/?view=beaty-door)内侧第二道门略向左偏。沿玻璃走廊前往展厅另一端，绕过栏杆，沿折返坡道进入地下展厅。靠近博物馆时，可点「进入蓝鲸展厅」或按 **E**，在馆内同样可以回到门外。地图搜索「蓝鲸」或「地下展厅」可直达。
+从[西侧玻璃幕墙](https://zijiazhang.github.io/ubc-threejs/?view=beaty-window)能看到悬挂的蓝鲸骨架。[正门](https://zijiazhang.github.io/ubc-threejs/?view=beaty-door)内侧第二道门略向左偏。直接步行进出，沿玻璃走廊前往展厅另一端，绕过栏杆，沿折返坡道进入地下展厅。也可从地图直达。
 
 [蓝鲸展厅](https://zijiazhang.github.io/ubc-threejs/?view=beaty) · [地下展厅](https://zijiazhang.github.io/ubc-threejs/?view=beaty-gallery)
 
-展厅沿用 UE 校园工程中的 11 组模型，合计 664,124 个三角面，含蓝鲸骨架、标本柜、灯具和家具。网页靠近时加载约 2.25 MB 的内景，远离后释放。两种室外光照模式都使用独立的室内着色器。室内遮蔽按顶点预计算，照明取自 51 个灯位，每个位置最多计算四个主要光源。
+展厅沿用 UE 校园工程中的 11 组模型，合计 664,124 个三角面，含蓝鲸骨架、标本柜、灯具和家具。实体展品与校园共用太阳和间接光，保留 51 个灯位的局部照明。全校场景中按 5 厘米、12 样本、4 次反弹重算了馆内光照，鲸骨的 6 页光照按共用顶点合并，避免肋骨上的接缝。
 
 ## 室外材质与倒影
 
@@ -152,7 +152,9 @@ npm run dev
 - `npm run test:features` 验证细节开关、资源请求、调试面板、上次记录与重新载入。设置 `ENGINE=webkit` 可用桌面 WebKit 测试 iPhone 渲染路径。
 
 - `node tools/surface-test.mjs` 检查台阶、长椅、铺砖和入口灯四个机位，以及按时段加载的表面光照包。设置 `ENGINE=webkit` 可复查移动端。
-- `npm run test:museum` 验证馆内步行、折返坡道、上下楼层、玻璃反射过渡、快捷进出和卸载资源。支持 `ENGINE=webkit`。
+- `npm run test:museum` 验证步行进馆、折返坡道、上下楼层、玻璃反射过渡和卸载资源。支持 `ENGINE=webkit`。
+- `npm run test:presets`、`npm run test:loading` 和 `npm run test:turn` 分别检查三档画质、进度统计和触屏转向。
+- `python tools/campus/bake_sedgewick.py --verify-only` 在烘焙机上校验六块平台光照及两处原先被错误遮挡的铺砖。重新烘焙时，接收光照和投射阴影都读取修正后的分块网格。
 - `npm run test:taa` 固定相机和风，检查八个采样位置与连续 16 帧的明暗变化，同时检测画面细节。
 - `npm run test:ios` 使用桌面 Chrome 模拟 iPhone，检查连续触控转向、横竖屏切换、切换时段和强制中断后的恢复。另在 Main Mall、巴克喷泉、IKB 和 Beaty 停留并检查补载后的几何数据量，步行靠近喷泉复测铺装。设置 `ENGINE=webkit` 并安装 Playwright WebKit 后可用桌面 WebKit 复查转向、时段和地点切换。设备模拟无法复现系统内存限制。
 - `node tools/ios-budget-test.mjs` 统计巴克喷泉精细档首次进入、停留、旋转和切换两档时的 WebGL 分配量。设置 `MENU=1` 从菜单选择喷泉和精细画质，设置 `MAX_GL_MIB` 可对所有阶段的峰值设上限。统计包含纹理、顶点和索引缓冲、渲染缓冲，另列场景几何的 CPU 数组。默认帧缓冲、驱动开销、图片解码和浏览器进程内存不在统计范围内。

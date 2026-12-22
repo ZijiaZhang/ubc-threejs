@@ -16,7 +16,7 @@ let context
 // Mobile reads just the requested page with its original one-texel halo.
 // Never rescale or filter the source data during the crop.
 function pixels(image,x,y) {
-  if (image.width!==imageW || image.height!==imageH) throw Error('地面光照尺寸错误')
+  if (image.width!==imageW || image.height!==imageH) throw Error('Invalid ground lightmap dimensions')
   if (!context) {
     const canvas=document.createElement('canvas')
     canvas.width=mobile ? W+2 : imageW
@@ -77,7 +77,7 @@ export function groundDetail(key,tex,origin,copy,scratch) {
           }
         } finally {rgb.dispose();sky.dispose()}
       }).catch(error=>{
-        console.warn('暂用中距离地面光照',suffix,error)
+        console.warn('Temporarily using the mid-range ground lightmap',suffix,error)
       }).finally(()=>pending.delete(t.id))
     pending.set(t.id,job)
     return job

@@ -56,7 +56,7 @@ export function captured(kind) {
   if (holdCapture()) overlap++
   if (kind==='glass') glass++
   else water++
-  lastFrame=kind==='glass'?'玻璃反射':'水面倒影'
+  lastFrame=kind==='glass'?'Glass reflection':'Water reflection'
 }
 export function renderStats() {
   return {water,glass,glassMap,waterMap,overlap,pages,phase,lastFrame}

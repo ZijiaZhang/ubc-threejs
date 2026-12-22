@@ -5,7 +5,7 @@ import { readLod } from './lod.js'
 
 // Shared by the lightweight start menu and the in-world graphics controls.
 const modes = {
-  auto:'自动', off:'关闭', fxaa:'FXAA',
+  auto:'Auto', off:'Off', fxaa:'FXAA',
   ...(mobile ? {taa:'TAA'} : {smaa:'SMAA', taa:'TAA', 'taa-smaa':'TAA + SMAA'}),
 }
 const scales = ['auto','50','75','100','125','150','175','200']
@@ -13,9 +13,9 @@ const key='ubc-walk.display.v1'
 const iphone=mobile && /iPhone/.test(navigator.userAgent)
 
 export const periods = {
-  sun:   {icon:'sun',     label:'日间', time:'',      next:'gold'},
-  gold:  {icon:'evening', label:'傍晚', time:'20:15', next:'night'},
-  night: {icon:'night',   label:'夜晚', time:'22:30', next:'sun'},
+  sun:   {icon:'sun',     label:'Day', time:'',      next:'gold'},
+  gold:  {icon:'evening', label:'Sunset', time:'20:15', next:'night'},
+  night: {icon:'night',   label:'Night', time:'22:30', next:'sun'},
 }
 
 export function preferences(params) {
@@ -77,7 +77,7 @@ export function sizeFor(high,scale,limit=Infinity,renderer=engine) {
 export function displayInputs(aa,scale,size,onChange) {
   for (const [value,label] of Object.entries(modes)) aa.add(new Option(label,value))
   for (const value of scales)
-    scale.add(new Option(value==='auto'?'自动':value==='100'?'100% · 原生':value+'%',value))
+    scale.add(new Option(value==='auto'?'Auto':value==='100'?'100% · Native':value+'%',value))
   aa.onchange=scale.onchange=()=>onChange(aa.value,scale.value)
   return (settings,actual)=>{
     const rich=(settings.renderer??engine)!=='original' || settings.high
@@ -85,13 +85,13 @@ export function displayInputs(aa,scale,size,onChange) {
     const active=actual?.aa??displayMode(settings.aa,rich,true,settings.features?.post)
     aa.value=settings.aa
     scale.value=settings.scale
-    const text=active==='off'?'无抗锯齿':modes[active]
-    size.textContent=width+' × '+height+(limited?'（已达上限）':'')+'  ·  '+text
-    size.title=limited?'已达到像素预算或显卡尺寸上限':'实际渲染分辨率与抗锯齿模式'
+    const text=active==='off'?'AA off':modes[active]
+    size.textContent=width+' × '+height+(limited?' (capped)':'')+'  ·  '+text
+    size.title=limited?'Pixel budget or GPU size limit reached':'Actual resolution and anti-aliasing mode'
     const hint=aa.closest('.display').querySelector('.fallback')
     hint.hidden=settings.aa==='auto'||settings.aa===active
     hint.textContent=hint.hidden?'':(!rich && settings.aa.startsWith('taa') ?
-      'TAA 需精细画质，当前使用 '+text : settings.features?.post===false && settings.aa.startsWith('taa') ?
-      'TAA 需开启高级后期，当前使用 '+text : '当前设备使用 '+text)
+      'TAA requires Quality mode. Active setting · '+text : settings.features?.post===false && settings.aa.startsWith('taa') ?
+      'TAA requires advanced post-processing. Active setting · '+text : 'Active setting · '+text)
   }
 }

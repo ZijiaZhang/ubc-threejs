@@ -83,7 +83,7 @@ export function receiverLight(uniforms) {
     task.then(([alpha,color])=>{
       if (request!==task) return
       const n=width*height
-      if (alpha.byteLength!==n || color.byteLength!==3*n) throw Error('表面光照尺寸错误')
+      if (alpha.byteLength!==n || color.byteLength!==3*n) throw Error('Invalid surface lighting data size')
       const rgba=new Uint8Array(4*n), rgb=new Uint8Array(color), ao=new Uint8Array(alpha)
       for(let i=0;i<n;i++){
         rgba[4*i]=rgb[i*3]
@@ -101,7 +101,7 @@ export function receiverLight(uniforms) {
       if(request!==task) return
       sky=request=null
       retry=performance.now()+15000
-      console.warn('保留间接光探针',error)
+      console.warn('Continuing to use indirect lighting probes',error)
     })
   }
   return {

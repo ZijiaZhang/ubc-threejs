@@ -65,7 +65,7 @@ try{
     c.emptySamples=0
     new MutationObserver(()=>{
       const text=stats.textContent
-      if(text.includes('· 0 calls') && /主画面 [1-9]/.test(text)) c.emptySamples++
+      if(text.includes('· 0 calls') && Number(text.match(/^Main ([\d.]+)/m)?.[1])>0) c.emptySamples++
     }).observe(stats,{childList:true})
     view.yaw=-2.795
     view.pitch=.139
@@ -99,9 +99,10 @@ try{
   console.log({start,...result})
   assert.deepEqual(errors,[])
   assert(!result.lost&&result.error===0)
-  assert.match(result.stats,/帧间/)
-  assert.match(result.stats,/GPU/)
-  assert.match(result.stats,/跨帧未完/)
+  assert.match(result.stats,/^Frame [\d.]+ · Update [\d.]+ · Submit [\d.]+ ms/m)
+  assert.match(result.stats,/^GPU pending /m)
+  assert.match(result.stats,/^Next frame pending /m)
+  assert.match(result.stats,/^Main [\d.]+ · Shadows /m)
   assert.equal(result.total.emptySamples,0)
   assert(result.position[2]-start[2]>8&&result.speed<.01,'Expected a real walk and stop')
   assert(result.total.calls>0&&result.total.repeats<result.total.calls*.1,'Too many unchanged instance uploads')

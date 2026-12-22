@@ -88,6 +88,7 @@ for (const {uid} of read('buildings/index.json')) {
   check('buildings/horizon/'+buildings[uid][0]+'.bin')
 }
 const {meshes:exhibit,lights:beatyLights}=read('beaty/index.json')
+check('beaty/BonesLight.bin')
 assert.equal(beatyLights.length,51)
 assert.equal(exhibit.reduce((n,m)=>n+m.triangles,0),664124)
 assert.equal(exhibit.find(part=>part.name==='Bones')?.triangles,96544)

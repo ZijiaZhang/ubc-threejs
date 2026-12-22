@@ -1,9 +1,9 @@
-// Garden coordinates in metres. The whole granite landing between wells
-// 725 and 5254 is level, 70 mm below the coping. Include every triangle
-// supporting the landing so interpolation stays flat right to its edges.
-// The same points feed the visible paving and the walking sampler.
+// Garden coordinates in metres. North landing between wells 725 and 5254,
+// south landing above Stair C between wells 605 and 74. The same vertices
+// feed the visible paving and walking sampler. See campus/atlas_meshes.py.
 const wells = [[-64.92976, 19.90005, 4.69], [-64.66566, 2.59301, 5.26061]]
 const landing = 89.34
+export const stairCLevel = 89.50
 const deltas = new Map(), waiting = new Set()
 // Group local faces by metre, so each blade tests only the triangles below it.
 const bin = (x, z) => Math.floor(x) + 256 * Math.floor(z)
@@ -13,31 +13,55 @@ function smooth(t) {
   return t * t * (3 - 2 * t)
 }
 
+export function touchesSedgewick({ x0, x1, z0, z1 }) {
+  return (x0 < -46 && x1 > -75 && z0 < -16 && z1 > -46) ||
+         (x0 < -20 && x1 > -43 && z0 < 32 && z1 > 5)
+}
+
 export function gradeSedgewick({ xyz, ns, finish, index }, name) {
   const curb = new Map(), points = []
+  let surveyed = 0, levelled = 0
   for (let i = 0; i < xyz.length; i += 3) {
     const x = xyz[i], z = xyz[i + 2]
-    if (x < -75 || x > -46 || z < -46 || z > -16) continue
+    const south = z > 0
+    if (south ? x < -43 || x > -20 || z < 5 || z > 32 :
+                x < -75 || x > -46 || z < -46 || z > -16) continue
     const u = .88294759 * (x - 10.44009164) - .46947156 * (z + 55.54872128)
     const v = -.46947156 * (x - 10.44009164) - .88294759 * (z + 55.54872128)
-    // Transition only off the landing, at the approach and beyond the wells.
-    let w = smooth((u + 83.9) / 6) * smooth((-64.6 - u) / .6) *
-            smooth((v - .75) / 5.3) * smooth((22.2 - v) / 5.3)
-    if (!w) continue
-    for (const [a, b, r] of wells) w *= smooth((Math.hypot(u - a, v - b) - r + 1.2) / .95)
+    let w, level
+    if (south) {
+      // The survey fell through the upper planter toward the 84.50 m court.
+      // Keep the granite flat through its last strip (u = -66.49). Blend
+      // below the planter, stopping before the next ledge and stair treads.
+      w = smooth((u + 78) / 5) * smooth((-65.65 - u) / .8) *
+          smooth((v + 57) / 5) * smooth((-34 - v) / 5)
+      level = stairCLevel
+    } else {
+      // Behind the north coping the buried substrate follows the planted roof.
+      w = smooth((u + 83.9) / 6) * smooth((-64.6 - u) / .6) *
+          smooth((v - .75) / 5.3) * smooth((22.2 - v) / 5.3)
+      for (const [a, b, r] of wells) w *= smooth((Math.hypot(u - a, v - b) - r + 1.2) / .95)
+      level = landing - .188 * Math.max(0, u + 66.27)
+    }
     if (!w) continue
     const kind = finish[i / 3 * 2]
+    if (south && kind === 17 && w === 1) {
+      surveyed++
+      if (xyz[i+1] === stairCLevel) levelled++
+    }
     // The 15 mm curb is a separate, vertical mesh. Its two edges share XZ
     // but must follow the top of the walk and the soil respectively.
     const key = x + ',' + z
     if (kind === 20) curb.set(key, Math.min(curb.get(key) ?? Infinity, xyz[i+1]))
-    // Behind the coping the buried substrate follows the planted roof.
-    const level = landing - .188 * Math.max(0, u + 66.27)
     points.push({ i, w, level, key, kind })
   }
 
+  // A fresh Blender export already contains this grade. Do not blend its
+  // shoulders a second time. Both affected cells have granite in the core.
+  const gradedSouth = surveyed > 0 && levelled === surveyed
   const normals = new Map(), offsets = new Map(), triangles = new Map()
   for (const { i, w, level, key, kind } of points) {
+    if (gradedSouth && xyz[i+2] > 0) continue
     const y = xyz[i+1]
     const upper = kind === 17 || (kind === 20 && y - curb.get(key) > .0075)
     const target = upper ? level : level - .015
@@ -58,7 +82,7 @@ export function gradeSedgewick({ xyz, ns, finish, index }, name) {
     const sign = ny < 0 ? -1 : 1
     // Retain the change in height, not the streamed mesh. The little blades
     // and fallen leaves at the feet of the planters arrive independently.
-    if (Math.abs(ny) > 1e-8 && Math.max(xyz[a], xyz[b], xyz[c]) >= -62) {
+    if (xyz[a+2] < 0 && Math.abs(ny) > 1e-8 && Math.max(xyz[a], xyz[b], xyz[c]) >= -62) {
       const face = [xyz[a], xyz[a+2], ux, uz, vx, vz, -ny,
         offsets.get(a) ?? 0, offsets.get(b) ?? 0, offsets.get(c) ?? 0]
       const x0 = Math.floor(Math.min(xyz[a], xyz[b], xyz[c])), x1 = Math.max(xyz[a], xyz[b], xyz[c])
@@ -82,6 +106,7 @@ export function gradeSedgewick({ xyz, ns, finish, index }, name) {
     if (length < 1e-10) continue
     for (let j = 0; j < 3; j++) ns[i+j] = Math.round(127 * n[j] / length)
   }
+  if (!triangles.size) return
   deltas.set(name, triangles)
   for (const settle of waiting) settle()
 }

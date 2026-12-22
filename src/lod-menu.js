@@ -17,15 +17,15 @@ function compare(settings) {
   const columns=tiers.map(lod=>lodRows({...settings,lod}))
   list.replaceChildren()
   const table=add(list,'table')
-  table.setAttribute('aria-label','模型切换距离，单位米')
+  table.setAttribute('aria-label','LOD switch distances in metres')
   const header=add(add(table,'thead'),'tr')
-  add(header,'th','单位 · 米').scope='col'
+  add(header,'th','Range (m)').scope='col'
   const mark=(node,tier)=>{
     node.dataset.tier=typeof tier==='string'?tier:'legacy'
     if (tier===settings.lod) node.className='active'
   }
   for (const tier of tiers) {
-    const th=add(header,'th',typeof tier==='string'?lodLabel(tier):'旧版')
+    const th=add(header,'th',lodLabel(tier))
     th.scope='col'
     mark(th,tier)
   }
@@ -44,9 +44,9 @@ function compare(settings) {
     add(row,'th',label).scope='row'
     tiers.forEach((tier,j)=>mark(add(row,'td',columns[j][i].value),tier))
   })
-  const view=settings.range==='long'?'远景':'标准视距'
+  const view=settings.range==='long'?'Long':'Standard'
   document.getElementById('lod-note').textContent=lodLabel(settings.lod)+' · '+view+
-    '。密集区域可能提前简化。'+(columns[0].some(r=>r.disabled)?'灰色项已关闭。':'')
+    ' view distance. Models may switch sooner in dense areas.'+(columns[0].some(r=>r.disabled)?' Grey rows are off.':'')
   dialog.onpointerdown=dialog.onkeydown=event=>event.stopPropagation()
   document.getElementById('cancel-lod').onclick=()=>dialog.close()
   dialog.showModal()
@@ -73,14 +73,14 @@ export function lodMenu(button,commit) {
     row.hidden=original
     auto.hidden=!original
     // The original renderer retains its two bundled quality modes.
-    const name=original?'画质':'阴影精度'
+    const name=original?'Quality':'Shadow size'
     quality.querySelector('b').textContent=name
     quality.lastElementChild.setAttribute('aria-label',name)
-    low.textContent=original?'流畅':mobile?'768':'2048'
-    high.textContent=original?'精细':mobile?'1536':'4096'
+    low.textContent=original?'Performance':mobile?'768':'2048'
+    high.textContent=original?'Quality':mobile?'1536':'4096'
     quality.hidden=!original && !settings.features.shadows
     if (original) return
-    button.querySelector('small').textContent=typeof settings.lod==='string'?'查看距离 ›':'旧配置 ›'
+    button.querySelector('small').textContent=typeof settings.lod==='string'?'Distances ›':'Custom ›'
     for (const option of group.children) {
       const active=settings.lod===option.dataset.lod
       option.classList.toggle('chosen',active)
