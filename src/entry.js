@@ -8,7 +8,7 @@ import { lodMenu } from './lod-menu.js'
 import { presetMenu } from './graphics-presets.js'
 import { locationLabel } from './location-label.js'
 import { startLoad, stopLoad } from './loading.js'
-import { features, featureSettings, featureVisible, originalFeatures, needsFeatureReload, disabled, enabledEffects, saveFeatures,
+import { features, featureSettings, featureVisible, originalFeatures, needsFeatureReload, disabled, optedIn, featureLists, adaptFeatures, saveFeatures,
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
 import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
@@ -35,6 +35,7 @@ const syncLod=lodMenu($('start-lod'),value=>{draft.lod=value;update()})
 const needsReload=()=>draft.renderer!==engine || session && ((draft.reflection==='baked')!==bakedReflections ||
   needsFeatureReload(draft.features))
 renderer.onchange=()=>{
+  draft.features=adaptFeatures(draft.features,draft.renderer,renderer.value)
   draft.renderer=renderer.value
   if (draft.renderer!=='original') resolveRange(draft)
   if (defaultDebug) draft.debug=(!autoRenderer && draft.renderer!=='original') || debugEnabled(params)
@@ -64,8 +65,8 @@ function update() {
   $('place-count').textContent=String(stops.indexOf(place)+1).padStart(2,'0')+' / '+stops.length
   $('start-time').textContent=periods[light].time
   $('start-debug').checked=draft.debug
-  const count=disabled(draft.features).filter(name=>featureVisible(name,draft.renderer)).length
-  const extra=enabledEffects(draft.features).length
+  const count=disabled(draft.features,draft.renderer).filter(name=>featureVisible(name,draft.renderer)).length
+  const extra=optedIn(draft.features,draft.renderer).length
   $('detail-count').textContent=extra || count ? String(count+extra) : ''
   $('start-walk').querySelector('span').textContent=needsReload()?'Reload & walk':'Start walk'
   for (const button of choices) {
@@ -173,21 +174,23 @@ function retryRenderer(options,backend) {
   // An explicit backend prevents a failed adapter request from looping.
   const query=new URLSearchParams(params)
   if (query.has('menu')) for (const key of ['menu','view','yaw','pitch','pose']) query.delete(key)
-  for (const [key,value] of startParams(options,backend)) query.set(key,value)
+  const features=adaptFeatures(options.features,engine,backend)
+  for (const [key,value] of startParams({...options,features},backend)) query.set(key,value)
   location.replace('?'+query)
 }
 // A backend switch and a WebGPU fallback must replay the same selection,
 // including any in-world changes that superseded the original deep link.
 function startParams({place,light,high,range,aa,scale,debug,reflection,features,baked,lod},renderer) {
+  const {off,on}=featureLists(features,renderer)
   const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,reflection,
-    lod:lodParam(lod),off:disabled(features).join(','),bake:baked?'on':'off',debug:Number(debug)})
-  if (mobile) query.set('on',enabledEffects(features).join(','))
+    lod:lodParam(lod),off,bake:baked?'on':'off',debug:Number(debug)})
+  if (mobile) query.set('on',on)
   return query
 }
 $('launch').onsubmit=e=>{
   e.preventDefault()
   savePreferences(draft)
-  saveFeatures(draft.features)
+  saveFeatures(draft.features,draft.renderer)
   saveReflection(draft.reflection)
   saveDebug(draft.debug)
   // Release the old GL context and module caches before changing asset sets.

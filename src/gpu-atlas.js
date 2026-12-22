@@ -8,16 +8,15 @@ import { mobile } from './device.js'
 import { features } from './features.js'
 
 // Use the same index, WebP requests, eviction order and fades in both
-// comparison renderers. The original mobile upload shortcut is specific
-// to WebGLRenderer. Both WebGPURenderer backends support layer updates.
+// comparison renderers.
 export function gpuAtlas(scene,renderer,field) {
-  const pages=features.atlas ? atlasLight() : null
-  const {atlasMap,atlasActive,atlasPages}=atlasUniforms
+  const pages=features.atlas ? atlasLight(renderer) : null
+  const {atlasMap,atlasActive,atlasPages,atlasRange}=atlasUniforms
   const empty=new DataArrayTexture(new Uint8Array(4),1,1,1)
   // WGSL chooses textureLoad or filtered sampling at compile time.
   empty.minFilter=empty.magFilter=LinearFilter
   empty.needsUpdate=true
-  const map=texture(empty,vec2(0)), active=uniform(0)
+  const map=texture(empty,vec2(0)), active=uniform(0), range=uniform(atlasRange.value)
   const rows=Array.from({length:atlasPages.value?.length/4 || 0},()=>new Vector4())
   const table=pages && uniformArray(rows,'vec4')
   function bind() {
@@ -43,7 +42,7 @@ export function gpuAtlas(scene,renderer,field) {
     const pair=table.element(pos).toVar()
     const entry=select(pair.x.equal(page),pair.y,select(pair.z.equal(page),pair.w,float(-1))).toVar()
     const valid=active.mul(step(.5,base),step(.99999,coord.z))
-    const fade=smoothstep(65,95,positionView.length()).oneMinus()
+    const fade=smoothstep(range.x,range.y,positionView.length()).oneMinus()
     const weight=entry.fract().mul(2,valid,fade)
     return vec4(coord.xy.mod(640).add(1).div(642),entry.max(0).floor(),weight)
   },'vec4')().toVar()

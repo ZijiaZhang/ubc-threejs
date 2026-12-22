@@ -14,7 +14,7 @@
 
 ## WebGPU 性能对照
 
-主菜单默认使用 WebGPU。浏览器没有 WebGPU 接口或初始化失败时，自动改用原版 WebGL。可在 Renderer 菜单手动选择，也可通过 `?renderer=webgpu`、`?renderer=webgl2` 或 `?renderer=original` 指定。原版桌面端可在 Quality 画质和 Advanced post-processing 开启时单独切换 Auto exposure。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射、关闭抗锯齿和移动端可选后期。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
+主菜单默认使用 WebGPU。浏览器没有 WebGPU 接口或初始化失败时，自动改用原版 WebGL。可在 Renderer 菜单手动选择，也可通过 `?renderer=webgpu`、`?renderer=webgl2` 或 `?renderer=original` 指定。原版桌面端可在 Quality 画质和 Advanced post-processing 开启时单独切换 Auto exposure。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射，关闭抗锯齿和移动端可选后期，保留自动曝光。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
 
 两种对照模式共用 TSL 材质和光照，使用原版的间接光探针、5 cm 地面细节、WebP 表面光照、逐墙反射、喷泉倒影、路灯和博物馆室内灯光数据。WebGL 原版保留流畅和精细两种综合画质。
 
@@ -83,7 +83,7 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 iPhone 和 iPad 只读取附近的光照索引。每块覆盖 256 米见方的区域，四边各多含 48 米，保留边界附近的光照页。更新全校索引后，用 Node 24 运行 `node tools/pack-ios-atlas.mjs ../ubc-lightmaps/v2/index.bin`，将生成的 `public/finishes/ios-atlas/` 和 `src/ios-atlas-cells.js` 一起发布。桌面端继续读取光照仓库的完整索引。
 
-iOS 上，光照坐标使用每顶点 6 字节，保留原模型索引。需要拆分顶点的接缝和部分相邻三角形沿用基础间接光。转动时暂缓处理新的坐标和光照页。调试信息显示已载入的光照页数、预制贴图的加载状态或实时反射的累计绘制次数。构建后运行 `npm run test:ios-webp` 和 `npm run test:reflections` 可检查巴克喷泉的开关组合与倒影切换。
+iOS 上，光照坐标使用每顶点 6 字节，保留原模型索引。需要拆分顶点的接缝和部分相邻三角形沿用基础间接光。WebGL 下转动时暂缓处理新的坐标和光照页，WebGPU 照常加载。调试信息显示已载入的光照页数、预制贴图的加载状态或实时反射的累计绘制次数。构建后运行 `npm run test:ios-webp` 和 `npm run test:reflections` 可检查巴克喷泉的开关组合与倒影切换。
 
 抬高的物体使用实际表面位置查询间接光。钟楼花园的 43 块台阶石面与 36 块座板另有按面展开的 5 厘米试验图集，走近时只请求共享天空和当前时段，离开后释放。详见[压缩测试与全校容量估算](docs/lighting-compression.md)。
 
@@ -130,7 +130,7 @@ iOS 以每帧 400 万个三角形为目标，调试信息分别列出主画面�
 
 首帧优先加载附近入口和碰撞面，等首帧绘制完成再补载可见建筑。砖边和小构件在脚边 3 米内常驻，远处精模按距离和朝向分配。红橡保留近景叶片几何，投影单独按距离简化。叶片颜色与叶脉图各为 640 × 1024，远处植被用较小的多角度贴图。光照索引只保留一份分页记录。
 
-三个时段复用同一套天空和光照纹理。近处的 WebP 图集最多同时保留 4 页，逐张解码。单个网格超过 11 万顶点，或新增光照坐标和接缝的估算开销超过 12 MiB 总预算时，继续使用原来的混合光照。实时阴影和脚边的 5 厘米地面光照独立运行。
+三个时段复用同一套天空和光照纹理。近处的 WebP 图集在 WebGPU 下最多同时保留 32 页，两种 WebGL 下最多 4 页，逐张解码。手机使用 WebGPU 时，页面按预先算好的名单加载，名单列出每个 4 米方格能看到哪些页、各有多远，相邻方格和前进方向上的页也会提前加载。若近处还有缺页，精细光照会在缺页之前逐渐淡出，墙面和地面不会出现明暗硬边。下载失败的页沿用原来的混合光照，不影响其余页。换地点或时段后，精细光照从脚边向外亮起。桌面端和两种 WebGL 仍按距离挑选页面。单个网格超过 26 万顶点（WebGL 为 11 万），或新增光照坐标超过 20 MiB（WebGL 为 6 MiB）总预算时，继续使用原来的混合光照。WebGPU 和 WebGL 2 对照默认开启自动曝光，让黄昏的背阴处看得清楚，原版 WebGL 默认关闭，两边的开关分别保存。实时阴影和脚边的 5 厘米地面光照独立运行。
 
 如果浏览器报告图形渲染中断且页面仍在，可点「用流畅画质回到原位」恢复站位、朝向和时段。此次恢复不会覆盖保存的偏好。若系统已关闭整个页面，可从[流畅画质入口](https://zijiazhang.github.io/ubc-threejs/?quality=low&aa=off&scale=auto&range=standard)重新开始。
 
@@ -152,7 +152,7 @@ npm run dev
 - `npm run test:features` 验证细节开关、资源请求、调试面板、上次记录与重新载入。设置 `ENGINE=webkit` 可用桌面 WebKit 测试 iPhone 渲染路径。
 
 - `node tools/surface-test.mjs` 检查台阶、长椅、铺砖和入口灯四个机位，以及按时段加载的表面光照包。设置 `ENGINE=webkit` 可复查移动端。
-- `npm run test:walk` 用网页自身的碰撞代码走台阶、平台、桥、贴墙路线和楼下的架空层。22 个起始地点必须保持原位，空壳建筑必须关闭。
+- `npm run test:walk` 用网页自身的碰撞代码走台阶、平台、桥、贴墙路线和楼下的架空层。栏杆、花园墙和柱子必须挡住人，从地图落进围栏院子的访客必须能走出来。22 个起始地点必须保持原位，空壳建筑必须关闭。
 - `npm run test:museum` 验证步行进馆、折返坡道、上下楼层、玻璃反射过渡和卸载资源。支持 `ENGINE=webkit`。
 - `npm run test:presets`、`npm run test:loading` 和 `npm run test:turn` 分别检查三档画质、进度统计和触屏转向。
 - `python tools/campus/bake_sedgewick.py --verify-only` 在烘焙机上校验六块平台光照及两处原先被错误遮挡的铺砖。重新烘焙时，接收光照和投射阴影都读取修正后的分块网格。

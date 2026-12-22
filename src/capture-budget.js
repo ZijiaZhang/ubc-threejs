@@ -1,9 +1,12 @@
 import { mobile } from './device.js'
+import { engine } from './gpu-mode.js'
 
 // The iOS tick calls advanceAtlas once per frame. Pace atlas work separately.
-// Decode and UV writes wait for a steady view. Network transfers continue
-// in the background and the last complete maps stay visible.
+// On WebGL, decode and UV writes wait for a steady view. Network transfers
+// continue in the background and the last complete maps stay visible.
 const waiting=[]
+// Leave several frames between steps. WebGPU spends less of them on uploads.
+const rest=engine==='webgpu'?25:85
 let busy=false, reserved=false, phase='', pages=0, lastFrame='', water=0, glass=0, overlap=0
 let next=0, checkpoint
 let glassMap=false, waterMap=false
@@ -25,7 +28,7 @@ export function reserveAtlas(label) {
   if (!mobile) return
   reserved=true
   lastFrame=label
-  next=performance.now()+85
+  next=performance.now()+rest
   checkpoint?.()
 }
 export function advanceAtlas(turning) {
@@ -40,7 +43,7 @@ export function advanceAtlas(turning) {
     finally {
       busy=false
       reserved=true
-      next=performance.now()+85
+      next=performance.now()+rest
     }
   }
   execute()

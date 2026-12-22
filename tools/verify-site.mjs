@@ -6,7 +6,7 @@ import { gunzipSync } from 'node:zlib'
 import { scanParts } from '../src/scan-parts.js'
 import { mobileMaps, mobileParts } from '../src/mobile-maps.js'
 import { astcMaps } from '../src/astc-maps.js'
-import { atlasCells } from '../src/ios-atlas-cells.js'
+import { atlasCells, atlasVersion } from '../src/ios-atlas-cells.js'
 import { edgeIndex } from '../src/lawn-edge.js'
 import { oakParts } from '../src/oak-codec.js'
 import { GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES } from '../src/field-pages.js'
@@ -45,8 +45,29 @@ for (const [key,[width,height,depth,parts]] of Object.entries(astcMaps)) {
   }
   assert.equal(actual,expected,key)
 }
-for (const path of Object.values(atlasCells)) check(path)
-for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/covered.bin','ground/Fescue.glb','ground/PaverWear.png',
+for (const [area,path] of Object.entries(atlasCells)) {
+  check(path)
+  // The pages in sight of every 4 m square, from tools/campus/atlas_views.py.
+  const views='finishes/atlas-views/v'+atlasVersion+'/'+area+'.bin'
+  check(views)
+  const pages=new Set(JSON.parse(gunzipSync(readFileSync(root+'/'+path))).meshes.flatMap(([,base,,rows])=>rows.map(row=>base+row[0])))
+  // Where the museum galleries lie below, a second table follows.
+  const data=new Uint8Array(gunzipSync(readFileSync(root+'/'+views)))
+  let at=0, known=0, listed=0
+  while (at<data.length) {
+    const [version,,,w,h,n]=new Int32Array(data.buffer,at,6)
+    assert(version===1,views)
+    for (const page of new Uint32Array(data.buffer,at+24,n)) known+=pages.has(page)
+    listed+=n
+    at+=24+4*n
+    const entries=data.subarray(at,at+w*h).reduce((a,b)=>a+b,0)
+    at=Math.ceil((at+2*w*h+3*entries)/4)*4
+  }
+  assert(Math.ceil(data.length/4)*4===at,views)
+  // An index holds pages up to 48 m beyond its area, a view up to 52 m.
+  assert(known>=.98*listed,views+' belongs to another bake')
+}
+for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/covered.bin','ground/barriers.bin','ground/Fescue.glb','ground/PaverWear.png',
   'trees/cells/trunks.bin','trees/mall.json','trees/red-oak/oak.json','trees/red-oak/anchors.bin',
   'ground/cells/base.bin','ground/cells/lawn-edge.bin','finishes/scans.json','finishes/walls.json']) check(path)
 const starts=JSON.parse(readFileSync('src/starts.json'))

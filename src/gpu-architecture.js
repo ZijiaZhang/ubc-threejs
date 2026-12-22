@@ -166,16 +166,15 @@ function campus(source,u,site,edges,reflections) {
   if (!site) {
     // Masonry and granite share a sampler. A higher-resolution scan can
     // replace the backing array between frames, including on a cached LOD.
-    const pair=u.pairedScans, colors=u.pairedColors
+    // Sample one node twice. Two nodes would differ for the first frame after
+    // that, and a shader built just then would exceed 16 textures.
+    const shared=scans=>scans && texture(scans.value,vec2(0)).onRenderUpdate(()=>scans.value)
+    const relief=shared(u.pairedScans), albedo=shared(u.pairedColors)
     for (const [id,layer,scale] of [[4,1,3.55],[6,3,2.65]]) {
       const mask=is(kind,id), coord=st.div(scale)
       const mean=u.averages.value[layer]
-      const albedo=texture(colors.value,coord).depth(layer>>1).onRenderUpdate(()=>colors.value)
-      tint=mix(tint,albedo.rgb.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4),mask)
-      if (pair) {
-        const relief=texture(pair.value,coord).depth(layer>>1).onRenderUpdate(()=>pair.value)
-        texel=mix(texel,relief.rgb,mask)
-      }
+      tint=mix(tint,albedo.sample(coord).depth(layer>>1).rgb.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4),mask)
+      if (relief) texel=mix(texel,relief.sample(coord).depth(layer>>1).rgb,mask)
       strength=mix(strength,layer===1 ? .81 : .66,mask)
     }
   }

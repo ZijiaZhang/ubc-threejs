@@ -269,9 +269,10 @@ try{
     await Promise.all([page.waitForURL(u=>u.searchParams.get('renderer')===modes[1]),tap('swap-renderer')])
     // Persisted preferences must not conceal missing direct-link parameters.
     const query=new URL(page.url()).searchParams
+    // Exposure is a default of the GPU renderers, so the link leaves it out.
     const expected={inspect:1,place:wanted.place,debug:1,quality:'high',range:wanted.range,
       aa:wanted.aa,scale:wanted.scale,light:wanted.light,reflection:wanted.reflection,bake:'off',
-      lod:wanted.lod,off:'grass',on:effects.filter(k=>selected[k]).join(',')}
+      lod:wanted.lod,off:'grass',on:effects.filter(k=>selected[k]&&k!=='exposure').join(',')}
     for(const [key,value] of Object.entries(expected))assert.equal(query.get(key),String(value),key)
     await ready()
     const next=await sample(modes[1],'swapped')

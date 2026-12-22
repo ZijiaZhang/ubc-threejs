@@ -4,14 +4,14 @@ import { atlasStep } from './capture-budget.js'
 import { paverEdges } from './paver-edges.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
-import { gpuMode } from './gpu-mode.js'
+import { engine, gpuMode } from './gpu-mode.js'
 
 // A registration belongs to one lifetime of a full-detail stream. A late
 // response must never patch the next copy of a tile after a teleport.
 const live = new Map()
 // iOS keeps the original geometry and adds only three unsigned shorts
 // per vertex. WebGPU pads the stride to a multiple of four bytes.
-const vertexLimit=110000, mobileBytes=6*1024*1024
+const roomy=engine==='webgpu', vertexLimit=roomy?262144:110000, mobileBytes=(roomy?20:6)*1024*1024
 let used=0
 export function atlasIDs() { return live.keys() }
 

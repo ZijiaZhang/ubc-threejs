@@ -1,5 +1,5 @@
 import { mobile } from './device.js'
-import { featureDefaults, featureVisible } from './features.js'
+import { featureVisible, standard } from './features.js'
 
 const groups=[
   ['Buildings and paths',[
@@ -67,7 +67,6 @@ export function detailMenu(getDraft,refresh) {
       copy.append(hint)
       const input=document.createElement('input')
       input.type='checkbox'
-      input.defaultChecked=featureDefaults[name]
       input.setAttribute('role','switch')
       input.id=row.htmlFor
       input.setAttribute('aria-label',label)
@@ -96,7 +95,7 @@ export function detailMenu(getDraft,refresh) {
     for(const [name,input] of inputs) if (!input.parentElement.hidden) input.checked=checked(name,input)
   }
   document.getElementById('disable-details').onclick=()=>preset(()=>false)
-  document.getElementById('reset-details').onclick=()=>preset((name,input)=>input.defaultChecked)
+  document.getElementById('reset-details').onclick=()=>preset(name=>standard(name,getDraft().renderer))
   enhance.onclick=()=>preset((name,input)=>input.checked ||
     ['fog','bloom','ao','exposure','shadows','farShadows','volume','prewarm'].includes(name))
   document.getElementById('cancel-details').onclick=()=>dialog.close()

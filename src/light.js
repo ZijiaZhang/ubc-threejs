@@ -259,6 +259,9 @@ export function daylight(scene, camera, renderer) {
       }
       renderer.shadowMap.type = type;
       sun.shadow.mapSize.set(size,size);
+      // The coarse texels of a phone's map striped sunlit ground. The filter is
+      // wider than in gpu-renderer.js, so offset receivers by two texels.
+      sun.shadow.normalBias = mobile ? 185/size : .034;
       if (!high) {
         probes.reset(true);
         walls?.reset();

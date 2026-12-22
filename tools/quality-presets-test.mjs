@@ -70,7 +70,7 @@ async function scene(tier,pose){
       actual:pick({...d.effects,farShadows:d.farShadows,volume:d.volume},keys),aa:d.aa,lod:d.lod,
       pose:[...view.position.toArray(),view.yaw,view.pitch],triangles:renderer.info.render.triangles,
       display:JSON.parse(saved('display')),reflection:saved('reflection'),debug:saved('debug'),
-      savedEffects:Object.fromEntries(keys.map(k=>[k,['volume','farShadows'].includes(k)?!off.has(k):on.has(k)]))}
+      savedEffects:Object.fromEntries(keys.map(k=>[k,['volume','farShadows','exposure'].includes(k)?!off.has(k):on.has(k)]))}
   },{fields:[...Object.keys(p),'reflection','place','light','debug'],keys:Object.keys(flags)})
   console.log(tier,JSON.stringify(row))
   assert.deepEqual(errors,[])

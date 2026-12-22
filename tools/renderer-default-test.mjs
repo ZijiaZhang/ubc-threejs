@@ -59,6 +59,49 @@ try {
     console.log('Automatic fallback, live exposure uniform and night exposure verified')
     await page.close()
   }
+  // iPhone. Exposure has another default in each renderer. Both choices last,
+  // and a reset follows the renderer chosen in the menu.
+  const phone=await browser.newContext({viewport:{width:393,height:710},isMobile:true,hasTouch:true,
+    userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1'})
+  const page=await phone.newPage()
+  const open=async query=>{
+    await page.goto(new URL(query,home).href,{waitUntil:'domcontentloaded'})
+    await page.waitForFunction(()=>document.querySelector('#spawn').options.length>0)
+  }
+  const details=async change=>{
+    await page.click('#advanced')
+    await change?.()
+    const on=await page.isChecked('#feature-exposure')
+    await page.click('#apply-details')
+    return on
+  }
+  const choose=async(renderer,expected)=>{
+    await page.selectOption('#renderer',renderer)
+    assert.equal(await details(),expected,'Exposure in '+renderer)
+  }
+  const flip=()=>details(()=>page.click('label[for="feature-exposure"]'))
+  await open('?menu=1&renderer=webgpu')
+  await choose('webgpu',true)
+  await choose('original',false)
+  await details(()=>page.click('#reset-details'))
+  await choose('original',false)
+  await choose('webgpu',true)
+  assert.equal(await flip(),false)
+  await choose('original',false)
+  assert.equal(await flip(),true)
+  await choose('webgl2',false)
+  await choose('original',true)
+  assert.equal(await page.textContent('#detail-count'),'1')
+  // Starting saves both, whichever renderer runs.
+  const started=page.waitForRequest(r=>r.isNavigationRequest() && r.url().includes('restart=1'))
+  await page.click('#start-walk')
+  const query=new URL((await started).url()).searchParams
+  assert.deepEqual([query.get('off'),query.get('on')],['exposure','exposure'])
+  await open('?menu=1&renderer=webgpu')
+  await choose('webgpu',false)
+  await choose('original',true)
+  await phone.close()
+  console.log('Phone exposure settings of both renderers verified')
 } finally {
   await browser.close()
   await server?.close()

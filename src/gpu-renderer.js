@@ -19,7 +19,7 @@ import { gpuGround } from './gpu-ground.js'
 import { gpuPlants } from './gpu-plants.js'
 import { gpuArchitecture } from './gpu-architecture.js'
 import { gpuPost } from './gpu-post.js'
-import { features, disabled, enabledEffects } from './features.js'
+import { features, featureLists, adaptFeatures } from './features.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -35,13 +35,13 @@ function enableSwap(state,view) {
 
 export function reloadView(state,view,renderer=engine) {
     const params=new URLSearchParams(location.search)
-    const {x,y,z}=view.position
+    const {x,y,z}=view.position, {off,on}=featureLists(adaptFeatures(state.features,engine,renderer),renderer)
     const query=new URLSearchParams({
       renderer,
       place:state.place,pose:[x,y,z,view.yaw,view.pitch].join(','),debug:Number(state.debug),
       light:state.light,range:state.range,quality:state.high?'high':'low',scale:state.scale,
       aa:state.aa,lod:lodParam(state.lod),reflection:state.reflection,bake:state.baked?'on':'off',
-      off:disabled(state.features).join(','),on:enabledEffects(state.features).join(',')
+      off,on
     })
     for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
     location.replace('?'+query)
@@ -177,6 +177,9 @@ export async function comparisonView(canvas,scene,camera,fail) {
       const size=highShadow ? mobile?1536:4096 : mobile?768:2048
       shadow.camera.far=distant?240:175
       shadow.mapSize.set(size,size)
+      // The coarse texels of a phone's map striped sunlit ground. Offset the
+      // receivers there by one and a half texels of the near cascade.
+      shadow.normalBias=mobile ? 138/size : .034
       this.graphics(mode,next)
     },
     graphics(mode,next) {aa=mode;scale=next;resize()},

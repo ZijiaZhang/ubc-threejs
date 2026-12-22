@@ -1,16 +1,25 @@
 import { mobile } from './device.js'
-import { engine } from './gpu-mode.js'
+import { engine, gpuMode } from './gpu-mode.js'
 
 // A draft can switch renderers without losing the other backend's choices.
-// The four post effects are opt-in on iOS and opt-out on desktop.
+// The post effects are opt-in on iOS and opt-out on desktop. Exposure costs a
+// single pixel per frame, and shade at sunset is almost black without it.
 export const featureDefaults={
   facades:true, fittings:true, paverEdges:true, textures:true,
   plants:true, grass:true, groundLight:true, atlas:true,
   shadows:true, glass:true, water:true, post:true,
   farShadows:true, volume:true, prewarm:true,
-  fog:!mobile, bloom:!mobile, ao:!mobile, exposure:!mobile,
+  fog:!mobile, bloom:!mobile, ao:!mobile, exposure:!mobile || gpuMode,
 }
 const postEffects=['fog','bloom','ao','exposure']
+export const standard=(name,renderer)=>name==='exposure' ? !mobile || renderer!=='original' : featureDefaults[name]
+// With two defaults, phones also keep two exposure settings. off= holds the one
+// of the GPU renderers and on= that of the original. Settings carry the one not
+// in use as otherExposure.
+export function adaptFeatures(settings,from,to) {
+  if (!mobile || (from==='original')===(to==='original')) return settings
+  return {...settings,exposure:settings.otherExposure,otherExposure:settings.exposure}
+}
 export function featureVisible(name,renderer=engine) {
   if (name==='volume' || name==='prewarm') return renderer==='webgpu'
   if (name==='farShadows') return renderer!=='original'
@@ -61,21 +70,34 @@ export function featureSettings(params) {
     } catch {}
   }
   const disabledNames=new Set(off?.split(',')), enabledNames=new Set(on?.split(','))
-  return Object.fromEntries(names.map(name=>[name,featureDefaults[name] ? !disabledNames.has(name) : enabledNames.has(name)]))
+  const settings=Object.fromEntries(names.map(name=>[name,featureDefaults[name] ? !disabledNames.has(name) : enabledNames.has(name)]))
+  if (mobile) settings.otherExposure=gpuMode ? enabledNames.has('exposure') : !disabledNames.has('exposure')
+  return settings
 }
 
-export function disabled(settings) {
-  return details.filter(name=>settings[name]===false)
+export function disabled(settings,renderer=engine) {
+  return names.filter(name=>standard(name,renderer) && settings[name]===false)
 }
 
 export function enabledEffects(settings) {
-  // The on= list is exclusively for the four opt-in iOS effects. Every
-  // default-on feature travels through off=, even when it can change live.
   return mobile ? postEffects.filter(name=>settings[name]===true) : []
 }
+// The on= list holds the effects that iOS leaves off by default. Every
+// default-on feature travels through off=, even when it can change live.
+export function optedIn(settings,renderer=engine) {
+  return enabledEffects(settings).filter(name=>!standard(name,renderer))
+}
 
-function saveMobileEffects(settings) {
-  try {localStorage.setItem(effectsKey,enabledEffects(settings).join(','))} catch {}
+// The same lists as text, for links and storage, with both exposure settings.
+export function featureLists(settings,renderer=engine) {
+  const off=disabled(settings,renderer), on=optedIn(settings,renderer)
+  if (mobile && renderer==='original' && settings.otherExposure===false) off.push('exposure')
+  if (mobile && renderer!=='original' && settings.otherExposure) on.push('exposure')
+  return {off:off.join(','),on:on.join(',')}
+}
+
+function saveMobileEffects(settings,renderer) {
+  try {localStorage.setItem(effectsKey,featureLists(settings,renderer).on)} catch {}
 }
 
 export function saveEffects(settings) {
@@ -87,7 +109,7 @@ export function saveEffects(settings) {
   saveFeatures(saved)
 }
 
-export function saveFeatures(settings) {
-  try {localStorage.setItem(preference,disabled(settings).join(','))} catch {}
-  if (mobile) saveMobileEffects(settings)
+export function saveFeatures(settings,renderer) {
+  try {localStorage.setItem(preference,featureLists(settings,renderer).off)} catch {}
+  if (mobile) saveMobileEffects(settings,renderer)
 }

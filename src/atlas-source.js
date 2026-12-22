@@ -237,6 +237,49 @@ export async function atlasIndex(area) {
   return byMesh
 }
 
+// Which pages can be seen from each 4 m square, traced offline by
+// tools/campus/atlas_views.py. Lists run from near to far. `end` is the
+// distance at which a list stops being complete. Eyes below `cellar` are in the
+// museum galleries, which have a table of their own under the open campus.
+const square=4, cellar=93.46
+export async function atlasViews(area) {
+  if (area==='global' || !atlasCells[area]) return null
+  try {
+    const bytes=await download('./finishes/atlas-views/v'+atlasVersion+'/'+area+'.bin',true,true)
+    return decodeViews(await gunzip([bytes]).arrayBuffer())
+  } catch (error) {
+    console.warn('Choosing lightmap pages by their bounds',error)
+    return null
+  }
+}
+
+export function decodeViews(data,first=0) {
+  const [version,x0,z0,w,h,pages]=new Int32Array(data,first,6)
+  if (version!==1) throw Error('Unsupported lightmap view version')
+  const ids=new Uint32Array(data,first+24,pages)
+  const starts=new Uint32Array(w*h+1), bytes=new Uint8Array(data)
+  let at=first+24+4*pages
+  const counts=bytes.subarray(at,at+=w*h), ends=bytes.subarray(at,at+=w*h)
+  for (let i=0;i<w*h;i++) starts[i+1]=starts[i]+counts[i]
+  const n=starts[w*h]
+  const low=bytes.subarray(at,at+=n), high=bytes.subarray(at,at+=n), far=bytes.subarray(at,at+n)
+  const end=at+n, below=end<bytes.length ? decodeViews(data,Math.ceil(end/4)*4) : null
+  if (end>bytes.length) throw Error('Invalid lightmap view table')
+  let last=-1, result=null
+  return (x,z,y)=>{
+    const lower=below && y<cellar && below(x,z)
+    if (lower) return lower
+    const i=Math.floor(x/square)-x0, j=Math.floor(z/square)-z0
+    if (i<0 || j<0 || i>=w || j>=h) return null
+    const k=j*w+i
+    if (k===last) return result
+    last=k
+    const list=[]
+    for (let m=starts[k];m<starts[k+1];m++) list.push({page:ids[low[m]+256*high[m]],distance:far[m]/4})
+    return result=list.length ? {pages:list,end:ends[k]/4} : null
+  }
+}
+
 export async function loadAtlasUV({base,uv,uvPath=base}) {
   const data=await packet(uvPath+'/uv-',uv,parts=>atlasStep('Unpacking lightmap UVs',()=>gunzip(parts).arrayBuffer()))
   return {base,data}
