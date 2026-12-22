@@ -461,18 +461,18 @@ function siteMesh(data,tile,material,pane,views) {
 }
 
 // iOS discards display-only arrays on upload. Preserve the exact XYZs and
-// water flag of each collision face in source order, independent of later
+// finish tag of each collision face in source order, independent of later
 // lighting seams. Two passes avoid temporary copies of the entire tile.
 function walkFaces(g) {
   const {position,finish}=g.attributes;
   const src=position.array, ink=finish.array, idx=g.index.array;
-  function collect(p,water) {
+  function collect(p,tags) {
     let n=0;
     for (let i=0;i<idx.length;i+=3) {
       const tag=ink[idx[i]*4+3], kind=tag&15;
       if (kind>=7 && kind!==11) continue;
       if (p) {
-        water[n]=Number(tag===6);
+        tags[n]=tag;
         for (let j=0;j<3;j++) {
           const a=idx[i+j]*3, b=n*9+j*3;
           p[b]=src[a]; p[b+1]=src[a+1]; p[b+2]=src[a+2];
@@ -482,9 +482,9 @@ function walkFaces(g) {
     }
     return n;
   }
-  const n=collect(), p=new Float32Array(n*9), water=new Uint8Array(n);
-  collect(p,water);
-  return {p,water};
+  const n=collect(), p=new Float32Array(n*9), tags=new Uint8Array(n);
+  collect(p,tags);
+  return {p,tags};
 }
 
 // Bin just the meshes around the walker. Desktop shares render buffers.
@@ -492,7 +492,7 @@ function localSurfaces(tile) {
   if (tile.cells) return tile.cells;
   const {attributes,index} = tile.mesh.geometry;
   const p = tile.collision?.p ?? attributes.position.array;
-  const ink = tile.collision?.water ?? attributes.finish.array, idx = tile.collision ? null : index.array;
+  const ink = tile.collision?.tags ?? attributes.finish.array, idx = tile.collision ? null : index.array;
   const length=idx ? idx.length : p.length/3;
   const cells = new Map();
   for (let i=0; i<length; i+=3) {
@@ -518,8 +518,12 @@ function localSurfaces(tile) {
 
 function collisions(active) {
   const tri = new THREE.Triangle(), point = new THREE.Vector3(), hit = new THREE.Vector3();
-  function query(x,z,y,block) {
+  // y is the ground below. Treads and decks can stand far above it, so a
+  // visitor already on them also reaches surfaces from their own height.
+  // Planting never carries anyone up, and low leaves do not catch the feet.
+  function query(x,z,y,block,previous) {
     let floor = y;
+    const reach = previous==null ? y : Math.max(previous,y ?? -Infinity);
     const key = Math.floor(x) + 8192*Math.floor(z);
     for (const tile of active) {
       if (tile.tier===2 || distance(tile,x,z)>.22) continue;
@@ -529,7 +533,7 @@ function collisions(active) {
       for (let j=0; j<entries.length; j++) {
         const i = entries[j], a = idx ? 3*idx[i] : 3*i, b = idx ? 3*idx[i+1] : a+3, c = idx ? 3*idx[i+2] : a+6;
         if (Math.max(p[a+1],p[b+1],p[c+1]) < (y ?? -Infinity)-.25) continue;
-        const water = idx ? ink[idx[i]*4+3] === 6 : ink[i/3]===1;
+        const tag = idx ? ink[idx[i]*4+3] : ink[i/3], water = tag===6, plant = tag>>4&3;
         if (!block || water) {
           if (!block && water) continue;
           const dx=x-p[a], dz=z-p[a+2], bx=p[b]-p[a], bz=p[b+2]-p[a+2];
@@ -539,12 +543,13 @@ function collisions(active) {
           if (u<0 || v<0 || u+v>1) continue;
           const height=p[a+1]+u*(p[b+1]-p[a+1])+v*(p[c+1]-p[a+1]);
           if (block) {
-            if (height < y+1.65) return true;
-          } else if ((floor==null || height>floor) && (y==null || height<=y+.31)) {
+            // A boardwalk or bridge stands clear above its water.
+            if (height < y+1.65 && height > y-.02) return true;
+          } else if ((floor==null || height>floor) && (reach==null || height<=(plant ? y ?? reach : reach)+.31)) {
             floor=height;
           }
         } else {
-          if (Math.max(p[a+1],p[b+1],p[c+1])<y+.32 || Math.min(p[a+1],p[b+1],p[c+1])>y+1.77) continue;
+          if (Math.max(p[a+1],p[b+1],p[c+1])<y+(plant===2 ? .65 : .32) || Math.min(p[a+1],p[b+1],p[c+1])>y+1.77) continue;
           tri.a.fromArray(p,a); tri.b.fromArray(p,b); tri.c.fromArray(p,c);
           // Four overlapping spheres from the knees to the head permit a
           // step up a kerb while still stopping on seats and tubular rails.
@@ -558,7 +563,7 @@ function collisions(active) {
     return block ? false : floor;
   }
   return {
-    floor:(x,z,y) => query(x,z,y,false),
+    floor:(x,z,y,previous) => query(x,z,y,false,previous),
     blocked:(x,z,y) => query(x,z,y,true)
   };
 }

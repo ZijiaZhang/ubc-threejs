@@ -39,31 +39,44 @@ export function footprints(buildings) {
   return (x,z,m=radius) => cells.get(key(x,z))?.some(p=>inside(p,x,z,m)) ?? false;
 }
 
-export function walker(camera, world, walls) {
+export function walker(camera, world, walls, covered = () => false) {
   const {trees,ground,props,buildings} = world;
   const position = new Vector3();
   const velocity = new Vector2(), wish = new Vector2();
   let phase = 0, swing = 0, floorY = 0, surface = 'stone';
+  const turns = [.35,.7,1.05,1.4];
+  let side = 1;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const view = {position, yaw:0, pitch:0, speed:0, surface, museum:false};
   function floor(x,z,previous) {
     const museum = beatyFloor(x,z,previous,radius);
     if (museum!==undefined) return museum===null ? undefined : {y:museum,surface:'stone',museum:true};
-    if (walls(x,z) || trees.blocked(x,z)) return;
+    // An outline can follow a roof with open ground below it.
+    const outlined = walls(x,z);
+    if (outlined && !covered(x,z) || trees.blocked(x,z)) return;
     const hit = ground.sample(x,z);
-    if (hit?.surface === 'water') return;
-    const paving = props.floor(x,z,hit?.y ?? null);
+    const paving = props.floor(x,z,hit?.y ?? null,previous);
     const base = paving ?? hit?.y;
     const y = buildings.step(x,z,base,previous) ?? base;
     if (!Number.isFinite(y) || props.blocked(x,z,y)) return;
+    // A bridge clears its pond. Pool shells in the building bank lie lower.
+    if (hit?.surface==='water' && y-hit.y<(y===paving ? .04 : .7)) return;
+    if (outlined && !covered(x,z,y)) return;
     return {y,surface:hit && y-hit.y<.04 ? hit.surface : 'stone'};
+  }
+  let tries = 0;
+  function step(x,z,previous) {
+    tries++;
+    const underfoot = floor(x,z,previous);
+    if (!underfoot || previous!=null && (underfoot.y-previous>.36 || previous-underfoot.y>.54)) return;
+    return underfoot;
   }
   function move(x,z,spawn,landing) {
     // Elevated entrances have paving above the surveyed terrain. Use
     // the landing height as a search hint, still requiring a walkable hit.
     const previous=spawn ? landing : floorY;
-    const underfoot = floor(x,z,previous);
-    if (!underfoot || previous!=null && (underfoot.y-previous>.36 || previous-underfoot.y>.54)) return false;
+    const underfoot = step(x,z,previous);
+    if (!underfoot) return false;
     floorY = underfoot.y;
     view.museum = !!underfoot.museum;
     surface = underfoot.surface;
@@ -86,6 +99,29 @@ export function walker(camera, world, walls) {
     update(0,0,0,false);
     return true;
   }
+  // Follow an obstacle met at an angle. The smallest open turn wins, and two
+  // halvings bring the path close to the surface so it does not shake.
+  function slide(dx,dz) {
+    const {x,z} = position;
+    const turned = a => {
+      const c=Math.cos(a), s=Math.sin(a);
+      return [x+(dx*c-dz*s)*c, z+(dx*s+dz*c)*c];
+    };
+    for (let i=0;i<turns.length;i++) for (const sign of [side,-side]) {
+      if (tries>24) return false;
+      let open=turns[i], shut=turns[i-1] ?? 0;
+      let target=turned(sign*open);
+      if (!step(...target,floorY)) continue;
+      for (let k=0;k<2;k++) {
+        const middle=(open+shut)/2, next=turned(sign*middle);
+        if (step(...next,floorY)) {open=middle; target=next;}
+        else shut=middle;
+      }
+      side=sign;
+      return move(...target,false);
+    }
+    return false;
+  }
   function update(dt,right,forward,fast) {
     const {yaw,pitch} = view;
     wish.set(right*Math.cos(yaw)-forward*Math.sin(yaw),-right*Math.sin(yaw)-forward*Math.cos(yaw));
@@ -93,9 +129,10 @@ export function walker(camera, world, walls) {
     velocity.lerp(wish,1-Math.exp(-dt*13));
     const x0 = position.x, z0 = position.z;
     const n = Math.max(1,Math.ceil(dt*velocity.length()/.095));
+    tries = 0;
     if (velocity.lengthSq()>.0001) for (let i=0;i<n;i++) {
       const x = position.x+velocity.x*dt/n, z = position.z+velocity.y*dt/n;
-      if (!move(x,z,false) && !move(x,position.z,false)) move(position.x,z,false);
+      if (!move(x,z,false) && !slide(x-position.x,z-position.z)) break;
     }
     const travel = Math.hypot(x0-position.x,z0-position.z);
     view.speed = travel/(dt || 1);

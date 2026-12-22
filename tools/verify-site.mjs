@@ -46,7 +46,7 @@ for (const [key,[width,height,depth,parts]] of Object.entries(astcMaps)) {
   assert.equal(actual,expected,key)
 }
 for (const path of Object.values(atlasCells)) check(path)
-for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/Fescue.glb','ground/PaverWear.png',
+for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/covered.bin','ground/Fescue.glb','ground/PaverWear.png',
   'trees/cells/trunks.bin','trees/mall.json','trees/red-oak/oak.json','trees/red-oak/anchors.bin',
   'ground/cells/base.bin','ground/cells/lawn-edge.bin','finishes/scans.json','finishes/walls.json']) check(path)
 const starts=JSON.parse(readFileSync('src/starts.json'))

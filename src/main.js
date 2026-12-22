@@ -14,6 +14,7 @@ import { createTrees } from './trees.js';
 import { createGardenBeds } from './garden-beds.js';
 import { Soundscape } from './sound.js';
 import { walker, footprints } from './walk.js';
+import { coveredGround } from './covered.js';
 import { json, traffic, streamScans, walkingStream, turningStream } from './assets.js';
 import { atlas } from './map.js';
 import { controls } from './controls.js';
@@ -85,7 +86,7 @@ async function setup(options,openMenu) {
     $('retry').onclick=()=>retryAt(state.place,state.light,point,state.baked);
   });
   loadStage('map');
-  const data=await json('./places.json');
+  const [data,covered]=await Promise.all([json('./places.json'),coveredGround()]);
   const places=data.places;
   light.reflection.places=places;
   const first = {...(places[state.place] ?? places[2])};
@@ -112,7 +113,7 @@ async function setup(options,openMenu) {
   const beaty = createBeaty(scene,state,light.reflection);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
-  view = walker(camera,{ground,props,buildings,trees},walls);
+  view = walker(camera,{ground,props,buildings,trees},walls,covered);
   comparison?.enableSwap(state,view);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,

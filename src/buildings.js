@@ -782,7 +782,9 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         const p=((x-ax)*t-(z-az)*s)/det, q=((z-az)*u-(x-ax)*v)/det;
         if (p<0 || q<0 || p+q>1) continue;
         const y=ay+p*h+q*k;
-        if (y>result && y<level+.38 && y>=level-.55) result=y;
+        // Never offer a rise that walk.js refuses. It would hold the visitor
+        // in place, since every point nearby returns the same ledge.
+        if (y>result && y<level+.36 && y>=level-.55) result=y;
       }
       if (Number.isFinite(result)) return result;
     },
