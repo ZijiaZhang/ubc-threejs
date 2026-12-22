@@ -260,7 +260,7 @@ function casts(parent,high) {
 // Test a caster swept down the light ray, not just the box at its source.
 // All six camera half-spaces must admit a common travel distance. A post
 // behind the walker can cast a long shadow into view late in the day.
-function projects(box,planes,sun,reach) {
+export function projects(box,planes,sun,reach) {
   const {min,max}=box;
   let start=0,end=reach;
   for (let i=0;i<6;i++) {
@@ -289,14 +289,12 @@ function shadowRuns(g,opaque) {
   return runs;
 }
 
-function mobilePropViews(sun) {
+// The part of the walker's view that samples each of the two sun cascades.
+export function sunSlices(shadow) {
   const close=new THREE.Frustum(), far=new THREE.Frustum();
   const projection=new THREE.Matrix4();
-  const eye=new THREE.Vector3();
   function fit(camera) {
-    if (!sun?.castShadow) return;
     camera.updateMatrixWorld();
-    eye.copy(camera.position);
     projection.copy(camera.projectionMatrix);
     // Allow the full cached 0.07-radian head turn, plus a small margin.
     for (const i of [0,5]) {
@@ -305,12 +303,22 @@ function mobilePropViews(sun) {
     }
     close.setFromProjectionMatrix(projection.multiply(camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth);
     far.copy(close);
-    const a=camera.near,b=Math.min(camera.far,sun.shadow.camera.far);
+    const a=camera.near,b=Math.min(camera.far,shadow.camera.far);
     const split=(a+b)*.25+Math.sqrt(a*b)*.5;
     // Keep the complete 10% blend shared by the two SunLight cascades.
     close.planes[4].constant+=split-camera.far;
     far.planes[4].constant+=b-camera.far;
     far.planes[5].constant+=a-(split-.1*(split-a));
+  }
+  return {close,far,fit};
+}
+
+function mobilePropViews(sun) {
+  const slices=sun && sunSlices(sun.shadow), eye=new THREE.Vector3();
+  function fit(camera) {
+    if (!sun?.castShadow) return;
+    eye.copy(camera.position);
+    slices.fit(camera);
   }
 
   function attach(mesh,tile,opaque) {
@@ -331,7 +339,7 @@ function mobilePropViews(sun) {
       if (!frustum.intersectsBox(box)) return false;
       const outer=frustum===farFrustum;
       if (!outer && frustum!==nearFrustum) return true;
-      const planes=(outer?far:close).planes, dir=sun.position;
+      const planes=(outer?slices.far:slices.close).planes, dir=sun.position;
       const fine=tile.tier===1;
       const limit=fine ? (tile.high?38:28) : 180;
       groups.length=0;

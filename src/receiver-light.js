@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { unpack } from './assets.js'
-import manifest from './receivers.json'
+import manifest from './receivers.json' with {type:'json'}
 
 const {width,height,charts}=manifest
 const receivers=charts.map(({name,rect,corners})=>{

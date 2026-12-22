@@ -8,6 +8,7 @@ import { json, unpack, unpackMesh, geometry as decode, finishMap, inView, static
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
+import { projects, sunSlices } from './props.js';
 import { levels } from './lod.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels } from './glazing.js';
@@ -17,9 +18,8 @@ import windowFinishes from './window-finishes.json' with {type:'json'};
 
 const finishes = './finishes/';
 const structures = './buildings/';
-// Walking always takes priority over optional facade upgrades. The separate
-// shadow budget counts a building twice if it intersects both sun cascades.
-const mobileTriangles = 180000, shadowTriangles = 150000, entranceRadius = 34;
+// Walking always takes priority over optional facade upgrades.
+const mobileTriangles = 180000, entranceRadius = 34;
 const mobileFacadeRadius = 68;
 function facadeBudget() {
   if (!mobile || !levels) return mobileTriangles;
@@ -556,45 +556,58 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     }
     return (await pending).slice(start,end);
   }
-  // SunLight updates both frusta before submitting either cascade. Budget
-  // whole casters together to keep the overlap consistent, giving priority
-  // to the near cascade and a little hysteresis to the previous selection.
-  const sun=mobile && features.shadows && scene.children.find(o=>o.isSunLight)?.shadow;
-  const near=sun && sun.getFrustum(0), far=sun && sun.getFrustum(1);
-  const casters=[];
-  let shadowFrame=-1;
-  function selectCasters() {
-    shadowFrame=renderer.info.render.frame ?? renderer.info.frame;
-    casters.length=0;
-    for (const row of wanted) {
-      const mesh=row.shadowMesh ?? row.mesh;
-      if (!mesh) continue;
-      const close=near.intersectsBox(row.world), distant=sun.getCamera(1).layers.mask!==0 && far.intersectsBox(row.world);
-      row.shadowRank=row.d-(close ? 200 : 0)-(row.casting ? 12 : 0);
-      row.casting=false;
-      if (!close && !distant) continue;
-      row.shadowCost=mesh.geometry.index.count/3*(close && distant ? 2 : 1);
-      casters.push(row);
-    }
-    casters.sort((a,b)=>a.shadowRank-b.shadowRank);
-    let left=shadowTriangles;
-    for (const row of casters) {
-      if (row.shadowCost>left) continue;
-      row.casting=true;
-      left-=row.shadowCost;
-    }
+  // A building casts into a cascade when its box, swept down the light to
+  // the ground, meets the part of the view that samples it. A fixed triangle
+  // budget dropped the very building in front of a low sun, depending on
+  // where the walker stood and looked.
+  const light=features.shadows && scene.children.find(o=>o.isSunLight), sun=light?.shadow;
+  const near=sun?.getFrustum(0), far=sun?.getFrustum(1);
+  const slices=sun && sunSlices(sun), above=new T.Frustum();
+  function shades(row,slice,view) {
+    const {min,max}=row.world, dir=light.position;
+    // The ground can fall away from the foot of the building, so follow the
+    // shadow three metres below its base or the walker's feet.
+    const low=Math.min(min.y,view.position.y-1.7)-3;
+    return projects(row.world,slice.planes,dir,(max.y-low)/Math.max(.1,dir.y));
+  }
+  if (sun) {
+    const fitCascades=sun.updateMatrices;
+    sun.updateMatrices=function(source,view) {
+      fitCascades.call(this,source,view);
+      if (!view) return;
+      slices.fit(view);
+      const dir=source.position, camera=this.getCamera(0);
+      const ceiling=dir.dot(camera.position)-camera.near, distant=this.getCamera(1).layers.mask!==0;
+      let lift=0;
+      for (const row of rows) {
+        row.casting=row.mesh ? shades(row,slices.close,view)+2*(distant && shades(row,slices.far,view)) : 0;
+        if (!row.casting) continue;
+        const {min,max}=row.world;
+        lift=Math.max(lift,dir.x*(dir.x>0?max.x:min.x)+dir.y*max.y+dir.z*(dir.z>0?max.z:min.z)-ceiling);
+      }
+      // SunLight starts one shadow range up the light. At sunset a tower
+      // beyond that still shades the view, so start above its roof.
+      if (!lift) return;
+      for (let i=0;i<2;i++) {
+        const cascade=this.getCamera(i);
+        cascade.position.addScaledVector(dir,lift+1);
+        cascade.far+=lift+1;
+        cascade.updateProjectionMatrix();
+        cascade.updateMatrixWorld();
+        // Phones keep culling trees and fittings against the lower box.
+        this._updateMatrix(cascade,this.getMatrix(i),mobile ? above : this.getFrustum(i),this.getViewport(i));
+      }
+    };
   }
   const panes = new Map();
   for (const row of rows) {
     row.box = new T.Box3(new T.Vector3().fromArray(row.bounds),new T.Vector3().fromArray(row.bounds,3));
     row.world = row.box.clone().translate(new T.Vector3(...row.origin));
     if (mobile) row.intersects=frustum=>{
-      // Only the sun uses the budget. Cull the main view and each mirror
+      // The sun has already chosen. Cull the main view and each mirror
       // against the same tight world bounds independently of one another.
-      if (frustum===near || frustum===far) {
-        if (shadowFrame!==(renderer.info.render.frame ?? renderer.info.frame)) selectCasters();
-        if (!row.casting) return false;
-      }
+      if (sun && frustum===near) return !!(row.casting&1);
+      if (sun && frustum===far) return !!(row.casting&2);
       return frustum.intersectsBox(row.world);
     };
     // Limit each swatch to its surveyed building. Several opaque spandrels
@@ -691,7 +704,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     // release hidden proxies before decoding the next set. Never touch a
     // pending replacement, an entrance, or a full shell (handled above).
     for (const row of wanted) {
-      if (row.front || row.d<=skylineRadius) {
+      if (row.front || row.d<=skylineRadius || row.shades && !jump) {
         row.hiddenSince=null;
         continue;
       }
@@ -834,6 +847,10 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     stream(view,distant,turning) {
       const now=performance.now();
       const batch=[];
+      // A tower behind the walker can still shade the ground ahead.
+      if (sun) slices.fit(view);
+      for (const row of wanted) row.shades=sun && row.d>skylineRadius
+        && (shades(row,slices.close,view) || shades(row,slices.far,view));
       if (mobile) selectMobile(view,now,turning);
       const changed=dirty;
       dirty=false;
@@ -843,7 +860,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         const resident=mobile && row.mesh && row.full;
         if (mobile && (resident || row.pending && row.fullTarget)) available-=row.triangles;
         if (row.pending || row.retryAt>now || row.mesh && row.full===row.fullTarget) continue;
-        if (!front && row.d>skylineRadius && !resident) continue;
+        if (!front && row.d>skylineRadius && !resident && !row.shades) continue;
         const full=row.fullTarget && (front || row.d<=(mobile ? entranceRadius : 245));
         const priority=resident ? 0 : front ? 1 : 2;
         batch.push({row,full,priority});
