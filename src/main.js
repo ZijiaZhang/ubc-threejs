@@ -179,6 +179,8 @@ async function setup(options,openMenu) {
     if (kind) startLoad(kind,text);
   }
   let insideMuseum=false;
+  // The lamps of the Beaty museum are set for the exposure of the street.
+  const inRoom=()=>view.indoors && !view.museum;
   function museumLocation() {
     if (insideMuseum!==view.museum) {
       insideMuseum=view.museum;
@@ -193,6 +195,7 @@ async function setup(options,openMenu) {
     rooms.setSky(state.light);
     beds.update();
     horizon?.update(camera.position,state.light);
+    light.adapt(inRoom(),state.light);
     light.invalidate(true);
     if (comparison) {
       loadStage('compile')
@@ -346,6 +349,7 @@ async function setup(options,openMenu) {
     const {x,z} = view.position;
     museumLocation();
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors);
+    light.adapt(inRoom(),state.light,dt);
     if (!pending && (loadedLod!==state.lod || Math.hypot(last.x-x,last.z-z)>8))
       loadAround(view.position.clone()).catch(fail);
     if (scanDirty) {

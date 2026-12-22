@@ -7,6 +7,7 @@ import {
 import {ssao} from 'three/addons/tsl/display/SSAONode.js'
 import {bloom} from 'three/addons/tsl/display/BloomNode.js'
 import {mobile} from './device.js'
+import {GREY,KNEE,OPEN,ROOM,indoors} from './eyes.js'
 
 // Keep the meter entirely on the GPU. Only two 1×1 pixels of history, even
 // when the drawing buffer changes size. The scene pass owns both inputs.
@@ -19,6 +20,7 @@ class ExposureMeter extends T.Node {
     this.reading=passTexture(this,this.current.texture)
     this.history=texture(this.previous.texture)
     this.valid=uniform(0)
+    const inside=uniform(0).onRenderUpdate(()=>indoors.value)
     this.quad=new T.QuadMesh(new T.NodeMaterial())
     this.quad.name='Campus exposure'
     this.quad.material.fragmentNode=Fn(()=>{
@@ -33,13 +35,15 @@ class ExposureMeter extends T.Node {
         const sky=depth.sample(p).r.greaterThan(skyDepth)
         const w=dot(d,d).mul(-5).exp().mul(sky.select(.22,1))
         const valid=luminance.greaterThanEqual(0).and(luminance.lessThan(65505))
-        energy.addAssign(valid.select(luminance,.128).clamp(.014,1.8).log2().mul(w))
+        energy.addAssign(valid.select(luminance,.128).clamp(mix(.014,.0005,inside),1.8).log2().mul(w))
         total.addAssign(w)
       })
-      const target=float(Math.log2(.128)).sub(energy.div(total)).mul(.38).exp2().clamp(.82,1.52).toVar()
-      const old=this.history.sample(vec2(.5)).r.toVar()
-      const damp=deltaTime.clamp(0,.12).mul(old.greaterThan(target).select(-3.3,-1.55)).exp()
-      const adapted=this.valid.greaterThan(0).select(mix(target,old,damp),target)
+      const target=mix(Math.log2(GREY),Math.log2(ROOM),inside).sub(energy.div(total)).mul(mix(.38,.85,inside)).exp2()
+        .clamp(.82,mix(OPEN,30,inside)).toVar()
+      const old=this.history.sample(vec2(.5)).r.max(.01).toVar()
+      // Even steps in stops. The eye takes longer to get used to the dark.
+      const damp=deltaTime.clamp(0,.12).mul(old.greaterThan(target).select(-3.3,mix(-1.55,-1.1,inside))).exp()
+      const adapted=this.valid.greaterThan(0).select(target.mul(old.div(target).pow(damp)),target)
       return vec4(vec3(adapted),1)
     })()
   }
@@ -76,6 +80,7 @@ class ExposureMeter extends T.Node {
 // The WebGL 2 path and scenes without a comparison shadow map can still
 // estimate sun visibility from the depth of the surrounding pixels.
 function screenVisibility(p,light,projection,depth,distance) {
+  const inside=uniform(0).onRenderUpdate(()=>indoors.value)
   const clip=projection.mul(vec4(light,0))
   const source=clip.xy.div(clip.w.max(.15)).mul(vec2(.5,-.5)).add(.5).toVar()
   const visible=float(0).toVar()
@@ -86,7 +91,9 @@ function screenVisibility(p,light,projection,depth,distance) {
     const weight=smoothstep(0,.04,edge.x.min(edge.y)).mul(t.mul(-.75).add(1))
     visible.addAssign(smoothstep(18,115,distance(depth.sample(q).r)).mul(weight))
   })
-  return visible.div(10).mul(smoothstep(.12,.55,clip.w)).mul(.9).add(.1)
+  return visible.div(10).mul(smoothstep(.12,.55,clip.w)).mul(.9)
+    // Some haze stays outdoors where the sun is out of the picture.
+    .add(inside.oneMinus().mul(.1))
 }
 
 // SunShadowNode packs two orthographic cameras side by side. Transform
@@ -230,7 +237,9 @@ export function gpuEffects({color,depth,camera,sun,active}) {
   if (active.exposure) {
     const skyDepth=far*(1-near/Math.min(500,far))/(far-near)
     meter=keep(new ExposureMeter(color,depth,skyDepth))
-    rgb=rgb.mul(meter.r)
+    const seen=rgb.toVar(), gain=meter.r.toVar(), open=gain.min(OPEN)
+    // openEye of eyes.js
+    rgb=seen.mul(open.add(gain.sub(open).mul(KNEE).div(dot(seen.max(0),vec3(.2126,.7152,.0722)).add(KNEE))))
   }
   return {
     output:owned.length ? vec4(rgb,color.a) : color,

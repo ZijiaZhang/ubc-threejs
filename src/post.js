@@ -10,6 +10,22 @@ import { N8AOPass } from 'n8ao'
 import { Atmosphere } from './atmosphere.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { eyes } from './eyes.js'
+
+// SMAA compares linear light before the eye opens for a dim room. Lower its
+// threshold by as much, or it finds no edges in there.
+function adaptedSMAA() {
+  const filter=new SMAAPass(), edges=filter._materialEdges
+  edges.uniforms.step0={value:.1}
+  edges.defines.SMAA_THRESHOLD='step0'
+  edges.fragmentShader='uniform float step0;\n'+edges.fragmentShader
+  const render=filter.render
+  filter.render=function(...args) {
+    edges.uniforms.step0.value=.1/Math.max(1,eyes.gain)
+    return render.apply(this,args)
+  }
+  return filter
+}
 
 // A single pair of HDR buffers is shared when switching quality. Keep the
 // unprocessed low preset on the direct path until a filter is requested.
@@ -73,7 +89,7 @@ export function postProcessing(renderer,scene,camera,sun,floating) {
     const chain=rich ? daylight : simple
     for (const pass of chain.slice(0,-1)) composer.addPass(pass)
     // SMAA works on linear light, FXAA on the display-referred image.
-    if (aa.endsWith('smaa')) composer.addPass(smaa??=new SMAAPass())
+    if (aa.endsWith('smaa')) composer.addPass(smaa??=adaptedSMAA())
     composer.addPass(chain.at(-1))
     if (aa==='fxaa') composer.addPass(fxaa??=new FXAAPass())
   }

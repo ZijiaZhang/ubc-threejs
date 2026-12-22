@@ -5,6 +5,7 @@ import { displayMode, sizeFor } from './display.js';
 import { mobile } from './device.js';
 import { features, bakedReflections } from './features.js';
 import { json, unpack } from './assets.js';
+import { adaptEyes, eyes } from './eyes.js';
 import { twilight } from './night-sky.js';
 import { streetLighting } from './street-light.js';
 import { reflectionBank } from './reflections.js';
@@ -135,7 +136,7 @@ export function daylight(scene, camera, renderer) {
   const skies = {};
   let skyTarget;
   const lastPos = new T.Vector3(), lastRotation = new T.Quaternion();
-  let high=false, aa='auto', scale='auto', display;
+  let high=false, aa='auto', scale='auto', display, baked=true;
   const gl=renderer.getContext();
   const limit=Math.min(renderer.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
@@ -157,8 +158,12 @@ export function daylight(scene, camera, renderer) {
   const rich=()=>high && floating && !mobile && features.post;
   const metering=()=>high && floating && (mobile || features.post) && features.exposure;
   const nightExposure=()=>metering() ? 1.72 : 2.34;
+  function expose() {
+    const base=sun.userData.night ? nightExposure() : sun.userData.gold ? 1.08 : 1.04;
+    renderer.toneMappingExposure=metering() ? base : base*eyes.gain;
+  }
   function configurePost() {
-    if (sun.userData.night) renderer.toneMappingExposure=nightExposure();
+    expose();
     const effects=post.configure(high,display.aa,display.width,display.height);
     display.effects=mobile ? effects : {exposure:metering()};
     display.effectsSupported=floating;
@@ -182,6 +187,7 @@ export function daylight(scene, camera, renderer) {
     reflection, resize, invalidate, configurePost, bind:field.bind, attach:field.attach,
     refreshProbes:probes.request,
     bake(enabled) {
+      baked=enabled;
       field.enabled(enabled);
       invalidate(true);
     },
@@ -196,6 +202,7 @@ export function daylight(scene, camera, renderer) {
       // Match the linear RGB and intensity used for each indirect bake.
       // At night the directional term approximates the brighter western sky.
       sun.userData.night=night;
+      sun.userData.gold=gold;
       if (mobile) configurePost();
       if (night) sun.color.setRGB(.38,.60,1);
       else if (gold) sun.color.setRGB(1,.361,.104);
@@ -223,10 +230,15 @@ export function daylight(scene, camera, renderer) {
       scene.backgroundIntensity = night ? .048 : gold ? .59 : .69;
       scene.environmentIntensity = night ? .057 : gold ? .16 : .265;
       scene.environmentRotation.y = scene.backgroundRotation.y = angle - bearing;
-      renderer.toneMappingExposure = night ? nightExposure() : gold ? 1.08 : 1.04;
+      expose();
       invalidate(true);
     },
     display:()=>display,
+    adapt(inside,key,dt) {
+      // Without its own baked light a room gets the open sky and needs no longer exposure.
+      adaptEyes(inside && baked && features.atlas!==false,key,dt);
+      expose();
+    },
     graphics(mode,resolution) {
       aa=mode;
       scale=resolution;

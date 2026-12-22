@@ -4,7 +4,7 @@ import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { wallShader } from './wall-reflections.js';
-import { json, unpack, unpackMesh, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
+import { json, roomFile, unpack, unpackMesh, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
@@ -726,7 +726,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     const [buffer,marks]=await Promise.all([
       unpackMesh(structures+row.uid+'.bin'+version,priority),
       roomCodes[row.code]===row.uid && !row.room
-        ? unpack('./rooms/'+row.code.toLowerCase()+'/shell.bin',priority).catch(error=>{
+        ? unpack(roomFile(row.code.toLowerCase()+'/shell.bin'),priority).catch(error=>{
           console.warn('Keeping the windows of',row.code,'closed',error);
         }) : null,
     ]);

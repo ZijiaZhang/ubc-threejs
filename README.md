@@ -67,6 +67,10 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 室内模型由 ubc-blender 的 `GroundRooms.py` 生成，再用 `tools/campus/export_rooms.py` 导出到 `public/rooms/`。天光、反弹光和灯光已预先计算，直射阳光与阴影仍为实时。`node tools/rooms-walk-test.mjs` 检查门、楼梯、走廊和玻璃是否可走或挡人。
 
+白天和傍晚的室内灯按真实照度计算：地面约 400 勒克斯，与室外阳光的比例和现实一致。走进门后画面像人眼一样在约一秒内变亮，窗外的强光会被压住。夜间室外没有按真实比例变暗，所以夜间灯光仍按观感设定。Beaty 博物馆也沿用原来的灯光和曝光。参数在 `src/eyes.js` 和 `src/rooms.js`。
+
+墙面、地面和木材来自 Poly Haven 扫描，由 `tools/campus/room_skins.py` 合成一份约 1.4 MB 的共用贴图 `public/rooms/skins.bin`，以后其他楼的室内也用这一份。每种材质的尺寸、接缝、污渍、划痕和墙脚积灰写在 `src/room-skins.js`，按名称与 ubc-blender 的 `RoomKit.py` 里的 `KINDS` 对应，顺序可以不同。在 `KINDS` 里新增材质时，也要在 `src/room-skins.js` 加上同名的一行，否则用到它的那栋楼不会显示室内。最多 32 种。`Floor.bin` 是地面的接触阴影，`Views.bin` 是各房间的倒影。每次重新导出后，把 `src/assets.js` 里 `roomFile` 的版本号加一，否则浏览器缓存可能把新索引和旧文件混用。
+
 ## 室外材质与倒影
 
 [查看路沿](https://zijiazhang.github.io/ubc-threejs/?view=verge&quality=high)时，可以沿草坪边缘走动，观察路侧高差、窄带露土和不规则的草簇。网页和 Blender 共用铺砖磨损贴图，按位置调节边角破损、粗糙度、污渍和细裂纹。石材的缺损由材质表现，不影响通行。

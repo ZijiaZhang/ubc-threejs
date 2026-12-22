@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { reflectionShader } from './reflections.js'
+import { roomViewShader } from './room-views.js'
 import { json, unpack } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
@@ -29,8 +30,14 @@ export function geometry(record,buffer,units) {
   for(let c=0;c<3;c++) restore(pos,c,3,count,1/units)
   for(let c=0;c<3;c++) for(let i=0;i<count;i++)normal[3*i+c]=data[cursor++]
   const tint=new Uint8Array(count*4)
+  // Rooms add a material and the direction of its grain to each colour.
+  const grain=record.palette[0].length>3 && new Uint8Array(count*4)
   for(let i=0;i<count;i++) {
     const rgb=record.palette[data[cursor+i]]
+    if(grain) {
+      grain[4*i]=rgb[3]&31
+      grain[4*i+1]=rgb[3]>>5
+    }
     tint[4*i]=rgb[0]; tint[4*i+1]=rgb[1]; tint[4*i+2]=rgb[2]
     tint[4*i+3]=data[cursor+count+i]
   }
@@ -41,6 +48,7 @@ export function geometry(record,buffer,units) {
   g.setAttribute('position',new T.BufferAttribute(pos,3))
   g.setAttribute('normal',new T.BufferAttribute(normal,3,true))
   g.setAttribute('finish',new T.BufferAttribute(tint,4,true))
+  if(grain) g.setAttribute('grain',new T.BufferAttribute(grain,4,true))
   g.setIndex(new T.BufferAttribute(index,1))
   let start=0
   for(const [slot,[,size]] of record.groups.entries()) {
@@ -58,10 +66,10 @@ export function geometry(record,buffer,units) {
 // pack_vertex_light.py combines the atlas seam copies in linear light.
 // VGI1: magic, vertex and triangle counts, source digest, then three blocks
 // of RGBA8 in mesh order. Only one normalized attribute is resident on GPU.
-export function vertexLight(g,packet) {
+export function vertexLight(g,packet,version=1) {
   const n=g.attributes.position.count, bytes=4*n
   const header=new DataView(packet)
-  if(packet.byteLength!==44+3*bytes || header.getUint32(0)!==0x56474931 ||
+  if(packet.byteLength!==44+3*bytes || header.getUint32(0)!==0x56474930+version ||
      header.getUint32(4,true)!==n || header.getUint32(8,true)*3!==g.index.count)
     throw Error('Lighting does not match the museum mesh')
   const views=[0,1,2].map(i=>new Uint8Array(packet,44+i*bytes,bytes))
@@ -219,10 +227,11 @@ const vertexShader=/* glsl */ `
   #include <fog_pars_vertex>
   attribute vec4 finish;
   varying vec4 tint;
-  varying vec3 face,eye;
+  varying vec3 face,eye,point;
   void main(){
     tint=finish;
     face=normal;
+    point=position;
     eye=cameraPosition-(modelMatrix*vec4(position,1.)).xyz;
     vec4 mvPosition=modelViewMatrix*vec4(position,1.);
     gl_Position=projectionMatrix*mvPosition;
@@ -233,21 +242,31 @@ const vertexShader=/* glsl */ `
 const fragmentShader=/* glsl */ `
   #include <fog_pars_fragment>
   varying vec4 tint;
-  varying vec3 face,eye;
-  uniform float sunset,night;
+  varying vec3 face,eye,point;
+  uniform float sunset,night,lens;
   ${reflectionShader}
+  #ifdef ROOM
+    uniform float lamps;
+    ${roomViewShader}
+  #endif
   void main(){
     vec3 color=sRGBTransferEOTF(tint).rgb;
     float alpha=1.;
     #ifdef LAMP
-      color*=3.6-1.75*night;
+      color*=lens;
     #else
       vec3 n=normalize(face)*(gl_FrontFacing?1.:-1.);
       vec3 v=normalize(eye);
       vec3 ray=reflect(-v,n);
       vec3 sky=mix(vec3(.30,.46,.70),vec3(.58,.36,.21),sunset);
       vec3 fallback=mix(vec3(.065,.055,.043),sky,smoothstep(-.16,.23,ray.y))*(1.-.94*night);
-      vec3 env=localEnvironment(ray,1.2,fallback);
+      vec3 env;
+      #ifdef ROOM
+        // Partitions mirror the room, the panes of the facade the campus.
+        if (tint.a<.5) env=roomView(roomAxes(point),roomAxes(ray),.6);
+        else
+      #endif
+      env=localEnvironment(ray,1.2,fallback);
       #ifdef PROXY
         color=mix(mix(vec3(.023,.035,.045),vec3(.087,.062,.046),sunset),vec3(.115,.078,.044),night)+.22*env;
       #else
@@ -267,6 +286,7 @@ export function material(type,shared,lighting) {
   if(type==='Surface'||type==='Alloy'||type==='Bone')return exhibit(type,shared,lighting)
   const glass=type==='Glass'
   const defines={[type.toUpperCase()]:1}
+  if (glass && shared.roomMap) defines.ROOM=1
   return new T.ShaderMaterial({
     name:'Beaty '+type, vertexShader,fragmentShader,defines,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),...shared,...lighting},
@@ -298,7 +318,7 @@ function distantPanes(shared) {
 
 export function createBeaty(scene,state,reflection) {
   const shared={...reflection.uniforms,
-    sunset:{value:0},night:{value:0}}
+    sunset:{value:0},night:{value:0},lens:{value:0}}
   const proxy=distantPanes(shared)
   const group=new T.Group()
   group.name='Beaty Museum Interior'
@@ -309,6 +329,8 @@ export function createBeaty(scene,state,reflection) {
   function setSky(key) {
     shared.sunset.value=key==='gold'?1:0
     shared.night.value=key==='night'?1:0
+    // Brightness of the luminaires themselves.
+    shared.lens.value=key==='night'?1.85:3.6
     selectLight?.(key)
   }
   setSky(state.light)

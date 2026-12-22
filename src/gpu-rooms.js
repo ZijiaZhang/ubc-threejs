@@ -1,22 +1,59 @@
 import {
-  Fn, attribute, positionLocal, sRGBTransferEOTF, step, uniform, vec3, vec4,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, diffuseColor, faceDirection, fwidth, mix, positionLocal, positionWorld,
+  property, reflect, sRGBTransferEOTF, smoothstep, vec3, vec4,
 } from 'three/tsl'
 import { InteriorLighting, panesAndFixtures } from './gpu-museum.js'
+import { skinNodes } from './gpu-room-skins.js'
+import { roomNodes } from './gpu-room-views.js'
+
+// The room itself is what shows in its floors and handrails, not the sky.
+class RoomLighting extends InteriorLighting {
+  indirectSpecular(builder) {
+    builder.context.radiance.assign(vec3(0))
+    super.indirectSpecular(builder)
+  }
+}
 
 // The ground floors of rooms.js. Sky, bounce and lamps are baked per vertex.
 // Only the sun and its shadows are live, so a patch of sun crosses the floor.
 function surface(source,type,standard) {
   const m=standard(source)
-  const lamps=uniform(1).onRenderUpdate(()=>source.uniforms.lamps.value)
-  const ink=attribute('finish','vec4'), n=attribute('normal','vec3')
-  m.setupLightingModel=()=>new InteriorLighting()
-  // Polished concrete underfoot, at every level of the building.
-  const polish=type==='Surface' ? step(.95,n.y).mul(step(positionLocal.y.abs(),.012)) : 0
-  m.roughnessNode=type==='Surface' ? polish.mul(-.42).add(.8) : m.roughnessNode
-  if (type==='Alloy') m.roughness=.36
-  m.metalness=type==='Alloy' ? .4 : 0
-  m.colorNode=Fn(()=>vec4(sRGBTransferEOTF(ink.rgb),1))()
-  m.emissiveNode=sRGBTransferEOTF(ink.rgb).mul(ink.a.pow2(),lamps,vec3(1,.80,.60))
+  // A floor that casts its own shadow is striped by it.
+  m.shadowSide=source.shadowSide
+  const room=roomNodes(source), skin=skinNodes(source), alloy=type==='Alloy'
+  const ink=attribute('finish','vec4')
+  // The colour runs first and leaves the relief and the gloss for the rest.
+  const facing=property('vec3','roomNormal'), rough=property('float','roomRoughness')
+  const gloss=property('float','roomGloss'), relief=property('float','roomRelief')
+  m.setupLightingModel=()=>new RoomLighting()
+  m.metalness=alloy ? .6 : 0
+  m.colorNode=Fn(()=>{
+    const color=sRGBTransferEOTF(ink.rgb).toVar(), rise=vec3(0).toVar(), n=attribute('normal','vec3').normalize().toVar()
+    const at=room.axes(positionLocal).toVar(), wall=room.axes(n).toVar(), span=fwidth(positionLocal).length()
+    skin(at,wall,color,rise,rough,gloss,relief)
+    facing.assign(n.sub(room.world(rise)).normalize().mul(faceDirection))
+    const feet=room.contact(at,wall.z.abs()).toVar()
+    gloss.mulAssign(feet.mul(feet))
+    color.mulAssign(feet)
+    // The baked light has no direction. Close up, the relief takes it from the
+    // brightness of the room around.
+    relief.mulAssign(smoothstep(.002,.007,span).oneMinus())
+    If(relief.greaterThan(0),()=>{
+      color.mulAssign(mix(1,room.relief(at,wall.mul(faceDirection),wall.sub(rise).normalize().mul(faceDirection)),relief))
+    })
+    return vec4(color,1)
+  })()
+  m.roughnessNode=rough
+  m.normalNode=cameraViewMatrix.transformDirection(facing)
+  m.emissiveNode=Fn(()=>{
+    const light=diffuseColor.rgb.mul(ink.a.pow2(),room.lamps,vec3(1,.80,.60)).toVar()
+    If(gloss.greaterThan(0),()=>{
+      const v=cameraPosition.sub(positionWorld).normalize(), f0=mix(vec3(.04),diffuseColor.rgb,m.metalness)
+      light.addAssign(room.mirrored(f0,rough,facing.dot(v).saturate())
+        .mul(gloss,room.view(room.axes(positionLocal),room.axes(reflect(v.negate(),facing)),rough.mul(7).sub(.4).max(0))))
+    })
+    return light
+  })()
   return m
 }
 
@@ -25,7 +62,7 @@ export function gpuRooms(reflections,standard) {
   return function convert(source,type) {
     if (cache.has(source)) return cache.get(source)
     const m=type==='Glass' || type==='Lamp'
-      ? panesAndFixtures(source,type,reflections) : surface(source,type,standard)
+      ? panesAndFixtures(source,type,reflections,type==='Glass' && roomNodes(source)) : surface(source,type,standard)
     m.name='GPU Room '+type
     cache.set(source,m)
     source.addEventListener('dispose',function release() {

@@ -78,7 +78,7 @@ export function mobileBloom() {
     renderer.setRenderTarget(to)
     quad.render(renderer)
   }
-  function render(renderer,hdrTexture,width,height) {
+  function render(renderer,hdrTexture,width,height,dark) {
     const scale = Math.min(.25,Math.sqrt(40960/(width*height)))
     for (let i=0;i<down.length;i++) {
       const w = Math.max(1,Math.round(width*scale/(1<<i)))
@@ -88,8 +88,7 @@ export function mobileBloom() {
     }
     // The night preset exposes dimmer interiors. Pick up their ceiling lights
     // without changing scene exposure or including the dark sky.
-    const night = T.MathUtils.smoothstep(renderer.toneMappingExposure,1.25,1.7)
-    threshold.value = T.MathUtils.lerp(1.44,.24,night)
+    threshold.value = dark ? .24 : 1.44
     source.value = hdrTexture
     radius.value.set(.25/down[0].width,.25/down[0].height)
     quad.material = bright

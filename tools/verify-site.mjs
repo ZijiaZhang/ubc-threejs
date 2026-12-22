@@ -122,11 +122,12 @@ for(const part of exhibit) {
   assert(part.triangles>0 && part.vertices>0)
 }
 // Ground floors behind the glass of other buildings
+check('rooms/skins.bin')
 for (const [code,uid] of Object.entries(JSON.parse(readFileSync('src/rooms.json')))) {
   const dir='rooms/'+code.toLowerCase()+'/', room=read(dir+'index.json')
   assert.equal(room.uid,uid)
   assert.equal(room.triangles,shells.find(row=>row.uid===uid)?.triangles,code+' was exported for another shell')
-  check(dir+'shell.bin')
+  for (const name of ['shell','Views','Floor']) check(dir+name+'.bin')
   assert.equal(gunzipSync(readFileSync(root+'/'+dir+'shell.bin')).length,room.triangles)
   for (const mesh of room.meshes) [mesh.file,mesh.light].filter(Boolean).forEach(name=>check(dir+name))
 }

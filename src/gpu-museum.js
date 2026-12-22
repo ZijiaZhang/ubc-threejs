@@ -94,7 +94,7 @@ function exhibit(source,type,standard,lights) {
   return m
 }
 
-export function panesAndFixtures(source,type,reflections) {
+export function panesAndFixtures(source,type,reflections,room) {
   const m=new NodeMaterial()
   m.side=source.side
   m.transparent=source.transparent
@@ -102,6 +102,7 @@ export function panesAndFixtures(source,type,reflections) {
   m.lights=false
   const night=uniform(0).onRenderUpdate(()=>source.uniforms.night.value)
   const sunset=uniform(0).onRenderUpdate(()=>source.uniforms.sunset.value)
+  const lens=uniform(0).onRenderUpdate(()=>source.uniforms.lens.value)
   m.colorNode=Fn(()=>{
     const n=attribute('normal','vec3').normalize().mul(faceDirection)
     const v=cameraPosition.sub(positionWorld).normalize()
@@ -118,9 +119,14 @@ export function panesAndFixtures(source,type,reflections) {
     const ink=attribute('finish','vec4'), color=sRGBTransferEOTF(ink.rgb).toVar()
     if (type==='Glass') {
       const f=n.dot(v).saturate().oneMinus().pow(5)
-      return vec4(mix(color.mul(.11),environment(1.2),f.mul(.38).add(.61)),mix(.105,.81,f))
+      const env=environment(1.2).toVar()
+      // Partitions mirror the room, the panes of the facade the campus.
+      if (room) If(ink.a.lessThan(.5),()=>{
+        env.assign(room.view(room.axes(positionLocal),room.axes(reflect(v.negate(),n)),.6))
+      })
+      return vec4(mix(color.mul(.11),env,f.mul(.38).add(.61)),mix(.105,.81,f))
     }
-    return vec4(color.mul(mix(3.6,1.85,night)),1)
+    return vec4(color.mul(lens),1)
   })()
   return m
 }

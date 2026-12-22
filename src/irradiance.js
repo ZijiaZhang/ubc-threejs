@@ -72,9 +72,12 @@ export function irradiance(scene, lighting, renderer) {
     const fineGround = ground && features.groundLight;
     const wall = m.userData.facadeLight;
     const vertexLight = m.userData.vertexLight===true;
+    // Outdoors some sky reaches every corner. A room is lit by its bake,
+    // stored with finer steps in the dark.
+    const sealed = m.userData.sealed===true;
     const charted = !vertexLight && atlas && (ground || m.userData.atlasLight===true);
     if (charted) m.defaultAttributeValues={...m.defaultAttributeValues,atlasUV:[0,0,0]};
-    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'')+(vertexLight?'-vertex':charted?'-atlas':'');
+    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'')+(vertexLight?sealed?'-room':'-vertex':charted?'-atlas':'');
     m.onBeforeCompile = function(shader, renderer) {
       compile.call(this,shader,renderer);
       Object.assign(shader.uniforms,uniforms);
@@ -86,7 +89,8 @@ export function irradiance(scene, lighting, renderer) {
           varying vec4 vBakedLight;
         `+shader.vertexShader.replace('#include <begin_vertex>',`
           #include <begin_vertex>
-          vBakedLight=vec4(.25*bakedLight.rgb*bakedLight.rgb,.08+.92*bakedLight.a);
+          vBakedLight=bakedLight*bakedLight;
+          vBakedLight=vec4(.25*vBakedLight.rgb${sealed ? '*vBakedLight.rgb,vBakedLight.a' : ',.08+.92*bakedLight.a'});
         `);
         shader.fragmentShader='varying vec4 vBakedLight;\n'+shader.fragmentShader;
       } else if (charted) {

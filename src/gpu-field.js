@@ -174,7 +174,10 @@ export function gpuField(scene,renderer) {
         // Vertex-baked surfaces already cover every corner. Decode in the
         // vertex stage and replace both probe terms without a page lookup.
         const light=attribute('bakedLight','vec4')
-        const baked=varying(vec4(light.rgb.pow2().mul(.25),light.a.mul(.92).add(.08)))
+        // Outdoors some sky reaches every corner. A room is lit by its bake,
+        // stored with finer steps in the dark.
+        const baked=varying(data.sealed ? vec4(light.rgb.pow2().pow2().mul(.25),light.a.pow2())
+          : vec4(light.rgb.pow2().mul(.25),light.a.mul(.92).add(.08)))
         return vec4(baked.rgb.mul(bounce,amount),mix(1,baked.a,amount))
       }
       const p=positionWorld, n=normalWorld, range=cameraPosition.sub(p).length()

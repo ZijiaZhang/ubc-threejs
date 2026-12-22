@@ -8,9 +8,11 @@ test-results/gpu-bake/scene (bake_campus.py) for the surroundings, and
 Build/Post/GroundShell/<CODE>/faces.npz (OpenGroundShell.py) for the glass.
 
 public/rooms/<code>/ receives
-  index.json     draw groups, palettes, walking data
+  index.json     draw groups, palettes with material and grain, walking data
   *.bin          delta-coded meshes, the same layout as the museum
-  *Light.bin     sun, evening and night light per vertex (VGI1)
+  *Sky.bin       sun, evening and night light per vertex (VGI2)
+  Views.bin      a small panorama of each space for floors, metal and glass
+  Floor.bin      how open the ground floor is just above it, seen from above
   shell.bin      one byte per triangle of the building: 1 pane, 2 hidden
 The byte after each vertex colour holds the light of the lamps, which burn at
 any time of day.
@@ -33,7 +35,10 @@ FINISHES = ('Surface', 'Alloy', 'Lamp', 'Glass')
 FABRIC = ('Structure', 'Backing', 'Stair', 'Core')
 UNITS = 4096
 LAMP_MAX = 2.
-SAMPLES = 96
+VIEW, VIEW_MAX = 128, 4.    # panoramas: width, brightest stored radiance
+STEP = .04          # metres per pixel of the shadows on the ground floor
+PANE = 142, 163, 160
+SAMPLES = 1536    # an adapted eye sees the noise of a few hundred
 
 
 def array(data, name, width, dtype='f4'):
@@ -64,9 +69,15 @@ def extract(code, directory):
         vi = array(mesh.loops, 'vertex_index', 1, 'i4').ravel()[loops]
         normals = array(mesh.corner_normals, 'vector', 3)[loops] @ axes.T
         rgb = array(mesh.color_attributes['Paint'].data, 'color_srgb', 4)[loops, :3]
-        rows.append((np.full(len(material), part in FABRIC), points[vi], normals, np.rint(np.clip(rgb, 0, 1)*255).astype('u1'), material))
-    fabric, points, normals, color, material = (np.concatenate(c) for c in zip(*rows))
-    np.savez(directory/'soup.npz', fabric=fabric, points=points, normals=normals, color=color, material=material, centre=centre)
+        # Material number and direction of the grain, see KINDS in RoomKit.py
+        kind = array(mesh.attributes['Kind'].data, 'value', 1, 'i4').ravel()[array(mesh.loop_triangles, 'polygon_index', 1, 'i4').ravel()].astype('u1')
+        # Furniture and what is above the ground floor take light at fewer points,
+        # the sheets behind the shell only at their corners.
+        high = points[vi].reshape(-1, 3, 3)[:, :, 1].min(1) > 4.9
+        coarse = np.where(high | (part not in FABRIC), 1.8, 1.)*(1e4 if part == 'Backing' else 1)
+        rows.append((np.full(len(material), part in FABRIC), coarse, points[vi], normals, np.rint(np.clip(rgb, 0, 1)*255).astype('u1'), material, kind))
+    fabric, coarse, points, normals, color, material, kind = (np.concatenate(c) for c in zip(*rows))
+    np.savez(directory/'soup.npz', fabric=fabric, coarse=coarse, points=points, normals=normals, color=color, material=material, kind=kind, centre=centre)
     c, s = np.cos(np.radians(walk['turn'])), np.sin(np.radians(walk['turn']))
     lamps = [[c*u-s*v, z, -(s*u+c*v), watts, reach] for u, v, z, watts, reach in json.loads(group['lights'])]
     (directory/'data.json').write_text(json.dumps(dict(walk=walk, lamps=lamps)), encoding='utf8')
@@ -85,13 +96,15 @@ def subdivide(soup, limit, thin):
     between neighbours. Slender faces only need points along their length.
     """
     out = {k: soup[k].reshape(-1, 3, 3) for k in ('points', 'normals', 'color')}
-    out.update(fabric=soup['fabric'], material=soup['material'])
+    out.update({k: soup[k] for k in ('fabric', 'coarse', 'material', 'kind')})
     while True:
         p = out['points']
         edge = np.linalg.norm(p[:, [1, 2, 0]]-p, axis=2)
         longest = edge.max(1)
         height = np.linalg.norm(np.cross(p[:, 1]-p[:, 0], p[:, 2]-p[:, 0]), axis=1)/np.maximum(longest, 1e-9)
-        big = (longest > np.where(height > .15, limit, thin)*np.where(out['fabric'], 1, 1.8)) & (out['material'] != 3)
+        big = (longest > np.where(height > .15, limit, thin)*out['coarse']) & (out['material'] != 3)
+        # Light does not show on what is nearly black.
+        big &= out['color'].max((1, 2)) > 32
         if not big.any():
             break
         k, r = edge[big].argmax(1), np.arange(int(big.sum()))
@@ -114,9 +127,9 @@ def index(soup, sel):
     corners = (3*sel[:, None]+[0, 1, 2]).ravel()
     pos = np.rint(soup['points'][corners]*UNITS).astype('i4')
     n = np.rint(soup['normals'][corners]*127).astype('i1')
-    color = soup['color'][corners]
+    color = np.column_stack((soup['color'][corners], np.repeat(soup['kind'][sel], 3)))
     key = np.column_stack((pos.view('u1').reshape(-1, 12), n.view('u1'), color))
-    key = np.ascontiguousarray(key).view('V18').ravel()
+    key = np.ascontiguousarray(key).view('V19').ravel()
     _, first, inverse = np.unique(key, return_index=True, return_inverse=True)
     order = np.argsort(first)
     take = first[order]
@@ -126,7 +139,7 @@ def index(soup, sel):
     palette, slot = np.unique(color[take], axis=0, return_inverse=True)
     assert len(palette) <= 256
     return dict(pos=pos[take], normal=n[take], tri=tri[keep], palette=palette, slot=slot.ravel().astype('u1'),
-                color=color[take], keep=keep)
+                color=color[take, :3], keep=keep)
 
 
 def panes(soup, tri, walk):
@@ -147,9 +160,10 @@ def panes(soup, tri, walk):
     count = len(tri)
     soup['points'] = np.concatenate((soup['points'], tri.reshape(-1, 3)))
     soup['normals'] = np.concatenate((soup['normals'], np.repeat(n, 3, 0)))
-    soup['color'] = np.concatenate((soup['color'], np.tile(np.array([[142, 163, 160]], 'u1'), (3*count, 1))))
+    soup['color'] = np.concatenate((soup['color'], np.tile(np.array([PANE], 'u1'), (3*count, 1))))
     soup['fabric'] = np.concatenate((soup['fabric'], np.zeros(count, bool)))
     soup['material'] = np.concatenate((soup['material'], np.full(count, 3, soup['material'].dtype)))
+    soup['kind'] = np.concatenate((soup['kind'], np.zeros(count, 'u1')))
 
 
 def surroundings(centre, radius, drop):
@@ -193,7 +207,7 @@ def clear(world, m):
     print(m['name'], 'lifted', int(thin.sum()), 'turned', int(free.sum()), 'of', len(gap), flush=True)
 
 
-def lamplight(world, first, meshes, lamps, rng):
+def lamplight(world, first, meshes, lamps, rng, rays=48):
     """Direct light of the lamps with soft shadows, and three bounces inside."""
     p = np.concatenate([m['at'] for m in meshes])
     n = np.concatenate([m['facing'] for m in meshes])
@@ -202,7 +216,8 @@ def lamplight(world, first, meshes, lamps, rng):
         d = np.array([x, y, z], 'f4')-p
         d2 = np.einsum('ij,ij->i', d, d)
         ids = np.flatnonzero((d2 < reach*reach) & (np.einsum('ij,ij->i', d, n) > 0))
-        for k in range(3):
+        soft = 6
+        for k in range(soft):
             to = d[ids]+rng.normal(size=(len(ids), 3)).astype('f4')*.07
             size = np.linalg.norm(to, axis=1, keepdims=True)
             to /= size
@@ -211,10 +226,9 @@ def lamplight(world, first, meshes, lamps, rng):
             q = (size[:, 0]**2)
             light = watts/(4*np.pi**2)*np.maximum(0, 1-q/reach**2)**2/(q+1.25)
             down = .3+.7*np.maximum(0, to[:, 1])
-            direct[ids] += clear*light*down*np.maximum(0, np.einsum('ij,ij->i', to, n[ids]))/3
+            direct[ids] += clear*light*down*np.maximum(0, np.einsum('ij,ij->i', to, n[ids]))/soft
     # Rays from every corner find the faces that pass light on.
     import atlas_trace
-    rays = 48
     tri = np.concatenate([m['tri']+o for m, o in zip(meshes, np.cumsum([0]+[len(m['at']) for m in meshes]))])
     albedo = np.concatenate([((m['color']/255.)**2.2).mean(1) for m in meshes]).astype('f4')
     prim = np.empty((len(p), rays), 'i4')
@@ -230,7 +244,87 @@ def lamplight(world, first, meshes, lamps, rng):
     return total
 
 
-def bake(code, directory, out):
+def footprint(world, walk, rays=96, reach=.75):
+    """Seen from above, how open the ground floor is within a hand's breadth of
+    its walls and furniture: 252 in the open. The light per vertex is too coarse
+    to show where a table leg or a wall meets the floor."""
+    zones = np.array(walk['zones'])
+    u0, v0, u1, v1 = *zones[:, :2].min(0), *zones[:, 2:].max(0)
+    wide, deep = int(np.ceil((u1-u0)/STEP)), int(np.ceil((v1-v0)/STEP))
+    c, s = np.cos(np.radians(walk['turn'])), np.sin(np.radians(walk['turn']))
+    u = u0+(np.arange(wide)+.5)*STEP
+
+    def row(j):
+        rng = np.random.default_rng([7, j])
+        v = v0+(j+.5)*STEP
+        start = np.column_stack((c*u-s*v, np.full(wide, .018), -(s*u+c*v))).astype('f4')
+        # Cosine weighted, with a different turn of the same pattern per pixel
+        k = (np.arange(rays)+rng.random((wide, 1)))/rays
+        a = 2*np.pi*(np.arange(rays)*.61803399+rng.random((wide, 1)))
+        r = np.sqrt(k)
+        d = np.stack((r*np.cos(a), np.sqrt(1-k), r*np.sin(a)), -1).astype('f4').reshape(-1, 3)
+        hit = world.run(np.repeat(start, rays, 0), d, query='DISTANCE').reshape(wide, rays)
+        return 1-.8*np.maximum(0, 1-hit/reach).mean(1)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(12) as pool:
+        plan = np.stack(list(pool.map(row, range(deep))))
+    # Half of the sky is gone beside any wall. The vertices know that already.
+    plan = np.clip(plan/.86, 0, 1)
+    return [u0, v0, wide, deep, STEP], np.rint(plan*63).astype('u1')*4
+
+
+def panoramas(tracer, first, meshes, own, walk, rays):
+    """What a polished floor or a handrail sees from the middle of each space.
+
+    Four RGBA layers per space, fourth roots of radiance in scene units: day,
+    evening, night, and the lamps' light on surfaces. The alpha of the first
+    three marks the lenses of the lamps, which have a brightness of their own.
+    """
+    c, s = np.cos(np.radians(walk['turn'])), np.sin(np.radians(walk['turn']))
+    w, h = VIEW, VIEW//2
+    colour = np.concatenate([m['color'][m['tri'][:, 0]] for m in meshes])
+    albedo = np.where(colour <= 10, colour/255/12.92, ((colour/255+.055)/1.055)**2.4)
+    lens = np.concatenate([m['material'] == FINISHES.index('Lamp') for m in meshes])
+    offset = np.cumsum([0]+[len(m['pos']) for m in meshes])
+    glow = np.concatenate([((own[m['tri']+o]/255.)**2).mean(1) for m, o in zip(meshes, offset)])[:, None]*albedo*[1, .8, .6]
+    # src/light.js: colour and strength of the sun, and the sky behind the walls
+    key = np.array([[1, .768, .491], [1, .361, .104], [.38, .60, 1.]])*[[6.6], [7.6], [.145]]/np.pi
+    sky = np.array([[.30, .46, .70], [.58, .36, .21], [.02, .03, .05]])
+    layers = []
+    for number, space in enumerate(walk['spaces']):
+        u, v, z = space['eye']
+        eye = np.array([c*u-s*v, z, -(s*u+c*v)], 'f4')
+        y, x = np.mgrid[:h, :w]
+
+        def look(k):
+            rng = np.random.default_rng([31, number, k])
+            a = ((x+rng.random((h, w)))/w-.5)*2*np.pi
+            t = ((y+rng.random((h, w)))/h-.5)*np.pi
+            # Panoramas turn with the building: u to the right of the image's middle.
+            du, dv, dz = np.cos(t)*np.cos(a), np.cos(t)*np.sin(a), np.sin(t)
+            d = np.stack((c*du-s*dv, dz, -(s*du+c*dv)), -1).reshape(-1, 3).astype('f4')
+            start = np.repeat(eye[None], len(d), 0)
+            dist, energy = tracer.transport.trace(start, d, rng, 400.)
+            ids = tracer.world.run(start, d, output=1)['primID']
+            image = energy*key
+            miss = ids < 0
+            image[miss] = sky*np.where(d[miss, 1] > -.02, 1, .2)[:, None, None]
+            room = np.flatnonzero(ids >= first)
+            lamp, lit = np.zeros((len(d), 3)), np.zeros(len(d))
+            lamp[room], lit[room] = glow[ids[room]-first], lens[ids[room]-first]
+            image[lit > 0], lamp[lit > 0] = 0, 0
+            return image, lamp, lit
+        total = [sum(q)/rays for q in zip(*tracer.pool.map(look, range(rays)))]
+        code = lambda q: np.rint(np.clip(q/VIEW_MAX, 0, 1)**.25*255).astype('u1')
+        mark = np.rint(total[2]*255).astype('u1')
+        for k in range(3):
+            layers.append(np.column_stack((code(total[0][:, k]), mark)))
+        layers.append(np.column_stack((code(total[1]), mark*0)))
+        print('View of', space['name'], [np.round(np.median(total[0][:, k], 0), 4).tolist() for k in range(3)], flush=True)
+    return b''.join(q.tobytes() for q in layers)
+
+
+def bake(code, directory, out, samples):
     import atlas_meshes
     import atlas_trace
     from scipy.spatial import cKDTree
@@ -294,23 +388,28 @@ def bake(code, directory, out):
     with atlas_trace.AtlasTracer(workers=12, meshes=lots) as tracer:
         for m in solid:
             clear(tracer.world, m)
-        lamp = lamplight(tracer.world, first, solid, data['lamps'], rng)
+        lamp = lamplight(tracer.world, first, solid, data['lamps'], rng, max(48, min(384, samples//4)))
         floor = np.concatenate([(m['facing'][:, 1] > .9) & (abs(m['pos'][:, 1]) < 40) & (m['pos'][:, 0] > -22*UNITS) for m in solid[:1]]+[np.zeros(len(solid[1]['at']), bool)])
         print('Lamps on the floor', np.round(np.percentile(lamp[floor], [5, 25, 50, 75, 95]), 3), flush=True)
         gain = .5/np.percentile(lamp[floor], 80)
         encoded = np.rint(np.sqrt(np.clip(lamp*gain/LAMP_MAX, 0, 1))*255).astype('u1')
+        contact, plan = footprint(tracer.world, data['walk'])
+        print('Floor', plan.shape, 'shade', np.percentile(plan, [5, 25, 50]).tolist(), flush=True)
+        pictures = panoramas(tracer, first, solid, encoded, data['walk'], max(96, samples*2//3))
         at = 0
         for m in meshes:
             count = len(m['at'])
             if m['name'] == 'Glazing':
-                own = np.full(count, 255, 'u1')
+                # Panes of the facade mirror the campus outside, partitions the room.
+                own = np.where((m['color'] == PANE).all(1), 255, 0).astype('u1')
             else:
                 own = encoded[at:at+count]
                 at += count
-                light = tracer.sample(m['at'], m['facing'], 7, SAMPLES)
+                light = tracer.sample(m['at'], m['facing'], 7, samples)
                 relax(light, m)
-                sky = np.rint(np.clip(light[:, :1], 0, 1)*255).astype('u1')
-                views = [np.column_stack((np.rint(np.sqrt(np.clip(light[:, 1+3*k:4+3*k], 0, 1))*255).astype('u1'), sky)) for k in range(3)]
+                # Finer steps in the dark than the atlas has: fourth and square roots.
+                sky = np.rint(np.clip(light[:, :1], 0, 1)**.5*255).astype('u1')
+                views = [np.column_stack((np.rint(np.clip(light[:, 1+3*k:4+3*k], 0, 1)**.25*255).astype('u1'), sky)) for k in range(3)]
                 print(m['name'], 'light', [np.round(np.percentile(light[:, c], [50, 95]), 3).tolist() for c in (0, 1, 4, 7)], flush=True)
             raw = b''.join(deltas(axis) for axis in m['pos'].T)+m['normal'].T.tobytes()+m['slot'].tobytes()+own.tobytes()+deltas(m['tri'])
             digest = hashlib.sha256(raw).digest()
@@ -318,22 +417,37 @@ def bake(code, directory, out):
             record = dict(name=m['name'], file=m['name']+'.bin', triangles=len(m['tri']), vertices=count, palette=m['palette'].tolist(),
                           groups=[[name, int((m['material'] == i).sum())*3] for i, name in enumerate(FINISHES) if (m['material'] == i).any()])
             if m['name'] != 'Glazing':
-                record['light'] = m['name']+'Light.bin'
-                packets[record['light']] = b'VGI1'+struct.pack('<II', count, len(m['tri']))+digest+b''.join(v.tobytes() for v in views)
+                record['light'] = m['name']+'Sky.bin'
+                packets[record['light']] = b'VGI2'+struct.pack('<II', count, len(m['tri']))+digest+b''.join(v.tobytes() for v in views)
             for name, body in packets.items():
                 body = gzip.compress(body, compresslevel=9, mtime=0)
                 (out/name).write_bytes(body)
                 print(name, len(m['tri']), 'triangles', count, 'vertices', len(body), 'bytes', flush=True)
             records.append(record)
+    (out/'Views.bin').write_bytes(gzip.compress(pictures, compresslevel=9, mtime=0))
+    (out/'Floor.bin').write_bytes(gzip.compress(plan.tobytes(), compresslevel=9, mtime=0))
     (out/'shell.bin').write_bytes(gzip.compress(tag.tobytes(), compresslevel=9, mtime=0))
     lo, hi = soup['points'].min(0), soup['points'].max(0)
     (out/'index.json').write_text(json.dumps(dict(
-        code=code, uid=row['id'].split('/')[1], origin=centre.tolist(), units=UNITS, lamp=LAMP_MAX, triangles=len(tag),
+        code=code, uid=row['id'].split('/')[1], origin=centre.tolist(), units=UNITS, lamp=LAMP_MAX, view=[VIEW, VIEW_MAX], contact=contact, triangles=len(tag),
         bounds=np.round([*lo, *hi], 2).tolist(), walk=data['walk'], meshes=records), separators=(',', ':'))+'\n', encoding='utf8')
 
 
 def relax(light, m):
-    """Average the noise over connected corners of the same surface."""
+    """Average the noise over connected corners of the same surface.
+
+    The eye forgives soft edges of colour more than of brightness, and few rays
+    find the bright garden outside. So the colour is averaged much further.
+    """
+    tri, corners = m['tri'], m['tri'].ravel()
+    degree = np.maximum(np.bincount(corners, minlength=len(light)), 1)
+    for k in (1, 4, 7):
+        grey = light[:, k:k+3].mean(1)
+        tone = light[:, k:k+3].copy()
+        for _ in range(12):
+            for c in range(3):
+                tone[:, c] = np.bincount(corners, np.repeat(tone[tri, c].mean(1), 3), minlength=len(light))/degree
+        light[:, k:k+3] = tone*(grey/np.maximum(tone.mean(1), 1e-9))[:, None]
     tri = m['tri']
     corners = tri.ravel()
     degree = np.maximum(np.bincount(corners, minlength=len(light)), 1)
@@ -348,16 +462,17 @@ def main():
     parser.add_argument('--code', required=True)
     parser.add_argument('--python', type=Path)
     parser.add_argument('--bake', type=Path)
+    parser.add_argument('--samples', type=int, default=SAMPLES, help='fewer for a quick look')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else None)
     out = ROOT/'public/rooms'/args.code.lower()
     if args.bake:
-        bake(args.code, args.bake, out)
+        bake(args.code, args.bake, out, args.samples)
         return
     if not args.python:
         parser.error('Use --python to select the Python environment with embreex')
     with tempfile.TemporaryDirectory(prefix='rooms-') as tmp:
         extract(args.code, Path(tmp))
-        subprocess.run([str(args.python), '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--code', args.code, '--bake', tmp], check=True)
+        subprocess.run([str(args.python), '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--code', args.code, '--bake', tmp, '--samples', str(args.samples)], check=True)
 
 
 if __name__ == '__main__':

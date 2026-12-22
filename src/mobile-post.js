@@ -6,12 +6,14 @@ import { mobileAir } from './mobile-air.js'
 import { mobileAO } from './mobile-ao.js'
 import { mobileBloom } from './mobile-bloom.js'
 import { features } from './features.js'
+import { eyeShader } from './eyes.js'
 
 // Measure contrast after approximate tone compression. Only the final sample
 // gets the renderer's actual display curve and sRGB conversion.
-const fxaa=FXAAShader.fragmentShader
+const fxaa=exposure=>FXAAShader.fragmentShader
   .replace('return dot( Sample( tex2D, uv ).rgb, vec3( 0.3, 0.59, 0.11 ) );',`
-    float y=max(0.,dot(Sample(tex2D,uv).rgb,vec3(.3,.59,.11)))*toneMappingExposure;
+    vec3 seen=${exposure?'openEye(Sample(tex2D,uv).rgb,texture2D(reading,vec2(.5)).r)':'Sample(tex2D,uv).rgb'};
+    float y=max(0.,dot(seen,vec3(.3,.59,.11)))*toneMappingExposure;
     return sqrt(y/(1.+y));`)
   .replace('void main()', 'void fxaaMain()')
 
@@ -26,9 +28,9 @@ function composite(aa,air,ao,bloom,exposure) {
   return new FullScreenQuad(new T.ShaderMaterial({
     uniforms,vertexShader:FXAAShader.vertexShader,
     fragmentShader:/* glsl */ `
-      ${aa==='fxaa'?fxaa:'varying vec2 vUv; uniform sampler2D tDiffuse;'}
+      ${exposure?'uniform sampler2D reading;'+eyeShader:''}
+      ${aa==='fxaa'?fxaa(exposure):'varying vec2 vUv; uniform sampler2D tDiffuse;'}
       ${depth?'uniform highp sampler2D sceneDepth;':''}
-      ${exposure?'uniform sampler2D reading;':''}
       ${air?.glsl??''}
       ${ao?.glsl??''}
       ${bloom?.glsl??''}
@@ -38,7 +40,7 @@ function composite(aa,air,ao,bloom,exposure) {
         ${ao?'gl_FragColor.rgb*=ambientVisibility(vUv,z);':''}
         ${air?'gl_FragColor.rgb+=airLight(vUv,z);':''}
         ${bloom?'gl_FragColor.rgb+=bloomLight(vUv);':''}
-        ${exposure?'gl_FragColor.rgb*=texture2D(reading,vec2(.5)).r;':''}
+        ${exposure?'gl_FragColor.rgb=openEye(gl_FragColor.rgb,texture2D(reading,vec2(.5)).r);':''}
         gl_FragColor.a=1.;
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -133,7 +135,7 @@ export function mobilePost(renderer,scene,camera,sun,floating) {
         history.prepare(image,depthTexture)
         image=history.render(renderer)
       }
-      bloom?.render(renderer,image,width,height)
+      bloom?.render(renderer,image,width,height,sun.userData.night)
       exposure?.render(renderer,image,(now-lastTime)*.001)
       lastTime=now
       quad.material.uniforms.tDiffuse.value=image

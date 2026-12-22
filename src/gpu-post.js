@@ -7,6 +7,7 @@ import { displayMode } from './display.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuEffects } from './gpu-effects.js'
+import { eyes } from './eyes.js'
 
 // Share the scene depth between the effects. Only temporal AA needs a
 // velocity attachment; avoid both history and MRT on the direct path.
@@ -63,7 +64,13 @@ export function gpuPost(renderer,scene,camera,sun) {
       temporal=retain(traa(image(result),depth,beauty.getTextureNode('motion'),camera))
       result=temporal.getTextureNode()
     }
-    if (aa.endsWith('smaa')) result=retain(smaa(image(result)))
+    if (aa.endsWith('smaa')) {
+      // Without the meter the room's gain comes after this filter. Show the
+      // filter the brighter picture, or it finds no edges in a dim room.
+      const gain=active.exposure ? null : uniform(1).onRenderUpdate(()=>Math.max(1,eyes.gain))
+      const seen=retain(smaa(image(gain ? result.mul(vec4(gain,gain,gain,1)) : result)))
+      result=gain ? seen.div(vec4(gain,gain,gain,1)) : seen
+    }
     pipeline=new RenderPipeline(renderer)
     if (aa==='fxaa') {
       pipeline.outputColorTransform=false

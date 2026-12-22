@@ -20,6 +20,7 @@ import { gpuPlants } from './gpu-plants.js'
 import { gpuArchitecture } from './gpu-architecture.js'
 import { gpuPost } from './gpu-post.js'
 import { features, featureLists, adaptFeatures } from './features.js'
+import { adaptEyes, eyes } from './eyes.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -124,7 +125,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection)
   const post=gpuPost(renderer,scene,camera,sun)
-  let scale,display,samples,aa='auto'
+  let scale,display,samples,aa='auto',baked=true
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
@@ -142,7 +143,12 @@ export async function comparisonView(canvas,scene,camera,fail) {
       invalidate()
     }
     post.configure(aa,display)
-    renderer.toneMappingExposure=sun.userData.night ? (display.effects.exposure?1.72:2.34) : sun.userData.gold?1.08:1.04
+    expose()
+  }
+  function expose() {
+    const metered=display.effects.exposure
+    const base=sun.userData.night ? (metered?1.72:2.34) : sun.userData.gold?1.08:1.04
+    renderer.toneMappingExposure=metered ? base : base*eyes.gain
   }
   function resize() {
     if (!innerWidth || !innerHeight) return
@@ -160,6 +166,11 @@ export async function comparisonView(canvas,scene,camera,fail) {
     // Per-mesh inputs become available when the streamed geometry joins the
     // scene. Attach the lighting nodes once there, before its first draw.
     attach(){},bind:atlas.bind,refreshProbes:reflection.invalidate,configurePost,
+    adapt(inside,key,dt) {
+      // Without its own baked light a room gets the open sky and needs no longer exposure.
+      adaptEyes(inside && baked && features.atlas!==false,key,dt)
+      expose()
+    },
     prepare(point,distant) {
       atlas.update(point)
       return field.update(point,distant)
@@ -168,7 +179,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
       const changed=atlas.stream(view)
       return field.stream(view,distant) || changed
     },
-    bake(value){field.enabled(value);atlas.enabled(value);invalidate(true)},
+    bake(value){baked=value;field.enabled(value);atlas.enabled(value);invalidate(true)},
     quality(highShadow,distant,mode=aa,next=scale) {
       scene.fog.near=distant?48:39
       scene.fog.far=distant?745:555
