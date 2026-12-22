@@ -11,9 +11,10 @@ import { features } from './features.js';
 import { projects, sunSlices } from './props.js';
 import { levels } from './lod.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
-import { nightGlazing, separatePanels } from './glazing.js';
+import { nightGlazing, separatePanels, setAside } from './glazing.js';
 import { buildingWater } from './building-water.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
+import roomCodes from './rooms.json' with {type:'json'};
 import windowFinishes from './window-finishes.json' with {type:'json'};
 
 const finishes = './finishes/';
@@ -440,6 +441,11 @@ function meshFor(row, buffer, material, full, siteMaterial) {
   markChannelGlass(geometry,row.code);
   markWindows(geometry,row.origin,opaque);
   if (full) entrancePaving(geometry,row.uid);
+  // The panes and walls that openRoom takes away once the interior is there.
+  if (full && row.room) {
+    if (3*row.room.length===geometry.index.count) geometry.userData.shell=setAside(geometry,row.room);
+    else console.warn('Keeping the windows of',row.code,'closed. The room was made for another shell.');
+  }
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
   staticUpload(geometry);
   const mesh = new T.Mesh(geometry, material);
@@ -715,9 +721,17 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       dirty=true;
     }
   }
-  function fullBuffer(row,priority) {
+  async function fullBuffer(row,priority) {
     const version=row.code==='BETY'?'?v=beaty':['IBLC','CLCK'].includes(row.code)?'?v=barber':'';
-    return unpackMesh(structures+row.uid+'.bin'+version,priority);
+    const [buffer,marks]=await Promise.all([
+      unpackMesh(structures+row.uid+'.bin'+version,priority),
+      roomCodes[row.code]===row.uid && !row.room
+        ? unpack('./rooms/'+row.code.toLowerCase()+'/shell.bin',priority).catch(error=>{
+          console.warn('Keeping the windows of',row.code,'closed',error);
+        }) : null,
+    ]);
+    if (marks) row.room=new Uint8Array(marks);
+    return buffer;
   }
   async function fetchRow(row,full,priority) {
     if (row.mesh && row.full===full) return;
@@ -800,6 +814,15 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         if (y>result && y<level+.36 && y>=level-.55) result=y;
       }
       if (Number.isFinite(result)) return result;
+    },
+    // Take the painted windows off a detailed shell, or put them back.
+    // Returns whether the shell now shows the room behind it.
+    openRoom(uid,open) {
+      const row=rows.find(r=>r.uid===uid);
+      const g=row?.full && row.mesh?.geometry, kept=g && g.userData.shell;
+      if (!kept) return false;
+      g.setDrawRange(0,open ? kept : Infinity);
+      return open;
     },
     async update(position, high) {
       const immediate=[];

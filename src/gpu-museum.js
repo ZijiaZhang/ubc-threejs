@@ -52,7 +52,7 @@ function ceilingLights({cells,wash,falloff}) {
 
 // With shadow maps disabled there is no roof test for the sun. Keep the
 // campus ambient and baked light instead of shining through solid ceilings.
-class InteriorLighting extends PhysicalLightingModel {
+export class InteriorLighting extends PhysicalLightingModel {
   direct(input,builder) {
     const light=input.lightNode.light
     if (light?.isSunLight && (!light.castShadow || !builder.renderer.shadowMap.enabled)) return
@@ -94,7 +94,7 @@ function exhibit(source,type,standard,lights) {
   return m
 }
 
-function panesAndFixtures(source,type,reflections) {
+export function panesAndFixtures(source,type,reflections) {
   const m=new NodeMaterial()
   m.side=source.side
   m.transparent=source.transparent

@@ -59,6 +59,14 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 展厅沿用 UE 校园工程中的 11 组模型，合计 664,124 个三角面，含蓝鲸骨架、标本柜、灯具和家具。实体展品与校园共用太阳和间接光，保留 51 个灯位的局部照明。全校场景中按 5 厘米、12 样本、4 次反弹重算了馆内光照，鲸骨的 6 页光照按共用顶点合并，避免肋骨上的接缝。
 
+## 地球科学楼一层
+
+从 [Main Mall 正门](https://zijiazhang.github.io/ubc-threejs/?view=esb-door)可以直接走进地球科学楼（ESB）的[中庭](https://zijiazhang.github.io/ubc-threejs/?view=esb)，沿楼梯上到各层走廊，也可以隔着玻璃看[展廊](https://zijiazhang.github.io/ubc-threejs/?view=esb-gallery)。室内随距离加载和释放，未加载时外墙仍显示原来的窗户。
+
+布局参考公开的开发申请图纸、UBC Learning Spaces 的一层平面图和公开照片。家具与展品按照片摆放，靠东侧和南侧玻璃的位置误差可达 3 米。测试大厅的实际地面约低 4 米，这里按室外地面高度表示。
+
+室内模型由 ubc-blender 的 `GroundRooms.py` 生成，再用 `tools/campus/export_rooms.py` 导出到 `public/rooms/`。天光、反弹光和灯光已预先计算，直射阳光与阴影仍为实时。`node tools/rooms-walk-test.mjs` 检查门、楼梯、走廊和玻璃是否可走或挡人。
+
 ## 室外材质与倒影
 
 [查看路沿](https://zijiazhang.github.io/ubc-threejs/?view=verge&quality=high)时，可以沿草坪边缘走动，观察路侧高差、窄带露土和不规则的草簇。网页和 Blender 共用铺砖磨损贴图，按位置调节边角破损、粗糙度、污渍和细裂纹。石材的缺损由材质表现，不影响通行。

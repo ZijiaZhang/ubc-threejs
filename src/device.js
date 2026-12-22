@@ -9,7 +9,7 @@ export const mobile = !!device && (/iPhone|iPad|iPod/.test(device.userAgent) ||
 const key='ubc-walk.retry.v1'
 export function retryAt(place,light,view,baked) {
   const pose=view && {x:view.position.x,z:view.position.z,yaw:view.yaw,pitch:view.pitch,
-    landing:view.museum ? view.position.y : undefined}
+    landing:view.indoors ? view.position.y : undefined}
   try { sessionStorage.setItem(key,JSON.stringify({place,light,pose,baked})) } catch {}
   location.reload()
 }

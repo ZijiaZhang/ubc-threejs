@@ -11,7 +11,7 @@ const root='./beaty/'
 const pivot=new T.Vector3(193.6621117,93.106,379.1004846)
 const cos=.88294759,sin=.46947156
 
-function geometry(record,buffer,units) {
+export function geometry(record,buffer,units) {
   const count=record.vertices, length=3*record.triangles
   const data=new Uint8Array(buffer)
   if(data.length!==14*count+3*length) throw Error('Unexpected museum mesh size: '+record.file)
@@ -58,7 +58,7 @@ function geometry(record,buffer,units) {
 // pack_vertex_light.py combines the atlas seam copies in linear light.
 // VGI1: magic, vertex and triangle counts, source digest, then three blocks
 // of RGBA8 in mesh order. Only one normalized attribute is resident on GPU.
-function vertexLight(g,packet) {
+export function vertexLight(g,packet) {
   const n=g.attributes.position.count, bytes=4*n
   const header=new DataView(packet)
   if(packet.byteLength!==44+3*bytes || header.getUint32(0)!==0x56474931 ||
@@ -263,7 +263,7 @@ const fragmentShader=/* glsl */ `
   }
 `
 
-function material(type,shared,lighting) {
+export function material(type,shared,lighting) {
   if(type==='Surface'||type==='Alloy'||type==='Bone')return exhibit(type,shared,lighting)
   const glass=type==='Glass'
   const defines={[type.toUpperCase()]:1}

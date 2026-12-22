@@ -7,6 +7,7 @@ import { startLoad, loadStage, loadGroup, stopLoad } from './loading.js';
 import { savePreferences } from './display.js';
 import { features, needsFeatureReload, saveFeatures, saveReflection } from './features.js';
 import { createBeaty } from './beaty.js';
+import { createRooms } from './rooms.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
 import { createProps } from './props.js';
@@ -111,9 +112,10 @@ async function setup(options,openMenu) {
     light.setSky(state.light,first,state.distant)
   ]);
   const beaty = createBeaty(scene,state,light.reflection);
+  const rooms = createRooms(scene,state,light.reflection,buildings);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
-  view = walker(camera,{ground,props,buildings,trees},walls,open);
+  view = walker(camera,{ground,props,buildings,trees,rooms},walls,open);
   comparison?.enableSwap(state,view);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
@@ -159,8 +161,9 @@ async function setup(options,openMenu) {
     pending = loadGroup('nearby',[
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
-      beds.prepare(point,state.distant,gpuMode ? state.lod!=='low' : state.high),beaty.update(point),
+      beds.prepare(point,state.distant,gpuMode ? state.lod!=='low' : state.high),beaty.update(point),rooms.update(point),
     ]).then(()=>{
+      if (rooms.sync()) view.settle();
       trees.mall.floor(point,ground.sample);
       scanDirty=true;
       light.bind();
@@ -187,6 +190,7 @@ async function setup(options,openMenu) {
     museumLocation();
     if (failed) return;
     beaty.setSky(state.light);
+    rooms.setSky(state.light);
     beds.update();
     horizon?.update(camera.position,state.light);
     light.invalidate(true);
@@ -341,7 +345,7 @@ async function setup(options,openMenu) {
     const turning=now<turnUntil;
     const {x,z} = view.position;
     museumLocation();
-    sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.museum);
+    sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors);
     if (!pending && (loadedLod!==state.lod || Math.hypot(last.x-x,last.z-z)>8))
       loadAround(view.position.clone()).catch(fail);
     if (scanDirty) {
@@ -357,7 +361,10 @@ async function setup(options,openMenu) {
       // Spread the three visibility scans over separate mobile frames.
       // loadAround above still handles immediate path and collision data.
       nextStream=now+(mobile ? 170/3 : 170);
-      const exterior=(!mobile || streamPhase===0) && buildings.stream(camera,state.distant,turning);
+      const facades=(!mobile || streamPhase===0) && buildings.stream(camera,state.distant,turning);
+      const interior=rooms.sync();
+      if (interior) view.settle();
+      const exterior=interior || facades;
       const street=(!mobile || streamPhase===1) && props.stream(camera,state.distant,turning);
       const terrain=(!mobile || streamPhase===2) && ground.stream(camera,state.distant,turning);
       if (mobile) streamPhase=(streamPhase+1)%3;
@@ -396,7 +403,7 @@ async function setup(options,openMenu) {
     }
   }
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {beaty,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats};
+    window.campus = {beaty,rooms,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats};
   }
 
   await go(first,true);

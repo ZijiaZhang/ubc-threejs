@@ -40,7 +40,7 @@ export function footprints(buildings) {
 }
 
 export function walker(camera, world, walls, {covered = () => false, barrier = () => false} = {}) {
-  const {trees,ground,props,buildings} = world;
+  const {trees,ground,props,buildings,rooms} = world;
   const position = new Vector3();
   const velocity = new Vector2(), wish = new Vector2();
   let phase = 0, swing = 0, floorY = 0, surface = 'stone';
@@ -50,10 +50,13 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
   // landed there walk out.
   let loose = false, held = false, drop = .54;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const view = {position, yaw:0, pitch:0, speed:0, surface, museum:false};
+  const view = {position, yaw:0, pitch:0, speed:0, surface, museum:false, indoors:false};
   function floor(x,z,previous) {
     const museum = beatyFloor(x,z,previous,radius);
-    if (museum!==undefined) return museum===null ? undefined : {y:museum,surface:'stone',museum:true};
+    if (museum!==undefined) return museum===null ? undefined : {y:museum,surface:'stone',museum:true,indoors:true};
+    // The ground floors behind the glass of other buildings.
+    const room = rooms?.floor(x,z,previous,radius);
+    if (room!==undefined) return room===null ? undefined : {y:room,surface:'stone',indoors:true};
     // An outline can follow a roof with open ground below it.
     const outlined = walls(x,z);
     if (outlined && !covered(x,z) || trees.blocked(x,z)) return;
@@ -97,6 +100,7 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     if (!underfoot) return false;
     floorY = underfoot.y;
     view.museum = !!underfoot.museum;
+    view.indoors = !!underfoot.indoors;
     surface = underfoot.surface;
     position.set(x,spawn ? floorY : position.y,z);
     return true;
@@ -127,6 +131,15 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     phase = swing = 0;
     update(0,0,0,false);
     return true;
+  }
+  // A room that opens around someone waiting at its closed door brings its own
+  // frames and walls. Step clear of them.
+  function settle() {
+    if (step(position.x,position.z,floorY)) return;
+    const {x,z} = position;
+    for (let r=.05;r<1.2;r+=.05) for (let i=0;i<16;i++) {
+      if (move(x+r*Math.cos(i*Math.PI/8),z+r*Math.sin(i*Math.PI/8),false) && !shutIn()) return;
+    }
   }
   // Follow an obstacle met at an angle. The smallest open turn wins, and two
   // halvings bring the path close to the surface so it does not shake.
@@ -180,5 +193,5 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
       position.z-sway*Math.sin(yaw));
     camera.rotation.set(pitch,yaw,0,'YXZ');
   }
-  return Object.assign(view,{enter,update,stop:()=>velocity.set(0,0)});
+  return Object.assign(view,{enter,update,settle,stop:()=>velocity.set(0,0)});
 }

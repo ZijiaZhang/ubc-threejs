@@ -63,3 +63,22 @@ export const nightGlazing = /* glsl */ `
     return glow*mix(.32,1.,smoothstep(.03,.64,facing));
   }
 `;
+
+// Move the marked triangles of a shell behind the rest and return how many
+// indices stay. Marks are 1 for a pane drawn with its room and 2 for the old
+// wall behind it. Vertices keep their order, so the light atlas still fits.
+export function setAside(g, marks) {
+  const ids = g.index.array;
+  if (ids.length!==3*marks.length) throw Error('The room does not belong to this shell');
+  const aside = [];
+  let write = 0;
+  for (let i=0; i<marks.length; i++) {
+    const [a,b,c] = [ids[3*i],ids[3*i+1],ids[3*i+2]];
+    if (marks[i]) {aside.push(a,b,c); continue;}
+    ids[write++]=a;
+    ids[write++]=b;
+    ids[write++]=c;
+  }
+  ids.set(aside,write);
+  return write;
+}

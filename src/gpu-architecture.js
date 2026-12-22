@@ -1,6 +1,7 @@
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { gpuPaver } from './gpu-ground.js'
 import { gpuMuseum } from './gpu-museum.js'
+import { gpuRooms } from './gpu-rooms.js'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, faceDirection, float, fract, fwidth,
   interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, screenCoordinate,
@@ -240,11 +241,13 @@ function campus(source,u,site,edges,reflections) {
 
 export function gpuArchitecture(reflections) {
   const cache=new Map(), uniforms=new Map()
-  const museum=gpuMuseum(reflections,standard)
+  const museum=gpuMuseum(reflections,standard), rooms=gpuRooms(reflections,standard)
   return function convert(mesh,material) {
     const a=mesh.geometry?.attributes
     const beaty=material.name?.match(/^Beaty (Glass|Proxy|Lamp|Alloy|Bone|Surface)$/)?.[1]
     if (beaty) return museum(material,beaty)
+    const room=material.name?.match(/^Room (Glass|Lamp|Alloy|Surface)$/)?.[1]
+    if (room) return rooms(material,room)
     if (a?.finish?.itemSize!==4) return null
     // Native unorm16x4 preserves the 0.1 mm scale without widening each
     // distance to a 32-bit integer when the WebGPU backend uploads it.

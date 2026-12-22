@@ -104,7 +104,8 @@ for (const page of pages.keys()) for (const time of ['sun','gold','night']) {
   check('finishes/walls/'+time+'/'+page+'.webp')
 }
 console.log('Verified',slots.size,'wall probes for',Object.keys(walls).length,'buildings')
-for (const {uid} of read('buildings/index.json')) {
+const shells=read('buildings/index.json')
+for (const {uid} of shells) {
   check('buildings/'+uid+'.bin')
   check('buildings/horizon/'+buildings[uid][0]+'.bin')
 }
@@ -119,6 +120,15 @@ for(const part of exhibit) {
   check(name)
   assert.equal(statSync(root+'/'+name).size,part.bytes)
   assert(part.triangles>0 && part.vertices>0)
+}
+// Ground floors behind the glass of other buildings
+for (const [code,uid] of Object.entries(JSON.parse(readFileSync('src/rooms.json')))) {
+  const dir='rooms/'+code.toLowerCase()+'/', room=read(dir+'index.json')
+  assert.equal(room.uid,uid)
+  assert.equal(room.triangles,shells.find(row=>row.uid===uid)?.triangles,code+' was exported for another shell')
+  check(dir+'shell.bin')
+  assert.equal(gunzipSync(readFileSync(root+'/'+dir+'shell.bin')).length,room.triangles)
+  for (const mesh of room.meshes) [mesh.file,mesh.light].filter(Boolean).forEach(name=>check(dir+name))
 }
 const charts=JSON.parse(readFileSync('src/receivers.json'))
 for(const key of ['sky','sun','gold','night']) {
