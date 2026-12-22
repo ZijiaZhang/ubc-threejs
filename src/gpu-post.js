@@ -1,4 +1,4 @@
-import { Matrix4, RenderPipeline } from 'three/webgpu'
+import { Matrix4, RenderPipeline, WebGPUCoordinateSystem } from 'three/webgpu'
 import { pass, output, positionWorld, vec4, uniform, mrt, renderOutput, convertToTexture } from 'three/tsl'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
@@ -33,12 +33,13 @@ export function gpuPost(renderer,scene,camera,sun) {
     const aa=displayMode(mode,high)
     const rich=high && (mobile || features.post)
     const active={
-      fog:rich && (!mobile || features.fog) && sun.castShadow && !sun.userData.night,
-      bloom:rich && (!mobile || features.bloom),
-      ao:rich && (!mobile || features.ao),
-      exposure:rich && (!mobile || features.exposure),
+      fog:rich && features.fog!==false && sun.castShadow && !sun.userData.night,
+      bloom:rich && features.bloom!==false,
+      ao:rich && features.ao!==false,
+      exposure:rich && features.exposure!==false,
     }
-    Object.assign(display,{aa,effects:active,effectsSupported:true})
+    active.volume=active.fog && camera.coordinateSystem===WebGPUCoordinateSystem && features.volume!==false
+    Object.assign(display,{aa,volume:active.volume,effects:{...active,farShadows:display.farShadows},effectsSupported:true})
     const next=[aa,...Object.values(active)].join('/')
     if (next===key) return
     release()

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mobile } from '../src/device.js'
+import { gpuMode } from '../src/gpu-mode.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -109,7 +110,7 @@ function makePatch(nursery, { cell, roots, layers }, quality) {
   }
   // Reduce the number of subpixel tufts, retaining every near blade and
   // the original distance fade of each of the three density layers.
-  const side = mobile && cell>4 ? Math.round(roots[quality]*(cell===16 ? .66 : .8)) : roots[quality]
+  const side = mobile && !gpuMode && cell>4 ? Math.round(roots[quality]*(cell===16 ? .66 : .8)) : roots[quality]
   // Reserve space in the nearest layer only. The edge tufts share the
   // same nursery blades, materials, draw calls and angle-dependent LOD.
   const fringe = cell === 4 ? (quality ? 34 : 45) : 0
@@ -219,11 +220,24 @@ export async function createTurf(scene) {
       }
       return indices
     }
-    const budget=mobile && {select, count, cuts, limit:Infinity, box}
-    if (mobile) mesh.userData.turf=budget
+    // A prefix of a row-major grid would leave strips of bare ground.
+    // Shuffle once, deterministically, without moving a single blade.
+    if (gpuMode && cell>4) {
+      const matrices=mesh.instanceMatrix.array
+      for (let i=count-1;i>0;i--) {
+        const j=Math.floor(random()*(i+1))
+        for (let k=0;k<16;k++) {
+          const value=matrices[16*i+k]
+          matrices[16*i+k]=matrices[16*j+k]
+          matrices[16*j+k]=value
+        }
+      }
+    }
+    const budget=(mobile || gpuMode) && {select,count,cuts,cell,instances:count,limit:Infinity,box:box||bounds.clone()}
+    if (budget) mesh.userData.turf=budget
     mesh.onBeforeRender = (_, __, camera) => {
-      const indices = Math.min(select(camera),mobile ? budget.limit : Infinity)
-      if (!indices) mesh.count = 0
+      const indices = Math.min(select(camera),budget ? budget.limit : Infinity)
+      mesh.count=indices ? (budget ? budget.instances : count) : 0
       geometry.setDrawRange(0, indices)
     }
     mesh.onAfterRender = () => { mesh.count = count }

@@ -1,5 +1,9 @@
 // Both renderers use the same TSL scene, streaming data and display settings.
 import * as T from 'three/webgpu'
+import { SunLight } from 'three/addons/lights/SunLight.js'
+import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
+import { gpuBudget } from './gpu-budget.js'
+import { pipelineSamples } from './gpu-warmup.js'
 import { engine } from './gpu-mode.js'
 import { mobile } from './device.js'
 import { sizeFor } from './display.js'
@@ -34,7 +38,7 @@ function enableSwap(state,view,first,params) {
       renderer:engine==='webgpu'?'webgl2':'webgpu',
       place:state.place,pose:[x,y,z,view.yaw,view.pitch].join(','),debug:Number(state.debug),
       light:state.light,range:state.range,quality:state.high?'high':'low',scale:state.scale,
-      aa:state.aa,reflection:state.reflection,bake:state.baked?'on':'off',
+      aa:state.aa,triangles:state.triangleTarget,reflection:state.reflection,bake:state.baked?'on':'off',
       off:disabled(state.features).join(','),on:enabledEffects(state.features).join(',')
     })
     for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
@@ -80,31 +84,33 @@ export async function comparisonView(canvas,scene,camera,fail) {
   renderer.shadowMap.enabled=features.shadows
   renderer.shadowMap.type=T.PCFShadowMap
   camera.coordinateSystem=renderer.coordinateSystem
-  const sun=new T.DirectionalLight(), fill=new T.HemisphereLight(0xb1d7ff,0xf4cda2)
+  SunLight.registerNode(SunLightNode)
+  const sun=new SunLight(), fill=new T.HemisphereLight(0xb1d7ff,0xf4cda2)
   sun.castShadow=features.shadows
   const shadow=sun.shadow
   shadow.autoUpdate=false
-  shadow.normalBias=.032
-  shadow.bias=-.00015
-  Object.assign(shadow.camera,{left:-38,right:38,bottom:-38,top:38,near:1,far:245})
+  shadow.normalBias=.034
+  shadow.bias=-.000048
+  shadow.radius=1.65
   if (mobile) {
     shadow.camera.layers.enable(1)
+    shadow.getCamera(0).layers.enable(1)
+    shadow.getCamera(1).layers.enable(1)
     sun.layers.enable(2)
     fill.layers.enable(2)
   }
   shadow.camera.updateProjectionMatrix()
-  scene.add(sun,sun.target,fill)
+  scene.add(sun,fill)
   scene.fog=new T.Fog(0xc6dae3,48,745)
-  const direction=new T.Vector3(), horizon=gpuHorizon(scene)
-  // The light moves with the viewer. Shadow-caster streaming needs the
-  // direction toward the sun, independent of the camera-relative origin.
-  sun.userData.campusDirection=direction
+  const direction=sun.position, horizon=gpuHorizon(scene)
+  const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
+  const budgetDraw=gpuBudget(renderer,scene,camera,shadow)
   const reflection=gpuReflections(renderer,scene,camera)
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection,atlas)
   const post=gpuPost(renderer,scene,camera,sun)
-  let high,scale,display,aa='auto'
+  let high,scale,display,samples,aa='auto'
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
@@ -113,6 +119,14 @@ export async function comparisonView(canvas,scene,camera,fail) {
     }
   }
   function configurePost() {
+    const far=sun.castShadow && features.farShadows!==false
+    if (far!==display.farShadows) {
+      // Keep one stable depth atlas and pipeline. Clearing the second
+      // viewport with no casters makes a live single-cascade comparison.
+      shadow.getCamera(1).layers.mask=far?shadow.getCamera(0).layers.mask:0
+      display.farShadows=far
+      invalidate()
+    }
     post.configure(high,aa,display)
     renderer.toneMappingExposure=sun.userData.night ? (display.effects.exposure?1.72:2.34) : sun.userData.gold?1.08:1.04
   }
@@ -123,7 +137,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
     camera.fov=camera.aspect<.9 ? 72 : T.MathUtils.clamp(T.MathUtils.radToDeg(2*Math.atan(1.58/camera.aspect)),48,62)
     camera.updateProjectionMatrix()
     if (canvas.width!==width || canvas.height!==height) renderer.setDrawingBufferSize(width,height,1)
-    display={width,height,limited}
+    display={width,height,limited,prewarmed:samples?.children.length??0}
     configurePost()
     invalidate()
   }
@@ -145,7 +159,10 @@ export async function comparisonView(canvas,scene,camera,fail) {
       high=detail
       scene.fog.near=distant?48:39
       scene.fog.far=distant?745:555
-      const size=high ? mobile?2048:4096 : mobile?1024:2048
+      // One atlas, two viewports. Keep its mobile footprint close to the
+      // old 2048-square map. Both cascades share one comparison sampler.
+      const size=high ? mobile?1536:4096 : mobile?768:2048
+      shadow.camera.far=distant?240:175
       shadow.mapSize.set(size,size)
       this.graphics(mode,next)
     },
@@ -181,26 +198,36 @@ export async function comparisonView(canvas,scene,camera,fail) {
       horizon.update(camera.position,key)
       reflect(camera,false,key,true)
       scene.traverse(prepareMaterial)
-      sun.target.position.copy(camera.position)
-      sun.position.copy(camera.position).addScaledVector(direction,120)
       scene.updateMatrixWorld()
       camera.updateMatrixWorld()
-      await post.compile()
+      // Reuse the same small set across teleports. Three keeps render
+      // objects for these alive, even after their last real tile leaves.
+      if (native && features.prewarm) {
+        samples??=pipelineSamples(scene)
+        display.prewarmed=samples.children.length
+        scene.add(samples)
+        try {await post.compile()} finally {scene.remove(samples)}
+      } else await post.compile()
       invalidate()
     },
     draw(reflect,key) {
+      if (sun.castShadow && (shadowEye.distanceToSquared(camera.position)>2.25 ||
+          shadowRotation.angleTo(camera.quaternion)>.072)) invalidate()
+      renderer.shadowMap.needsUpdate=shadow.needsUpdate
       horizon.update(camera.position,key)
       reflect(camera,false,key,true)
       scene.traverse(prepareMaterial)
-      if (sun.target.position.distanceToSquared(camera.position)>16) invalidate()
-      if (shadow.needsUpdate || !sun.castShadow) {
-        sun.target.position.copy(camera.position)
-        sun.position.copy(camera.position).addScaledVector(direction,120)
-      }
       display.shadowUpdated=shadow.needsUpdate
-      reflection.draw(high,key,shadow.needsUpdate)
+      if (display.shadowUpdated) {
+        shadowEye.copy(camera.position)
+        shadowRotation.copy(camera.quaternion)
+      }
+      // Fit the depth atlas to the walker, never to a cube face or mirror.
+      shadow.needsUpdate=false
+      reflection.draw(high,key,display.shadowUpdated)
+      shadow.needsUpdate=display.shadowUpdated
       display.glassWalls=reflection.walls?.uniforms.wallCount.value ?? 0
-      post.draw()
+      budgetDraw(post,display)
     }
   }
   return {renderer,light,enableSwap}

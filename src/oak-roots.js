@@ -100,6 +100,7 @@ export function createRoots(scene, bark, relief, sites) {
           if (mesh.visible) changed = true
           group.remove(mesh)
           mesh.geometry.dispose()
+          mesh.dispose()
         }
         if (mesh !== undefined) active.delete(site)
         continue

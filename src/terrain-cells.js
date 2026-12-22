@@ -322,7 +322,9 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
 
   function release(cell) {
     scene.remove(cell.mesh)
+    // The node renderer tracks draw bindings per object, separately from geometry.
     cell.mesh.geometry.dispose()
+    cell.mesh.dispose()
     cell.mesh = cell.sample = null
     if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = null
     cell.sector.loaded--

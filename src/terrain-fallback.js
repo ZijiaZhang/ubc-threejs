@@ -223,6 +223,7 @@ export async function createFallback(scene, material) {
       } else if (tile.mesh) {
         scene.remove(tile.mesh)
         tile.mesh.geometry.dispose()
+        tile.mesh.dispose()
         tile.mesh = null
       }
     }

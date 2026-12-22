@@ -10,6 +10,7 @@ import { distantOak } from './oak-distance.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuMode } from './gpu-mode.js'
+import { detail as detailLevel } from './detail-budget.js'
 
 const source = './trees/red-oak/'
 const quality = {
@@ -310,10 +311,10 @@ export async function createMallOaks(scene,renderer,camera) {
   const localClip=new T.Matrix4()
   const previousClip=new T.Matrix4()
   const sourceID=row=>row.index
-  let wasHigh
+  let wasHigh, lastDetail
   function update(position,high) {
     time.value=performance.now()*.001
-    const moved=wasHigh!==high || last.distanceToSquared(position)>=(mobile ? .16 : 1)
+    const moved=wasHigh!==high || lastDetail!==detailLevel || last.distanceToSquared(position)>=(mobile ? .16 : 1)
     if (mobile) {
       camera.updateMatrixWorld()
       clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
@@ -322,13 +323,15 @@ export async function createMallOaks(scene,renderer,camera) {
       frustum.setFromProjectionMatrix(clip,camera.coordinateSystem,camera.reversedDepth)
     } else if (!moved) return false
     wasHigh=high
+    lastDetail=detailLevel
     if (moved) last.copy(position)
     for(const s of sections) {
       const profiles=s.shadowOnly ? shadowQuality : mobile ? phoneQuality : quality
       const {distance,fade}=high?profiles.high:profiles.low
       const a=s.first,b=s.last
-      s.limits.set(distance[a]===0?-2:distance[a]-fade[a],distance[a]===0?-1:distance[a]+fade[a],
-                   distance[b]-fade[b], distance[b]+fade[b])
+      const factor=s.shadowOnly ? 1 : 1+detailLevel*(detailLevel<0 ? .48 : mobile ? .62 : .34)
+      const start=distance[a]*factor, end=distance[b]*(b===distance.length-1?1:factor)
+      s.limits.set(start===0?-2:start-fade[a],start===0?-1:start+fade[a],end-fade[b],end+fade[b])
     }
     for(const {rows,levels} of batches.values()) {
       for(const row of rows) {

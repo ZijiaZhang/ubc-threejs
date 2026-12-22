@@ -9,6 +9,8 @@ export function frameTiming(gl) {
   let first=0, second=0, late=0, retries=0, retryDelay=0, crossed=0
   let intervals=0, elapsed=0, frames=0, update=0, draw=0, shadows=0, busy=0, checks=0
   let lines=[], initial=null
+  const stalls=[]
+  let peak=0
 
   function discard() {
     clearTimeout(timer)
@@ -25,11 +27,14 @@ export function frameTiming(gl) {
     next=last=0
     lines=[]
     initial=null
+    stalls.length=peak=0
   }
   function begin() {
     start=performance.now()
     if (last) {
-      elapsed+=start-last
+      const interval=start-last
+      elapsed+=interval
+      if (interval>1000/30) stalls.push({time:start,interval})
       intervals++
     }
     last=start
@@ -85,6 +90,9 @@ export function frameTiming(gl) {
     }
   }
   function report() {
+    while (stalls.length && start-stalls[0].time>5000) stalls.shift()
+    peak=0
+    for (const event of stalls) peak=Math.max(peak,event.interval)
     if (frames && intervals) {
       const gpu=checks?busy+'/'+checks+' @'+Math.round(delay/checks)+'ms':supported?'–':'不支持'
       const interval=elapsed/intervals
@@ -102,5 +110,6 @@ export function frameTiming(gl) {
     }
     clear()
   }
-  return {begin,beforeDraw,end,report,reset,get lines(){return lines}}
+  return {begin,beforeDraw,end,report,reset,get lines(){return lines},
+    get slow(){return peak ? '近 5 秒 >33 ms · '+stalls.length+' 帧 · 最慢 '+Math.round(peak)+' ms' : ''}}
 }

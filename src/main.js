@@ -2,6 +2,7 @@ import * as T from 'three';
 import { mobile, retryAt } from './device.js';
 import { makeRenderer, daylight } from './light.js';
 import { gpuMode } from './gpu-mode.js';
+import { setTarget } from './detail-budget.js';
 import { createBeaty } from './beaty.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
@@ -69,6 +70,7 @@ async function setup(options,openMenu) {
     get gold() { return this.light==='gold'; },
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
+  setTarget(state.triangleTarget);
   light.quality(state.high,state.distant,state.aa,state.scale);
   light.bake(state.baked);
   debug=monitor(renderer,readMemory,state,camera,light.display);
@@ -296,6 +298,7 @@ async function setup(options,openMenu) {
     await pending;
     const oldHigh=state.high,oldDistance=state.distant,oldLight=state.light;
     Object.assign(state,options);
+    setTarget(state.triangleTarget);
     debug.sync();
     if (oldHigh!==state.high || oldDistance!==state.distant)
       light.quality(state.high,state.distant,state.aa,state.scale);

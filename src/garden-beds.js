@@ -3,12 +3,14 @@ import { inView, json, unpack } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuMode } from './gpu-mode.js'
+import { detail } from './detail-budget.js'
 import { leafLighting } from './leaf-light.js'
 import { plantBatch, sizePlantBatch } from './trees.js'
 import { sameInstances } from './plant-geometry.js'
 
 const path='./beds/'
-const maxBudget=mobile ? 100000 : 1050000
+const baseBudget=mobile ? 100000 : 1050000
+const maxBudget=gpuMode ? mobile ? 550000 : 1550000 : baseBudget
 
 function prototype(buffer,{n,faces}) {
   const g=new T.BufferGeometry(), start=faces*6
@@ -123,7 +125,7 @@ export async function createGardenBeds(scene,camera) {
   }
   for(const m of models) {m.near=[];m.far=[]}
   const last=new T.Vector3(Infinity,0,0)
-  let roots=[],budget,nearRange,yaw,lens,nextID=0
+  let roots=[],budget,nearRange,yaw,lens,lastDetail,nextID=0
 
   // Stream by position, never by heading. The small packed rows and shared
   // prototype buffers stay cached, but only nearby plants enter the draw lists.
@@ -149,7 +151,7 @@ export async function createGardenBeds(scene,camera) {
         const reach=close*Math.min(1,.38+.59*scale)
         next.push({x,y,z,words,offset:k,id:tile.first+k/8,model:models[id],reach})
         far.add(id)
-        if(features.plants && distance<=reach+12) near.add(id)
+        if(features.plants && distance<=reach*(gpuMode?1.45:1)+12) near.add(id)
       }
     }
     await Promise.all([
@@ -177,7 +179,7 @@ export async function createGardenBeds(scene,camera) {
       })),
     ])
     roots=next
-    budget=high ? maxBudget : Math.floor(maxBudget*.62)
+    budget=high ? 1 : .62
     nearRange=close
     range.value=radius
     last.x=Infinity
@@ -185,7 +187,9 @@ export async function createGardenBeds(scene,camera) {
 
   function update() {
     const eye=camera.position,f=camera.projectionMatrix.elements[0]
-    if(last.distanceToSquared(eye)<.36 && Math.abs(camera.rotation.y-yaw)<.1 && lens===f) return false
+    if(lastDetail===detail && last.distanceToSquared(eye)<.36 && Math.abs(camera.rotation.y-yaw)<.1 && lens===f) return false
+    lastDetail=detail
+    const reach=1+.45*detail
     last.copy(eye)
     yaw=camera.rotation.y
     lens=f
@@ -200,7 +204,7 @@ export async function createGardenBeds(scene,camera) {
       // Retain a cheap casting ring behind the viewer on iOS, without
       // spending the near-detail budget on flowers outside the view.
       if(!front && d>8) continue
-      if(front && d<nearRange+1 && m.full && d<=root.reach+(root.full?1:0)) {
+      if(front && d<nearRange*reach+1 && m.full && d<=root.reach*reach+(root.full?1:0)) {
         root.rank=d-(root.full ? .75 : 0)
         close.push(root)
       } else {
@@ -211,7 +215,7 @@ export async function createGardenBeds(scene,camera) {
     // Preserve the entire planted bed when a dense patch exhausts the near
     // budget. Retain full geometry for the closest plants first.
     close.sort((a,b)=>a.rank-b.rank)
-    let remaining=budget
+    let remaining=Math.floor(budget*(baseBudget+detail*(detail<0?baseBudget*.6:maxBudget-baseBudget)))
     // Reserve a six-triangle projection for every visible root first.
     // Promoting one only costs the extra faces above that projection.
     const card=mobile ? 6 : 0

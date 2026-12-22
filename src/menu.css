@@ -52,6 +52,10 @@
 .pills button[aria-pressed=true] {background:var(--mint);color:#103534;font-weight:600}
 .menu-graphics {border-top:1px solid #fff3;margin-top:20px;padding-top:20px}
 #comparison-note {margin:0 0 14px;color:#c1d6d5;font-size:13px;line-height:1.55}
+.triangle-target small {display:block;font-size:12px;color:#c1d6d5}
+.triangle-target span:last-child {width:var(--field);display:flex;align-items:center;gap:7px}
+.triangle-target input {flex:1;min-width:0;margin:0;height:36px;accent-color:var(--mint);cursor:pointer;touch-action:pan-y}
+.triangle-target output {min-width:3em;text-align:right;font-size:14px;font-variant-numeric:tabular-nums;color:var(--mint)}
 #try-webgl2 {margin:auto;padding:10px 20px;border-radius:20px;background:var(--mint);color:#0a322f}
 .select-box {width:var(--field);position:relative;display:block;min-width:0;flex-shrink:1}
 .select-box:after {content:"";position:absolute;right:15px;top:calc(50% - 5px);width:6px;height:6px;
@@ -99,6 +103,10 @@
 .toggle small {display:block;margin-top:3px}
 .detail-actions {padding:14px var(--inset);border-top:1px solid #ffffff20}
 .detail-actions button {border-radius:12px;font-size:14px;min-height:42px;flex:1;background:#ffffff12}
+#enhance-details {color:var(--mint);background:#a8e2cf20}
+@media(max-width:380px) {
+  .detail-actions:has(#enhance-details:not([hidden])) {display:grid;grid-template-columns:1fr 1fr}
+}
 #apply-details {color:#0a322f;background:var(--mint);font-weight:600}
 #start-walk {margin-top:12px;height:50px;border-radius:14px;width:100%;gap:14px;
   font-size:16px;letter-spacing:.08em;background:var(--mint);color:#0a322f;font-weight:650}
@@ -160,7 +168,7 @@
   .menu-links {position:static}
   .menu-links a {font-size:12px}
 }
-@media (max-width:760px) and (max-height:751px) {
+@media (max-width:760px) and (max-height:839px) {
   #menu {padding-block:12px max(12px,env(safe-area-inset-bottom));gap:8px}
   .intro {min-height:min-content;flex:1 0 auto;gap:10px}
   #launch {padding-block:14px}

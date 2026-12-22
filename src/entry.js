@@ -2,8 +2,8 @@ import places from './starts.json'
 import { suggested } from './destinations.js'
 import { mobile, recovery } from './device.js'
 import { engine, gpuMode } from './gpu-mode.js'
-import { displayInputs, periods, preferences, savePreferences } from './display.js'
-import { features, featureSettings, disabled, enabledEffects, saveFeatures,
+import { displayInputs, periods, preferences, savePreferences, triangleInput } from './display.js'
+import { features, featureSettings, featureVisible, originalFeatures, needsFeatureReload, disabled, enabledEffects, saveFeatures,
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
 import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
@@ -24,8 +24,9 @@ const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('st
   Object.assign(draft,{aa,scale})
   syncDisplay(draft)
 })
+const syncTriangles=triangleInput($('start-triangles'),value=>{draft.triangleTarget=value})
 const needsReload=()=>draft.renderer!==engine || session && ((draft.reflection==='baked')!==bakedReflections ||
-  disabled(draft.features).join(',')!==disabled(features).join(','))
+  needsFeatureReload(draft.features))
 renderer.onchange=()=>{
   draft.renderer=renderer.value
   if (defaultDebug) draft.debug=draft.renderer!=='original' || debugEnabled(params)
@@ -44,6 +45,7 @@ function update() {
   const name=places[place][0]
   renderer.value=draft.renderer
   $('comparison-note').hidden=draft.renderer==='original'
+  syncTriangles(draft)
   spawn.value=String(place)
   $('start-name').textContent=name
   $('start-name').classList.toggle('long-name',name.length>20)
@@ -51,7 +53,8 @@ function update() {
   $('place-count').textContent=String(stops.indexOf(place)+1).padStart(2,'0')+' / '+stops.length
   $('start-time').textContent=periods[light].time
   $('start-debug').checked=draft.debug
-  const count=disabled(draft.features).length, extra=enabledEffects(draft.features).length
+  const count=disabled(draft.features).filter(name=>featureVisible(name,draft.renderer)).length
+  const extra=enabledEffects(draft.features).length
   $('detail-count').textContent=extra ? '已改 '+(count+extra) : count ? '关 '+count : ''
   $('start-walk').querySelector('span').textContent=needsReload()?'重新载入并漫步':'开始漫步'
   for (const button of choices) {
@@ -88,10 +91,10 @@ for (const button of choices) button.onclick=()=>{
   update()
 }
 function openMenu(options,back) {
-  const {high,range,light,aa,scale,place,baked}=options
+  const {high,range,light,aa,scale,place,baked,triangleTarget}=options
   defaultDebug=!back && !params.has('debug')
-  draft={renderer:engine,high,range,light,aa,scale,baked,place:stops.includes(place)?place:2,
-    features:{...options.features},reflection:options.reflection,debug:options.debug}
+  draft={renderer:engine,high,range,light,aa,scale,baked,triangleTarget,place:stops.includes(place)?place:2,
+    features:{...initial.features,...options.features},reflection:options.reflection,debug:options.debug}
   resume=back
   $('resume').hidden=!back
   $('hud').hidden=true
@@ -119,12 +122,14 @@ $('resume').onclick=()=>{
 window.addEventListener('keydown',e=>{
   if (menu.hidden || $('detail-settings').open || e.target.tagName==='SELECT') return
   if (e.key==='Escape' && resume) $('resume').click()
+  if (e.target.type==='range') return
   if (e.key==='ArrowLeft' || e.key==='ArrowRight') changePlace(stops.indexOf(draft.place)+(e.key==='ArrowLeft'?-1:1))
 })
 window.addEventListener('resize',()=>{if (!menu.hidden) syncDisplay(draft)})
 async function launch(options) {
   if (starting) return
   starting=true
+  if (!gpuMode) options={...options,features:originalFeatures(options.features)}
   closeMenu()
   $('loading').hidden=false
   $('loading').classList.remove('fade')
@@ -158,9 +163,9 @@ async function launch(options) {
 }
 // A backend switch and a WebGPU fallback must replay the same selection,
 // including any in-world changes that superseded the original deep link.
-function startParams({place,light,high,range,aa,scale,debug,reflection,features,baked},renderer) {
+function startParams({place,light,high,range,aa,scale,debug,reflection,features,baked,triangleTarget},renderer) {
   const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,reflection,
-    off:disabled(features).join(','),bake:baked?'on':'off',debug:Number(debug)})
+    triangles:triangleTarget,off:disabled(features).join(','),bake:baked?'on':'off',debug:Number(debug)})
   if (mobile) query.set('on',enabledEffects(features).join(','))
   return query
 }

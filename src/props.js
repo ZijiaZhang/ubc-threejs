@@ -625,6 +625,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     scene.remove(tile.mesh);
     for (const child of tile.mesh.children) child.dispose();
     tile.mesh.geometry.dispose();
+    tile.mesh.dispose();
     tile.mesh=tile.high=tile.cells=tile.collision=null;
   }
 
@@ -732,8 +733,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     dirty=false;
     if (updating || quality!==high) return changed;
     const {x,z}=camera.position;
-    const light=scene.children.find(o=>o.castShadow && (o.isSunLight || o.userData.campusDirection));
-    const sun=light?.userData.campusDirection ?? light?.position;
+    const sun=scene.children.find(o=>o.isSunLight && o.castShadow)?.position;
     const now=performance.now();
     queue.length=0;
     const fittings=[];

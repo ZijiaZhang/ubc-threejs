@@ -4,6 +4,7 @@ import { json, unpack, texture } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuMode } from './gpu-mode.js'
+import { detail } from './detail-budget.js'
 import { fields, restoreMeshes, restoreRows } from './plant-codec.js'
 import { geometry, plantUsage, sameInstances, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
@@ -563,14 +564,13 @@ export async function createTrees(scene, renderer, camera) {
 
   const last = new THREE.Vector3(Infinity, 0, 0)
   const look = new THREE.Vector3(), lastLook = new THREE.Vector3()
-  const sun = scene.children.find(o => o.isSunLight || o.userData.campusDirection)
-  const sunlight = sun?.userData.campusDirection ?? sun?.position
+  const sunlight = scene.children.find(o => o.isSunLight)?.position
   const shadow = new THREE.Vector2(), lastShadow = new THREE.Vector2()
   const street = models.filter(m => m.kind === 'tree')
   const understorey = models.filter(m => m.kind === 'shrub' || m.kind === 'stone')
   const groundCover = models.filter(m => m.kind === 'herb')
   const previous = new Map([[trunks, new Map()], [beds, new Map()], [herbs, new Map()]])
-  let previousQuality, previousLens
+  let previousQuality, previousLens, previousDetail
 
   function update(position, high) {
     const mallDirty = mall.update(position, high)
@@ -582,14 +582,22 @@ export async function createTrees(scene, renderer, camera) {
     look.normalize()
     const lens = camera.projectionMatrix.elements[0]
     if (sunlight) shadow.set(-sunlight.x, -sunlight.z).divideScalar(Math.max(0.1, sunlight.y))
-    const moved = previousQuality !== high || last.distanceToSquared(position) >= 1.44
+    const moved = previousQuality !== high || previousDetail!==detail || last.distanceToSquared(position) >= 1.44
     if (!moved && lastLook.dot(look) > 0.996 && previousLens === lens && lastShadow.equals(shadow)) return mallDirty
     previousQuality = high
+    previousDetail = detail
     previousLens = lens
     if (moved) last.copy(position)
     lastLook.copy(look)
     lastShadow.copy(shadow)
     const budget = { ...(mobile ? high ? mobileDetailed : mobileReduced : high ? detailed : reduced) }
+    // Trees and shrubs have distant silhouettes. Herbs and stones have
+    // no card representation, so keep their original minimum coverage.
+    for (const kind of Object.keys(budget)) {
+      const cards=kind==='tree'||kind==='shrub'
+      const scale=detail>0 ? 1+detail*(mobile?3:.75) : cards ? 1+.64*detail : 1
+      budget[kind]=Math.round(budget[kind]*scale)
+    }
     const close = high ? fullRange : lowRange
     const ranges = high ? meshRange : shortMeshRange
     herbFade.value = ranges.herb
@@ -677,7 +685,7 @@ export async function createTrees(scene, renderer, camera) {
       }
       for (const i of candidates) {
         const m = modelAt(i), lastTier = old.get(sourceID(i))
-        const limit = close[m.kind] + (lastTier === 2 ? (treesOnly ? 5 : 2) : 0)
+        const limit = close[m.kind]*(1+.55*detail) + (lastTier === 2 ? (treesOnly ? 5 : 2) : 0)
         const mid = m.mid.length && (m.cost > budget[m.kind] ||
           (!treesOnly && m.cost - m.midCost > coverage[m.kind]) ||
           (roots[i*3] - position.x) ** 2 + (roots[i*3+2] - position.z) ** 2 > limit * limit)

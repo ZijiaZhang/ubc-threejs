@@ -1,5 +1,7 @@
-import { displayInputs, periods, savePreferences } from './display.js';
-import { effects, features, saveEffects } from './features.js';
+import { displayInputs, periods, savePreferences, triangleInput } from './display.js';
+import { setTarget } from './detail-budget.js';
+import { effects, features, saveEffects, saveFeatures } from './features.js';
+import { gpuMode } from './gpu-mode.js';
 const $ = id => document.getElementById(id);
 const icon = (id,symbol,title) => {
   const el = $(id);
@@ -79,17 +81,21 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (state.busy) return;
       features[name]=state.features[name]=!state.features[name];
       changeEffects();
-      saveEffects(state.features);
+      // Comparisons also have default-on live switches, saved in off=.
+      if (gpuMode) saveFeatures(state.features);
+      else saveEffects(state.features);
       syncEffects();
     };
     panel.append(button);
   }
   function syncEffects() {
     if (panel.hidden) return;
-    const {effects:active,effectsSupported}=display();
-    $('effect-note').textContent=!effectsSupported?'设备暂不支持':!state.high?'流畅档暂停使用':
+    const {effects:active={},effectsSupported}=display();
+    $('effect-note').textContent=!effectsSupported?'设备暂不支持':
+      !state.features.shadows && gpuMode?'远段阴影和体积光需实时阴影':
+      !state.high?'流畅档暂停后期':state.features.post===false?'高级后期已关闭':
       !state.features.shadows?'体积光需实时阴影':state.light==='night'?'夜晚暂停体积光':
-      '点击即时切换';
+      effects.includes('volume') && !state.features.fog?'阴影采样需开启体积光':'点击即时切换';
     for (const name of effects) {
       const button=$('effect-'+name);
       button.classList.toggle('chosen',state.features[name]);
@@ -106,12 +112,21 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     }
     syncDisplay(state,display());
   });
+  const syncTriangles=triangleInput($('triangles'),millions=>{
+    if (!state.busy) {
+      state.triangleTarget=millions;
+      setTarget(millions);
+      savePreferences(state);
+    }
+    syncTriangles(state);
+  });
   document.addEventListener('pointerdown',event=>{
     if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
   });
   const settings = prefs.querySelectorAll('.switch button');
   function quality() {
     syncDisplay(state,display());
+    syncTriangles(state);
     syncEffects();
     for (const button of settings) {
       const active = button.dataset.range ? state.range===button.dataset.range :
@@ -163,7 +178,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       $('options').focus();
       return;
     }
-    if (event.target.tagName==='SELECT') return;
+    if (event.target.tagName==='SELECT' || event.target.type==='range' && (code.startsWith('Arrow') || code==='Home')) return;
     if (map.visible()) {
       if (code==='KeyM' && document.activeElement!==$('search')) open();
       return;

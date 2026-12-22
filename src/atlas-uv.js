@@ -65,11 +65,10 @@ export async function ensureUV(id,mesh) {
       if (live.get(id)!==r) return false
       install(r,source,{base,data,n,m,k})
     }
-    // Trigger the node renderer's geometry layout check when a streamed
-    // UV attribute arrives after the material was first rendered.
+    // Only this plain mesh changed vertex layout. Drop its cached render
+    // objects, leaving other tiles sharing the same material untouched.
     if (r.mesh) {
-      const material=r.mesh.material
-      for (const m of Array.isArray(material)?material:[material]) m.needsUpdate=true
+      r.mesh.dispose()
       r.mesh=null
     }
     r.ready = true

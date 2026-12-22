@@ -8,6 +8,7 @@ import { json, unpack, unpackMesh, geometry as decode, finishMap, inView, static
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
+import { detail } from './detail-budget.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels } from './glazing.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
@@ -18,6 +19,7 @@ const structures = './buildings/';
 // Walking always takes priority over optional facade upgrades. The separate
 // shadow budget counts a building twice if it intersects both sun cascades.
 const mobileTriangles = 180000, shadowTriangles = 150000, entranceRadius = 34;
+const facadeBudget=()=>mobileTriangles+Math.max(detail,0)*175000;
 const skylineRadius = 275, skylineGrace = 1600, mobilePacketBytes = 8*1024*1024;
 
 function scans(name, renderer) {
@@ -542,12 +544,12 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   const casters=[];
   let shadowFrame=-1;
   function selectCasters() {
-    shadowFrame=renderer.info.render.frame;
+    shadowFrame=renderer.info.render.frame ?? renderer.info.frame;
     casters.length=0;
     for (const row of wanted) {
       const mesh=row.shadowMesh ?? row.mesh;
       if (!mesh) continue;
-      const close=near.intersectsBox(row.world), distant=far.intersectsBox(row.world);
+      const close=near.intersectsBox(row.world), distant=sun.getCamera(1).layers.mask!==0 && far.intersectsBox(row.world);
       row.shadowRank=row.d-(close ? 200 : 0)-(row.casting ? 12 : 0);
       row.casting=false;
       if (!close && !distant) continue;
@@ -570,7 +572,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       // Only the sun uses the budget. Cull the main view and each mirror
       // against the same tight world bounds independently of one another.
       if (frustum===near || frustum===far) {
-        if (shadowFrame!==renderer.info.render.frame) selectCasters();
+        if (shadowFrame!==(renderer.info.render.frame ?? renderer.info.frame)) selectCasters();
         if (!row.casting) return false;
       }
       return frustum.intersectsBox(row.world);
@@ -610,11 +612,13 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     if (row.shadowMesh) {
       scene.remove(row.shadowMesh);
       row.shadowMesh.geometry.dispose();
+      row.shadowMesh.dispose();
       row.shadowMesh=null;
     }
     if (row.mesh) {
       scene.remove(row.mesh);
       row.mesh.geometry.dispose();
+      row.mesh.dispose();
       row.mesh = null;
       row.treads = null;
     }
@@ -626,7 +630,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     return inView(view,min.x,min.z,max.x,max.z,18);
   }
   function selectMobile(view,now,turning,initial=false,jump=false) {
-    let left=mobileTriangles;
+    let left=facadeBudget();
     const candidates=[];
     for (const row of wanted) {
       row.front=visible(view,row);
@@ -807,7 +811,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       if (mobile) selectMobile(view,now,turning);
       const changed=dirty;
       dirty=false;
-      let available=mobileTriangles;
+      let available=facadeBudget();
       for (const row of wanted) {
         const front=mobile ? row.front : visible(view,row);
         const resident=mobile && row.mesh && row.full;

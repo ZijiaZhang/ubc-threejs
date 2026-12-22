@@ -1,5 +1,7 @@
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { engine } from './gpu-mode.js'
+import { minTarget, maxTarget, targetStep, defaultTarget, normalizeTarget } from './detail-budget.js'
 
 // Shared by the lightweight start menu and the in-world graphics controls.
 const modes = {
@@ -8,6 +10,7 @@ const modes = {
 }
 const scales = ['auto','50','75','100','125','150','175','200']
 const key='ubc-walk.display.v1'
+const iphone=mobile && /iPhone/.test(navigator.userAgent)
 
 export const periods = {
   sun:   {icon:'sun',     label:'日间', time:'',      next:'gold'},
@@ -26,12 +29,13 @@ export function preferences(params) {
     range:['standard','long'].includes(range) ? range : 'auto',
     aa:mobile && ['smaa','taa-smaa'].includes(aa) ? 'fxaa' : Object.hasOwn(modes,aa) ? aa : 'auto',
     scale:scales.includes(scale) ? scale : 'auto',
+    triangleTarget:normalizeTarget(Number(params.get('triangles') || saved?.triangleTarget || defaultTarget)),
     light:Object.hasOwn(periods,light) ? light : 'sun',
     place:Number(params.get('place')??2),
   }
 }
-export function savePreferences({high,range,aa,scale}) {
-  try {localStorage.setItem(key,JSON.stringify({quality:high?'high':'low',range,aa,scale}))} catch {}
+export function savePreferences({high,range,aa,scale,triangleTarget}) {
+  try {localStorage.setItem(key,JSON.stringify({quality:high?'high':'low',range,aa,scale,triangleTarget}))} catch {}
 }
 
 export function displayMode(aa,high,floating=true,post=features.post) {
@@ -48,17 +52,38 @@ export function displayMode(aa,high,floating=true,post=features.post) {
   return aa
 }
 
-export function sizeFor(high,scale,limit=Infinity) {
+export function sizeFor(high,scale,limit=Infinity,renderer=engine) {
   const w=Math.max(1,innerWidth), h=Math.max(1,innerHeight)
   const area=w*h, automatic=scale==='auto'
   const normal=high ? Math.min(2.5,Math.max(devicePixelRatio,area>5000000 ? 1 : 1.25)) : 1
   const requested=automatic ? normal : devicePixelRatio*Number(scale)/100
-  // Apply the same cap to saved overrides and the preview. Rotating the
-  // screen or switching presets must not allocate a native 3x canvas.
-  const budget=mobile ? 655360 : automatic && !high ? 2457600 : 8294400
+  // Only explicit supersampling in the iPhone comparison modes opts in to
+  // a larger drawing buffer. The preview uses the pending renderer choice.
+  const supersample=iphone && (renderer==='webgpu' || renderer==='webgl2') && Number(scale)>=125
+  const budget=supersample ? (Number(scale)>=150 ? 1310720 : 983040) :
+    mobile ? 655360 : automatic && !high ? 2457600 : 8294400
   const ratio=Math.min(requested,Math.sqrt(budget/area),limit/Math.max(w,h))
   return {width:Math.max(2,Math.floor(w*ratio)),height:Math.max(2,Math.floor(h*ratio)),
     limited:!automatic && ratio<requested-1e-6}
+}
+
+export function triangleInput(input,commit) {
+  const row=input.closest('.triangle-target'), output=input.nextElementSibling
+  Object.assign(input,{min:minTarget,max:maxTarget,step:targetStep})
+  function show() {
+    output.value=input.value+' M'
+    input.setAttribute('aria-valuetext',input.value+' 百万个三角形')
+  }
+  input.oninput=show
+  input.onchange=()=>{
+    show()
+    commit(normalizeTarget(input.valueAsNumber))
+  }
+  return ({triangleTarget,renderer=engine})=>{
+    row.hidden=renderer==='original'
+    input.value=triangleTarget
+    show()
+  }
 }
 
 export function displayInputs(aa,scale,size,onChange) {
@@ -67,7 +92,7 @@ export function displayInputs(aa,scale,size,onChange) {
     scale.add(new Option(value==='auto'?'自动':value==='100'?'100% · 原生':value+'%',value))
   aa.onchange=scale.onchange=()=>onChange(aa.value,scale.value)
   return (settings,actual)=>{
-    const {width,height,limited}=actual??sizeFor(settings.high,settings.scale)
+    const {width,height,limited}=actual??sizeFor(settings.high,settings.scale,Infinity,settings.renderer)
     const active=actual?.aa??displayMode(settings.aa,settings.high,true,settings.features?.post)
     aa.value=settings.aa
     scale.value=settings.scale

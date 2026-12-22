@@ -1,5 +1,5 @@
 import { mobile } from './device.js'
-import { featureDefaults } from './features.js'
+import { featureDefaults, featureVisible } from './features.js'
 
 const groups=[
   ['建筑与路面',[
@@ -16,23 +16,30 @@ const groups=[
     ['groundLight','地面光照 · 5 cm','关闭后使用 16 厘米基础光照'],
     ['atlas','表面光照 · WebP','分块载入附近模型的独立光照图和坐标'],
     ['shadows','实时阴影','建筑、树木和街具投下的动态阴影'],
+    ['farShadows','远段阴影','标准视距最远 175 米，远景最远 240 米。需开启实时阴影。'],
     ['glass','玻璃环境反射',{baked:'近处按玻璃墙面分段取样，远处使用区域全景',live:'实时采集周围建筑和天空的倒影'},true],
     ['water','喷泉水面倒影',{baked:'预制倒影随视角和实时波纹变化',live:'随视角实时更新水中的建筑倒影'},true],
     ...(mobile ? [] : [['post','高级后期','环境遮蔽、辉光、体积光与 TAA 支持',true]]),
   ]],
+  ['启动选项',[
+    ['prewarm','着色器预热','提前编译树木、建筑和街具材质，减少走动时的卡顿。更改后需重新载入。'],
+  ]],
 ]
-if (mobile) groups.unshift(['高级效果',[
+groups.unshift(['高级效果',[
   ['fog','体积光','日间或傍晚可见光束，需开启实时阴影',true],
+  ['volume','体积光阴影采样','沿视线采样 24 次阴影。需开启体积光，关闭采样后使用屏幕空间光束。',true],
   ['bloom','辉光','让阳光和灯光的亮部向外柔和扩散',true],
   ['ao','环境遮蔽（AO）','加深缝隙和物体接触处的阴影',true],
   ['exposure','自动曝光','随视野明暗变化逐渐调整画面亮度',true],
-],'开启会增加内存占用。TAA 可在抗锯齿中单独选择。'])
+],mobile ? '开启会增加内存占用。TAA 可在抗锯齿中单独选择。' : '需开启高级后期。可在漫步设置中逐项调整。'])
 
 export function detailMenu(getDraft,refresh) {
   const dialog=document.getElementById('detail-settings')
   const list=document.getElementById('detail-list')
   const inputs=new Map()
   const reflectionHints=new Map()
+  const enhance=document.getElementById('enhance-details')
+  enhance.hidden=!mobile
   for (const [heading,rows,description] of groups) {
     const section=document.createElement('section')
     const title=document.createElement('h2')
@@ -72,15 +79,24 @@ export function detailMenu(getDraft,refresh) {
   }
   document.getElementById('advanced').onclick=()=>{
     const draft=getDraft()
-    for (const [name,input] of inputs) input.checked=draft.features[name]
+    for (const [name,input] of inputs) {
+      input.parentElement.hidden=!featureVisible(name,draft.renderer)
+      input.checked=draft.features[name]
+    }
+    for (const section of list.children) section.hidden=!section.querySelector('label:not([hidden])')
     for (const [hint,notes] of reflectionHints) hint.textContent=notes[draft.reflection]
     document.getElementById('details-note').textContent=
       '重新开始漫步后生效。'+(draft.high?'关闭选项可减少载入或绘制。':'标有「仅精细」的效果在流畅档下不启用。')
     dialog.showModal()
     list.scrollTop=0
   }
-  document.getElementById('disable-details').onclick=()=>{for(const input of inputs.values()) input.checked=false}
-  document.getElementById('reset-details').onclick=()=>{for(const input of inputs.values()) input.checked=input.defaultChecked}
+  function preset(checked) {
+    for(const [name,input] of inputs) if (!input.parentElement.hidden) input.checked=checked(name,input)
+  }
+  document.getElementById('disable-details').onclick=()=>preset(()=>false)
+  document.getElementById('reset-details').onclick=()=>preset((name,input)=>input.defaultChecked)
+  enhance.onclick=()=>preset((name,input)=>input.checked ||
+    ['fog','bloom','ao','exposure','shadows','farShadows','volume','prewarm'].includes(name))
   document.getElementById('cancel-details').onclick=()=>dialog.close()
   document.getElementById('apply-details').onclick=()=>{
     const draft=getDraft()

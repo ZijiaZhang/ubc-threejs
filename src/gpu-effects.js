@@ -2,10 +2,11 @@ import * as T from 'three/webgpu'
 import {
   Fn, Loop, context, deltaTime, dot, float, getNormalFromDepth, mix,
   passTexture, perspectiveDepthToViewZ, rtt, sample, smoothstep, texture,
-  uniform, uv, vec2, vec3, vec4,
+  interleavedGradientNoise, screenCoordinate, step, textureSize, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import {ssao} from 'three/addons/tsl/display/SSAONode.js'
 import {bloom} from 'three/addons/tsl/display/BloomNode.js'
+import {mobile} from './device.js'
 
 // Keep the meter entirely on the GPU. Only two 1×1 pixels of history, even
 // when the drawing buffer changes size. The scene pass owns both inputs.
@@ -72,38 +73,131 @@ class ExposureMeter extends T.Node {
   }
 }
 
-// Screen-space shafts. March towards the projected sun at quarter size,
-// but integrate only up to the full-resolution surface at the destination.
-// This keeps nearby benches, leaves and other silhouettes in front of the glow.
-function sunShafts(camera,sun,depth,distance,keep) {
+// The WebGL 2 path and scenes without a comparison shadow map can still
+// estimate sun visibility from the depth of the surrounding pixels.
+function screenVisibility(p,light,projection,depth,distance) {
+  const clip=projection.mul(vec4(light,0))
+  const source=clip.xy.div(clip.w.max(.15)).mul(vec2(.5,-.5)).add(.5).toVar()
+  const visible=float(0).toVar()
+  Loop(16,({i})=>{
+    const t=float(i).add(.5).div(16)
+    const q=mix(p,source,t.mul(.8)).toVar()
+    const edge=q.min(q.oneMinus())
+    const weight=smoothstep(0,.04,edge.x.min(edge.y)).mul(t.mul(-.75).add(1))
+    visible.addAssign(smoothstep(18,115,distance(depth.sample(q).r)).mul(weight))
+  })
+  return visible.div(10).mul(smoothstep(.12,.55,clip.w)).mul(.9).add(.1)
+}
+
+// SunShadowNode packs two orthographic cameras side by side. Transform
+// the eye and ray once per cascade, then march linearly in shadow space.
+function integrateSun(sun,camera,atlas,ray,metres) {
+  const {shadow}=sun
+  function cascade(index) {
+    const matrix=new T.Matrix4()
+    const toShadow=uniform(matrix).onRenderUpdate(()=>
+      matrix.multiplyMatrices(shadow.getMatrix(index),camera.matrixWorld))
+    const origin=toShadow.mul(vec4(0,0,0,1)).xyz.toVar()
+    const slope=toShadow.mul(vec4(ray,0)).xyz.toVar()
+    return t=>origin.add(slope.mul(t))
+  }
+  const near=cascade(0), far=cascade(1)
+  // Use the overlap midpoint to avoid paying for a second comparison
+  // within the fade band. Cascade boundaries are axial, not ray lengths.
+  const limits=new T.Vector2()
+  const ranges=uniform(limits).onRenderUpdate(()=>{
+    const [first,last]=shadow._cascadeData
+    return limits.set((first.z+first.y)*.5,last.y)
+  })
+  const extent=ranges.div(ray.z.negate().max(.01)).toVar()
+  const steps=24
+  const stride=metres.min(extent.y).div(steps).toVar()
+  const decay=stride.mul(-.019).exp().toVar()
+  const weight=decay.sqrt().toVar()
+  const integral=float(0).toVar()
+  // Stable interleaving breaks up slice bands without animated grain or a
+  // private history buffer. The camera's normal TAA pass can run afterwards.
+  const jitter=interleavedGradientNoise(screenCoordinate.xy).toVar()
+  Loop(steps,({i})=>{
+    const t=float(i).add(jitter).mul(stride).toVar()
+    const tile=step(extent.x,t)
+    const q=mix(near(t),far(t),tile).toVar()
+    // Keep the PCF footprint in the cleared border if the cached map
+    // trails a head turn. Shadow projection is bottom-up, TSL is top-down.
+    const left=tile.mul(.5)
+    const u=q.x.clamp(left.add(.0005),left.add(.4995))
+    const lit=texture(atlas,vec2(u,q.y.oneMinus())).compare(q.z.sub(.000012))
+      .onRenderUpdate(()=>shadow.map?.depthTexture)
+    integral.addAssign(weight.mul(lit))
+    weight.mulAssign(decay)
+  })
+  return integral.mul(stride)
+}
+
+// The low-resolution RG16F buffer packs incident light and the distance
+// to the first visible surface. Reject distant shafts on nearby silhouettes.
+function resolveSun(shafts,ray,depth,light,late) {
+  return Fn(()=>{
+    const {direction,metres}=ray()
+    const size=vec2(textureSize(shafts)).toVar()
+    const p=uv().mul(size).sub(.5)
+    const fraction=p.fract().toVar(), first=p.floor().toVar()
+    const sum=vec2(0).toVar()
+    for (let y=0;y<2;y++) for (let x=0;x<2;x++) {
+      const corner=vec2(x,y)
+      const tap=shafts.load(first.add(corner).clamp(0,size.sub(1))).rg.toVar()
+      const b=mix(fraction.oneMinus(),fraction,corner)
+      const error=tap.y.sub(metres).div(metres.mul(.065).add(.32))
+      const weight=b.x.mul(b.y).div(error.mul(error).add(1))
+      sum.addAssign(vec2(tap.x,1).mul(weight))
+    }
+    const haze=sum.x.div(sum.y.max(.013))
+    const tint=mix(vec3(1,.84,.62),vec3(1,.415,.129),late)
+    const mu=dot(light,direction).clamp(0,1).toVar()
+    const disc=smoothstep(.999974,.999993,mu).mul(9).add(mu.pow(420).mul(1.25))
+    const solar=mix(vec3(1,.84,.56),vec3(1,.41,.128),late)
+    return haze.mul(tint).add(solar.mul(depth.r.greaterThanEqual(.9999999).select(disc,0)))
+  })()
+}
+
+function sunShafts(camera,sun,depth,distance,keep,volume) {
   const direction=new T.Vector3()
   const light=uniform(direction).onRenderUpdate(()=>
-    direction.subVectors(sun.position,sun.target.position).transformDirection(camera.matrixWorldInverse))
+    direction.copy(sun.isSunLight ? sun.position : sun.userData.campusDirection ?? sun.position)
+      .transformDirection(camera.matrixWorldInverse))
   const inverse=uniform(camera.projectionMatrixInverse)
   const projection=uniform(camera.projectionMatrix)
   const late=uniform(0).onRenderUpdate(()=>sun.userData.gold ? 1 : 0)
+  const native=camera.coordinateSystem===T.WebGPUCoordinateSystem
+  function viewRay() {
+    const ndc=uv().mul(vec2(2,-2)).add(vec2(-1,1))
+    const direction=inverse.mul(vec4(ndc,1,1)).xyz.normalize().toVar()
+    const metres=distance(depth.r).div(direction.z.negate().max(.01)).min(65).toVar()
+    return {direction,metres}
+  }
   const rays=Fn(()=>{
-    const p=uv()
-    const ndc=p.mul(vec2(2,-2)).add(vec2(-1,1))
-    const ray=inverse.mul(vec4(ndc,1,1)).xyz.normalize().toVar()
-    const clip=projection.mul(vec4(light,0))
-    const source=clip.xy.div(clip.w.max(.15)).mul(vec2(.5,-.5)).add(.5).toVar()
-    const visible=float(0).toVar()
-    Loop(16,({i})=>{
-      const t=float(i).add(.5).div(16)
-      const q=mix(p,source,t.mul(.8)).toVar()
-      // Reduce edge streaks when the sun moves outside of the view.
-      const edge=q.min(q.oneMinus())
-      const weight=smoothstep(0,.04,edge.x.min(edge.y)).mul(t.mul(-.75).add(1))
-      visible.addAssign(smoothstep(18,115,distance(depth.sample(q).r)).mul(weight))
-    })
+    const {direction:ray,metres}=viewRay()
     const mu=dot(light,ray).clamp(0,1).toVar()
     const phase=mu.pow(2).mul(.26).add(.12).add(mu.pow(9).mul(1.5)).add(mu.pow(55).mul(2.8))
-    const tint=mix(vec3(1,.84,.62),vec3(1,.415,.129),late)
     const strength=phase.mul(mix(.00162,.0036,late))
-    const scatter=visible.div(10).mul(smoothstep(.12,.55,clip.w)).mul(.9).add(.1)
-    return vec4(tint.mul(strength).mul(scatter),1)
+    // ShadowNode only allocates its texture while building the scene, so
+    // inspect it here, when the subsequent RTT material is first compiled.
+    const atlas=sun.shadow.map?.depthTexture
+    if (volume && native && sun.isSunLight && atlas?.compareFunction===T.LessEqualCompare) {
+      const integral=integrateSun(sun,camera,atlas,ray,metres)
+      return vec4(strength.mul(integral),metres,0,1)
+    }
+    const scatter=screenVisibility(uv(),light,projection,depth,distance).mul(strength)
+    if (native) return vec4(scatter.mul(metres.mul(-.019).exp().oneMinus().div(.019)),metres,0,1)
+    return vec4(mix(vec3(1,.84,.62),vec3(1,.415,.129),late).mul(scatter),1)
   })()
+  if (native) {
+    const shafts=keep(rtt(rays,null,null,{
+      depthBuffer:false,format:T.RGFormat,type:T.HalfFloatType,resolutionScale:mobile ? 1/3 : .5,
+      minFilter:T.NearestFilter,magFilter:T.NearestFilter,
+    }))
+    return resolveSun(shafts,viewRay,depth,light,late)
+  }
   const shafts=keep(rtt(rays,null,null,{depthBuffer:false,resolutionScale:.25}))
   const length=distance(depth.r).min(65)
   return shafts.rgb.mul(length.mul(-.019).exp().oneMinus().div(.019))
@@ -125,7 +219,7 @@ export function gpuEffects({color,depth,camera,sun,active}) {
     ambient.intensity.value=1.65
     rgb=rgb.mul(ambient.r)
   }
-  if (active.fog) rgb=rgb.add(sunShafts(camera,sun,depth,distance,keep))
+  if (active.fog) rgb=rgb.add(sunShafts(camera,sun,depth,distance,keep,active.volume))
   if (active.bloom) {
     const threshold=uniform(1.44).onRenderUpdate(()=>sun.userData.night ? .34 : 1.44)
     const glow=keep(bloom(color,.079,.60,threshold))

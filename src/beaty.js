@@ -266,7 +266,10 @@ export function createBeaty(scene,state,reflection) {
   setSky(state.light)
   function release() {
     group.visible=false
-    for(const child of group.children)child.geometry.dispose()
+    for(const child of group.children) {
+      child.geometry.dispose()
+      child.dispose()
+    }
     group.clear()
     for(const m of materials.values())m.dispose()
     materials.clear()

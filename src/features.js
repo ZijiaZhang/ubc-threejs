@@ -1,17 +1,32 @@
 import { mobile } from './device.js'
+import { engine } from './gpu-mode.js'
 
-// World details are fixed at launch. Optional mobile post effects can also
-// be changed while walking, without rebuilding the world or reloading it.
+// A draft can switch renderers without losing the other backend's choices.
+// The four post effects are opt-in on iOS and opt-out on desktop.
 export const featureDefaults={
   facades:true, fittings:true, paverEdges:true, textures:true,
   plants:true, grass:true, groundLight:true, atlas:true,
   shadows:true, glass:true, water:true, post:true,
-  ...(mobile && {fog:false, bloom:false, ao:false, exposure:false}),
+  farShadows:true, volume:true, prewarm:true,
+  fog:!mobile, bloom:!mobile, ao:!mobile, exposure:!mobile,
+}
+const postEffects=['fog','bloom','ao','exposure']
+export function featureVisible(name,renderer=engine) {
+  if (name==='volume' || name==='prewarm') return renderer==='webgpu'
+  if (name==='farShadows') return renderer!=='original'
+  if (postEffects.includes(name)) return mobile || renderer!=='original'
+  return name!=='post' || !mobile
+}
+export function originalFeatures(settings) {
+  return Object.fromEntries(Object.entries(settings).filter(([name])=>featureVisible(name,'original')))
 }
 export const features={...featureDefaults}
 const names=Object.keys(featureDefaults).filter(key=>!mobile || key!=='post')
 const details=names.filter(name=>featureDefaults[name])
-export const effects=names.filter(name=>!featureDefaults[name])
+export const effects=[...postEffects,'farShadows','volume'].filter(name=>featureVisible(name))
+export function needsFeatureReload(next) {
+  return details.some(name=>featureVisible(name) && !effects.includes(name) && next[name]!==features[name])
+}
 const preference='ubc-walk.details.v1'
 const effectsKey='ubc-walk.effects.v1'
 const reflectionKey='ubc-walk.reflection.v1'
@@ -54,7 +69,9 @@ export function disabled(settings) {
 }
 
 export function enabledEffects(settings) {
-  return effects.filter(name=>settings[name]===true)
+  // The on= list is exclusively for the four opt-in iOS effects. Every
+  // default-on feature travels through off=, even when it can change live.
+  return mobile ? postEffects.filter(name=>settings[name]===true) : []
 }
 
 export function saveEffects(settings) {

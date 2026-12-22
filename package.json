@@ -12,6 +12,7 @@
     "test:display": "node tools/display-test.mjs",
     "test:gpu": "node tools/gpu-comparison-test.mjs",
     "test:gpu-settings": "node tools/gpu-settings-test.mjs",
+    "test:gpu-walk": "node tools/gpu-walk-profile.mjs",
     "test:taa": "node tools/temporal-test.mjs",
     "test:museum": "node tools/beaty-walk-test.mjs && node tools/museum-test.mjs",
     "test:menu": "node tools/menu-test.mjs",

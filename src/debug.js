@@ -1,7 +1,7 @@
 import { traffic } from './assets.js'
 import { periods } from './display.js'
 import { saveDebug, saveSample } from './debug-settings.js'
-import { bakedReflections, disabled, enabledEffects } from './features.js'
+import { bakedReflections, disabled, enabledEffects, featureVisible } from './features.js'
 import { mobile } from './device.js'
 import { onAtlasStep, renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
@@ -22,11 +22,11 @@ export function monitor(renderer,readMemory,state,camera,display) {
   let lastWrite=0, fps='–', timer
   let previousBytes=0, previousTime=performance.now(), speed=0
   const label=name=>$('feature-'+name).getAttribute('aria-label')
-  const off=disabled(state.features).map(label)
   function record(now,rate,effects,lastFrame) {
     if (rate!=null && now-lastWrite<700) return
     lastWrite=now
     const inactive=enabledEffects(state.features).filter(name=>!effects?.[name])
+    const off=disabled(state.features).filter(name=>featureVisible(name)).map(label)
     saveSample(stats.textContent+(lastFrame?'\n最近的光照或反射操作 · '+lastFrame:'')+
       (off.length?'\n已关 '+off.join('、'):'\n细节选项全部开启')+
       (inactive.length?'\n已选但未生效 '+inactive.map(label).join('、'):''))
@@ -42,7 +42,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       return
     }
     if (rate!=null) timing.report()
-    const {width,height,aa,effects,triangles,glassWalls}=display()
+    const {width,height,aa,effects,triangles,glassWalls,triangleTarget,farShadows,volume}=display()
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
     const now=performance.now()
@@ -65,12 +65,17 @@ export function monitor(renderer,readMemory,state,camera,display) {
     if (comparison) {
       const backend=renderer.backend
       const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'初始化中'
-      const lines=[api+' · 对照版',view,frame]
+      const warm=backend.isWebGPUBackend ? (display().prewarmed?' · 已预热':' · 未预热') : ''
+      const lines=[api+' · 对照版'+warm,view,frame]
+      if (triangles) lines.push('主画面 '+(triangles.main/1e6).toFixed(2)+' / '+triangleTarget+
+        ' M · 阴影 '+(triangles.shadow/1e6).toFixed(2)+' · 倒影 '+(triangles.reflection/1e6).toFixed(2))
       if (timing.lines.length) lines.push(timing.lines[0])
+      if (timing.slow) lines.push(timing.slow)
       if (timing.lines[3]) lines.push(timing.lines[3])
       const bake=state.baked?'间接光开':'间接光关'
-      const extra=mobile ? enabledEffects(effects??{}).map(label).join('、') : effects?.ao?'高级后期':''
-      const shading=[position,bake,state.features.shadows?'阴影开':'阴影关']
+      const extra=['fog','bloom','ao','exposure'].filter(name=>effects?.[name])
+        .map(name=>name==='fog'?volume?'体积光 24 步':'屏幕光束':label(name)).join('、')
+      const shading=[position,bake,farShadows?'两级阴影':state.features.shadows?'近景阴影':'阴影关']
       stats.textContent=[...lines,resources,network,lighting,shading.join(' · '),extra].filter(Boolean).join('\n')
       record(now,rate,effects,lastFrame)
       return
