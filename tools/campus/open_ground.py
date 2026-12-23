@@ -189,10 +189,14 @@ def shrink(raw, ground):
     gone = np.zeros(len(faces), bool)
     for g in ground:
         gone |= in_site(campus(xyz[faces]), g)
+    # Slivers of things that only touch the region share corners with what stays
+    whole = int(gone.sum())
+    while (edge := gone & np.isin(faces, faces[~gone]).any(1)).any():
+        gone &= ~edge
+    assert whole-gone.sum() <= max(5, .01*whole), 'A wall that goes is joined to one that stays'
     if not gone.any():
         return None, 0
     ids = np.unique(faces[gone])
-    assert not np.isin(faces[~gone], ids).any(), 'A corner of a wall that goes also belongs to one that stays'
     n = len(xyz)
     out = bytearray(raw)
     for axis in range(3):

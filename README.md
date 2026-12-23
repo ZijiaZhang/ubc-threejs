@@ -69,6 +69,9 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 | 校友中心（Robert H. Lee Alumni Centre） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=alum-door)，另有北、西、东三处门 | [大堂](https://zijiazhang.github.io/ubc-threejs/?view=alum)、[木楼梯](https://zijiazhang.github.io/ubc-threejs/?view=alum-stair)、[咖啡座](https://zijiazhang.github.io/ubc-threejs/?view=alum-cafe)、二层和地下大厅 |
 | Koerner 图书馆 | [Main Mall](https://zijiazhang.github.io/ubc-threejs/?view=klib-door) | [三层大厅](https://zijiazhang.github.io/ubc-threejs/?view=klib)、[学习区](https://zijiazhang.github.io/ubc-threejs/?view=klib-commons)、四层前厅 |
 | 可持续发展研究中心（CIRS） | [北门](https://zijiazhang.github.io/ubc-threejs/?view=cirs-door)，另有南门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=cirs)、[餐吧](https://zijiazhang.github.io/ubc-threejs/?view=cirs-market)、通往二层的楼梯 |
+| 学生中心（AMS Student Nest） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=nest-door)，另有北、东、西共四处门 | [Agora](https://zijiazhang.github.io/ubc-threejs/?view=nest)、[Agora 底层](https://zijiazhang.github.io/ubc-threejs/?view=nest-agora)、[餐饮区](https://zijiazhang.github.io/ubc-threejs/?view=nest-food) |
+| 巴伯学习中心（Irving K. Barber） | [东门](https://zijiazhang.github.io/ubc-threejs/?view=barber-door)、[西门](https://zijiazhang.github.io/ubc-threejs/?view=barber-west)，另有东南角和咖啡馆的门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=barber)、[老厅](https://zijiazhang.github.io/ubc-threejs/?view=barber-hall)、[咖啡馆](https://zijiazhang.github.io/ubc-threejs/?view=barber-cafe) |
+| 陈氏演艺中心（Chan Centre） | [正门](https://zijiazhang.github.io/ubc-threejs/?view=chan-door)，另有旁门、北门和二层露台门 | [圆厅](https://zijiazhang.github.io/ubc-threejs/?view=chan-rotunda)、[玻璃大厅](https://zijiazhang.github.io/ubc-threejs/?view=chan)、[吧台](https://zijiazhang.github.io/ubc-threejs/?view=chan-bar) |
 
 室内随距离加载和释放，未加载时外墙仍显示原来的窗户和关着的门。布局参考公开的平面图、开发申请图纸和照片，来源没有写明的部分按 UBC 常见做法补全，逐栋注明在 ubc-blender 的 `Scripts/GroundPlans/<代号>.py` 开头。照片、海报和招贴都是自制图形，没有复制原作或商标。地球科学楼靠东侧和南侧玻璃的位置误差可达 3 米，测试大厅的实际地面约低 4 米，这里按室外地面高度表示。
 
