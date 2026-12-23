@@ -85,6 +85,8 @@ function surface(type,shared) {
   return m
 }
 
+const shadeMaterial=new T.MeshBasicMaterial({name:'Room shade'})
+
 export function createRooms(scene,state,reflection,buildings) {
   const shared={...reflection.uniforms,sunset:{value:0},night:{value:0},lamps:{value:1},lens:{value:1},roomKey:{value:0}}
   const rooms=Object.entries(codes).map(([code,uid])=>({code,uid,path:code.toLowerCase()+'/',group:null,sky:[]}))
@@ -97,8 +99,15 @@ export function createRooms(scene,state,reflection,buildings) {
     shared.lamps.value=2*lampScale(key)      // 2: the packed range
     shared.lens.value=lensScale(key)
     for (const room of rooms) for (const select of room.sky) select(key)
+    for (const {shade} of rooms) aim(shade)
   }
   setSky(state.light)
+
+  // The sun of each time of day has its own casters.
+  function aim(shade) {
+    const range=shade?.geometry.groups.find((_,i)=>shade.userData.keys[i]===key)
+    if (range) shade.geometry.setDrawRange(range.start,range.count)
+  }
 
   function release(room) {
     if (!room.group) return
@@ -111,13 +120,14 @@ export function createRooms(scene,state,reflection,buildings) {
     for (const m of room.materials.values()) m.dispose()
     room.views.roomMap.value.dispose()
     room.views.roomFeet.value.dispose()
-    room.group=room.materials=room.views=null
+    room.group=room.materials=room.views=room.shade=null
     room.sky=[]
   }
 
   async function load(room,priority) {
     const {index}=room
-    const [skins,panoramas,feet,...packets]=await Promise.all([skinMap(),unpack(roomFile(room.path+'Views.bin'),priority),unpack(roomFile(room.path+'Floor.bin'),priority),...index.meshes.flatMap(m=>[
+    const cast=mobile && features.shadows ? index.shade : null
+    const [skins,shadows,panoramas,feet,...packets]=await Promise.all([skinMap(),cast && unpack(roomFile(room.path+cast.file),priority),unpack(roomFile(room.path+'Views.bin'),priority),unpack(roomFile(room.path+'Floor.bin'),priority),...index.meshes.flatMap(m=>[
       unpack(roomFile(room.path+m.file),priority),m.light && unpack(roomFile(room.path+m.light),priority)])])
     const views=roomViews(index,panoramas,feet)
     const uniforms={...shared,...views,skinMap:{value:skins},skinRows:{value:skinRows(index.walk.kinds)}}
@@ -143,12 +153,23 @@ export function createRooms(scene,state,reflection,buildings) {
       })
       const mesh=new T.Mesh(g,finishes), glass=record.name==='Glazing'
       mesh.name=room.code+' '+record.name
-      // On a phone the simple shell that casts the shadows has no openings,
-      // so no sun gets in and nothing in here would show a shadow.
+      // A phone has a mesh of its own for the shadows.
       mesh.castShadow=!glass && !mobile
       mesh.receiveShadow=!glass
       mesh.renderOrder=glass ? 1 : 0
       group.add(mesh)
+    }
+    if (shadows) {
+      const g=geometry(cast,shadows,index.units)
+      g.deleteAttribute('normal')
+      g.deleteAttribute('finish')
+      const shade=room.shade=new T.Mesh(g,shadeMaterial)
+      shade.name=room.code+' shade'
+      shade.userData.keys=cast.groups.map(([name])=>name)
+      shade.castShadow=true
+      shade.layers.set(1)     // only the sun looks at these, see light.js
+      aim(shade)
+      group.add(shade)
     }
     room.group=group
     room.materials=materials
@@ -183,9 +204,9 @@ export function createRooms(scene,state,reflection,buildings) {
   // Show the room only while the detailed shell with its clear panes stands.
   function sync() {
     let changed=false
-    for (const {group,uid} of rooms) {
+    for (const {group,uid,shade} of rooms) {
       if (!group) continue
-      const open=!!buildings.openRoom?.(uid,true)
+      const open=!!buildings.openRoom?.(uid,true,shade)
       if (group.visible===open) continue
       group.visible=open
       changed=true

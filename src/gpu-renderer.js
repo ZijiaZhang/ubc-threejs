@@ -20,7 +20,7 @@ import { gpuPlants } from './gpu-plants.js'
 import { gpuArchitecture } from './gpu-architecture.js'
 import { gpuPost } from './gpu-post.js'
 import { features, featureLists, adaptFeatures } from './features.js'
-import { adaptEyes, eyes } from './eyes.js'
+import { adaptEyes, eyes, SHORT } from './eyes.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -125,13 +125,21 @@ export async function comparisonView(canvas,scene,camera,fail) {
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection)
   const post=gpuPost(renderer,scene,camera,sun)
-  let scale,display,samples,aa='auto',baked=true
+  let scale,display,samples,aa='auto',baked=true,range=175,indoor=false,texels=2048
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
       post.reset()
       reflection.invalidate()
     }
+  }
+  function reach() {
+    const near=mobile && indoor, size=near ? Math.max(texels,1024) : texels
+    shadow.camera.far=near ? SHORT : range
+    shadow.mapSize.set(size,size)
+    // The coarse texels of a phone's map striped sunlit ground. Offset the
+    // receivers there by one and a half texels of the near cascade.
+    shadow.normalBias=mobile ? 138/size*(near ? SHORT/175 : 1) : .034
   }
   function configurePost() {
     const far=sun.castShadow && features.farShadows!==false
@@ -170,6 +178,11 @@ export async function comparisonView(canvas,scene,camera,fail) {
       // Without its own baked light a room gets the open sky and needs no longer exposure.
       adaptEyes(inside && baked && features.atlas!==false,key,dt)
       expose()
+      if (mobile && inside!==indoor) {
+        indoor=inside
+        reach()
+        invalidate()
+      }
     },
     prepare(point,distant) {
       atlas.update(point)
@@ -185,12 +198,9 @@ export async function comparisonView(canvas,scene,camera,fail) {
       scene.fog.far=distant?745:555
       // One atlas, two viewports. Keep its mobile footprint close to the
       // old 2048-square map. Both cascades share one comparison sampler.
-      const size=highShadow ? mobile?1536:4096 : mobile?768:2048
-      shadow.camera.far=distant?240:175
-      shadow.mapSize.set(size,size)
-      // The coarse texels of a phone's map striped sunlit ground. Offset the
-      // receivers there by one and a half texels of the near cascade.
-      shadow.normalBias=mobile ? 138/size : .034
+      texels=highShadow ? mobile?1536:4096 : mobile?768:2048
+      range=distant?240:175
+      reach()
       this.graphics(mode,next)
     },
     graphics(mode,next) {aa=mode;scale=next;resize()},

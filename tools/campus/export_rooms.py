@@ -14,6 +14,8 @@ public/rooms/<code>/ receives
   Views.bin      a small panorama of each space for floors, metal and glass
   Floor.bin      how open the ground floor is just above it, seen from above
   shell.bin      one byte per triangle of the building: 1 pane, 2 hidden
+  Shade.bin      what casts the sun's shadows on a phone, see room_casters.py
+With --shade only the last one is made, for a package that has its light.
 The byte after each vertex colour holds the light of the lamps, which burn at
 any time of day.
 """
@@ -427,10 +429,49 @@ def bake(code, directory, out, samples):
     (out/'Views.bin').write_bytes(gzip.compress(pictures, compresslevel=9, mtime=0))
     (out/'Floor.bin').write_bytes(gzip.compress(plan.tobytes(), compresslevel=9, mtime=0))
     (out/'shell.bin').write_bytes(gzip.compress(tag.tobytes(), compresslevel=9, mtime=0))
+    shadows = shade(code, directory, out)
     lo, hi = soup['points'].min(0), soup['points'].max(0)
     (out/'index.json').write_text(json.dumps(dict(
         code=code, uid=row['id'].split('/')[1], origin=centre.tolist(), units=UNITS, lamp=LAMP_MAX, view=[VIEW, VIEW_MAX], contact=contact, triangles=len(tag),
-        bounds=np.round([*lo, *hi], 2).tolist(), walk=data['walk'], meshes=records), separators=(',', ':'))+'\n', encoding='utf8')
+        bounds=np.round([*lo, *hi], 2).tolist(), walk=data['walk'], meshes=records, shade=shadows), separators=(',', ':'))+'\n', encoding='utf8')
+
+
+def shade(code, directory, out):
+    """Pack the shadow casters of a phone, one draw range for each time of day.
+
+    The far mesh of export_buildings.py has the faces above a certain size.
+    Its indices follow in that order, so the choice can be repeated here.
+    """
+    import atlas_meshes
+    import atlas_trace
+    import room_casters
+    soup = np.load(directory/'soup.npz')
+    row = next(r for r in atlas_meshes.list_meshes() if r['kind'] == 'building' and r['code'] == code)
+    xyz, faces, *_ = atlas_meshes._read(row, False)
+    ink = atlas_meshes._vertex_tile(atlas_meshes._data(row))[2][faces[:, 0]]
+    shell = xyz[faces].astype('f8')-soup['centre']
+    listed = next(r for r in json.loads((ROOT/'public/buildings/index.json').read_text(encoding='utf8')) if r['code'] == code)
+    _, area = room_casters.normals(shell)
+    coarse = area >= np.minimum(np.where(ink[:, 3] == 1, .09, .32), area.max()*.025)
+    assert len(shell) == listed['triangles'] and coarse.sum() == listed['proxy'], 'The distant shell was made differently'
+    # Neither opened panes nor clear glass cast a shadow.
+    keep = np.frombuffer(gzip.decompress((out/'shell.bin').read_bytes()), 'u1') == 0
+    keep[len(keep)-sum(q[1] for q in listed.get('glazing', [])):] = False
+    clear = json.loads((ROOT/'src/open-glazing.json').read_text(encoding='utf8')).get(code)
+    if clear:
+        assert 'ranges' not in clear, 'Clear glass by face number is not supported yet'
+        keep &= ~np.isin(ink[:, :3] @ [65536, 256, 1], [int(c, 16) for c in clear['colours']])
+    b = atlas_trace.b
+    room = soup['points'].reshape(-1, 3, 3)[soup['material'] != 3]
+    lists = room_casters.choose(shell[keep], coarse[keep], room, [b.sunlight(*b.LIGHTS[k]) for k in ('sun', 'gold', 'night')])
+    pos = np.rint(np.concatenate(lists).reshape(-1, 3)*UNITS).astype('i4')
+    pos, tri = np.unique(pos, axis=0, return_inverse=True)
+    raw = b''.join(deltas(axis) for axis in pos.T)+bytes(5*len(pos))+deltas(tri.ravel())
+    body = gzip.compress(raw, compresslevel=9, mtime=0)
+    (out/'Shade.bin').write_bytes(body)
+    print('Shade.bin', [len(q) for q in lists], 'triangles', len(pos), 'vertices', len(body), 'bytes', flush=True)
+    return dict(file='Shade.bin', triangles=sum(map(len, lists)), vertices=len(pos), palette=[[0, 0, 0]],
+                groups=[[k, 3*len(q)] for k, q in zip(('sun', 'gold', 'night'), lists)])
 
 
 def relax(light, m):
@@ -462,9 +503,15 @@ def main():
     parser.add_argument('--code', required=True)
     parser.add_argument('--python', type=Path)
     parser.add_argument('--bake', type=Path)
+    parser.add_argument('--shade', action='store_true', help='only the shadow casters of phones')
     parser.add_argument('--samples', type=int, default=SAMPLES, help='fewer for a quick look')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else None)
     out = ROOT/'public/rooms'/args.code.lower()
+    if args.bake and args.shade:
+        meta = json.loads((out/'index.json').read_text(encoding='utf8'))
+        meta['shade'] = shade(args.code, args.bake, out)
+        (out/'index.json').write_text(json.dumps(meta, separators=(',', ':'))+'\n', encoding='utf8', newline='\n')
+        return
     if args.bake:
         bake(args.code, args.bake, out, args.samples)
         return
@@ -472,7 +519,7 @@ def main():
         parser.error('Use --python to select the Python environment with embreex')
     with tempfile.TemporaryDirectory(prefix='rooms-') as tmp:
         extract(args.code, Path(tmp))
-        subprocess.run([str(args.python), '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--code', args.code, '--bake', tmp, '--samples', str(args.samples)], check=True)
+        subprocess.run([str(args.python), '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--code', args.code, '--bake', tmp, '--samples', str(args.samples)]+['--shade']*args.shade, check=True)
 
 
 if __name__ == '__main__':

@@ -69,7 +69,7 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 白天和傍晚的室内灯按真实照度计算：地面约 400 勒克斯，与室外阳光的比例和现实一致。走进门后画面像人眼一样在约一秒内变亮，窗外的强光会被压住。夜间室外没有按真实比例变暗，所以夜间灯光仍按观感设定。Beaty 博物馆也沿用原来的灯光和曝光。参数在 `src/eyes.js` 和 `src/rooms.js`。
 
-墙面、地面和木材来自 Poly Haven 扫描，由 `tools/campus/room_skins.py` 合成一份约 1.4 MB 的共用贴图 `public/rooms/skins.bin`，以后其他楼的室内也用这一份。每种材质的尺寸、接缝、污渍、划痕和墙脚积灰写在 `src/room-skins.js`，按名称与 ubc-blender 的 `RoomKit.py` 里的 `KINDS` 对应，顺序可以不同。在 `KINDS` 里新增材质时，也要在 `src/room-skins.js` 加上同名的一行，否则用到它的那栋楼不会显示室内。最多 32 种。`Floor.bin` 是地面的接触阴影，`Views.bin` 是各房间的倒影。每次重新导出后，把 `src/assets.js` 里 `roomFile` 的版本号加一，否则浏览器缓存可能把新索引和旧文件混用。
+墙面、地面和木材来自 Poly Haven 扫描，由 `tools/campus/room_skins.py` 合成一份约 1.4 MB 的共用贴图 `public/rooms/skins.bin`，以后其他楼的室内也用这一份。每种材质的尺寸、接缝、污渍、划痕和墙脚积灰写在 `src/room-skins.js`，按名称与 ubc-blender 的 `RoomKit.py` 里的 `KINDS` 对应，顺序可以不同。在 `KINDS` 里新增材质时，也要在 `src/room-skins.js` 加上同名的一行，否则用到它的那栋楼不会显示室内。最多 32 种。`Floor.bin` 是地面的接触阴影，`Views.bin` 是各房间的倒影。手机的建筑投影用远景的简化外壳，窗户是实心的，所以能进的楼另有一份 `Shade.bin`：`tools/campus/room_casters.py` 从室内朝三个时段的太阳反向追踪，挑出真正挡光的窗框、楼板和家具。人在室内时，手机把投影范围收到 100 米内，窗格影子才看得清。只改投影时给 `export_rooms.py` 加 `--shade`，约 40 秒，不必重新烘焙。每次重新导出后，把 `src/assets.js` 里 `roomFile` 的版本号加一，否则浏览器缓存可能把新索引和旧文件混用。
 
 ## 室外材质与倒影
 

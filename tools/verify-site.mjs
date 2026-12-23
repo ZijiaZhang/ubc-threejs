@@ -130,6 +130,8 @@ for (const [code,uid] of Object.entries(JSON.parse(readFileSync('src/rooms.json'
   for (const name of ['shell','Views','Floor']) check(dir+name+'.bin')
   assert.equal(gunzipSync(readFileSync(root+'/'+dir+'shell.bin')).length,room.triangles)
   for (const mesh of room.meshes) [mesh.file,mesh.light].filter(Boolean).forEach(name=>check(dir+name))
+  check(dir+room.shade.file)
+  assert.equal(gunzipSync(readFileSync(root+'/'+dir+room.shade.file)).length,14*room.shade.vertices+9*room.shade.triangles)
 }
 const charts=JSON.parse(readFileSync('src/receivers.json'))
 for(const key of ['sky','sun','gold','night']) {

@@ -24,6 +24,9 @@ export const indoors={value:0}
 // Without automatic exposure a room still needs a longer one than the street.
 const fixed={sun:12,gold:9,night:1}
 export const eyes={gain:1}
+// The view inside is short. A phone keeps its small shadow map within this many
+// metres there, so that the bars of the windows still show on the floor.
+export const SHORT=100
 export function adaptEyes(inside,key,dt=Infinity) {
   indoors.value=inside && key!=='night' ? 1 : 0
   const target=inside?fixed[key]:1

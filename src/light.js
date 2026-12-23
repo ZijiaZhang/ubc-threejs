@@ -5,7 +5,7 @@ import { displayMode, sizeFor } from './display.js';
 import { mobile } from './device.js';
 import { features, bakedReflections } from './features.js';
 import { json, unpack } from './assets.js';
-import { adaptEyes, eyes } from './eyes.js';
+import { adaptEyes, eyes, SHORT } from './eyes.js';
 import { twilight } from './night-sky.js';
 import { streetLighting } from './street-light.js';
 import { reflectionBank } from './reflections.js';
@@ -136,7 +136,7 @@ export function daylight(scene, camera, renderer) {
   const skies = {};
   let skyTarget;
   const lastPos = new T.Vector3(), lastRotation = new T.Quaternion();
-  let high=false, aa='auto', scale='auto', display, baked=true;
+  let high=false, aa='auto', scale='auto', display, baked=true, range=175, indoor=false;
   const gl=renderer.getContext();
   const limit=Math.min(renderer.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
@@ -158,6 +158,13 @@ export function daylight(scene, camera, renderer) {
   const rich=()=>high && floating && !mobile && features.post;
   const metering=()=>high && floating && (mobile || features.post) && features.exposure;
   const nightExposure=()=>metering() ? 1.72 : 2.34;
+  function reach() {
+    const near=mobile && indoor;
+    sun.shadow.camera.far = near ? SHORT : range;
+    // The coarse texels of a phone's map striped sunlit ground. The filter is
+    // wider than in gpu-renderer.js, so offset receivers by two texels.
+    sun.shadow.normalBias = mobile ? 185/sun.shadow.mapSize.x*(near ? SHORT/175 : 1) : .034;
+  }
   function expose() {
     const base=sun.userData.night ? nightExposure() : sun.userData.gold ? 1.08 : 1.04;
     renderer.toneMappingExposure=metering() ? base : base*eyes.gain;
@@ -238,6 +245,11 @@ export function daylight(scene, camera, renderer) {
       // Without its own baked light a room gets the open sky and needs no longer exposure.
       adaptEyes(inside && baked && features.atlas!==false,key,dt);
       expose();
+      if (mobile && inside!==indoor) {
+        indoor=inside;
+        reach();
+        invalidate();
+      }
     },
     graphics(mode,resolution) {
       aa=mode;
@@ -250,7 +262,7 @@ export function daylight(scene, camera, renderer) {
       high = value;
       scene.fog.near = distant ? 48 : 39;
       scene.fog.far = distant ? 745 : 555;
-      sun.shadow.camera.far = distant ? 240 : 175;
+      range = distant ? 240 : 175;
       const type = rich() ? T.BasicShadowMap : T.PCFShadowMap;
       // Both cascades share one horizontal color/depth atlas. Reuse it
       // across resizes and range changes when the format and size match.
@@ -271,9 +283,7 @@ export function daylight(scene, camera, renderer) {
       }
       renderer.shadowMap.type = type;
       sun.shadow.mapSize.set(size,size);
-      // The coarse texels of a phone's map striped sunlit ground. The filter is
-      // wider than in gpu-renderer.js, so offset receivers by two texels.
-      sun.shadow.normalBias = mobile ? 185/size : .034;
+      reach();
       if (!high) {
         probes.reset(true);
         walls?.reset();

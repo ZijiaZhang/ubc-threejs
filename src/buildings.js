@@ -748,7 +748,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       remove(row);
       proxy.layers.set(0);
       proxy.layers.enable(2);
-      proxy.receiveShadow=true;
+      proxy.castShadow=proxy.receiveShadow=true;
       proxy.name=row.code;
       row.mesh=proxy;
       row.full=false;
@@ -817,10 +817,14 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     },
     // Take the painted windows off a detailed shell, or put them back.
     // Returns whether the shell now shows the room behind it.
-    openRoom(uid,open) {
+    // On a phone, shade casts the sun's shadows meanwhile instead of the
+    // coarse shell, whose windows are walls.
+    openRoom(uid,open,shade) {
       const row=rows.find(r=>r.uid===uid);
       const g=row?.full && row.mesh?.geometry, kept=g && g.userData.shell;
+      if (row?.shadowMesh) row.shadowMesh.castShadow=!(kept && open && shade);
       if (!kept) return false;
+      if (shade) shade.intersectsFrustum=row.intersects;
       g.setDrawRange(0,open ? kept : Infinity);
       return open;
     },
