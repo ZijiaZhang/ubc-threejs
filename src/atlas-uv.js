@@ -87,7 +87,7 @@ export async function ensureUV(id,mesh) {
 // The v1 stream already stores quarter-texel UVs. Each mesh owns 416
 // consecutive pages, so a one-based slot also fits exactly in a ushort.
 // Zero selects the ordinary irradiance for unmapped or generated vertices.
-function installMobile({geometry:g,options:{removed}}, {base,data,n,m,k}) {
+function installMobile({geometry:g,options:{removed,opened}}, {base,data,n,m,k}) {
   const count=g.attributes.position.count, slot=(base-1)/416+1
   if (!Number.isInteger(slot) || slot>65535) throw Error('Invalid lightmap page offset')
   if (removed && (!(removed instanceof Uint8Array) || removed.length!==Math.ceil(n/8) ||
@@ -116,6 +116,13 @@ function installMobile({geometry:g,options:{removed}}, {base,data,n,m,k}) {
     const copies=new Uint32Array(data,16+4*size,m)
     const patches=new Uint32Array(data,16+4*(size+m),6*k)
     maskSeams(uv,n,map,copies,patches)
+  }
+  // New corners where the ground ends at an open ground floor
+  if (opened) for (let i=0;i<opened.from.length;i+=3) {
+    const ids=opened.from.subarray(i,i+3), dst=3*(opened.first+i/3), s=uv[3*ids[0]+2]
+    if (!s || ids.some(v=>uv[3*v+2]!==s)) continue
+    for (let c=0;c<2;c++) uv[dst+c]=Math.round(ids.reduce((sum,v,j)=>sum+uv[3*v+c]*opened.weights[i+j],0))
+    uv[dst+2]=s
   }
   // Normalization keeps WebGPU from widening ushort data to uint32.
   // gpu-atlas recovers the integer values before interpolation.

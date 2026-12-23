@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib';
 import { PerspectiveCamera } from 'three';
 import { decks } from '../src/room-walk.js';
 import { walker,footprints } from '../src/walk.js';
+import { doorways,frame,tryDoors } from './room-doors.mjs';
 import codes from '../src/rooms.json' with {type:'json'};
 
 // The packages belong to the published shells and to one another.
@@ -32,8 +33,7 @@ for (const [code,uid] of Object.entries(codes)) {
 // are level paving at the height of the surveyed ground.
 globalThis.matchMedia=()=>({matches:true});
 const index=JSON.parse(readFileSync('public/rooms/esb/index.json'));
-const [ox,oy,oz]=index.origin, a=index.walk.turn*Math.PI/180;
-const place=(u,v)=>({x:ox+Math.cos(a)*u-Math.sin(a)*v,z:oz-Math.sin(a)*u-Math.cos(a)*v});
+const oy=index.origin[1], {place,local}=frame(index);
 const {buildings}=JSON.parse(readFileSync('public/places.json'));
 const room=decks(index), rooms={floor:room}, world={
   ground:{sample:()=>({y:93.66,surface:'stone'})}, trees:{blocked:()=>false},
@@ -68,7 +68,6 @@ const shut=(u,v,x,z,landing=F)=>{
   for(let i=0;i<120;i++) view.update(.016,0,1,true);
   return view.position;
 };
-const local=p=>{const x=p.x-ox,z=p.z-oz;return [Math.cos(a)*x-Math.sin(a)*z,-Math.sin(a)*x-Math.cos(a)*z];};
 assert(local(shut(-1.8,-40.5,4,-40.5))[0]<.2,'Walked through the glass on Main Mall');
 for (const v of [-31.3,-29.3,-27.4,-25.3]) assert(local(shut(-1.8,v,4,v))[0]<.5,'Walked out through the glass beside the open doors');
 for (const v of [-35.4,-33.4,-31.3,-29.3,-27.4,-25.3]) assert(local(shut(3,v,-4,v,street))[0]>.8,'Walked in through the glass beside the open doors');
@@ -114,3 +113,66 @@ for (const [u0,v0,u1,v1] of index.walk.doors) for (let k=-4;k<=12;k++) {
 }
 assert(waiting>5,'No waiting visitor met the opening room');
 console.log('Verified the ground floor of ESB: doors, atrium, stair and glass');
+
+// The other buildings, on the real ground with the barriers of the campus:
+// every door lets a visitor in and out again, and someone who leans on it
+// while the room opens can walk on.
+for (const code of Object.keys(codes)) if (code!=='ESB') {
+  const index=JSON.parse(readFileSync('public/rooms/'+code.toLowerCase()+'/index.json')), floor=decks(index), {place}=frame(index);
+  assert(index.walk.doors.length && index.walk.zones.length && index.walk.spaces.length<=12,code);
+  for (const {name,inward,outward} of await tryDoors(index,floor))
+    assert(!inward && !outward,`${code} ${name} in: ${inward ?? 'open'}, out: ${outward ?? 'open'}`);
+  const rooms={floor:()=>undefined}, y=index.origin[1];
+  const guest=walker(new PerspectiveCamera(),{...world,rooms,ground:{sample:()=>({y,surface:'stone'})}},()=>false);
+  for (const {name,z,inner,outer} of doorways(index.walk)) for (let k=0;k<=10;k++) {
+    const p=place(inner[0]+(outer[0]-inner[0])*k/10,inner[1]+(outer[1]-inner[1])*k/10);
+    rooms.floor=()=>undefined;
+    assert(guest.enter({...p,yaw:0,pitch:0}));
+    // On another level the ground of this test would be the wrong one.
+    if (Math.abs(z)>.3) continue;
+    rooms.floor=floor;
+    guest.settle();
+    let free=0;
+    for(let h=0;h<16;h++) {
+      const from=guest.position.clone(); guest.yaw=h*Math.PI/8;
+      for(let i=0;i<15;i++) guest.update(.016,0,1,false);
+      free=Math.max(free,guest.position.distanceTo(from));
+    }
+    assert(free>.1,`${code} shuts somebody in at ${name}`);
+  }
+  console.log(`Verified the ground floor of ${code}: ${index.walk.doors.length} doors open both ways`);
+}
+
+// The terrain ends at the outlines of src/open-ground.json, and every source
+// triangle keeps a run of its own, which the lightmap of the campus relies on.
+{
+  const { decodeTerrain } = await import('../src/terrain-codec.js');
+  const { edgeIndex,shapeLawn } = await import('../src/lawn-edge.js');
+  const { openGround } = await import('../src/open-ground.js');
+  const {cells,tiles}=JSON.parse(readFileSync('src/open-ground.json'));
+  const raw=name=>{const b=gunzipSync(readFileSync('public/'+name+'.bin')); return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);};
+  const margins=edgeIndex(raw('ground/cells/lawn-edge'));
+  for (const [name,pieces] of Object.entries(cells)) {
+    const data=decodeTerrain(raw('ground/cells/'+name)), faces=data.index.length/3;
+    shapeLawn(data,margins.get(name));
+    const before=data.sources?.slice();
+    assert(openGround(data,name),name+' has nothing to open');
+    const {xyz,index,sources}=data;
+    assert.equal(sources.length,index.length/3);
+    for (let i=1;i<sources.length;i++) assert(sources[i]>=sources[i-1]);
+    assert.equal(new Set(sources).size,before ? new Set(before).size : faces,name);
+    let most=0;
+    for (let i=0;i<index.length;i+=3) {
+      const [a,b,c]=[index[i],index[i+1],index[i+2]].map(v=>[xyz[3*v],-xyz[3*v+2]]);
+      const size=Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))/2;
+      const x=(a[0]+b[0]+c[0])/3, y=(a[1]+b[1]+c[1])/3;
+      for (const q of pieces) if (q.every(([u,v],k)=>{
+        const [s,t]=q[(k+1)%q.length];
+        return ((s-u)*(y-v)-(t-v)*(x-u))/Math.hypot(s-u,t-v)>.01;
+      })) most=Math.max(most,size);
+    }
+    assert(most<.01,`${name} keeps ${most.toFixed(3)} m2 of ground in a room`);
+  }
+  for (const name of Object.keys(tiles)) assert(raw(name).byteLength>16);
+  console.log('Verified the ground below the open floors:',Object.keys(cells).length,'cells cut,',Object.keys(tiles).length,'tiles changed');
+}

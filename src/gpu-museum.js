@@ -119,12 +119,15 @@ export function panesAndFixtures(source,type,reflections,room) {
     const ink=attribute('finish','vec4'), color=sRGBTransferEOTF(ink.rgb).toVar()
     if (type==='Glass') {
       const f=n.dot(v).saturate().oneMinus().pow(5)
-      const env=environment(1.2).toVar()
-      // Partitions mirror the room, the panes of the facade the campus.
+      const env=environment(1.2).toVar(), film=vec3(.11).toVar()
+      // Partitions mirror the room and are no brighter than it, the panes of
+      // the facade mirror the campus.
       if (room) If(ink.a.lessThan(.5),()=>{
-        env.assign(room.view(room.axes(positionLocal),room.axes(reflect(v.negate(),n)),.6))
+        const at=room.axes(positionLocal).toVar()
+        env.assign(room.view(at,room.axes(reflect(v.negate(),n)),.6))
+        film.assign(room.view(at,room.axes(n),float(5)).mul(.3))
       })
-      return vec4(mix(color.mul(.11),env,f.mul(.38).add(.61)),mix(.105,.81,f))
+      return vec4(mix(color.mul(film),env,f.mul(.38).add(.61)),mix(.105,.81,f))
     }
     return vec4(color.mul(lens),1)
   })()

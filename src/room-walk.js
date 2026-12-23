@@ -16,9 +16,34 @@ function crosses(points,u,v,r) {
   return hit
 }
 const within=([u0,v0,u1,v1],u,v,r)=>u>u0+r && u<u1-r && v>v0+r && v<v1-r
+// How far a point lies inside an outline, negative outside
+function depth(points,u,v) {
+  let near=Infinity, hit=false
+  let [a,b]=points.at(-1)
+  for (const [c,d] of points) {
+    if ((b>v)!==(d>v) && u<a+(v-b)*(c-a)/(d-b)) hit=!hit
+    const x=c-a, y=d-b, t=Math.max(0,Math.min(1,((u-a)*x+(v-b)*y)/(x*x+y*y || 1)))
+    near=Math.min(near,Math.hypot(u-a-x*t,v-b-y*t))
+    a=c; b=d
+  }
+  return hit ? near : -near
+}
+// A zone is a rectangle along the axes or an outline.
+const holds=(zone,u,v,r)=>Array.isArray(zone[0]) ? depth(zone,u,v)>r : within(zone,u,v,r)
+
+// A passage through the shell: four numbers on the ground floor, or an object
+// with a turned rectangle that one walks along its x, on any level.
+function passage(door) {
+  if (Array.isArray(door)) return {at:(u,v)=>within(door,u,v,0),z:0,
+    free:(u,v,r)=>within([door[0]-9,door[1],door[2]+9,door[3]],u,v,r) || within([door[0],door[1]-9,door[2],door[3]+9],u,v,r)}
+  const {at:[p,q]=[0,0],turn=0,box:[x0,y0,x1,y1],z=0}=door
+  const c=Math.cos(turn*Math.PI/180), s=Math.sin(turn*Math.PI/180)
+  const x=(u,v)=>c*(u-p)+s*(v-q), y=(u,v)=>-s*(u-p)+c*(v-q)
+  return {z,at:(u,v)=>within([x0,y0,x1,y1],x(u,v),y(u,v),0),free:(u,v,r)=>y(u,v)>y0+r && y(u,v)<y1-r}
+}
 
 export function decks({origin,walk}) {
-  const {turn,solids,decks:floors,zones,doors}=walk
+  const {turn,solids,decks:floors,zones,top=Infinity}=walk, doors=walk.doors.map(passage)
   const c=Math.cos(turn*Math.PI/180), s=Math.sin(turn*Math.PI/180)
   const cells=new Map(), key=(u,v)=>Math.floor(u)*4096+Math.floor(v)
   const file=(points,row,kind)=>{
@@ -37,13 +62,15 @@ export function decks({origin,walk}) {
   return function floor(x,z,previous,radius) {
     const dx=x-origin[0], dz=z-origin[2]
     const u=c*dx-s*dz, v=-s*dx-c*dz
-    const door=doors.find(d=>within(d,u,v,0))
-    if (!door && !zones.some(zone=>within(zone,u,v,-.35))) return
-    if (door ? !(within([door[0]-9,door[1],door[2]+9,door[3]],u,v,radius) || within([door[0],door[1]-9,door[2],door[3]+9],u,v,radius))
-      : !zones.some(zone=>within(zone,u,v,radius))) return null
-    const cell=cells.get(key(u,v))
     const from=previous==null ? 0 : previous-origin[1]
-    let y=door ? 0 : -Infinity
+    // Someone on a terrace above the room is not in it.
+    if (from>top) return
+    let door
+    for (const d of doors) if (d.at(u,v) && (!door || Math.abs(d.z-from)<Math.abs(door.z-from))) door=d
+    if (!door && !zones.some(zone=>holds(zone,u,v,-.35))) return
+    if (door ? !door.free(u,v,radius) : !zones.some(zone=>holds(zone,u,v,radius))) return null
+    const cell=cells.get(key(u,v))
+    let y=door ? door.z : -Infinity
     for (const [points,h,[a,b]] of cell?.floors ?? []) {
       const top=h+(u-points[0][0])*a+(v-points[0][1])*b
       if (top>y && top<=from+step && crosses(points,u,v,0)) y=top

@@ -7,7 +7,7 @@ import {
 import {ssao} from 'three/addons/tsl/display/SSAONode.js'
 import {bloom} from 'three/addons/tsl/display/BloomNode.js'
 import {mobile} from './device.js'
-import {GREY,KNEE,OPEN,ROOM,indoors} from './eyes.js'
+import {GREY,KNEE,OPEN,ROOM,WIDE,indoors} from './eyes.js'
 
 // Keep the meter entirely on the GPU. Only two 1×1 pixels of history, even
 // when the drawing buffer changes size. The scene pass owns both inputs.
@@ -39,7 +39,7 @@ class ExposureMeter extends T.Node {
         total.addAssign(w)
       })
       const target=mix(Math.log2(GREY),Math.log2(ROOM),inside).sub(energy.div(total)).mul(mix(.38,.85,inside)).exp2()
-        .clamp(.82,mix(OPEN,30,inside)).toVar()
+        .clamp(.82,mix(OPEN,WIDE,inside)).toVar()
       const old=this.history.sample(vec2(.5)).r.max(.01).toVar()
       // Even steps in stops. The eye takes longer to get used to the dark.
       const damp=deltaTime.clamp(0,.12).mul(old.greaterThan(target).select(-3.3,mix(-1.55,-1.1,inside))).exp()

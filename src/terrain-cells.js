@@ -4,6 +4,7 @@ import { decodeTerrain } from './terrain-codec.js'
 import { boundTerrain } from './terrain-fallback.js'
 import { gradeSedgewick, touchesSedgewick } from './sedgewick-grade.js'
 import { edgeIndex, shapeLawn } from './lawn-edge.js'
+import { openGround } from './open-ground.js'
 import { registerAtlas } from './atlas-uv.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
@@ -176,17 +177,19 @@ function meshFor(cell, data, material, options) {
   return mesh
 }
 
-// Sparse provenance for the extra triangles along a lawn edge. The source
-// face IDs of a split form one run, even in cells with nonlocal numbering.
-function shapeForAtlas(data, codes) {
+// Sparse provenance for the extra triangles along a lawn edge and around open
+// ground floors. The source face IDs of a split form one run, even in cells
+// with nonlocal numbering.
+function shapeForAtlas(data, codes, name) {
   const { index } = data
   const count = data.xyz.length/3
   shapeLawn(data,codes)
+  const opened = openGround(data,name)
   // The iOS atlas masks seams without rewriting vertex or index arrays.
   // Only the original vertex count is needed to validate its UV packet.
   if (mobile) {
     compactSources(data)
-    return features.atlas ? {count} : null
+    return features.atlas ? {count,opened} : null
   }
   if (!features.atlas) return null
   if (data.index===index) return {count}
@@ -194,7 +197,7 @@ function shapeForAtlas(data, codes) {
   for (let t=0,i=0; i<index.length; i+=3) {
     const start = t, source = data.sources[t/3]
     do { t+=3 } while (t<data.index.length && data.sources[t/3]===source)
-    if (t-start>3 || index[i]!==data.index[start])
+    if (t-start>3 || index[i]!==data.index[start] || index[i+1]!==data.index[start+1] || index[i+2]!==data.index[start+2])
       changes.push(start,t,index[i],index[i+1],index[i+2])
   }
   return {count,splits:Uint32Array.from(changes)}
@@ -307,7 +310,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       const data = decodeTerrain(bytes)
       if (mobile) bytes.transfer?.(0)
       if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
-      const options = shapeForAtlas(data, margins.get(cell.name))
+      const options = shapeForAtlas(data, margins.get(cell.name), cell.name)
       cell.mesh = meshFor(cell, data, material, options)
       if (mobile) cell.lastSeen=performance.now()
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)

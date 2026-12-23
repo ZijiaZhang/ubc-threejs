@@ -59,13 +59,22 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 展厅沿用 UE 校园工程中的 11 组模型，合计 664,124 个三角面，含蓝鲸骨架、标本柜、灯具和家具。实体展品与校园共用太阳和间接光，保留 51 个灯位的局部照明。全校场景中按 5 厘米、12 样本、4 次反弹重算了馆内光照，鲸骨的 6 页光照按共用顶点合并，避免肋骨上的接缝。
 
-## 地球科学楼一层
+## 可以走进去的一层
 
-从 [Main Mall 正门](https://zijiazhang.github.io/ubc-threejs/?view=esb-door)四扇敞开的外门可以直接走进地球科学楼（ESB）的[中庭](https://zijiazhang.github.io/ubc-threejs/?view=esb)，沿楼梯上到各层走廊，也可以隔着玻璃看[展廊](https://zijiazhang.github.io/ubc-threejs/?view=esb-gallery)。室内随距离加载和释放，未加载时外墙仍显示原来的窗户和关着的门。正门是外门和内门两道，中间是门斗；外墙里被新门面盖住的旧门在 ubc-blender 的 `OpenGroundShell.py` 里隐藏。
+除 Beaty 博物馆外，下列建筑的一层可以从敞开的大门直接走进去：
 
-布局参考公开的开发申请图纸、UBC Learning Spaces 的一层平面图和公开照片。家具与展品按照片摆放，靠东侧和南侧玻璃的位置误差可达 3 米。测试大厅的实际地面约低 4 米，这里按室外地面高度表示。
+| 建筑 | 大门 | 室内 |
+| --- | --- | --- |
+| 地球科学楼（ESB） | [Main Mall](https://zijiazhang.github.io/ubc-threejs/?view=esb-door) | [中庭](https://zijiazhang.github.io/ubc-threejs/?view=esb)、上层走廊，隔着玻璃看[展廊](https://zijiazhang.github.io/ubc-threejs/?view=esb-gallery) |
+| 校友中心（Robert H. Lee Alumni Centre） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=alum-door)，另有北、西、东三处门 | [大堂](https://zijiazhang.github.io/ubc-threejs/?view=alum)、[木楼梯](https://zijiazhang.github.io/ubc-threejs/?view=alum-stair)、[咖啡座](https://zijiazhang.github.io/ubc-threejs/?view=alum-cafe)、二层和地下大厅 |
+| Koerner 图书馆 | [Main Mall](https://zijiazhang.github.io/ubc-threejs/?view=klib-door) | [三层大厅](https://zijiazhang.github.io/ubc-threejs/?view=klib)、[学习区](https://zijiazhang.github.io/ubc-threejs/?view=klib-commons)、四层前厅 |
+| 可持续发展研究中心（CIRS） | [北门](https://zijiazhang.github.io/ubc-threejs/?view=cirs-door)，另有南门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=cirs)、[餐吧](https://zijiazhang.github.io/ubc-threejs/?view=cirs-market)、通往二层的楼梯 |
 
-室内模型由 ubc-blender 的 `GroundRooms.py` 生成，再用 `tools/campus/export_rooms.py` 导出到 `public/rooms/`。天光、反弹光和灯光已预先计算，直射阳光与阴影仍为实时。`node tools/rooms-walk-test.mjs` 检查门、楼梯、走廊和玻璃是否可走或挡人。
+室内随距离加载和释放，未加载时外墙仍显示原来的窗户和关着的门。布局参考公开的平面图、开发申请图纸和照片，来源没有写明的部分按 UBC 常见做法补全，逐栋注明在 ubc-blender 的 `Scripts/GroundPlans/<代号>.py` 开头。照片、海报和招贴都是自制图形，没有复制原作或商标。地球科学楼靠东侧和南侧玻璃的位置误差可达 3 米，测试大厅的实际地面约低 4 米，这里按室外地面高度表示。
+
+室内模型由 ubc-blender 的 `GroundRooms.py` 生成：`bash Scripts/GroundPlans/build.sh <代号>` 打开外墙、建模并检查走动，做法写在 `Scripts/GroundPlans/README.md`。再用 `tools/campus/export_rooms.py --code <代号>` 导出到 `public/rooms/`，每栋约 9 分钟，`--out` 可导出到别的文件夹试看。天光、反弹光和灯光已预先计算，直射阳光与阴影仍为实时。`node tools/rooms-walk-test.mjs` 检查每扇门都能进出、不会把人关在里面，`node tools/room-check.mjs <代号>` 在导出前检查单栋，并记下人能站到哪些位置（`stand.json`）。导出时据此判断薄墙和天花板哪一面朝向访客，所以改过模型后要先运行它，`build.sh` 已包含这一步。
+
+校园地形会从楼底下穿过。低于地形的地面由 `tools/campus/open_ground.py` 处理：它读取 `src/rooms.json` 里每栋楼的轮廓，写入 `src/open-ground.json`，网页加载地形时由 `src/open-ground.js` 沿轮廓切开。被切的三角面仍留在原来的光照图块里，全校光照不必重新烘焙。下载地形时先显示的 8 米粗网格也照样切开。同一工具还收起室内的花园矮墙，去掉长在室内的灌木和草花，并把树冠伸进室内的树挪开。
 
 白天和傍晚的室内灯按真实照度计算：地面约 400 勒克斯，与室外阳光的比例和现实一致。走进门后画面像人眼一样在约一秒内变亮，窗外的强光会被压住。夜间室外没有按真实比例变暗，所以夜间灯光仍按观感设定。Beaty 博物馆也沿用原来的灯光和曝光。参数在 `src/eyes.js` 和 `src/rooms.js`。
 

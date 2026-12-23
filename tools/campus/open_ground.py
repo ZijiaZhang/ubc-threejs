@@ -1,0 +1,252 @@
+"""Open the campus ground and garden walls below the open ground floors.
+
+python -X utf8 tools/campus/open_ground.py      after GroundRooms.py in ubc-blender
+
+Reads Build/Post/GroundShell/<CODE>/ground.json for every building in
+src/rooms.json and writes
+  src/open-ground.json   the outlines for each terrain cell, which
+                         src/open-ground.js cuts while loading, and the version
+                         of each changed tile of props
+  public/props/...       tiles in which the triangles of garden walls that stand
+                         in a room are shrunk to points
+  public/trees/cells/  trees moved off the glass in trunks.bin, and shrubs and
+                         ground cover taken out of the rooms. The campus never
+                         showed what grew below a closed building.
+Neither changes the number of vertices or the order of the triangles that the
+lightmap of the campus was baked for. Every run starts from the tiles of BASE.
+"""
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+CAMPUS = ROOT.parent/'ubc-blender/UBC_Campus'
+SHELL = CAMPUS/'Build/Post/GroundShell'
+sys.path[:0] = [str(CAMPUS/'Scripts'), str(ROOT/'tools/campus')]
+BASE = 'ca19ff81'       # the last release before any tile was changed
+TURN = [1, -1, 1]       # x, y, z of the web to east, north, height and back
+
+import atlas_meshes
+from GroundCut import cut, in_site
+
+
+def rows(kind, box):
+    """Meshes of a kind that reach into a box of east and north."""
+    (x0, y0), (x1, y1) = box
+    for row in atlas_meshes.list_meshes():
+        l, t, r, d = row['box'][:4]
+        if row['kind'] == kind and r > x0 and l < x1 and -t > y0 and -d < y1:
+            yield row
+
+
+def campus(points):
+    return points.astype('f8')[..., [0, 2, 1]]*TURN
+
+
+def web(points):
+    return (points*TURN)[..., [0, 2, 1]]
+
+
+def extent(ground):
+    """East and north of everything the record speaks of."""
+    points = [p for piece in ground['pieces'] for p in piece]
+    if ground['site']:
+        c, s = np.cos(np.radians(ground['turn'])), np.sin(np.radians(ground['turn']))
+        for r in ground['site']:
+            for u, v in r[0] if len(r) == 3 else ((r[0], r[1]), (r[3], r[1]), (r[3], r[4]), (r[0], r[4])):
+                points.append((ground['origin'][0]+c*u-s*v, ground['origin'][1]+s*u+c*v))
+    return np.min(points, 0), np.max(points, 0)
+
+
+def original(name):
+    """A published tile as it was before this tool."""
+    return gzip.decompress(subprocess.run(['git', 'show', f'{BASE}:public/{name}.bin'], cwd=ROOT, check=True, capture_output=True).stdout)
+
+
+def changes(ground):
+    """Old triangles that go, new ones, and the old number of each new one, in
+    metres x, y, z of the web."""
+    old, new, parent = [np.zeros((0, 3, 3))], [np.zeros((0, 3, 3))], [np.zeros(0, int)]
+    if not ground['pieces'] and not ground['site']:
+        return old[0], new[0], parent[0]
+    count = 0
+    if ground['pieces']:
+        for row in rows('ground', extent(ground)):
+            xyz, faces, *_ = atlas_meshes._read(row, False)
+            tri = campus(xyz[faces])
+            keep, more, source = cut(tri, ground['pieces'])
+            number = np.cumsum(~keep)-1
+            old.append(web(tri[~keep]))
+            new.append(web(more))
+            parent.append(count+number[source])
+            count += int((~keep).sum())
+    if ground['site']:
+        for row in rows('prop', extent(ground)):
+            xyz, faces, _ = atlas_meshes._vertex_tile(original(row['id']))
+            old.append(xyz[faces][in_site(campus(xyz[faces]), ground)].astype('f8'))
+    return np.concatenate(old), np.concatenate(new), np.concatenate(parent)
+
+
+def trunks(raw=None):
+    """The rows of the campus trees, see src/plant-codec.js: 35 bytes each, all
+    first bytes together, then all second bytes."""
+    raw = raw or original('trees/cells/trunks')
+    rows = np.frombuffer(raw, 'u1').reshape(35, -1).T.copy()
+    return rows, rows[:, 5:17].copy().view('<f4'), rows[:, 17:35].copy().view('<i2').reshape(-1, 3, 3)
+
+
+def moves(ground, roots):
+    """Which tree of a plan is which row, with its new root and scale."""
+    out = []
+    for x, y, x1, y1, scale in ground.get('trees', []):
+        d = np.hypot(roots[:, 0]-x, roots[:, 2]+y)
+        assert d.min() < .4, f'No tree at {x}, {-y}'
+        i = int(d.argmin())
+        out.append((i, roots[i]+np.array([x1-x, 0, y-y1], 'f4'), scale))
+    return out
+
+
+def crowns(ground):
+    """Old root, new root, scale and radius of the crown of each tree that moves."""
+    models = json.loads((ROOT/'public/trees/cells/index.json').read_text(encoding='utf8'))['models']
+    rows, roots, axes = trunks()
+    return [(roots[i], root, scale, .53*models[rows[i, 4] & 127]['width']*np.hypot(axes[i, 0, 0], axes[i, 2, 0])/2048) for i, root, scale in moves(ground, roots)]
+
+
+def plant(ground):
+    """The packed trees with those of the plans in their new places."""
+    rows, roots, axes = trunks()
+    for g in ground:
+        for i, root, scale in moves(g, roots):
+            rows[i, 5:17] = root.astype('<f4').view('u1')
+            rows[i, 17:35] = np.rint(axes[i]*scale).astype('<i2').ravel().view('u1')
+    return rows.T.tobytes()
+
+
+def within(points, u, v):
+    """Which places lie in a polygon."""
+    out, last = np.zeros(u.shape, bool), points[-1]
+    for a in points:
+        with np.errstate(all='ignore'):
+            out ^= ((a[1] > v) != (last[1] > v)) & (u < (last[0]-a[0])*(v-a[1])/(last[1]-a[1])+a[0])
+        last = a
+    return out
+
+
+def rooms(code, ground):
+    """A test for points x, y, z of the web that lie in the rooms of a building."""
+    walk = json.loads((SHELL/code/'walk.json').read_text(encoding='utf8'))
+    places = json.loads((ROOT/'public/places.json').read_text(encoding='utf8'))['buildings']
+    outline = [r for b in places if b['code'] == code for r in b['polygons']]
+    c, s = np.cos(np.radians(ground['turn'])), np.sin(np.radians(ground['turn']))
+    zones = [z['points'] if isinstance(z, dict) else z for z in walk['zones']]
+    zones = [z if isinstance(z[0], (list, tuple)) else [(z[0], z[1]), (z[2], z[1]), (z[2], z[3]), (z[0], z[3])] for z in zones]
+
+    def test(p):
+        x, y = p[:, 0]-ground['origin'][0], -p[:, 2]-ground['origin'][1]
+        u, v, z = c*x+s*y, -s*x+c*y, p[:, 1]-walk['floor']
+        own = np.any([within(q, p[:, 0], p[:, 2]) for q in outline], 0)
+        out = np.any([within(q, u, v) for q in zones]+[within(q, p[:, 0], -p[:, 2]) for q in ground['pieces']], 0) & (z > -6) & (z < 12)
+        for b in (q['box'] for q in walk['spaces']):
+            out |= own & (u > b[0]) & (u < b[3]) & (v > b[1]) & (v < b[4]) & (z > b[2]-1.5) & (z < b[5])
+        return out
+    return test
+
+
+def weed(book):
+    """The cells of shrubs and ground cover without what grows in the rooms."""
+    cells = json.loads((ROOT/'public/trees/cells/index.json').read_text(encoding='utf8'))['cells']
+    tests = [(rooms(c, g), g['origin']) for c, g in book.items()]
+    for cell in cells:
+        name = 'trees/cells/'+cell['name']
+        near = [t for t, (x, y, *_) in tests if cell['x0'] < x+120 and cell['x1'] > x-120 and cell['z0'] < -y+120 and cell['z1'] > -y-120]
+        file = ROOT/'public'/(name+'.bin')
+        if not near:
+            continue
+        raw = original(name)
+        rows = np.frombuffer(raw, 'u1').reshape(35, -1).T.copy()
+        roots = rows[:, 5:17].copy().view('<f4')
+        gone = np.any([t(roots) for t in near], 0)
+        if gone.any():
+            ids = rows[:, :4].copy().view('<u4').ravel().cumsum(dtype='u4')[~gone]
+            rows = rows[~gone]
+            rows[:, :4] = np.diff(ids, prepend=np.uint32(0)).astype('<u4').view('u1').reshape(-1, 4)
+            raw = rows.T.tobytes()
+            print(name, int(gone.sum()), 'plants in rooms gone,', len(rows), 'stay')
+        if gzip.decompress(file.read_bytes()) != raw:
+            file.write_bytes(gzip.compress(raw, compresslevel=9, mtime=0))
+
+
+def shrink(raw, ground):
+    """A tile whose triangles within the site regions are points."""
+    xyz, faces, _ = atlas_meshes._vertex_tile(raw)
+    gone = np.zeros(len(faces), bool)
+    for g in ground:
+        gone |= in_site(campus(xyz[faces]), g)
+    if not gone.any():
+        return None, 0
+    ids = np.unique(faces[gone])
+    assert not np.isin(faces[~gone], ids).any(), 'A corner of a wall that goes also belongs to one that stays'
+    n = len(xyz)
+    out = bytearray(raw)
+    for axis in range(3):
+        at = 8+4*n*axis
+        p = atlas_meshes._zigzag(atlas_meshes._planes(raw, at, n)).cumsum(dtype='i4')
+        p[ids] = p[ids[0]]
+        d = np.diff(p, prepend=np.int32(0))
+        z = ((d << 1) ^ (d >> 31)).view('u4')
+        out[at:at+4*n] = b''.join((z >> 8*k & 255).astype('u1').tobytes() for k in range(4))
+    assert struct.unpack_from('<II', out) == struct.unpack_from('<II', raw)
+    check, same, _ = atlas_meshes._vertex_tile(bytes(out))
+    rest = np.setdiff1d(np.arange(n), ids)
+    assert (same == faces).all() and np.array_equal(check[rest], xyz[rest]) and np.ptp(check[ids], 0).max() == 0
+    return bytes(out), int(gone.sum())
+
+
+def main():
+    codes = json.loads((ROOT/'src/rooms.json').read_text(encoding='utf8'))
+    book = {c: json.loads(p.read_text(encoding='utf8')) for c in codes if (p := SHELL/c/'ground.json').exists()}
+    path = ROOT/'src/open-ground.json'
+    before = json.loads(path.read_text(encoding='utf8'))
+    cells, walls = {}, {}
+    for code, ground in book.items():
+        if ground['pieces']:
+            for row in rows('ground', extent(dict(ground, site=[]))):
+                xyz, faces, *_ = atlas_meshes._read(row, False)
+                keep, new, _ = cut(campus(xyz[faces]), ground['pieces'])
+                if not keep.all():
+                    # Only what matters to this cell
+                    (l, t, r, d) = row['box'][:4]
+                    near = [np.round(q, 3).tolist() for q in ground['pieces']
+                            if min(p[0] for p in q) < r and max(p[0] for p in q) > l and min(p[1] for p in q) < -t and max(p[1] for p in q) > -d]
+                    cells.setdefault(row['id'].split('/')[-1], []).extend(near)
+                    print(code, row['id'], int((~keep).sum()), 'triangles of the ground became', len(new))
+        if ground['site']:
+            for row in rows('prop', extent(dict(ground, pieces=[]))):
+                walls.setdefault(row['id'], []).append(ground)
+    tiles = {}
+    for name in sorted(set(walls) | set(before.get('tiles', {}))):
+        raw, count = shrink(original(name), walls.get(name, []))
+        file = ROOT/'public'/(name+'.bin')
+        if raw is None:         # nothing goes here, or not any more
+            file.write_bytes(subprocess.run(['git', 'show', f'{BASE}:public/{name}.bin'], cwd=ROOT, check=True, capture_output=True).stdout)
+            continue
+        file.write_bytes(gzip.compress(raw, compresslevel=9, mtime=0))
+        tiles[name] = hashlib.sha256(raw).hexdigest()[:8]
+        print(name, count, 'triangles of garden walls gone')
+    file, raw = ROOT/'public/trees/cells/trunks.bin', plant(book.values())
+    if gzip.decompress(file.read_bytes()) != raw:
+        file.write_bytes(gzip.compress(raw, compresslevel=9, mtime=0))
+        print('Trees moved', sum(len(g.get('trees', [])) for g in book.values()))
+    weed(book)
+    path.write_text(json.dumps(dict(cells=cells, tiles=tiles), separators=(',', ':'))+'\n', encoding='utf8', newline='\n')
+
+
+if __name__ == '__main__':
+    main()

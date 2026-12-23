@@ -412,6 +412,7 @@ function entrancePaving(g, uid) {
 
 function meshFor(row, buffer, material, full, siteMaterial) {
   const geometry = decode(buffer);
+  const marks = full && row.room?.slice();
   // Separate genuine see-through sheets from simulated rooms at both LODs.
   let opaque = geometry.index.count, counts;
   if (row.panes) {
@@ -420,7 +421,7 @@ function meshFor(row, buffer, material, full, siteMaterial) {
     if (row.clear) {
       // Ranges are half-open triangle numbers for this exact LOD. Keep
       // Koerner's pre-separated frit sheets ahead of the new clear group.
-      const count = separatePanels(geometry,row.clear,opaque,row.ranges?.[full ? 0 : 1]);
+      const count = separatePanels(geometry,row.clear,opaque,row.ranges?.[full ? 0 : 1],marks || undefined);
       counts.push(count);
       opaque -= count;
     }
@@ -443,7 +444,7 @@ function meshFor(row, buffer, material, full, siteMaterial) {
   if (full) entrancePaving(geometry,row.uid);
   // The panes and walls that openRoom takes away once the interior is there.
   if (full && row.room) {
-    if (3*row.room.length===geometry.index.count) geometry.userData.shell=setAside(geometry,row.room);
+    if (3*row.room.length===geometry.index.count) geometry.userData.shell=setAside(geometry,marks);
     else console.warn('Keeping the windows of',row.code,'closed. The room was made for another shell.');
   }
   geometry.boundingSphere = row.box.getBoundingSphere(new T.Sphere());
@@ -464,8 +465,12 @@ function meshFor(row, buffer, material, full, siteMaterial) {
   if (row.panes) {
     // The depth pass otherwise turns the entire greenhouse roof opaque.
     // Only the frames and solids should shadow the benches and plants.
-    const visible=geometry.drawRange.count;
-    mesh.onBeforeShadow = ()=>geometry.setDrawRange(0,opaque);
+    let visible;
+    mesh.onBeforeShadow = ()=>{
+      visible=geometry.drawRange.count;
+      const [start,kept,all]=geometry.userData.casting ?? [0,opaque,opaque];
+      geometry.setDrawRange(start,visible===geometry.userData.shell ? kept : all);
+    };
     mesh.onAfterShadow = ()=>geometry.setDrawRange(0,visible);
   }
   mesh.matrixAutoUpdate = false;

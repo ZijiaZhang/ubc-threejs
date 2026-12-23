@@ -1,9 +1,10 @@
 // Stable partition preserves the consecutive pairs of window triangles used
 // by markWindows. Move only index triples, keeping the original vertices,
 // bounds, and the full collision mesh (including transparent railings).
-export function separatePanels(g, colours, limit=g.index.count, ranges) {
+// Marks, one per triangle, move along with them.
+export function separatePanels(g, colours, limit=g.index.count, ranges, marks) {
   const ids = g.index.array, finish = g.attributes.finish.array;
-  const clear = [];
+  const clear = [], tags = [];
   let write = 0;
   for (let i=0; i<ids.length; i+=3) {
     const j = ids[i]*4;
@@ -15,16 +16,19 @@ export function separatePanels(g, colours, limit=g.index.count, ranges) {
       : finish[j+3]===0x81;
     if (panel) {
       clear.push(ids[i],ids[i+1],ids[i+2]);
+      if (marks) tags.push(marks[i/3]);
     } else {
       if (write!==i) {
         ids[write]=ids[i];
         ids[write+1]=ids[i+1];
         ids[write+2]=ids[i+2];
+        if (marks) marks[write/3]=marks[i/3];
       }
       write+=3;
     }
   }
   ids.set(clear,write);
+  marks?.set(tags,write/3);
   return clear.length;
 }
 
@@ -67,9 +71,34 @@ export const nightGlazing = /* glsl */ `
 // Move the marked triangles of a shell behind the rest and return how many
 // indices stay. Marks are 1 for a pane drawn with its room and 2 for the old
 // wall behind it. Vertices keep their order, so the light atlas still fits.
+// A shell with clear glass has a draw group for each kind of it. Then the
+// glass that stays comes first, and the opaque triangles stay side by side:
+// userData.casting holds their start, how many remain, and how many there are.
 export function setAside(g, marks) {
   const ids = g.index.array;
   if (ids.length!==3*marks.length) throw Error('The room does not belong to this shell');
+  if (g.groups.length>1) {
+    const old = ids.slice(), groups = g.groups.map(q=>({...q})), [solid,...glass] = groups;
+    let write = 0;
+    g.clearGroups();
+    const copy = (group,gone)=>{
+      const start = write;
+      for (let i=group.start; i<group.start+group.count; i+=3) if (!!marks[i/3]===gone) {
+        ids.set(old.subarray(i,i+3),write);
+        write += 3;
+      }
+      if (write>start) g.addGroup(start,write-start,group.materialIndex);
+    };
+    for (const group of glass) copy(group,false);
+    const start = write;
+    copy(solid,false);
+    const kept = write;
+    copy(solid,true);
+    g.userData.casting = [start,kept-start,write-start];
+    for (const group of glass) copy(group,true);
+    if (write!==ids.length) throw Error('The draw groups of this shell leave triangles out');
+    return kept;
+  }
   const aside = [];
   let write = 0;
   for (let i=0; i<marks.length; i++) {

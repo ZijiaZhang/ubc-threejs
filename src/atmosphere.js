@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import { features } from './features.js';
-import { GREY, ROOM, OPEN, eyeShader, indoors } from './eyes.js';
+import { GREY, ROOM, OPEN, WIDE, eyeShader, indoors } from './eyes.js';
 
 function target(w=1,h=1) {
   return new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false});
@@ -172,7 +172,7 @@ const meter = /* glsl */`
       energy+=w*log2(clamp(dot(p.rgb,vec3(.2126,.7152,.0722)),mix(.014,.0005,indoors),1.8));
       total+=w;
     }
-    float target=total>0. ? clamp(exp2((log2(mix(${GREY},${ROOM},indoors))-energy/total)*mix(.38,.85,indoors)),.82,mix(${OPEN},30.,indoors)) : 1.;
+    float target=total>0. ? clamp(exp2((log2(mix(${GREY},${ROOM},indoors))-energy/total)*mix(.38,.85,indoors)),.82,mix(${OPEN},${WIDE}.,indoors)) : 1.;
     float old=max(.01,texture2D(lastReading,vec2(.5)).r);
     // Even steps in stops. The eye takes longer to get used to the dark.
     float damp=exp(-dt*(old>target?3.3:mix(1.55,1.1,indoors)));

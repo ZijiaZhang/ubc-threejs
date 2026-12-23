@@ -16,6 +16,7 @@ public/rooms/<code>/ receives
   shell.bin      one byte per triangle of the building: 1 pane, 2 hidden
   Shade.bin      what casts the sun's shadows on a phone, see room_casters.py
 With --shade only the last one is made, for a package that has its light.
+--out takes another folder, for a trial beside the published package.
 The byte after each vertex colour holds the light of the lamps, which burn at
 any time of day.
 """
@@ -137,15 +138,36 @@ def index(soup, sel):
     take = first[order]
     tri = np.argsort(order)[inverse].reshape(-1, 3).astype('i4')
     keep = (tri[:, 0] != tri[:, 1]) & (tri[:, 1] != tri[:, 2]) & (tri[:, 0] != tri[:, 2])
-    assert keep.mean() > .99, 'Most triangles lost their corners'
+    # Strokes of small print can be finer than the grid of 1/4096 m.
+    assert keep.mean() > .97, 'Many triangles lost their corners'
     palette, slot = np.unique(color[take], axis=0, return_inverse=True)
-    assert len(palette) <= 256
+    slot = slot.ravel()
+    if len(palette) > 256:
+        # One byte holds the colour of a corner. Let the closest neighbours of
+        # the same material share one, the rarer takes over the more common.
+        use, tone = np.bincount(slot), palette.astype('f8')
+        gap = np.sqrt(((tone[:, None, :3]-tone[None, :, :3])**2).sum(2))
+        gap[tone[:, None, 3] != tone[None, :, 3]] = np.inf
+        np.fill_diagonal(gap, np.inf)
+        to, spare, worst = np.arange(len(palette)), len(palette)-256, 0
+        for _ in range(spare):
+            i, j = np.unravel_index(gap.argmin(), gap.shape)
+            worst = max(worst, gap[i, j])
+            i, j = (i, j) if use[i] < use[j] else (j, i)
+            to[to == i] = j
+            use[j] += use[i]
+            gap[i], gap[:, i] = np.inf, np.inf
+        print(spare, 'colours joined with a neighbour, at most', round(float(worst), 1), 'of 255 apart', flush=True)
+        assert worst < 12, 'Too many colours'
+        kept, slot = np.unique(to[slot], return_inverse=True)
+        palette = palette[kept]
     return dict(pos=pos[take], normal=n[take], tri=tri[keep], palette=palette, slot=slot.ravel().astype('u1'),
-                color=color[take, :3], keep=keep)
+                color=palette[slot.ravel(), :3], keep=keep)
 
 
-def panes(soup, tri, walk):
-    """The building's own glass, drawn with the room and facing the street."""
+def panes(soup, tri, walk, out=None):
+    """The building's own glass, drawn with the room and facing the street: out
+    has the way out of the building for each pane."""
     a = np.radians(walk['turn'])
     across = np.array([np.cos(a), 0, -np.sin(a)])
     along = np.array([-np.sin(a), 0, -np.cos(a)])
@@ -153,8 +175,12 @@ def panes(soup, tri, walk):
     size = np.linalg.norm(n, axis=1, keepdims=True)
     tri, n = tri[size[:, 0] > 1e-7], (n/np.maximum(size, 1e-9))[size[:, 0] > 1e-7]
     mid = tri.mean(1)
-    u0, v0, u1, v1 = walk['zones'][0]
-    for axis, middle in ((across, (u0+u1)/2), (along, (v0+v1)/2)):
+    if out is not None:
+        out = out[size[:, 0] > 1e-7]
+        flip = n[:, 0]*out[:, 0]-n[:, 2]*out[:, 1] < -.2
+        tri[flip], n[flip] = tri[flip][:, ::-1], -n[flip]
+    u0, v0, u1, v1 = walk['zones'][0] if out is None else (0, 0, 0, 0)
+    for axis, middle in () if out is not None else ((across, (u0+u1)/2), (along, (v0+v1)/2)):
         # Whichever facade the sheet belongs to, its front is outside.
         side = np.sign(mid @ axis-middle)
         flip = (abs(n @ axis) > .7) & (n @ axis*side < 0)
@@ -168,11 +194,28 @@ def panes(soup, tri, walk):
     soup['kind'] = np.concatenate((soup['kind'], np.zeros(count, 'u1')))
 
 
-def surroundings(centre, radius, drop):
-    """Campus faces near the building from the stored bake scene, without drop."""
+def replant(p, f, building, trees):
+    """Move the faces of campus trees along with their trunks. Whatever stands
+    in the crown and is not the building or low on the ground belongs to it."""
+    from scipy.spatial import cKDTree
+    mid = p[f].mean(1)
+    for (x, y, z), root, scale, reach in trees:
+        d = np.hypot(mid[:, 0]-x, mid[:, 2]-z)
+        ids = np.flatnonzero((d < reach) & (mid[:, 1] > y+np.where(d < .8, .15, 1.6)))
+        ids = ids[cKDTree(building.mean(1)).query(mid[ids])[0] > .004]
+        used, own = np.unique(f[ids], return_inverse=True)
+        f[ids] = len(p)+own.reshape(-1, 3)
+        p = np.concatenate((p, ((p[used]-[x, y, z])*scale+root).astype(p.dtype)))
+        print('Tree at', round(float(x), 1), round(float(z), 1), len(ids), 'faces moved', flush=True)
+    return p, f
+
+
+def surroundings(centre, radius, drop, new=None, parent=None):
+    """Campus faces near the building from the stored bake scene, without drop.
+    The triangles new take the colours of the dropped ones they are parts of."""
     from scipy.spatial import cKDTree
     base = ROOT/'test-results/gpu-bake/scene'
-    stamp = hashlib.sha256(np.round(drop, 3).tobytes()+repr((radius, centre.tolist(), [(base/(n+'.npy')).stat().st_mtime for n in ('faces', 'xyz', 'palette')])).encode()).hexdigest()[:16]
+    stamp = hashlib.sha256(np.round(drop, 3).tobytes()+(b'' if new is None else np.round(new, 3).tobytes())+repr((radius, centre.tolist(), [(base/(n+'.npy')).stat().st_mtime for n in ('faces', 'xyz', 'palette')])).encode()).hexdigest()[:16]
     saved = ROOT/'test-results/rooms'/f'near-{stamp}.npz'
     if saved.exists():
         d = np.load(saved)
@@ -188,12 +231,58 @@ def surroundings(centre, radius, drop):
     used, f = np.unique(f, return_inverse=True)
     p, f = np.asarray(xyz[used]), f.reshape(-1, 3)
     mid = p[f].mean(1)
-    dist, _ = cKDTree(drop.mean(1)).query(mid, distance_upper_bound=.004)
+    dist, which = cKDTree(drop.mean(1)).query(mid, distance_upper_bound=.004)
     keep = ~(dist < .004)
     print('Surroundings', len(f), 'faces, opened', int((~keep).sum()), 'of', len(drop), flush=True)
+    f, tint, old = f[keep], tint[keep], (tint[~keep], which[~keep])
+    if new is not None and len(new):
+        colour = np.zeros((len(drop), tint.shape[1]), tint.dtype)
+        colour[old[1]] = old[0]
+        f = np.concatenate((f, len(p)+np.arange(3*len(new), dtype=f.dtype).reshape(-1, 3)))
+        p = np.concatenate((p, new.reshape(-1, 3).astype(p.dtype)))
+        tint = np.concatenate((tint, colour[parent]))
     saved.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(saved, p=p, f=f[keep], tint=tint[keep])
-    return p, f[keep], tint[keep]
+    np.savez(saved, p=p, f=f, tint=tint)
+    return p, f, tint
+
+
+def sides(world, first, meshes, code, walk, centre, rng):
+    """Turn what visitors only ever see from behind, for instance a curved wall
+    with its faces listed the wrong way round. It would take the light of the
+    dark space behind it. Needs the places found by room-check.mjs."""
+    a = np.radians(walk['turn'])
+    c, s = np.cos(a), np.sin(a)
+    inside = np.array(json.loads((SHELL/code/'stand.json').read_text(encoding='utf8')))+[0, 0, 1.6]
+    lo, hi = inside[:, :2].min(0), inside[:, :2].max(0)
+    ring = np.stack(np.meshgrid(*(np.arange(l-16, h+16, 2) for l, h in zip(lo, hi))), -1).reshape(-1, 2)
+    ring = ring[((ring < lo-3) | (ring > hi+3)).any(1)]
+    u, v, z = np.concatenate([inside]+[np.column_stack((ring, np.full(len(ring), h))) for h in (1.6, 4.)]).T
+    eyes = (np.column_stack((walk['origin'][0]+c*u-s*v, walk['floor']+z, -walk['origin'][1]-s*u-c*v))-centre).astype('f4')
+    # Outside is where the sky is overhead, not the rest of the building.
+    sky = world.run(eyes, np.tile(np.array([0, 1, 0], 'f4'), (len(eyes), 1)), output=1)['primID'].astype('i8') < 0
+    sky[:len(inside)] = True
+    eyes = eyes[sky]
+    tri = np.concatenate([m['tri']+o for m, o in zip(meshes, np.cumsum([0]+[len(m['at']) for m in meshes]))])
+    normal = np.concatenate([m['facing'] for m in meshes])
+    face = normal[tri].mean(1)
+    front, back = np.zeros(len(tri)), np.zeros(len(tri))
+    for i in range(0, len(eyes), 100):
+        p = np.repeat(eyes[i:i+100], 20000, 0)
+        d = rng.normal(size=p.shape).astype('f4')
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        hit = world.run(p, d, output=1)['primID'].astype('i8')-first
+        d, hit = d[hit >= 0], hit[hit >= 0]
+        away = np.einsum('ij,ij->i', d, face[hit]) > 0
+        front += np.bincount(hit[~away], minlength=len(tri))
+        back += np.bincount(hit[away], minlength=len(tri))
+    f, b = (np.bincount(tri.ravel(), np.repeat(q, 3), len(normal)) for q in (front, back))
+    turn, at = (b > 5) & (f < .15*b), 0
+    for m in meshes:
+        t = turn[at:at+len(m['at'])]
+        at += len(t)
+        m['at'][t] -= .008*m['facing'][t]
+        m['facing'][t] = -m['facing'][t]
+        print(m['name'], int(t.sum()), 'of', len(t), 'corners seen only from behind', flush=True)
 
 
 def clear(world, m):
@@ -250,8 +339,8 @@ def footprint(world, walk, rays=96, reach=.75):
     """Seen from above, how open the ground floor is within a hand's breadth of
     its walls and furniture: 252 in the open. The light per vertex is too coarse
     to show where a table leg or a wall meets the floor."""
-    zones = np.array(walk['zones'])
-    u0, v0, u1, v1 = *zones[:, :2].min(0), *zones[:, 2:].max(0)
+    corners = np.concatenate([np.reshape(z, (-1, 2)) for z in walk['zones']])
+    u0, v0, u1, v1 = *corners.min(0), *corners.max(0)
     wide, deep = int(np.ceil((u1-u0)/STEP)), int(np.ceil((v1-v0)/STEP))
     c, s = np.cos(np.radians(walk['turn'])), np.sin(np.radians(walk['turn']))
     u = u0+(np.arange(wide)+.5)*STEP
@@ -335,7 +424,7 @@ def bake(code, directory, out, samples):
     centre = soup['centre']
     shell = np.load(SHELL/code/'faces.npz')
     theirs = shell['tri'].astype('f8')[:, :, [0, 2, 1]]*[1, 1, -1]
-    panes(soup, theirs[shell['panes']]-centre, data['walk'])
+    panes(soup, theirs[shell['panes']]-centre, data['walk'], shell['out'] if 'out' in shell.files else None)
     glass = soup['material'] == 3
     meshes = []
     for name, sel in (('Fabric', soup['fabric'] & ~glass), ('Contents', ~soup['fabric'] & ~glass), ('Glazing', glass)):
@@ -377,7 +466,12 @@ def bake(code, directory, out, samples):
     tag[near] = state[chosen]
     opened = ours[tag > 0]
 
-    p, f, tint = surroundings(centre, 170, opened)
+    # Terrain and garden walls that give way to the room, see open_ground.py
+    import open_ground
+    ground = json.loads((SHELL/code/'ground.json').read_text(encoding='utf8'))
+    old, new, parent = open_ground.changes(ground)
+    p, f, tint = surroundings(centre, 170, np.concatenate((opened, old)), new, len(opened)+parent)
+    p, f = replant(p, f, ours, open_ground.crowns(ground))
     solid = [m for m in meshes if m['name'] != 'Glazing']
     lots = [(p, f, tint[:, :4] if tint.shape[1] == 4 else np.column_stack((tint[:, :3], tint[:, 6])))]
     lots[0] = (p-centre.astype('f4'), f, lots[0][2].astype('u1'))
@@ -388,10 +482,11 @@ def bake(code, directory, out, samples):
     out.mkdir(parents=True, exist_ok=True)
     records = []
     with atlas_trace.AtlasTracer(workers=12, meshes=lots) as tracer:
+        sides(tracer.world, first, solid, code, data['walk'], centre, rng)
         for m in solid:
             clear(tracer.world, m)
         lamp = lamplight(tracer.world, first, solid, data['lamps'], rng, max(48, min(384, samples//4)))
-        floor = np.concatenate([(m['facing'][:, 1] > .9) & (abs(m['pos'][:, 1]) < 40) & (m['pos'][:, 0] > -22*UNITS) for m in solid[:1]]+[np.zeros(len(solid[1]['at']), bool)])
+        floor = np.concatenate([(m['facing'][:, 1] > .9) & (abs(m['pos'][:, 1]) < 40) & ((m['pos'][:, 0] > -22*UNITS) | (code != 'ESB')) for m in solid[:1]]+[np.zeros(len(solid[1]['at']), bool)])
         print('Lamps on the floor', np.round(np.percentile(lamp[floor], [5, 25, 50, 75, 95]), 3), flush=True)
         gain = .5/np.percentile(lamp[floor], 80)
         encoded = np.rint(np.sqrt(np.clip(lamp*gain/LAMP_MAX, 0, 1))*255).astype('u1')
@@ -459,8 +554,11 @@ def shade(code, directory, out):
     keep[len(keep)-sum(q[1] for q in listed.get('glazing', [])):] = False
     clear = json.loads((ROOT/'src/open-glazing.json').read_text(encoding='utf8')).get(code)
     if clear:
-        assert 'ranges' not in clear, 'Clear glass by face number is not supported yet'
-        keep &= ~np.isin(ink[:, :3] @ [65536, 256, 1], [int(c, 16) for c in clear['colours']])
+        see = np.isin(ink[:, :3] @ [65536, 256, 1], [int(c, 16) for c in clear['colours']])
+        if 'ranges' in clear:
+            number = np.arange(len(see))
+            see &= np.any([(number >= a) & (number < b) for a, b in clear['ranges'][0]], 0)
+        keep &= ~see
     b = atlas_trace.b
     room = soup['points'].reshape(-1, 3, 3)[soup['material'] != 3]
     lists = room_casters.choose(shell[keep], coarse[keep], room, [b.sunlight(*b.LIGHTS[k]) for k in ('sun', 'gold', 'night')])
@@ -504,9 +602,10 @@ def main():
     parser.add_argument('--python', type=Path)
     parser.add_argument('--bake', type=Path)
     parser.add_argument('--shade', action='store_true', help='only the shadow casters of phones')
+    parser.add_argument('--out', type=Path)
     parser.add_argument('--samples', type=int, default=SAMPLES, help='fewer for a quick look')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else None)
-    out = ROOT/'public/rooms'/args.code.lower()
+    out = args.out.resolve() if args.out else ROOT/'public/rooms'/args.code.lower()
     if args.bake and args.shade:
         meta = json.loads((out/'index.json').read_text(encoding='utf8'))
         meta['shade'] = shade(args.code, args.bake, out)
@@ -519,7 +618,7 @@ def main():
         parser.error('Use --python to select the Python environment with embreex')
     with tempfile.TemporaryDirectory(prefix='rooms-') as tmp:
         extract(args.code, Path(tmp))
-        subprocess.run([str(args.python), '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--code', args.code, '--bake', tmp, '--samples', str(args.samples)]+['--shade']*args.shade, check=True)
+        subprocess.run([str(args.python), '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--code', args.code, '--bake', tmp, '--out', str(out), '--samples', str(args.samples)]+['--shade']*args.shade, check=True)
 
 
 if __name__ == '__main__':

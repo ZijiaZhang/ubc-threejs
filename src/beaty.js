@@ -260,18 +260,21 @@ const fragmentShader=/* glsl */ `
       vec3 ray=reflect(-v,n);
       vec3 sky=mix(vec3(.30,.46,.70),vec3(.58,.36,.21),sunset);
       vec3 fallback=mix(vec3(.065,.055,.043),sky,smoothstep(-.16,.23,ray.y))*(1.-.94*night);
-      vec3 env;
+      vec3 env,film=vec3(.11);
       #ifdef ROOM
-        // Partitions mirror the room, the panes of the facade the campus.
-        if (tint.a<.5) env=roomView(roomAxes(point),roomAxes(ray),.6);
-        else
+        // Partitions mirror the room and are no brighter than it, the panes of
+        // the facade mirror the campus.
+        if (tint.a<.5) {
+          env=roomView(roomAxes(point),roomAxes(ray),.6);
+          film=roomView(roomAxes(point),roomAxes(n),5.)*.3;
+        } else
       #endif
       env=localEnvironment(ray,1.2,fallback);
       #ifdef PROXY
         color=mix(mix(vec3(.023,.035,.045),vec3(.087,.062,.046),sunset),vec3(.115,.078,.044),night)+.22*env;
       #else
         float fresnel=pow(1.-clamp(dot(v,n),0.,1.),5.);
-        color=mix(color*.11,env,.61+.38*fresnel);
+        color=mix(color*film,env,.61+.38*fresnel);
         alpha=mix(.105,.81,fresnel);
       #endif
     #endif

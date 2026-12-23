@@ -9,8 +9,9 @@ export const lux={sun:17000,gold:7400}
 // what is already bright gains less than the dim room around it, so a window
 // still shows the street, as it does to an adapted eye.
 export const OPEN=1.52, KNEE=.045
-// What the meters aim for, log average of the frame, on the street and indoors
-export const GREY=.128, ROOM=.21
+// What the meters aim for, log average of the frame, on the street and indoors,
+// and how far they open for a room that has only its lamps
+export const GREY=.128, ROOM=.21, WIDE=64
 export const eyeShader=/* glsl */`
   vec3 openEye(vec3 color,float gain) {
     float open=min(gain,${OPEN});

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { unpack } from './assets.js'
 import { mobile } from './device.js'
+import { openBase } from './open-ground.js'
 
 const WIDTH = 256, STEP = 8, N = WIDTH / STEP
 // Shared corners, 4 m centres, then one material per triangle clockwise.
@@ -187,11 +188,12 @@ export async function createFallback(scene, material) {
         vertex(i, j + 1, d); vertex(i, j, d, true); vertex(i, j, d)
       }
     }
+    const open = openBase(xyz.slice(0, n * 3), ns.slice(0, n * 3), finish.slice(0, n * 2), indices)
     const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(xyz.slice(0, n * 3), 3))
-    geometry.setAttribute('normal', new THREE.BufferAttribute(ns.slice(0, n * 3), 3, true))
-    geometry.setAttribute('finish', new THREE.BufferAttribute(finish.slice(0, n * 2), 2))
-    geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+    geometry.setAttribute('position', new THREE.BufferAttribute(open.xyz, 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(open.ns, 3, true))
+    geometry.setAttribute('finish', new THREE.BufferAttribute(open.finish, 2))
+    geometry.setIndex(new THREE.BufferAttribute(open.index, 1))
     // This temporary surface is display-only. Walking and grass sample
     // the full survey mesh, and a return visit rebuilds from q and kinds.
     if (mobile) {

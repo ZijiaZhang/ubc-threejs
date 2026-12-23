@@ -20,6 +20,7 @@ import { roundCrowns } from './round-crowns.js';
 import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 import { campusFlag, removeStaticFlag } from './campus-flag.js';
+import opened from './open-ground.json' with {type:'json'};
 
 // Each mesh contains its world-space coordinates, sRGB swatch and finish family.
 // Two of the facade scans also cover the smaller concrete slabs and cedar slats.
@@ -609,15 +610,16 @@ export async function createProps(scene,renderer,reflection,attach) {
     const key = tier+'_'+i+'_'+j;
     const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
-    const version = '?v=terrace';
-    parent.parts = parts.map(([left,top,right,bottom],id) => ({
+    parent.parts = parts.map(([left,top,right,bottom],id) => {
+      const name='props/'+(cells[key] ? 'cells/'+key+'_'+id : key);
+      return {
       tier,left,top,right,bottom,parent,span:tier===2 ? 0 : heights[heightIndex++],
       // The packer splits at triangle quantiles. Estimate before the
       // first download, then replace with the actual attribute bytes.
       cost:Math.ceil(count/parts.length)*64,
       paving:paving[cells[key] ? key+'_'+id : key],
-      url:'./props/'+(cells[key] ? 'cells/'+key+'_'+id : key)+'.bin'+version
-    }));
+      url:'./'+name+'.bin?v='+(opened.tiles[name] ?? 'terrace')
+    }});
     return parent;
   });
   if (heightIndex!==heights.length) throw new Error('Prop tiles do not match the shadow height data');
