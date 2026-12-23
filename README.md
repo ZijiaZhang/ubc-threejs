@@ -61,7 +61,7 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 ## 地球科学楼一层
 
-从 [Main Mall 正门](https://zijiazhang.github.io/ubc-threejs/?view=esb-door)可以直接走进地球科学楼（ESB）的[中庭](https://zijiazhang.github.io/ubc-threejs/?view=esb)，沿楼梯上到各层走廊，也可以隔着玻璃看[展廊](https://zijiazhang.github.io/ubc-threejs/?view=esb-gallery)。室内随距离加载和释放，未加载时外墙仍显示原来的窗户。
+从 [Main Mall 正门](https://zijiazhang.github.io/ubc-threejs/?view=esb-door)四扇敞开的外门可以直接走进地球科学楼（ESB）的[中庭](https://zijiazhang.github.io/ubc-threejs/?view=esb)，沿楼梯上到各层走廊，也可以隔着玻璃看[展廊](https://zijiazhang.github.io/ubc-threejs/?view=esb-gallery)。室内随距离加载和释放，未加载时外墙仍显示原来的窗户和关着的门。正门是外门和内门两道，中间是门斗；外墙里被新门面盖住的旧门在 ubc-blender 的 `OpenGroundShell.py` 里隐藏。
 
 布局参考公开的开发申请图纸、UBC Learning Spaces 的一层平面图和公开照片。家具与展品按照片摆放，靠东侧和南侧玻璃的位置误差可达 3 米。测试大厅的实际地面约低 4 米，这里按室外地面高度表示。
 

@@ -13,7 +13,7 @@ export const lightingViews = {
   'beaty-door': {...beatyPoint(3.51,5.8,0,.245),name:'Beaty Biodiversity Museum',zh:'比蒂生物多样性博物馆'},
   'beaty-window': {x:188.1418,z:412.8529,yaw:-1.0821,pitch:.124,name:'Beaty Biodiversity Museum',zh:'比蒂生物多样性博物馆'},
   'beaty-gallery': {...beatyPoint(.22,-16.64,-4.1,-.002,.271),name:'Beaty Biodiversity Museum',zh:'地下展厅'},
-  'esb-door': {x:139.701,z:403.295,yaw:2.0040,pitch:.035,name:'Earth Sciences Building',zh:'地球科学楼'},
+  'esb-door': {x:138.315,z:400.690,yaw:2.0594,pitch:.035,name:'Earth Sciences Building',zh:'地球科学楼'},
   esb: {x:127.284,z:407.633,yaw:1.8742,landing:93.745,pitch:.14,name:'Earth Sciences Building',zh:'地球科学楼中庭'},
   'esb-gallery': {x:151.551,z:429.839,yaw:1.4715,pitch:0,name:'Earth Sciences Building',zh:'地球科学楼展廊'},
   verge: {x:110.42,z:338.63,yaw:.84,pitch:-.795,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},

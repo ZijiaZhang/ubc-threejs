@@ -54,20 +54,28 @@ const street=93.66, F=oy;
 // In by either pair of doors on Main Mall, across the atrium and out to the court
 assert(view.enter(at(3,-28.3)));
 walk(.4,-28.1,F); walk(-1.6,-27.6,F); walk(-5,-27.6,F); walk(-12,-29.5,F); walk(-26,-29.3,F); walk(-31,-29.3,street);
-assert(view.enter(at(3,-32.1)));
-walk(-1.6,-31.65,F); walk(-5,-31.65,F);
+assert(view.enter(at(3,-32.7)));
+walk(.2,-32.7,F); walk(-1.6,-31.65,F); walk(-5,-31.65,F);
+// The outer leaf of each pair is open as well
+for (const v of [-26.75,-34.1]) { assert(view.enter(at(3,v))); walk(.2,v,F); }
 // Up the folded stair to the first gallery and down again
 walk(-8,-28.5,F); walk(-8.5,-25.65,F); walk(-15.5,-25.65,F+2.43); walk(-23.5,-25.65,F+4.86);
 walk(-15.5,-25.65,F+2.43); walk(-8.5,-25.65,F);
 // Nobody passes the glass between the doors, the café counter or the crane hall
-const shut=(u,v,x,z)=>{
-  assert(view.enter({...at(u,v),landing:F}));
+const shut=(u,v,x,z,landing=F)=>{
+  assert(view.enter({...at(u,v),landing}));
   const p=place(x,z); view.yaw=Math.atan2(view.position.x-p.x,view.position.z-p.z);
   for(let i=0;i<120;i++) view.update(.016,0,1,true);
   return view.position;
 };
 const local=p=>{const x=p.x-ox,z=p.z-oz;return [Math.cos(a)*x-Math.sin(a)*z,-Math.sin(a)*x-Math.cos(a)*z];};
 assert(local(shut(-1.8,-40.5,4,-40.5))[0]<.2,'Walked through the glass on Main Mall');
+for (const v of [-31.3,-29.3,-27.4,-25.3]) assert(local(shut(-1.8,v,4,v))[0]<.5,'Walked out through the glass beside the open doors');
+for (const v of [-35.4,-33.4,-31.3,-29.3,-27.4,-25.3]) assert(local(shut(3,v,-4,v,street))[0]>.8,'Walked in through the glass beside the open doors');
+for (const [v,x,z] of [[-28.55,3,-22],[-27.7,3,-34],[-32.5,3,-26],[-33.1,3,-40]]) {
+  const [u,w]=local(shut(-.9,v,x,z));
+  assert(u<.5 || [-28.15,-26.6,-34.2,-32.65].some(q=>Math.abs(w-q)<.5) || u>1.9,`Slid through the glass to ${u.toFixed(2)}, ${w.toFixed(2)}`);
+}
 assert(local(shut(-8,-38.5,-8,-44))[1]>-40,'Walked into the crane hall from the atrium');
 assert(local(shut(-1.8,-50,-8,-50))[0]>-3.2,'Walked into the crane hall from the gallery');
 assert(local(shut(-15,-81,-15,-72))[1]<-75.5,'Walked through the café counter');
