@@ -1,4 +1,3 @@
-import { mobile } from './device.js'
 import { engine } from './gpu-mode.js'
 import { lodNames, lodRows, lodLabel } from './lod.js'
 
@@ -57,7 +56,6 @@ export function lodMenu(button,commit) {
   const row=button.closest('.lod-control'), container=row.parentElement
   const group=row.querySelector('.lod-tiers')
   const quality=container.querySelector('.quality-control')
-  const [low,high]=quality.querySelectorAll('button')
   const auto=container.querySelector('[data-range="auto"],[data-distance="auto"]')
   let settings
   for (const [tier,label] of Object.entries(lodNames)) {
@@ -72,13 +70,8 @@ export function lodMenu(button,commit) {
     const original=(settings.renderer??engine)==='original'
     row.hidden=original
     auto.hidden=!original
-    // The original renderer retains its two bundled quality modes.
-    const name=original?'Quality':'Shadow size'
-    quality.querySelector('b').textContent=name
-    quality.lastElementChild.setAttribute('aria-label',name)
-    low.textContent=original?'Performance':mobile?'768':'2048'
-    high.textContent=original?'Quality':mobile?'1536':'4096'
-    quality.hidden=!original && !settings.features.shadows
+    // Only the original renderer bundles its details in two quality modes.
+    quality.hidden=!original
     if (original) return
     button.querySelector('small').textContent=typeof settings.lod==='string'?'Distances ›':'Custom ›'
     for (const option of group.children) {

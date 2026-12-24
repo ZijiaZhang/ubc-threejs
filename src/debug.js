@@ -38,13 +38,14 @@ export function monitor(renderer,readMemory,state,camera,display) {
     const {render,memory}=renderer.info
     // WebGPURenderer's render.calls accumulates across frames.
     const calls=comparison ? render.drawCalls : render.calls
-    const frame=fps+' fps · '+(render.triangles/1e6).toFixed(2)+' M △ · '+calls+' calls'
+    let frame=fps+' fps · '+(render.triangles/1e6).toFixed(2)+' M △ · '+calls+' calls'
     if (!state.debug) {
       if (rate!=null) stats.textContent=frame
       return
     }
     if (rate!=null) timing.report()
-    const {width,height,aa,effects,triangles,glassWalls,lod,farShadows,volume}=display()
+    const {width,height,aa,shadow,effects,triangles,glassWalls,lod,farShadows,volume}=display()
+    if (state.features.shadows) frame+=' · Shadow map '+shadow
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
     const now=performance.now()

@@ -4,9 +4,9 @@ import { featureDefaults, featureVisible } from './features.js'
 
 const tiers={low:'Low',medium:'Medium',high:'High'}
 const settings={
-  low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75'},
-  medium:{lod:'balanced', high:false,range:'long',    aa:'fxaa',scale:'100'},
-  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'125'}
+  low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75', shadow:'auto'},
+  medium:{lod:'balanced', high:false,range:'long',    aa:'fxaa',scale:'100',shadow:'auto'},
+  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'125',shadow:'auto'}
 }
 
 // Only graphics fields belong to a preset. Keep the current location, time,

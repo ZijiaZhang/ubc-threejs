@@ -1,8 +1,12 @@
-// iPadOS can request desktop pages and identify itself as a Mac. Touch
-// support alone would also select Android and convertible PCs.
-const device = globalThis.navigator
-export const mobile = !!device && (/iPhone|iPad|iPod/.test(device.userAgent) ||
-  (device.maxTouchPoints > 1 && /Mac/.test(device.platform)))
+// iPadOS can request desktop pages and identify itself as a Mac. Android does
+// the same as a Linux PC, but its first pointer is still a finger, which no
+// touchscreen PC has. A Chromebook runs Android apps yet browses like a PC.
+const device = globalThis.navigator, agent = device?.userAgent ?? ''
+const touch = (device?.maxTouchPoints ?? 0) > 1
+export const android = /Android/.test(agent) || touch && /Linux/.test(device.platform) &&
+  !/CrOS/.test(agent) && matchMedia('(pointer:coarse)').matches
+// Everything with the memory and the graphics chip of a phone or a tablet
+export const mobile = android || /iPhone|iPad|iPod/.test(agent) || touch && /Mac/.test(device.platform)
 
 // Keep a single checkpoint only when the user asks to retry a lost context.
 // A fresh page can discard the old scene without changing saved preferences.
@@ -26,6 +30,6 @@ export function recovery() {
     if (!['sun','gold','night'].includes(light)) return
     if (pose && ![pose.x,pose.z,pose.yaw,pose.pitch].every(Number.isFinite)) return
     if (pose?.landing!==undefined && !Number.isFinite(pose.landing)) return
-    return {place,light,pose,baked,high:false,aa:'off',scale:'auto',range:'standard'}
+    return {place,light,pose,baked,high:false,aa:'off',scale:'auto',shadow:'auto',range:'standard'}
   } catch {}
 }

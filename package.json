@@ -31,7 +31,8 @@
     "test:field-mobile": "node tools/field-mobile-test.mjs",
     "test:reflections": "node tools/reflection-mode-test.mjs",
     "test:walls": "node tools/wall-reflection-test.mjs",
-    "test:ios": "node tools/ios-test.mjs"
+    "test:ios": "node tools/ios-test.mjs",
+    "test:android": "node tools/android-test.mjs"
   },
   "dependencies": {
     "n8ao": "2.1.2",

@@ -7,7 +7,7 @@ import { gpuBudget } from './gpu-budget.js'
 import { pipelineSamples } from './gpu-warmup.js'
 import { engine, WebGPUUnavailable } from './gpu-mode.js'
 import { mobile } from './device.js'
-import { sizeFor } from './display.js'
+import { shadowSize, sizeFor } from './display.js'
 import { lodParam } from './lod.js'
 import { compileProgress } from './loading.js'
 import { panorama } from './light.js'
@@ -45,7 +45,7 @@ export function reloadView(state,view,renderer=engine) {
       renderer,
       place:state.place,pose:[x,y,z,view.yaw,view.pitch].join(','),debug:Number(state.debug),
       light:state.light,range:state.range,quality:state.high?'high':'low',scale:state.scale,
-      aa:state.aa,lod:lodParam(state.lod),reflection:state.reflection,bake:state.baked?'on':'off',
+      aa:state.aa,shadow:state.shadow,lod:lodParam(state.lod),reflection:state.reflection,bake:state.baked?'on':'off',
       off,on
     })
     for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
@@ -137,7 +137,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection)
   const post=gpuPost(renderer,scene,camera,sun)
-  let scale,display,samples,aa='auto',baked=true,range=175,indoor=false,texels=2048
+  let scale,display,samples,aa='auto',baked=true,range=175,indoor=false,texels=2048,chosen=false
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
@@ -146,12 +146,13 @@ export async function comparisonView(canvas,scene,camera,fail) {
     }
   }
   function reach() {
-    const near=mobile && indoor, size=near ? Math.max(texels,1024) : texels
+    const near=mobile && indoor, size=near && !chosen ? Math.max(texels,1024) : texels
     shadow.camera.far=near ? SHORT : range
     shadow.mapSize.set(size,size)
     // The coarse texels of a phone's map striped sunlit ground. Offset the
     // receivers there by one and a half texels of the near cascade.
-    shadow.normalBias=mobile ? 138/size*(near ? SHORT/175 : 1) : .034
+    shadow.normalBias=mobile || size<2048 ? 138/size*(near ? SHORT/175 : 1) : .034
+    if (display) display.shadow=size
   }
   function configurePost() {
     const far=sun.castShadow && features.farShadows!==false
@@ -178,7 +179,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
     camera.fov=camera.aspect<.9 ? 72 : T.MathUtils.clamp(T.MathUtils.radToDeg(2*Math.atan(1.58/camera.aspect)),48,62)
     camera.updateProjectionMatrix()
     if (canvas.width!==width || canvas.height!==height) renderer.setDrawingBufferSize(width,height,1)
-    display={width,height,limited,prewarmed:samples?.children.length??0}
+    display={width,height,limited,shadow:shadow.mapSize.x,prewarmed:samples?.children.length??0}
     configurePost()
     invalidate()
   }
@@ -206,12 +207,13 @@ export async function comparisonView(canvas,scene,camera,fail) {
       return field.stream(view,distant) || changed
     },
     bake(value){baked=value;field.enabled(value);atlas.enabled(value);invalidate(true)},
-    quality(highShadow,distant,mode=aa,next=scale) {
+    quality(high,distant,mode=aa,next=scale,side='auto') {
       scene.fog.near=distant?48:39
       scene.fog.far=distant?745:555
       // One atlas, two viewports. Keep its mobile footprint close to the
       // old 2048-square map. Both cascades share one comparison sampler.
-      texels=highShadow ? mobile?1536:4096 : mobile?768:2048
+      chosen=side!=='auto'
+      texels=shadowSize({shadow:side,high})
       range=distant?240:175
       reach()
       this.graphics(mode,next)

@@ -25,8 +25,8 @@ let draft, defaultDebug, session, picture, resume, starting=false
 // Only UI, location names and the selected still are needed before launch.
 const stops=places.flatMap(([name],i)=>suggested(name) ? [i] : [])
 for (const i of stops) spawn.add(new Option(places[i][0],String(i)))
-const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('start-render-size'),(aa,scale)=>{
-  Object.assign(draft,{aa,scale})
+const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('start-shadow-size'),$('start-render-size'),(aa,scale,shadow)=>{
+  Object.assign(draft,{aa,scale,shadow})
   syncDisplay(draft)
   syncPreset(draft)
 })
@@ -103,9 +103,9 @@ for (const button of choices) button.onclick=()=>{
   update()
 }
 function openMenu(options,back) {
-  const {high,range,light,aa,scale,place,baked,lod}=options
+  const {high,range,light,aa,scale,shadow,place,baked,lod}=options
   defaultDebug=!back && !params.has('debug')
-  draft={renderer:engine,high,range,light,aa,scale,baked,lod,place:stops.includes(place)?place:2,
+  draft={renderer:engine,high,range,light,aa,scale,shadow,baked,lod,place:stops.includes(place)?place:2,
     features:{...initial.features,...options.features},reflection:options.reflection,debug:options.debug}
   resume=back
   $('resume').hidden=!back
@@ -180,9 +180,9 @@ function retryRenderer(options,backend) {
 }
 // A backend switch and a WebGPU fallback must replay the same selection,
 // including any in-world changes that superseded the original deep link.
-function startParams({place,light,high,range,aa,scale,debug,reflection,features,baked,lod},renderer) {
+function startParams({place,light,high,range,aa,scale,shadow,debug,reflection,features,baked,lod},renderer) {
   const {off,on}=featureLists(features,renderer)
-  const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,reflection,
+  const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,shadow,reflection,
     lod:lodParam(lod),off,bake:baked?'on':'off',debug:Number(debug)})
   if (mobile) query.set('on',on)
   return query

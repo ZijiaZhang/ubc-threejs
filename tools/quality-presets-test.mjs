@@ -5,9 +5,9 @@ import {chromium} from 'playwright-core'
 import {preview} from 'vite'
 
 const presets={
-  low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75'},
-  medium:{lod:'balanced', high:false,range:'long',    aa:'fxaa',scale:'100'},
-  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'125'},
+  low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75', shadow:'auto'},
+  medium:{lod:'balanced', high:false,range:'long',    aa:'fxaa',scale:'100',shadow:'auto'},
+  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'125',shadow:'auto'},
 }
 function effects(tier){
   const mid=tier!=='low',high=tier==='high'
@@ -78,8 +78,8 @@ async function scene(tier,pose){
   assert.deepEqual(row.settings,{...p,reflection:'baked',place:1,light:'gold',debug:true})
   assert.deepEqual([row.aa,row.lod],[p.aa,p.lod])
   for(const group of ['features','actual','savedEffects'])assert.deepEqual(row[group],flags,group)
-  const {lod,high,range,aa,scale}=p
-  assert.deepEqual(row.display,{lod,quality:high?'high':'low',range,aa,scale})
+  const {lod,high,range,aa,scale,shadow}=p
+  assert.deepEqual(row.display,{lod,quality:high?'high':'low',range,aa,scale,shadow})
   assert.deepEqual([row.reflection,row.debug],['baked','1'])
   if(pose)assert(row.pose.every((v,i)=>Math.abs(v-pose[i])<.01),'Preset moved the walker')
   if(await page.isHidden('#preferences'))await tap('options')
@@ -122,6 +122,10 @@ try{
   await page.selectOption('#resolution','100')
   await checkButtons('preferences',null)
   await page.selectOption('#resolution','125')
+  await checkButtons('preferences','high')
+  await page.selectOption('#shadow-size','512')
+  await checkButtons('preferences',null)
+  await page.selectOption('#shadow-size','auto')
   await checkButtons('preferences','high')
   await tap('options')
   const pose=await page.evaluate(()=>{

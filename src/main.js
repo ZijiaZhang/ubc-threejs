@@ -63,7 +63,7 @@ async function setup(options,openMenu) {
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
   setLod(state);
-  light.quality(state.high,state.distant,state.aa,state.scale);
+  light.quality(state.high,state.distant,state.aa,state.scale,state.shadow);
   light.bake(state.baked);
   debug=monitor(renderer,readMemory,state,camera,light.display);
   debug.loading('Loading campus');
@@ -120,10 +120,11 @@ async function setup(options,openMenu) {
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
     display:light.display,changeDisplay,changeEffects:light.configurePost,menu:pause});
-  function changeDisplay(aa,scale) {
-    state.aa=aa;
-    state.scale=scale;
-    light.graphics(aa,scale);
+  function changeDisplay(aa,scale,shadow) {
+    const same=shadow===state.shadow;
+    Object.assign(state,{aa,scale,shadow});
+    if (same) light.graphics(aa,scale);
+    else light.quality(state.high,state.distant,aa,scale,shadow);
     scanDirty=true;
   }
   let resizeTimer;
@@ -259,7 +260,7 @@ async function setup(options,openMenu) {
       state.range=range;
       return;
     }
-    show(preset?'Graphics preset':high===state.high?'View distance':gpuMode?'Shadow size':'Graphics quality','graphics');
+    show(preset?'Graphics preset':high===state.high?'View distance':'Graphics quality','graphics');
     try {
       await pending;
       Object.assign(state,preset??{high,range});
@@ -268,7 +269,7 @@ async function setup(options,openMenu) {
         light.bake(state.baked);
       }
       setLod(state);
-      light.quality(high,state.distant,state.aa,state.scale);
+      light.quality(high,state.distant,state.aa,state.scale,state.shadow);
       await loadAround(view.position.clone());
       trees.update(camera.position,state.distant);
       await reveal();
@@ -312,12 +313,12 @@ async function setup(options,openMenu) {
     show('Preparing walk');
     sound.setEnabled(restoreAudio);
     await pending;
-    const oldHigh=state.high,oldDistance=state.distant,oldLight=state.light;
+    const oldHigh=state.high,oldDistance=state.distant,oldShadow=state.shadow,oldLight=state.light;
     Object.assign(state,options);
     setLod(state);
     debug.sync();
-    if (oldHigh!==state.high || oldDistance!==state.distant)
-      light.quality(state.high,state.distant,state.aa,state.scale);
+    if (oldHigh!==state.high || oldDistance!==state.distant || oldShadow!==state.shadow)
+      light.quality(state.high,state.distant,state.aa,state.scale,state.shadow);
     else light.graphics(state.aa,state.scale);
     const destination=places[state.place]??places[2];
     if (state.light!==oldLight) await Promise.all([rooms.prepare(state.light),light.setSky(state.light,destination,state.distant)]);

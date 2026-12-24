@@ -108,9 +108,9 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   }
   $('options').onclick=()=>{prefs.hidden=!prefs.hidden;syncEffects();};
   $('home').onclick=()=>{prefs.hidden=true;menu();};
-  const syncDisplay=displayInputs($('antialias'),$('resolution'),$('render-size'),(aa,scale)=>{
+  const syncDisplay=displayInputs($('antialias'),$('resolution'),$('shadow-size'),$('render-size'),(aa,scale,shadow)=>{
     if (!state.busy) {
-      changeDisplay(aa,scale);
+      changeDisplay(aa,scale,shadow);
       savePreferences(state);
     }
     syncDisplay(state,display());

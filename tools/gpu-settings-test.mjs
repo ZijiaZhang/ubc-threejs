@@ -14,7 +14,7 @@ const details=['facades','fittings','paverEdges','textures','plants','grass','gr
 const nativeOnly=['volume','prewarm']
 const selected=Object.fromEntries([...details,...effects,'farShadows',...nativeOnly].map(key=>[key,key!=='grass']))
 const tiers=['low','balanced','high','ultra']
-const wanted={place:2,light:'gold',high:true,range:'long',aa:'taa',scale:'100',lod:'high',
+const wanted={place:2,light:'gold',high:true,range:'long',aa:'taa',scale:'100',shadow:'auto',lod:'high',
   debug:true,reflection:'live',baked:true}
 const sizes={100:[601,1088],150:[851,1539]}
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})
@@ -79,10 +79,10 @@ async function sample(mode,stage){
   const prior=await page.evaluate(()=>campus.renderer.info.render.calls)
   await page.waitForFunction(n=>{
     const {render}=campus.renderer.info,stats=document.querySelector('#stats')
-    const {aa,width,height}=campus.light.display()
+    const {aa,width,height,shadow}=campus.light.display()
     const hud=stats.textContent.replace(/\s*×\s*/g,'×').toUpperCase()
     return render.calls>n&&render.drawCalls>0&&render.triangles>0&&!stats.hidden&&/\d+ FPS\b/.test(hud)
-      &&hud.includes(width+'×'+height+' '+aa.toUpperCase())
+      &&hud.includes(width+'×'+height+' '+aa.toUpperCase())&&(!campus.state.features.shadows||hud.includes('SHADOW MAP '+shadow))
   },prior,{timeout:20000})
   const row=await page.evaluate(async({keys,flags,effects})=>{
     const {renderer,state,light,view,scene}=campus,{backend,info:{render}}=renderer
@@ -130,11 +130,14 @@ async function menu(mode,initial){
     assert.equal(await page.inputValue('#renderer'),'original')
     assert.equal(await page.locator('#launch [data-lod]:visible').count(),0)
     assert(await page.isHidden('#start-lod'))
+    // The quality modes belong to the original renderer. A choice made there stays.
+    await page.tap('[data-quality="high"]')
     await select('renderer',mode)
+    assert(await page.isHidden('[data-quality="high"]'))
     await checkTier('launch','low')
     await select('spawn',String(wanted.place))
-    for(const key of ['light','quality','distance','reflection']){
-      const value=({quality:'high',distance:wanted.range})[key]??wanted[key]
+    for(const key of ['light','distance','reflection']){
+      const value=key==='distance'?wanted.range:wanted[key]
       await page.tap('[data-'+key+'="'+value+'"]')
     }
     await checkTier('launch','low')
@@ -251,15 +254,16 @@ try{
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   await menu(modes[0],true)
   const launch=await sample(modes[0],'launch')
-  for(const id of ['low','high']){
+  assert.equal(launch.shadowSize,1536)
+  for(const [value,size] of [['512',512],['2048',2048],['auto',1536]]){
     await preferences()
-    await tap(id)
-    wanted.high=id==='high'
+    await select('shadow-size',value)
+    wanted.shadow=value
     await ready()
-    const changed=await sample(modes[0],'shadows-'+id)
+    const changed=await sample(modes[0],'shadows-'+value)
     sameView(launch,changed)
-    assert(wanted.high?changed.shadowSize===launch.shadowSize:changed.shadowSize<launch.shadowSize,
-      'Shadow resolution did not follow the shadow control')
+    assert.equal(changed.shadowSize,size,'Shadow maps did not follow the shadow control')
+    assert.match(changed.stats,new RegExp('Shadow map '+size+'\\b'))
   }
   // Change the camera so a reset to the spawn cannot pass the swap check.
   await page.evaluate(()=>{campus.view.yaw+=.31;campus.view.pitch-=.08})
@@ -271,7 +275,7 @@ try{
     const query=new URL(page.url()).searchParams
     // Exposure is a default of the GPU renderers, so the link leaves it out.
     const expected={inspect:1,place:wanted.place,debug:1,quality:'high',range:wanted.range,
-      aa:wanted.aa,scale:wanted.scale,light:wanted.light,reflection:wanted.reflection,bake:'off',
+      aa:wanted.aa,scale:wanted.scale,shadow:wanted.shadow,light:wanted.light,reflection:wanted.reflection,bake:'off',
       lod:wanted.lod,off:'grass',on:effects.filter(k=>selected[k]&&k!=='exposure').join(',')}
     for(const [key,value] of Object.entries(expected))assert.equal(query.get(key),String(value),key)
     await ready()
@@ -293,7 +297,6 @@ try{
   page=await browser.newPage({viewport:{width:1280,height:800}})
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   await checkTier('launch','high')
-  await page.click('[data-quality="high"]')
   await page.click('[data-distance="long"]')
   await page.click('#launch [data-lod="ultra"]')
   await checkTier('launch','ultra')

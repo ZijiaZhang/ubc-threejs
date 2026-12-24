@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { postProcessing } from './post.js';
-import { displayMode, sizeFor } from './display.js';
+import { displayMode, shadowSize, sizeFor } from './display.js';
 import { mobile } from './device.js';
 import { features, bakedReflections } from './features.js';
 import { json, unpack } from './assets.js';
@@ -183,7 +183,7 @@ export function daylight(scene, camera, renderer) {
     sun.shadow.camera.far = near ? SHORT : range;
     // The coarse texels of a phone's map striped sunlit ground. The filter is
     // wider than in gpu-renderer.js, so offset receivers by two texels.
-    sun.shadow.normalBias = mobile ? 185/sun.shadow.mapSize.x*(near ? SHORT/175 : 1) : .034;
+    sun.shadow.normalBias = mobile || sun.shadow.mapSize.x<2048 ? 185/sun.shadow.mapSize.x*(near ? SHORT/175 : 1) : .034;
   }
   function expose() {
     const base=sun.userData.night ? nightExposure() : sun.userData.gold ? 1.08 : 1.04;
@@ -207,7 +207,7 @@ export function daylight(scene, camera, renderer) {
     camera.updateProjectionMatrix();
     if (renderer.domElement.width!==width || renderer.domElement.height!==height)
       renderer.setDrawingBufferSize(width,height,1);
-    display={aa:displayMode(aa,high,floating),width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,
+    display={aa:displayMode(aa,high,floating),shadow:sun.shadow.mapSize.x,width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,
       limited:limited||gl.drawingBufferWidth<width||gl.drawingBufferHeight<height};
     configurePost();
     invalidate();
@@ -279,7 +279,7 @@ export function daylight(scene, camera, renderer) {
       scale=resolution;
       resize();
     },
-    quality(value,distant,mode=aa,resolution=scale) {
+    quality(value,distant,mode=aa,resolution=scale,side='auto') {
       aa=mode;
       scale=resolution;
       high = value;
@@ -289,8 +289,7 @@ export function daylight(scene, camera, renderer) {
       const type = rich() ? T.BasicShadowMap : T.PCFShadowMap;
       // Both cascades share one horizontal color/depth atlas. Reuse it
       // across resizes and range changes when the format and size match.
-      const budget = mobile ? 1024 : high ? (distant ? 5120 : 4096) : 2048;
-      const size = Math.min(Math.floor(limit/2),budget);
+      const size = Math.min(Math.floor(limit/2),shadowSize({shadow:side,high,distant},'original'));
       if (sun.shadow.map && (renderer.shadowMap.type!==type || sun.shadow.mapSize.x!==size)) {
         // WebGLRenderTarget owns the depth texture as well in r187.
         sun.shadow.map.dispose();
