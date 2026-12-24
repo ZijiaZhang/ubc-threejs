@@ -76,6 +76,8 @@ async function ready(){
 
 async function sample(mode,stage){
   // Require a new rendered frame after each change, not just updated controls.
+  // The old picture stays until the new filter has been prepared.
+  await page.waitForFunction(()=>!campus.light.display().changing,null,{timeout:120000})
   const prior=await page.evaluate(()=>campus.renderer.info.render.calls)
   await page.waitForFunction(n=>{
     const {render}=campus.renderer.info,stats=document.querySelector('#stats')

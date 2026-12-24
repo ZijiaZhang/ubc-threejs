@@ -61,6 +61,8 @@ assert.equal(busyTime([[0,5]],6),0)
     other.begin();other.end()
     now+=11000
     other.begin()
+    assert(other.supported,'One long halt of the page ended the measurements')
+    for (let i=0;i<120;i++) other.begin()
     assert(!other.supported,'A timer that never answers should give way to the estimate')
   } finally {performance.now=real}
   assert(!function(){const gpu=gpuTime({getContext:()=>({})});gpu.begin();gpu.end();return gpu.supported}())

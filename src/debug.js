@@ -45,7 +45,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       return
     }
     if (rate!=null) timing.report()
-    const {width,height,aa,shadow,effects,triangles,glassWalls,lod,farShadows,volume}=display()
+    const {width,height,aa,changing,shadow,effects,triangles,glassWalls,lod,farShadows,volume}=display()
     if (state.features.shadows) frame+=' · Shadow map '+shadow
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
     const requests=atlasTraffic()
@@ -57,7 +57,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     }
     const where=stage || $('local').textContent || $('name').textContent || 'Campus walk'
     const quality=comparison ? ({low:'Low',medium:'Medium',high:'High'}[currentPreset(state)]??'Custom') : state.high?'Quality':'Performance'
-    const view=where+' · '+quality+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase()
+    const view=where+' · '+quality+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase()+(changing && changing!==aa ? ' → '+changing.toUpperCase() : '')
     const resources='Geometries '+memory.geometries+' · Textures '+memory.textures
     const network='Loading '+(sum(active)+requests.active)+' · Queued '+(sum(waiting)+requests.waiting)+' · Decode '+mib(speed)+' MiB/s'
     const position='X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'Long':'Standard')

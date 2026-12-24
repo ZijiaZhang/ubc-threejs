@@ -75,9 +75,22 @@ export async function comparisonView(canvas,scene,camera,lost) {
   if (native && !navigator.gpu) throw new WebGPUUnavailable('WebGPU requires a compatible browser and HTTPS.')
   // The TSL scene pass calls compileAsync internally with its own render
   // target. Forward the renderer's work counts without a second compile.
+  let outside=null
   class WalkRenderer extends T.WebGPURenderer {
     compileAsync(scene,camera,target=null,progress=compileProgress) {
       return super.compileAsync(scene,camera,target,progress)
+    }
+    // Three compiles in short pieces between the frames and leaves its own
+    // target set in between. The walk may go on meanwhile, see aside() below.
+    _beginPreCompile(state) {
+      state.outside=outside ?? {target:this.getRenderTarget(),attachments:this.getMRT()}
+      super._beginPreCompile(state)
+    }
+    _finishPreCompile() {
+      const {target,attachments}=this._precompilationState.outside
+      super._finishPreCompile()
+      this.setRenderTarget(target)
+      this.setMRT(attachments)
     }
   }
   const renderer=new WalkRenderer({
@@ -137,9 +150,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection)
-  const post=gpuPost(renderer,scene,camera,sun)
   // The shadows and mirrors that were drawn without the room come again.
-  const settled=native ? patientPipelines(renderer.backend,camera,()=>invalidate()) : null
+  const patience=native ? patientPipelines(renderer.backend,scene,camera,()=>invalidate()) : null
+  const post=gpuPost(renderer,scene,camera,sun,{aside,trial:patience?.trial,changed(){configurePost();invalidate()}})
   let scale,display,samples,aa='auto',pixels='auto',baked=true,range=175,indoor=false,texels=2048,chosen=false
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
@@ -157,7 +170,26 @@ export async function comparisonView(canvas,scene,camera,lost) {
     shadow.normalBias=mobile || size<2048 ? 138/size*(near ? SHORT/175 : 1) : .034
     if (display) display.shadow=size
   }
-  function configurePost() {
+  // Compile the scene for other attachments while the walk goes on. Three
+  // collects the work at once, with the target that prepare() sets.
+  function aside(prepare) {
+    outside={target:renderer.getRenderTarget(),attachments:renderer.getMRT()}
+    if (samples) scene.add(samples)
+    try {
+      prepare()
+      return renderer.compileAsync(scene,camera,null,null)
+    } finally {
+      if (samples) scene.remove(samples)
+      // The first piece of work may be under way. It restores the target itself.
+      if (!renderer._precompilationState) {
+        renderer.setRenderTarget(outside.target)
+        renderer.setMRT(outside.attachments)
+      }
+      outside=null
+    }
+  }
+  // Returns a promise where a new picture is still being prepared.
+  function configurePost(walking) {
     const far=sun.castShadow && features.farShadows!==false
     if (far!==display.farShadows) {
       // Keep one stable depth atlas and pipeline. Clearing the second
@@ -166,8 +198,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
       display.farShadows=far
       invalidate()
     }
-    post.configure(aa,display)
+    const done=post.configure(aa,display,walking)
     expose()
+    return done
   }
   function expose() {
     const metered=display.effects.exposure
@@ -175,7 +208,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     renderer.toneMappingExposure=base
     bare.value.set(metered ? 1 : eyes.gain,eyes.cool,metered ? 0 : inside.value)
   }
-  function resize() {
+  function resize(walking) {
     if (!innerWidth || !innerHeight) return
     const {width,height,limited}=sizeFor(true,scale,pixels,8192)
     camera.aspect=innerWidth/innerHeight
@@ -183,8 +216,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
     camera.updateProjectionMatrix()
     if (canvas.width!==width || canvas.height!==height) renderer.setDrawingBufferSize(width,height,1)
     display={width,height,limited,shadow:shadow.mapSize.x,prewarmed:samples?.children.length??0}
-    configurePost()
+    const done=configurePost(walking)
     invalidate()
+    return done
   }
   const light={
     reflection, resize, invalidate, display:()=>display,
@@ -210,7 +244,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       return field.stream(view,distant) || changed
     },
     bake(value){baked=value;field.enabled(value);atlas.enabled(value);invalidate(true)},
-    quality(high,distant,mode=aa,next=scale,side='auto',most=pixels) {
+    quality(high,distant,mode=aa,next=scale,side='auto',most=pixels,walking=false) {
       scene.fog.near=distant?48:39
       scene.fog.far=distant?745:555
       // One atlas, two viewports. Keep its mobile footprint close to the
@@ -219,9 +253,14 @@ export async function comparisonView(canvas,scene,camera,lost) {
       texels=shadowSize({shadow:side,high})
       range=distant?240:175
       reach()
-      this.graphics(mode,next,most)
+      return this.graphics(mode,next,most,walking)
     },
-    graphics(mode,next,most=pixels) {aa=mode;scale=next;pixels=most;resize()},
+    graphics(mode,next,most=pixels,walking=false) {
+      aa=mode
+      scale=next
+      pixels=most
+      return resize(walking)
+    },
     async setSky(key,point,distant) {
       const gi=field.select(key,point,distant)
       const [{texture,angle}, {azimuth,elevation}]=await Promise.all([panorama(key,gi),gi,street.select(key)])
@@ -250,7 +289,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       invalidate(true)
     },
     async compile(reflect,key) {
-      await settled?.()
+      await patience?.settled()
       horizon.update(camera.position,key)
       reflect(camera,false,key,true,native && features.prewarm)
       scene.traverse(prepareMaterial)

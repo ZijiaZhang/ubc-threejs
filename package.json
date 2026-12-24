@@ -34,7 +34,8 @@
     "test:ios": "node tools/ios-test.mjs",
     "test:android": "node tools/android-test.mjs",
     "test:textures": "node tools/textures-test.mjs",
-    "test:gpu-time": "node tools/gpu-time-test.mjs"
+    "test:gpu-time": "node tools/gpu-time-test.mjs",
+    "test:switch": "node tools/filter-switch-test.mjs"
   },
   "dependencies": {
     "n8ao": "2.1.2",

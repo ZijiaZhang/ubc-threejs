@@ -2,9 +2,21 @@
 // frame, their pipelines hold up the picture for a second or more. For meshes
 // whose parent has `waits` they are made beside the walk, and three.js leaves
 // these meshes out of the picture until all of them are ready.
-export function patientPipelines(backend,camera,ready) {
+//
+// `trial` does the same for the filters that a function draws, and tells when all
+// of them could be drawn. The function's own picture has gaps. The campus itself
+// is also in the visitor's picture of that frame and does not wait.
+export function patientPipelines(backend,scene,camera,ready) {
   const make=backend.createRenderPipeline, jobs=new Set()
+  let tried=null
   backend.createRenderPipeline=function(object,promises) {
+    if (tried && !promises && object.scene!==scene) {
+      const parts=[], made=this.get(object.pipeline)
+      make.call(this,object,parts)
+      made.error=true
+      tried.push(Promise.all(parts).then(()=>{made.error=!made.pipeline}))
+      return
+    }
     const waits=object.object.parent?.userData.waits
     // A room that is open never vanishes from the visitor's own view.
     if (promises || !waits || waits.open && object.camera===camera) return make.call(this,object,promises)
@@ -21,5 +33,12 @@ export function patientPipelines(backend,camera,ready) {
     })
     jobs.add(job)
   }
-  return ()=>Promise.all(jobs)
+  return {
+    settled:()=>Promise.all(jobs),
+    trial(draw) {
+      const parts=tried=[]
+      try {draw()} finally {tried=null}
+      return Promise.all(parts)
+    },
+  }
 }

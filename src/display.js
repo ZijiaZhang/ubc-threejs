@@ -142,11 +142,13 @@ export function displayInputs({aa,scale,pixels,shadow},size,onChange) {
     shadow.value=settings.shadow
     shadow.closest('.row').hidden=!settings.features.shadows
     const text=active==='off'?'AA off':modes[active]
-    size.textContent=width+' × '+height+(limited?' (capped)':'')+'  ·  '+text
+    const changing=actual?.changing
+    size.textContent=width+' × '+height+(limited?' (capped)':'')+'  ·  '+
+      (changing && changing!==active ? 'Changing to '+(changing==='off'?'AA off':modes[changing])+'…' : text)
     size.title=limited?'Pixel budget or GPU size limit reached':'Actual resolution and anti-aliasing mode'
     aa.closest('.display').querySelector('.demanding').hidden=!demanding(settings,actual)
     const hint=aa.closest('.display').querySelector('.fallback')
-    hint.hidden=settings.aa==='auto'||settings.aa===active
+    hint.hidden=settings.aa==='auto'||settings.aa===(changing??active)
     hint.textContent=hint.hidden?'':(!rich && settings.aa.startsWith('taa') ?
       'TAA requires Quality mode. Active setting · '+text : settings.features?.post===false && settings.aa.startsWith('taa') ?
       'TAA requires advanced post-processing. Active setting · '+text : 'Active setting · '+text)

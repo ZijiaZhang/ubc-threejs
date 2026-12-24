@@ -82,7 +82,10 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     button.onclick=()=>{
       if (state.busy) return;
       features[name]=state.features[name]=!state.features[name];
-      changeEffects();
+      changeEffects()?.then(()=>{
+        syncEffects();
+        syncDisplay();
+      });
       // Comparisons also have default-on live switches, saved in off=.
       if (gpuMode) saveFeatures(state.features);
       else saveEffects(state.features);
@@ -112,7 +115,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   const inputs={aa:$('antialias'),scale:$('resolution'),pixels:$('pixels'),shadow:$('shadow-size')};
   const showDisplay=displayInputs(inputs,$('render-size'),values=>{
     if (!state.busy) {
-      changeDisplay(values);
+      changeDisplay(values)?.then(syncDisplay);
       savePreferences(state);
     }
     syncDisplay();

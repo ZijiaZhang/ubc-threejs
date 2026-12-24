@@ -5,8 +5,9 @@ const PERIOD=120
 // Render passes of two frames: shadows, scene, mirrors and effects stay well
 // below, and so do the six faces of a reflection probe.
 const PASSES=256
-// A timer that has not answered by then never will.
-const PATIENCE=10000
+// A timer that has not answered after so long and so many frames never will.
+// One long halt of the page is no reason to give it up.
+const PATIENCE=10000, WAIT=120
 
 // Passes may overlap on phones, where one can shade while the next one sorts its
 // triangles. Count the time in which at least one of them was at work, after the
@@ -120,7 +121,7 @@ function drawClock(gl) {
 
 export function gpuTime(renderer) {
   const {backend}=renderer
-  let clock, next=0, visit=0, misses=0, asked=0
+  let clock, next=0, visit=0, misses=0, asked=0, frames=0
   // idle, open between begin and end of a frame, half before the second frame,
   // waiting for the card's answer
   let state='idle'
@@ -145,7 +146,7 @@ export function gpuTime(renderer) {
       if (state==='open') breakOff()     // the last frame was never finished
       const now=performance.now()
       if (state==='waiting') {
-        if (now-asked>PATIENCE) clock=null
+        if (++frames>WAIT && now-asked>PATIENCE) clock=null
         return
       }
       if (state==='idle') {
@@ -160,6 +161,7 @@ export function gpuTime(renderer) {
       const mine=visit
       state='waiting'
       asked=performance.now()
+      frames=0
       const more=clock.end((time,failed)=>{
         state='idle'
         // No frame takes ten seconds, and none takes no time at all.

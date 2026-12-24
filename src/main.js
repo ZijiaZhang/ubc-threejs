@@ -63,7 +63,7 @@ async function setup(options,openMenu) {
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
   setLod(state);
-  const setQuality=()=>light.quality(state.high,state.distant,state.aa,state.scale,state.shadow,state.pixels);
+  const setQuality=walking=>light.quality(state.high,state.distant,state.aa,state.scale,state.shadow,state.pixels,walking);
   setQuality();
   light.bake(state.baked);
   debug=monitor(renderer,readMemory,state,camera,light.display);
@@ -125,13 +125,13 @@ async function setup(options,openMenu) {
   comparison?.enableSwap(state,view);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
-    display:light.display,changeDisplay,changeEffects:light.configurePost,menu:pause});
+    display:light.display,changeDisplay,changeEffects:()=>light.configurePost(true),menu:pause});
+  // Returns a promise where the new picture still has to be prepared.
   function changeDisplay(values) {
     const same=values.shadow===state.shadow;
     Object.assign(state,values);
-    if (same) light.graphics(state.aa,state.scale,state.pixels);
-    else setQuality();
     scanDirty=true;
+    return same ? light.graphics(state.aa,state.scale,state.pixels,true) : setQuality(true);
   }
   let resizeTimer;
   function resize() {
