@@ -253,9 +253,25 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     return best
   }
 
+  // The outer map lays its streets above this ground, and knows the state of
+  // the lawns round its houses: tell(box, positions) gives four bytes a corner.
+  let over = null, tell = null
+  const layer = sample => { over = sample }
+  function dress(cell) {
+    const g = cell.mesh.geometry, state = tell?.(cell, g.attributes.position.array)
+    if (!state) return
+    g.setAttribute('state', new THREE.BufferAttribute(state, 4, true))
+    // The node renderer keeps the vertex layout of an object it has drawn.
+    cell.mesh.dispose?.()
+  }
+  function states(fill) {
+    tell = fill
+    for (const cell of cells) if (cell.mesh) dress(cell)
+  }
+
   function query(x, z) {
     const id = key(Math.floor(x / WIDTH), Math.floor(z / WIDTH))
-    return strip?.sample(x, z) ?? find(sectors.get(id)?.tiles, x, z) ?? find(overlaps.get(id), x, z)
+    return over?.(x, z) ?? strip?.sample(x, z) ?? find(sectors.get(id)?.tiles, x, z) ?? find(overlaps.get(id), x, z)
   }
 
   function sample(x, z) {
@@ -314,6 +330,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
       const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut)
       cell.mesh = meshFor(cell, data, material, options)
+      if (tell) dress(cell)
       if (mobile) cell.lastSeen=performance.now()
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
       if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = sampler(extra.x, extra.z, data)
@@ -423,5 +440,5 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     return changed || !!shore
   }
 
-  return { update, sample, stream, lawn }
+  return { update, sample, stream, lawn, layer, states }
 }

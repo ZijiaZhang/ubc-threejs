@@ -256,4 +256,5 @@ for (const type of ['bark','relief']) scan('trees/red-oak',type+'.webp')
 for (const type of ['leaf','leaf-detail']) image('trees/red-oak/'+type+'.webp')
 process.argv[2]=root
 await import('./shore/load/verify.mjs')
+await import('./outer/load/verify.mjs')
 console.log('Verified',files.size,'runtime files in',root)

@@ -56,6 +56,15 @@ function drawMap(ctx,data,scale,cx,cz) {
     ctx.fill('evenodd');
     ctx.stroke();
   }
+  // Houses of the outer map. They have no names and cannot be searched for.
+  ctx.fillStyle='#a3b7b6';
+  ctx.beginPath();
+  for (const {polygons} of data.outside?.outlines ?? []) for (const ring of polygons) {
+    ctx.moveTo(...ring[0]);
+    for (let i=1;i<ring.length;i++) ctx.lineTo(...ring[i]);
+    ctx.closePath();
+  }
+  ctx.fill();
   ctx.restore();
 }
 function mark(ctx,x,y,yaw,size) {
@@ -70,7 +79,8 @@ function mark(ctx,x,y,yaw,size) {
   ctx.fill();ctx.stroke();ctx.restore();
 }
 
-export function atlas(data,view,walls,go) {
+export function atlas(data,view,walls,go,outside) {
+  data.outside=outside;
   const dialog=$('atlas'), plan=$('plan'), mini=$('mini'), search=$('search');
   const {buildings,places:allPlaces,paths}=data;
   const places=allPlaces.filter(p=>suggested(p.name));

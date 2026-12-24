@@ -1,0 +1,17 @@
+{
+ "plum": {"form": "plum", "leaf": [1.3, 0.27, 0.50], "painted": [0.8, 0.13, 0.18], "bark": [0.4, 0.36, 0.36]},
+ "cherry": {"form": "cherry", "leaf": [1.7, 1.1, 1.05], "bark": [0.55, 0.46, 0.42]},
+ "magnolia": {"form": "cherry", "leaf": [1.62, 1.4, 1.4], "bark": [0.72, 0.72, 0.74], "picture": "cherry"},
+ "maple_s": {"form": "maple_s", "leaf": [1.55, 1.43, 1.52], "bark": [0.8, 0.8, 0.8]},
+ "maple_red": {"form": "maple_s", "leaf": [1.15, 0.21, 0.27], "painted": [0.75, 0.15, 0.12], "bark": [0.7, 0.68, 0.66]},
+ "young": {"form": "young", "leaf": [1.72, 1.5, 1.3], "bark": [0.9, 0.85, 0.8]},
+ "young_red": {"form": "young", "leaf": [1.3, 0.22, 0.28], "bark": [0.8, 0.75, 0.72], "picture": "young"},
+ "birch": {"form": "birch", "leaf": [1.85, 1.53, 1.3], "bark": [1.7, 1.65, 1.6]},
+ "spruce": {"form": "spruce", "leaf": [1.15, 1.03, 0.76], "bark": [0.8, 0.8, 0.8]},
+ "spruce_blue": {"form": "spruce", "leaf": [1.6, 1.63, 1.42], "bark": [0.9, 0.9, 0.9], "picture": "spruce"},
+ "column": {"form": "column", "leaf": [1.15, 1.03, 0.8], "bark": [0.9, 0.9, 0.9]},
+ "rhodo": {"form": "laurel", "leaf": [0.92, 0.8, 0.88], "bark": [0.7, 0.62, 0.55], "picture": "laurel"},
+ "laurel": {"form": "laurel", "leaf": [1.5, 1.28, 1.1], "bark": [0.8, 0.75, 0.7], "picture": "laurel"},
+ "azalea": {"form": "azalea", "leaf": [1.45, 1.28, 1.15], "bark": [0.6, 0.52, 0.46], "picture": "laurel"},
+ "azalea_red": {"form": "azalea", "leaf": [0.95, 0.3, 0.25], "bark": [0.6, 0.5, 0.46], "picture": "laurel"}
+}

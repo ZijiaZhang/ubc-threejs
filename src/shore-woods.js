@@ -1,21 +1,26 @@
-// The woods of the cliffs: trees in three levels and far pictures, the dark
-// inside of the canopy, and what grows on the ground below. Everything that
-// belongs to a place comes from the manifest (tools/shore/woods/export.py), so
-// a second area can use this module with a manifest of its own.
+// The trees of the cliffs and of the outer map: three levels and far pictures,
+// the dark inside of the canopy, and what grows on the ground below. Everything
+// that belongs to a place comes from its manifest (tools/shore/woods/export.py,
+// tools/outer/woods/files.py). All places of a scene are one forest: they share
+// models, pictures and batches, so a second place costs no second set of draws.
 import * as T from 'three'
-import { texture } from './assets.js'
+import { json, texture, unpack } from './assets.js'
+import { outerIndex, outerLoad, outerUrl } from './outer-files.js'
+import { clearings } from './outer-clear.js'
+import { shoreIndex, shoreOn } from './shore-files.js'
 import { gpuMode } from './gpu-mode.js'
 import { levels as detail } from './lod.js'
 import { plantUsage } from './plant-geometry.js'
 
-const TREES=0x32544853, CANOPY=0x31435853, FLORA=0x31464853, LIGHT=0x314c4853, WAYS=0x31574653
+const TREES=0x32544853, CANOPY=0x31435853, FLORA=0x31464853, LIGHT=0x314c4853, EDGE=0x31454853, WAYS=0x31574653
 const TILE=128, BIN=32, STRIDE=28, PATCH=16
 // Metres from the root. mesh: the last metre of each level, 0 leaves it out.
 const REACH={
   desktop:{mesh:[17,46,92],caster:56,shade:235,brush:[31,41],low:[8.5,28,74],patch:75},
   phone:{mesh:[0,16,52],caster:0,shade:120,brush:[10,13],low:[0,11,25],patch:26},
 }
-const FAR=300, AGAIN=48
+const FAR=300, AGAIN=48, INNER=170
+const PARK='park '
 const FIRST={sun:1,gold:4,night:7}, SUN={sun:10,gold:11,night:12}, COLUMNS=39 // light bytes of a row
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v))
 
@@ -61,9 +66,10 @@ function octahedron(a,b) {
 }
 
 // One plant at one level. Leaves are stored as quads, wood as a small mesh.
-// leaf = own open sky, tint, sway, 0 for wood and for leaves .5 and more: how
+// leaf = own open sky, tint, sway, 0 for wood (.16 for a bough that may be cut) and for leaves .5 and more: how
 // high the lowest corner of the twig is.
-function plantGeometry(buffer,plant,level) {
+// loose: steps between the numbers of twigs that hang in the air; they get no size.
+function plantGeometry(buffer,plant,level,loose) {
   const n=level.quads?.[1] ?? 0, [woodAt,wn,wi]=level.wood ?? [0,0,0], total=4*n+wn, H=plant.height
   const position=new Float32Array(3*total), normal=new Int8Array(4*total)
   const uv=new Uint16Array(2*total), leaf=new Uint8Array(4*total)
@@ -71,11 +77,12 @@ function plantGeometry(buffer,plant,level) {
   if (n) {
     const r=reader(buffer,level.quads[0])
     const c=[0,1,2].map(()=>r.words(n,true,true)), oct=Array.from({length:6},()=>r.bytes(n))
-    const size=r.bytes(n), width=r.bytes(n), cell=r.bytes(n), tint=r.bytes(n), flex=r.bytes(n), low=r.bytes(n), high=r.bytes(n)
+    const size=r.bytes(n), width=r.bytes(n), cell=r.bytes(n), tint=r.bytes(n), flex=r.bytes(n), low=r.bytes(n), high=r.bytes(n), none=new Set()
+    loose?.reduce((a,b)=>{ none.add(a+b); return a+b },0)
     for (let i=0;i<n;i++) {
       const a=octahedron(oct[0][i],oct[1][i]), m=octahedron(oct[2][i],oct[3][i]), o=octahedron(oct[4][i],oct[5][i])
       const s=[a[1]*m[2]-a[2]*m[1],a[2]*m[0]-a[0]*m[2],a[0]*m[1]-a[1]*m[0]]
-      const h=size[i]/160, w=h*width[i]/80
+      const h=none.has(i) ? 0 : size[i]/160, w=h*width[i]/80
       const face=(m[0]*o[0]+m[1]*o[1]+m[2]*o[2])<0 ? -.40 : .40
       const k=cell[i]&15, half=cell[i]>>4&3, third=cell[i]>>6, e=.004
       const u0=half===2 ? .5 : 0, u1=half===1 ? .5 : 1
@@ -119,6 +126,17 @@ function plantGeometry(buffer,plant,level) {
       leaf[4*j+2]=Math.round(60*clamp(position[3*j+1]/H,0,1)**2)
     }
     for (let i=0;i<wi;i++) index[6*n+i]=base+f[i]
+    // Boughs of the conifers get a mark in the last number: on a lone tree they end where their twigs were cut, not as bare rods.
+    if (loose) for (let i=0,first=0,end=-1;i<=wi;i+=3) {
+      const from=i<wi ? Math.min(f[i],f[i+1],f[i+2]) : wn
+      if (from>end) {
+        let low=Infinity
+        for (let k=first;k<from;k++) low=Math.min(low,position[3*(base+k)+1])
+        if (low>.02*H) for (let k=first;k<from;k++) leaf[4*(base+k)+3]=40
+        first=from
+      }
+      if (i<wi) end=Math.max(end,f[i],f[i+1],f[i+2])
+    }
   }
   const g=new T.BufferGeometry()
   g.setAttribute('position',new T.BufferAttribute(position,3))
@@ -201,53 +219,131 @@ function writeLight(bytes,at,step,first,out,to) {
   out[to+3]=.08+.92*bytes[at]/255
 }
 
+// The library is that of the beaches, also where only the outer map is shown.
+let raw
+const plain=()=>raw??=json('./shore/index.json').catch(error=>{ raw=null; throw error })
+async function library() {
+  const [shore,outer]=await Promise.all([shoreOn ? shoreIndex() : plain(),outerIndex().catch(()=>null)])
+  const url=async file=>{
+    if (!shore.files[file]) throw Error('Not in the shore index: '+file)
+    return './shore/'+file+'?v='+shore.files[file][1]
+  }
+  return {shore:{manifest:shore.woods,url,load:async(file,priority)=>unpack(await url(file),priority)},
+    outer:outer?.woods && {manifest:outer.woods,url:outerUrl,load:outerLoad}}
+}
+
+const forests=new WeakMap()
 export function createShoreWoods(scene,ctx) {
-  const {manifest,mobile,load,url,renderer,state}=ctx
+  let forest=forests.get(scene)
+  if (!forest) forests.set(scene,forest=createForest(scene,ctx))
+  return forest.place(ctx)
+}
+
+function createForest(scene,ctx) {
+  const {mobile,renderer,state}=ctx
   const reach=REACH[mobile ? 'phone' : 'desktop']
   const group=new T.Group()
-  group.name='Shore woods'+(manifest?.name ? ' '+manifest.name : '')
-  let sky=FIRST[state?.light] ? state.light : 'sun', opening, ready=false, skin, resky=false
+  group.name='Woods'
+  let sky=FIRST[state?.light] ? state.light : 'sun', opening, ready=false, skin, resky=false, lib
+  const places=[]
   const eye=new T.Vector3(Infinity,0,0), look=new T.Vector3(), lastLook=new T.Vector3(), cardEye=new T.Vector3(Infinity,0,0), farEye=new T.Vector3(Infinity,0,0)
   // Squares of trees beyond FAR metres, filled again only after a longer walk.
   let beyond=new Set()
-  let lens=0, tuned
+  let lens=0, airy=1, tuned
   // ---- trees
   let n=0, x, y, z, h, r, form, turn, tint, leanX, leanZ, clear, light
-  const bins=new Map()
-  let forms, cells, near=[], casters=[], cards, farCards, sunCards
+  // inner: the wood away from every way, shown only to those who walk into it.
+  const bins=new Map(), inner=new Map()
+  let loose // rows whose root still waits for the exact ground
+  // sorts: what a row is, a form in one colour with a far picture. The last is a heap of brush.
+  let forms, sorts, near=[], casters=[], atlases=[]
   // ---- the ground below
-  let low=[], grids=[], kinds
-  const patches=new Map(), rows={x:[],y:[],z:[],plant:[],scale:[],turn:[],tint:[],tone:[],gx:[],gz:[],light:[]}
+  let low=[], grids=[]
+  const patches=new Map(), rows={x:[],y:[],z:[],plant:[],scale:[],turn:[],tint:[],tone:[],park:[],gx:[],gz:[],light:[]}
   let spare=[]
 
-  function readTrees(buffer) {
-    const view=check(buffer,TREES), m=view.getUint32(4,true), tiles=view.getUint32(8,true), base=n
-    const r_=reader(buffer,16+12*tiles)
-    const ux=r_.words(m), uz=r_.words(m), uy=r_.words(m,true,true), hh=r_.bytes(m), rr=r_.bytes(m), ff=r_.bytes(m), tt=r_.bytes(m), cc=r_.bytes(m), ll=r_.bytes(m), free=r_.bytes(m), li=r_.bytes(COLUMNS*m)
+  // Room for m more rows; gives the number of the first.
+  function grow(m) {
     const more=(a,T_)=>{ const b=new T_(n+m); if (a) b.set(a); return b }
     x=more(x,Float32Array); y=more(y,Float32Array); z=more(z,Float32Array); h=more(h,Float32Array); r=more(r,Float32Array)
     form=more(form,Uint8Array); turn=more(turn,Uint8Array); tint=more(tint,Uint8Array); clear=more(clear,Uint8Array); leanX=more(leanX,Float32Array); leanZ=more(leanZ,Float32Array)
+    loose=more(loose,Uint8Array)
     const all=new Uint8Array(COLUMNS*(n+m))
     if (light) all.set(light)
     light=all
+    return n
+  }
+  function readTrees(buffer,names,taken=null) {
+    const view=check(buffer,TREES), m=view.getUint32(4,true), tiles=view.getUint32(8,true), base=n
+    const r_=reader(buffer,16+12*tiles)
+    const ux=r_.words(m), uz=r_.words(m), uy=r_.words(m,true,true), hh=r_.bytes(m), rr=r_.bytes(m), ff=r_.bytes(m), tt=r_.bytes(m), cc=r_.bytes(m), ll=r_.bytes(m), free=r_.bytes(m), li=r_.bytes(COLUMNS*m)
+    grow(m)
     for (let t=0;t<tiles;t++) {
       const at=16+12*t, i=view.getInt16(at,true)*TILE, j=view.getInt16(at+2,true)*TILE, from=view.getUint32(at+4,true)
       for (let a=from,end=from+view.getUint32(at+8,true);a<end;a++) {
         const k=base+a, lean=(ll[a]>>4)/15*.45, way=(ll[a]&15)/16*2*Math.PI
         x[k]=i+ux[a]*.002; z[k]=j+uz[a]*.002; y[k]=uy[a]*.005
-        h[k]=hh[a]*.25; r[k]=rr[a]*.1; form[k]=ff[a]; turn[k]=tt[a]; tint[k]=cc[a]; clear[k]=free[a]
+        h[k]=hh[a]*.25; r[k]=rr[a]*.1; form[k]=names[ff[a]]; turn[k]=tt[a]; tint[k]=cc[a]; clear[k]=free[a]
         leanX[k]=Math.cos(way)*lean; leanZ[k]=Math.sin(way)*lean
         // light: heights low, middle, top; each sky, day, evening, night, share of the sun at the three times
         for (let c=0;c<13;c++) for (let q=0;q<3;q++) light[COLUMNS*k+13*q+c]=li[(3*c+q)*m+a]
-        const key=Math.floor(x[k]/BIN)*4096+Math.floor(z[k]/BIN)
-        if (!bins.has(key)) bins.set(key,[])
-        bins.get(key).push(k)
+        // The beach was planted before the houses: see outer-clear.js.
+        const there=taken ? taken(x[k],z[k]) : 0
+        if (there<2 || there===2 && h[k]>4.5) plant(k)
       }
     }
     n+=m
   }
+  function plant(k,to=bins) {
+    const key=Math.floor(x[k]/BIN)*4096+Math.floor(z[k]/BIN)
+    if (!to.has(key)) to.set(key,[])
+    to.get(key).push(k)
+  }
+  // Bushes and brush along the edges, and the trees deep in the wood, need no
+  // rows of their own: the grid of the undergrowth says where they stand,
+  // always the same ones. rise and tall: ground and canopy on a coarser grid.
+  function readEdge(buffer,grid,{edge,deep}) {
+    const v=check(buffer,EDGE), w=v.getUint32(4,true), h_=v.getUint32(8,true), step=v.getFloat32(24,true)
+    const r_=reader(buffer,32), rise=r_.words(w*h_,true,true), tall=r_.bytes(w*h_), list=[]
+    const ground=(u,q)=>{
+      const a=clamp((u-grid.x0)/step,0,w-1.001), b=clamp((q-grid.z0)/step,0,h_-1.001), i=Math.floor(a), j=Math.floor(b), p=j*w+i, f=a-i, g=b-j
+      return ((rise[p]*(1-f)+rise[p+1]*f)*(1-g)+(rise[p+w]*(1-f)+rise[p+w+1]*f)*g)*.05
+    }
+    const names=new Map(sorts.map((s,i)=>[s.name.replace(PARK,''),i])), many=mobile ? .45 : 1
+    for (let j=0;j<grid.h;j++) for (let i=0;i<grid.w;i++) {
+      const what=edge[grid.kind[j*grid.w+i]]
+      if (!what) continue
+      const next=seed(i*3+7,j*3+1)
+      for (const [name,often,small,big,wide,wider] of what) for (let c=Math.floor(often*many+next());c>0;c--) {
+        const u=grid.x0+(i+next())*grid.step, q=grid.z0+(j+next())*grid.step, high=small+(big-small)*next()
+        list.push([u,q,high,high*(wide+(wider-wide)*next()),names.get(name),next(),next(),false])
+      }
+    }
+    for (let j=0;j<grid.h-2;j+=3) for (let i=0;i<grid.w-2;i+=3) {
+      const next=seed(i*5+3,j*7+11), a=i+3*next(), b=j+3*next()
+      if (!grid.deep[Math.floor(b)*grid.w+Math.floor(a)] || next()>(mobile ? .4 : .78)) continue
+      const u=grid.x0+a*grid.step, q=grid.z0+b*grid.step, over=tall[Math.round((q-grid.z0)/step)*w+Math.round((u-grid.x0)/step)]*.5
+      if (over<5) continue
+      const high=over*(.60+.45*next()), kinds=deep.find(d=>high<d[0])[1], sort=names.get(kinds[Math.floor(next()*kinds.length)]), f=forms[sorts[sort].form]
+      list.push([u,q,high,f.radius*(.35+.65*high/f.height)*(.9+.25*next()),sort,next(),next(),true])
+    }
+    const m=list.length, base=grow(m)
+    list.forEach(([u,q,high,wide,sort,a,b,far],e)=>{
+      const k=base+e, p=Math.floor((q-grid.z0)/grid.lstep)*grid.lw+Math.floor((u-grid.x0)/grid.lstep), page=grid.lw*grid.lh, open=far ? .16 : grid.light[p]/255
+      x[k]=u; z[k]=q; y[k]=ground(u,q)-.2-.06*Math.min(high,4); h[k]=high; r[k]=wide; form[k]=sort; turn[k]=a*256; tint[k]=70+b*130; loose[k]=1
+      if (far) clear[k]=20+10*b
+      for (let f=0;f<3;f++) {
+        const more=(far ? [0,.25,.8] : [0,.12,.26])[f], at=COLUMNS*k+13*f, up=open+more*(1-open)
+        light[at]=255*up
+        for (let c=1;c<10;c++) light[at+c]=far ? 255*Math.sqrt(up*[0,.16,.19,.09,.10,.11,.05,.02,.025,.015][c]) : grid.light[p+c*page]
+        for (let c=10;c<13;c++) light[at+c]=255*clamp(1.2*up-.14,0,1)
+      }
+      plant(k,far ? inner : bins)
+    })
+    n+=m
+  }
   function writeTree(k,out,at) {
-    const f=forms[form[k]], a=turn[k]/256*2*Math.PI, sx=r[k]/f.radius, sy=h[k]/f.height
+    const f=forms[sorts[form[k]].form], a=turn[k]/256*2*Math.PI, sx=r[k]/f.radius, sy=h[k]/f.height
     out[at]=x[k]; out[at+1]=y[k]; out[at+2]=z[k]; out[at+3]=(k*.61803399)%1
     out[at+4]=Math.cos(a)*sx; out[at+5]=Math.sin(a)*sx; out[at+6]=sy; out[at+7]=tint[k]/255
     out[at+8]=leanX[k]; out[at+9]=leanZ[k]; out[at+10]=1/f.height; out[at+11]=form[k]
@@ -271,7 +367,7 @@ export function createShoreWoods(scene,ctx) {
     g.setIndex(new T.BufferAttribute(m<65536 ? Uint16Array.from(f) : f,1))
     g.computeVertexNormals()
     const mesh=new T.Mesh(g,skin.canopy)
-    mesh.name='Shore woods canopy'
+    mesh.name='Woods canopy'
     mesh.matrixAutoUpdate=false
     mesh.renderOrder=1
     group.add(mesh)
@@ -297,14 +393,19 @@ export function createShoreWoods(scene,ctx) {
       return best
     }
   }
-  function readGrid(buffer,lightBuffer,ways) {
+  function readGrid(buffer,lightBuffer,kinds,ways,taken=null) {
     const v=check(buffer,FLORA), l=check(lightBuffer,LIGHT)
-    grids.push({w:v.getUint32(4,true),h:v.getUint32(8,true),x0:v.getFloat32(16,true),z0:v.getFloat32(20,true),step:v.getFloat32(24,true),
-      ways:ways && readWays(ways),kind:new Uint8Array(buffer,32),lw:l.getUint32(4,true),lh:l.getUint32(8,true),lstep:l.getFloat32(24,true),light:new Uint8Array(lightBuffer,32)})
+    // Bit 7: the deep wood. The page itself mixes thickets and fallen trunks into the floor.
+    const kind=new Uint8Array(buffer,32), deep=kind.map(k=>k>>7)
+    for (let i=0;i<kind.length;i++) kind[i]&=127
+    const grid={kinds,deep,taken,ways:ways && readWays(ways),w:v.getUint32(4,true),h:v.getUint32(8,true),x0:v.getFloat32(16,true),z0:v.getFloat32(20,true),step:v.getFloat32(24,true),
+      kind,lw:l.getUint32(4,true),lh:l.getUint32(8,true),lstep:l.getFloat32(24,true),light:new Uint8Array(lightBuffer,32)}
+    grids.push(grid)
+    return grid
   }
 
-  async function map(files,colour,priority=0) {
-    const file=mobile ? files[1] : files[0], t=await texture(await url(file),priority,true)
+  async function map(url,file,colour,priority=0) {
+    const t=await texture(await url(file),priority,true)
     t.flipY=false
     t.colorSpace=colour ? T.SRGBColorSpace : T.NoColorSpace
     t.anisotropy=Math.min(mobile ? 2 : 4,renderer.capabilities.getMaxAnisotropy())
@@ -312,67 +413,148 @@ export function createShoreWoods(scene,ctx) {
     return t
   }
 
-  async function open() {
-    const {models,textures}=manifest, mats=import(gpuMode ? './gpu-shore-woods.js' : './shore-woods-gl.js')
-    const [library,leaves,pictures,normals,make,...files]=await Promise.all([
-      load(models.file,0),map(textures.leaves,true),map(textures.cards,true),map(textures.normals,false),mats,
-      ...manifest.trees.map(f=>load(f,0))])
-    const later=Promise.all([...manifest.canopies.map(f=>load(f,1)),...manifest.flora.flatMap(f=>[load(f.grid,1),load(f.light,1),f.ways ? load(f.ways,1) : null])])
-    const byName=new Map(models.plants.map(p=>[p.name,p]))
-    // Atlas places of the far pictures, four sides a form.
-    const wide=pictures.image.width, tall=pictures.image.height, full=2048/wide
-    cells=[]
-    forms=manifest.forms.map(name=>{
-      const plant=byName.get(name), c=models.cards[name]
-      for (let k=0;k<4;k++) {
-        const [a,b,w,q]=c.cells[k%c.cells.length]
-        cells.push(new T.Vector4(a/2048,b/1024,w/2048,q/1024))
-      }
-      return {name,plant,sides:c.cells.length,height:plant?.height ?? 1.6,radius:plant?.radius ?? 2.6,half:c.half,low:c.low,top:c.top}
-    })
-    const spans=forms.map(f=>new T.Vector4(f.half,f.low,f.top,f.sides))
-    const sun=scene.children.find(o=>o.isSunLight) ?? scene.children.find(o=>o.isDirectionalLight)
-    skin=make.woodsSkins({leaves,pictures,normals,cells,spans,sun,state,mobile,nightRange:manifest.nightRange ?? 1,size:[wide*full,tall*full]})
-    for (const f of files) readTrees(f)
-    // Depth cameras look at layer 1 as well: whole trees for the shadow only.
-    if (sun?.shadow) for (const c of [sun.shadow.camera,sun.shadow.getCamera?.(0),sun.shadow.getCamera?.(1)]) if (c?.layers.mask) c.layers.enable(1)
-    forms.forEach((f,i)=>{
-      if (!f.plant) return
-      const g=f.plant.levels.map((l,k)=>!mobile||k ? plantGeometry(library,f.plant,l) : null)
-      near[i]=g.map((g_,k)=>g_ && new Batch(group,g_,skin.plant(k),'Shore tree '+f.name+' '+k))
-      if (reach.caster) casters[i]=new Batch(group,g[2],skin.caster,'Shore tree '+f.name+' • sun',{layer:1,cast:true})
-    })
-    const quad=new T.BufferGeometry()
-    quad.setAttribute('position',new T.BufferAttribute(new Float32Array([-1,0,0, 1,0,0, 1,1,0, -1,1,0]),3))
-    quad.setAttribute('normal',new T.BufferAttribute(new Int8Array([0,0,127,0, 0,0,127,0, 0,0,127,0, 0,0,127,0]),4,true))
-    quad.setAttribute('uv',new T.BufferAttribute(new Float32Array([0,1, 1,1, 1,0, 0,0]),2))
-    quad.setIndex([0,1,2,0,2,3])
-    // On a phone the pictures stand close and cut each other along straight
-    // lines in the shadow map: they take the traced share of the sun instead.
-    cards=new Batch(group,quad,skin.card,'Shore trees • distance',{plain:mobile})
-    farCards=new Batch(group,quad,skin.card,'Shore trees • far distance',{plain:mobile})
-    sunCards=new Batch(group,quad,skin.sunCard,'Shore trees • sun',{layer:1,cast:true})
-    kinds=new Map()
-    models.plants.filter(p=>p.set==='low').forEach((p,i)=>{
-      const g=p.levels.map((l,k)=>reach.low[k] && l.triangles ? plantGeometry(library,p,l) : null)
-      low[i]={plant:p,batches:g.map((g_,k)=>g_ && new Batch(group,g_,skin.low(k),'Shore plant '+p.name+' '+k))}
-      p.slot=i
-    })
-    for (const [kind,list] of Object.entries(manifest.kinds)) kinds.set(Number(kind),list.map(([name,...rest])=>[byName.get(name).slot,...rest]))
-    if (!gpuMode) for (const m of new Set([0,1,2].map(skin.plant).concat([0,1,2].map(skin.low),skin.caster,skin.card,skin.sunCard,skin.canopy))) {
-      // The old renderer lights every material it finds in the scene.
+  // Four sides of a far picture in the 2048 x 1024 of its sheet.
+  const sides=cells=>[0,1,2,3].map(k=>{
+    const [a,b,w,q]=cells[k%cells.length]
+    return new T.Vector4(a/2048,b/1024,w/2048,q/1024)
+  })
+  // The last number marks lone trees of streets and gardens, half of it those of the park.
+  const color=v=>new T.Vector4(...(v ?? [1,1,1]).slice(0,3),v ? v[3] ?? 1 : 0)
+  // The old renderer lights every material it finds in the scene.
+  function carry(materials) {
+    if (!gpuMode) for (const m of new Set(materials)) {
       const carrier=new T.Mesh(new T.BufferGeometry(),m)
       carrier.visible=false
       group.add(carrier)
     }
+  }
+  let quad
+  function addAtlas(k,pictures,normals) {
+    const full=2048/pictures.image.width, skins=skin.cards({pictures,normals,size:[pictures.image.width*full,pictures.image.height*full]})
+    // On a phone the pictures stand close and cut each other along straight
+    // lines in the shadow map: they take the traced share of the sun instead.
+    atlases[k]={cards:new Batch(group,quad,skins.card,'Trees • distance '+k,{plain:mobile}),
+      farCards:new Batch(group,quad,skins.card,'Trees • far distance '+k,{plain:mobile}),
+      sunCards:new Batch(group,quad,skins.sunCard,'Trees • sun '+k,{layer:1,cast:true})}
+    carry([skins.card,skins.sunCard])
+  }
+  function addForm(i,buffer,plant) {
+    forms[i].plant=plant
+    const loose=lib.outer?.manifest.loose?.[buffer.byteLength]?.[plant.name]
+    const g=plant.levels.map((l,k)=>!mobile||k ? plantGeometry(buffer,plant,l,loose?.[k]) : null)
+    near[i]=g.map((g_,k)=>g_ && new Batch(group,g_,skin.plant(k),'Tree '+plant.name+' '+k))
+    if (reach.caster) casters[i]=new Batch(group,g[2],skin.caster,'Tree '+plant.name+' • sun',{layer:1,cast:true})
+  }
+
+  async function open() {
+    lib=await library()
+    const {manifest,url,load}=lib.shore, outer=lib.outer?.manifest, pick=files=>files[mobile ? 1 : 0]
+    const {models,textures}=manifest, mats=import(gpuMode ? './gpu-shore-woods.js' : './shore-woods-gl.js')
+    const [buffer,leaves,pictures,normals,make]=await Promise.all([
+      load(models.file,0),map(url,pick(textures.leaves),true),map(url,pick(textures.cards),true),map(url,pick(textures.normals),false),mats])
+    const byName=new Map(models.plants.map(p=>[p.name,p])), forms_=[], sorts_=[]
+    const add=(name,plant,card)=>forms_.push({name,height:plant?.height ?? 1.6,radius:plant?.radius ?? 2.6,card})-1
+    for (const name of manifest.forms) sorts_.push({name,form:add(name,byName.get(name)),card:models.cards[name],atlas:0})
+    const heap=sorts_.pop()
+    if (outer) for (const p of outer.models.plants) add(p.name,p)
+    for (const k of outer?.kindsOfTree ?? []) if (k.leaf) {
+      // The new pictures stay away from a phone: a tree of the beaches in its colour stands for it.
+      const form=forms_.findIndex(f=>f.name===k.form), of=outer.models.plants.find(p=>p.name===k.form)
+      if (mobile) {
+        const other=byName.get(k.phone), c=models.cards[k.phone], sx=of.radius/other.radius, sy=of.height/other.height
+        sorts_.push({...k,form,atlas:0,tone:k.phoneTone,card:{...c,half:c.half*sx,low:c.low*sy,top:c.top*sy}})
+      } else sorts_.push({...k,form,atlas:1,card:outer.models.cards[k.picture]})
+    }
+    // The trees of the beaches as they stand in the park: same shape, own colour.
+    for (const [name,leaf] of Object.entries(outer?.tones ?? {}))
+      sorts_.push({name:PARK+name,form:forms_.findIndex(f=>f.name===name),leaf:[...leaf,.5],tone:leaf,card:models.cards[name],atlas:0})
+    sorts_.push(heap)
+    // Many sorts share a picture. A phone has room for few numbers in a shader.
+    const cards=[...new Set(sorts_.map(s=>s.card.cells))]
+    const sun=scene.children.find(o=>o.isSunLight) ?? scene.children.find(o=>o.isDirectionalLight)
+    skin=make.woodsSkins({leaves,cells:cards.flatMap(sides),spans:sorts_.map(({card:c})=>new T.Vector4(c.half,c.low,c.top,c.cells.length+8*cards.indexOf(c.cells))),
+      leafTones:sorts_.map(s=>color(s.leaf)),barkTones:sorts_.map(s=>color(s.bark)),cardTones:sorts_.map(s=>color(s.tone)),
+      sun,state,mobile,lowTone:outer?.lowTone,nightRange:manifest.nightRange ?? 1,sheet:leaves.image.width*2048/leaves.image.width})
+    forms=forms_
+    sorts=sorts_
+    // Depth cameras look at layer 1 as well: whole trees for the shadow only.
+    if (sun?.shadow) for (const c of [sun.shadow.camera,sun.shadow.getCamera?.(0),sun.shadow.getCamera?.(1)]) if (c?.layers.mask) c.layers.enable(1)
+    quad=new T.BufferGeometry()
+    quad.setAttribute('position',new T.BufferAttribute(new Float32Array([-1,0,0, 1,0,0, 1,1,0, -1,1,0]),3))
+    quad.setAttribute('normal',new T.BufferAttribute(new Int8Array([0,0,127,0, 0,0,127,0, 0,0,127,0, 0,0,127,0]),4,true))
+    quad.setAttribute('uv',new T.BufferAttribute(new Float32Array([0,1, 1,1, 1,0, 0,0]),2))
+    quad.setIndex([0,1,2,0,2,3])
+    forms.forEach((f,i)=>{ if (byName.has(f.name)) addForm(i,buffer,byName.get(f.name)) })
+    addAtlas(0,pictures,normals)
+    models.plants.filter(p=>p.set==='low').forEach((p,i)=>{
+      const g=p.levels.map((l,k)=>reach.low[k] && l.triangles ? plantGeometry(buffer,p,l) : null)
+      low[i]={plant:p,batches:g.map((g_,k)=>g_ && new Batch(group,g_,skin.low(k),'Plant '+p.name+' '+k))}
+    })
+    carry([0,1,2].map(skin.plant).concat([0,1,2].map(skin.low),skin.caster,skin.canopy))
     scene.add(group)
+  }
+  // The street trees come with the outer map only.
+  let streets
+  async function openStreets({manifest,url,load}) {
+    const {models,textures}=manifest
+    const [buffer,pictures,normals]=await Promise.all([load(models.file,0),...mobile ? [] : [map(url,textures.cards,true),map(url,textures.normals,false)]])
+    for (const p of models.plants) addForm(forms.findIndex(f=>f.name===p.name),buffer,p)
+    if (pictures) addAtlas(1,pictures,normals)
+  }
+  // Trunks as posts for the walker, in the form decodeWalk gives.
+  function posts(from,to,trunks) {
+    const thick=sorts.map(s=>trunks[s.name.replace(PARK,'')] ?? 0), ids=[]
+    for (let k=from;k<to;k++) if (thick[form[k]]*h[k]>.05) ids.push(k)
+    const key=k=>Math.floor(x[k]/TILE)*4096+Math.floor(z[k]/TILE)
+    ids.sort((a,b)=>key(a)-key(b))
+    const m=ids.length, line=new Float32Array(6*m), rr=new Float32Array(m), tiles=[]
+    ids.forEach((k,i)=>{
+      line.set([x[k],z[k],y[k]-.3,x[k],z[k],y[k]+3],6*i)
+      rr[i]=Math.min(1.2,thick[form[k]]*h[k])
+      const a=Math.floor(x[k]/TILE), b=Math.floor(z[k]/TILE), last=tiles.at(-1)
+      if (last?.i===a && last.j===b) last.count++
+      else tiles.push({i:a,j:b,first:i,count:1})
+    })
+    return {n:m,tiles,type:new Uint8Array(m),floor:new Uint8Array(m),line,r:rr,h:new Float32Array(m).fill(3)}
+  }
+  // The rows of one place, then its ground when the trees stand.
+  async function settle({manifest,load,url,walk}) {
+    const outer=!!manifest.kindsOfTree
+    await (opening??=open().catch(error=>{ opening=null; throw error }))
+    if (outer) await (streets??=openStreets({manifest,url,load}).catch(error=>{ streets=null; throw error }))
+    const names=(manifest.kindsOfTree?.map(k=>k.name) ?? manifest.forms).map(name=>sorts.findIndex(s=>s.name===(manifest.tones?.[name] ? PARK+name : name)))
+    const [taken,...files]=await Promise.all([outer ? null : clearings(),...[...manifest.trees,...mobile ? [] : manifest.far ?? []].map(f=>load(f,0))])
+    const from=n
+    for (const f of files) readTrees(f,names,taken)
+    if (outer) walk?.add(posts(from,n,manifest.trunks))
     ready=true
-    later.then(all=>{
-      const c=manifest.canopies.length
-      all.slice(0,c).forEach(readCanopy)
-      for (let k=c;k<all.length;k+=3) readGrid(all[k],all[k+1],all[k+2])
+    tuned=null
+    const sheets=outer ? (manifest.canopies ?? []).slice(mobile ? 1 : 0).slice(0,1) : manifest.canopies
+    const flora=outer ? manifest.flora ? [{grid:manifest.flora[0],light:manifest.flora[1],edge:manifest.flora[2]}] : [] : manifest.flora
+    const ground=async()=>{
+      for (const b of await Promise.all(sheets.map(f=>load(f,1)))) readCanopy(b)
+      const kinds=new Map(Object.entries(manifest.kinds ?? lib.shore.manifest.kinds).map(([kind,list])=>[Number(kind),list.map(([name,...rest])=>[low.findIndex(l=>l.plant.name===name),...rest])]))
+      if (manifest.mix) {
+        // Patches of twelve metres: ferns with fallen trunks, ferns, thickets.
+        const lump=(a,b)=>seed(a*7+1,b*13+5)(), ease=t=>t*t*(3-2*t)
+        kinds.mix=(kind,px,pz)=>{
+          if (kind!==1) return kind
+          const a=px/12, b=pz/12, i=Math.floor(a), j=Math.floor(b), f=ease(a-i), g=ease(b-j)
+          const v=(lump(i,j)*(1-f)+lump(i+1,j)*f)*(1-g)+(lump(i,j+1)*(1-f)+lump(i+1,j+1)*f)*g
+          return manifest.mix.find(([to])=>v<to)[1]
+        }
+      }
+      for (const f of flora) {
+        const [a,b,edge,ways]=await Promise.all([load(f.grid,1),load(f.light,1),f.edge && load(f.edge,1),f.ways && load(f.ways,1)]), grid=readGrid(a,b,kinds,ways,taken)
+        if (edge) {
+          const from=n
+          readEdge(edge,grid,manifest)
+          walk?.add(posts(from,n,manifest.trunks))
+        }
+      }
       tuned=null
-    }).catch(error=>console.warn('The woods go on without their ground',error))
+    }
+    ground().catch(error=>console.warn('The woods go on without their ground',error))
   }
 
   // ---- what grows on 16 m of ground, always the same from the same seed
@@ -390,7 +572,7 @@ export function createShoreWoods(scene,ctx) {
     for (const g of grids) {
       const i0=Math.round((px-g.x0)/g.step), j0=Math.round((pz-g.z0)/g.step), m=PATCH/g.step
       for (let j=Math.max(0,j0);j<Math.min(g.h,j0+m);j++) for (let i=Math.max(0,i0);i<Math.min(g.w,i0+m);i++) {
-        const what=kinds.get(g.kind[j*g.w+i])
+        const what=g.kinds.get(g.kinds.mix ? g.kinds.mix(g.kind[j*g.w+i],g.x0+i*g.step,g.z0+j*g.step) : g.kind[j*g.w+i])
         if (!what) continue
         const next=seed(i+Math.round(g.x0),j+Math.round(g.z0))
         // A steep square metre of the map is more than one of the bank.
@@ -407,6 +589,7 @@ export function createShoreWoods(scene,ctx) {
               if (!lie) size=Math.min(size,(room+.42)/(.78*radius))
               if (size<small*.55) continue
             }
+            if (g.taken?.(u,v)) continue
             const ground=ctx.height(u,v)
             if (!Number.isFinite(ground)) continue
             // Low plants spread along the slope, a fallen trunk comes to rest across it.
@@ -417,10 +600,11 @@ export function createShoreWoods(scene,ctx) {
             // On a steep bank a plant stands up and does not lie on it like a paper on a wall.
             const steep=Math.hypot(gx,gz), flat=lie ? 1 : 1-.55*clamp((steep-.35)/.6,0,1)
             const id=spare.length ? spare.pop() : rows.x.length
-            rows.x[id]=u; rows.y[id]=ground-.05*size; rows.z[id]=v; rows.plant[id]=plant; rows.scale[id]=size; rows.turn[id]=a*2*Math.PI; rows.tint[id]=t; rows.tone[id]=tone; rows.gx[id]=gx*flat; rows.gz[id]=gz*flat
+            rows.x[id]=u; rows.y[id]=ground-.05*size; rows.z[id]=v; rows.plant[id]=plant; rows.scale[id]=size; rows.turn[id]=a*2*Math.PI; rows.tint[id]=t; rows.tone[id]=tone; rows.park[id]=g.kinds.mix ? 1 : 0; rows.gx[id]=gx*flat; rows.gz[id]=gz*flat
             const lx=clamp((u-g.x0)/g.lstep-.5,0,g.lw-1.001), lz=clamp((v-g.z0)/g.lstep-.5,0,g.lh-1.001), li=Math.floor(lx), lj=Math.floor(lz), fx=lx-li, fz=lz-lj, k=lj*g.lw+li, page=g.lw*g.lh
             const bytes=rows.light[id] ??= new Uint8Array(10)
-            for (let b=0;b<10;b++) { const p=b*page+k; bytes[b]=(g.light[p]*(1-fx)+g.light[p+1]*fx)*(1-fz)+(g.light[p+g.lw]*(1-fx)+g.light[p+g.lw+1]*fx)*fz }
+            if (!g.light[k]) for (let b=0;b<10;b++) bytes[b]=[44,40,44,28,30,32,20,14,16,12][b] // the deep wood
+            else for (let b=0;b<10;b++) { const p=b*page+k; bytes[b]=(g.light[p]*(1-fx)+g.light[p+1]*fx)*(1-fz)+(g.light[p+g.lw]*(1-fx)+g.light[p+g.lw+1]*fx)*fz }
             list.push(id)
           }
         }
@@ -432,7 +616,7 @@ export function createShoreWoods(scene,ctx) {
     const p=low[rows.plant[id]].plant, s=rows.scale[id], a=rows.turn[id], t=rows.tint[id]
     out[at]=rows.x[id]; out[at+1]=rows.y[id]; out[at+2]=rows.z[id]; out[at+3]=t
     out[at+4]=Math.cos(a)*s; out[at+5]=Math.sin(a)*s; out[at+6]=s*(.88+.24*t); out[at+7]=(rows.tone[id] ?? .32)+.36*((t*7.31)%1)
-    out[at+8]=.12*Math.cos(t*40); out[at+9]=.12*Math.sin(t*40); out[at+10]=1/p.height; out[at+11]=0
+    out[at+8]=.12*Math.cos(t*40); out[at+9]=.12*Math.sin(t*40); out[at+10]=1/p.height; out[at+11]=rows.park[id]
     for (let q=0;q<3;q++) {
       writeLight(rows.light[id],0,1,FIRST[sky],out,at+12+4*q)
     }
@@ -452,18 +636,30 @@ export function createShoreWoods(scene,ctx) {
     const jump=tuned!==key || force
     tuned=key; lens=p0; lastLook.copy(look)
     if (moved) eye.copy(e)
-    const mesh=reach.mesh.map(v=>v*scale), far=mobile ? 760 : distant ? 1600 : 1100
+    const refill=jump || (e.x-cardEye.x)**2+(e.z-cardEye.z)**2>36
+    // Between gardens few trees stand near: a phone can show more of them in full.
+    if (mobile && refill) {
+      let many=0
+      const i=Math.floor(e.x/BIN), j=Math.floor(e.z/BIN)
+      for (let b=i-1;b<=i+1;b++) for (let c=j-1;c<=j+1;c++) for (const k of bins.get(b*4096+c) ?? []) if (h[k]>2.6 && Math.hypot(x[k]-e.x,z[k]-e.z)<42) many++
+      const aim=1+.75*clamp((95-many)/60,0,1)
+      airy=jump ? aim : clamp(aim,airy-.07,airy+.07)
+    }
+    const mesh=reach.mesh.map(v=>v*scale*airy), far=mobile ? 760 : distant ? 1600 : 1100
     skin.reach(mesh,reach.brush,reach.low,far)
     const sin=1/Math.hypot(1,p0), cos=p0*sin
     const edge=(dx,dz)=>Math.abs(dx*look.z-dz*look.x)*cos-(dx*look.x+dz*look.z)*sin
-    const picks=forms.map(()=>[[],[],[]]), dark=forms.map(()=>[]), sunny=[], M=1.6
+    const picks=forms.map(()=>[[],[],[]]), dark=forms.map(()=>[]), sunny=atlases.map(()=>[]), M=1.6
     const limit=Math.max(mesh[2]*1.06+M,reach.shade)
     const b0=Math.floor((e.x-limit)/BIN), b1=Math.floor((e.x+limit)/BIN), c0=Math.floor((e.z-limit)/BIN), c1=Math.floor((e.z+limit)/BIN)
     for (let b=b0;b<=b1;b++) for (let c=c0;c<=c1;c++) {
-      const bin=bins.get(b*4096+c)
-      if (!bin) continue
-      for (const k of bin) {
-        const dx=x[k]-e.x, dz=z[k]-e.z, d=Math.hypot(dx,dz), f=form[k], side=edge(dx,dz)-r[k]
+      for (const bin of [bins.get(b*4096+c),inner.get(b*4096+c)]) if (bin) for (const k of bin) {
+        const dx=x[k]-e.x, dz=z[k]-e.z, d=Math.hypot(dx,dz), sort=sorts[form[k]], f=sort.form, side=edge(dx,dz)-r[k]
+        if (loose[k] && d<mesh[1]) {
+          // The grid is coarse. Whoever comes close finds the root in the ground.
+          const ground=ctx.height(x[k],z[k])
+          if (Number.isFinite(ground)) { y[k]=ground-.12; loose[k]=0 }
+        }
         if (near[f] && d<mesh[2]*1.06+M && (d<15 || side<2+.15*d)) {
           const [a0,a1]=mesh
           if (a0 && d<a0*1.03+M) picks[f][0].push(k)
@@ -471,7 +667,7 @@ export function createShoreWoods(scene,ctx) {
           if (d>a1*.90-M) picks[f][2].push(k)
         }
         if (casters[f] && d<reach.caster) { if (d<34 || side<16) dark[f].push(k) }
-        else if (d<reach.shade && (d<70 || side<34)) sunny.push(k)
+        else if (d<reach.shade && (d<70 || side<34)) sunny[sort.atlas].push(k)
       }
     }
     let cast=false
@@ -479,8 +675,8 @@ export function createShoreWoods(scene,ctx) {
       near[f]?.forEach((batch,k)=>batch?.fill(picks[f][k],writeTree,force))
       if (casters[f]?.fill(dark[f],writeTree,force)) cast=true
     })
-    sunCards.fill(sunny,writeTree,force)
-    if (jump || (e.x-cardEye.x)**2+(e.z-cardEye.z)**2>36) {
+    atlases.forEach((a,i)=>a.sunCards.fill(sunny[i],writeTree,force))
+    if (refill) {
       cardEye.copy(e)
       const again=jump || (e.x-farEye.x)**2+(e.z-farEye.z)**2>AGAIN**2
       if (again) { farEye.copy(e); beyond=new Set() }
@@ -491,15 +687,22 @@ export function createShoreWoods(scene,ctx) {
         if (again && d>FAR+AGAIN) beyond.add(q)
         if (d<far+BIN) order.push([d,bin,beyond.has(q)])
       }
-      order.sort((a,b)=>a[0]-b[0])
-      const list=[], rest=[], brush=reach.brush[0]-7.5, first=mesh[2]*.90-7.5
-      for (const [d,bin,behind] of order) if (behind) again && rest.push(...bin)
-      else for (const k of bin) {
-        const from=near[form[k]] ? first : brush
-        if (d>from+BIN || Math.hypot(x[k]-e.x,z[k]-e.z)>from) list.push(k)
+      const i0=Math.floor((e.x-INNER)/BIN), j0=Math.floor((e.z-INNER)/BIN), more=Math.ceil(2*INNER/BIN)
+      for (let i=i0;i<=i0+more;i++) for (let j=j0;j<=j0+more;j++) {
+        const bin=inner.get(i*4096+j), d=Math.hypot((i+.5)*BIN-e.x,(j+.5)*BIN-e.z)
+        if (bin && d<INNER*(mobile ? .5 : 1)) order.push([d,bin,false])
       }
-      cards.fill(list,writeTree,force)
-      if (again) farCards.fill(rest,writeTree,force)
+      order.sort((a,b)=>a[0]-b[0])
+      const list=atlases.map(()=>[]), rest=atlases.map(()=>[]), brush=reach.brush[0]-7.5, first=mesh[2]*.90-7.5
+      for (const [d,bin,behind] of order) if (behind) { if (again) for (const k of bin) rest[sorts[form[k]].atlas].push(k) }
+      else for (const k of bin) {
+        const sort=sorts[form[k]], from=near[sort.form] ? first : brush
+        if (d>from+BIN || Math.hypot(x[k]-e.x,z[k]-e.z)>from) list[sort.atlas].push(k)
+      }
+      atlases.forEach((a,i)=>{
+        a.cards.fill(list[i],writeTree,force)
+        if (again) a.farCards.fill(rest[i],writeTree,force)
+      })
     }
     ground(e,edge,force)
     return cast
@@ -508,7 +711,7 @@ export function createShoreWoods(scene,ctx) {
   // coarse one has to be planted again.
   const feet=(a,b)=>[[3,3],[13,5],[8,8],[4,12],[12,13]].map(([u,v])=>ctx.height(a*PATCH+u,b*PATCH+v) ?? -99)
   let felt=0
-  function settle(now) {
+  function replant(now) {
     if (now-felt<400) return
     felt=now
     for (const [key,square] of patches) {
@@ -556,32 +759,42 @@ export function createShoreWoods(scene,ctx) {
     low.forEach((p,i)=>p.batches.forEach((batch,k)=>batch?.fill(picks[i][k],writeLow,force)))
   }
 
-  return {
-    group,
-    async update() {
-      if (!manifest) return
-      opening??=open().catch(error=>{ opening=null; throw error })
-      await opening
-    },
-    stream(camera,distant) {
-      if (!ready) return false
-      skin.tick?.(performance.now()*.001)
-      settle(performance.now())
-      const force=resky
-      resky=false
-      return choose(camera,distant,force)
-    },
-    setSky(key) {
-      if (!FIRST[key] || key===sky) return
-      sky=key
-      resky=true
-    },
-    // For tests: what is drawn now.
-    count() {
-      const all=[...near.flat(),...low.flatMap(p=>p.batches),cards,farCards].filter(b=>b?.count), dark=[...casters,sunCards].filter(b=>b?.count)
-      const sum=list=>list.reduce((s,b)=>s+b.count*b.triangles,0)
-      return {rows:n,draws:all.length+1,triangles:sum(all),shadowDraws:dark.length,shadowTriangles:sum(dark),cards:cards?.count+farCards?.count,sunCards:sunCards?.count,plants:rows.x.length-spare.length,
-        batches:all.map(b=>[b.name,b.count,Math.round(b.count*b.triangles)])}
-    },
+  function stream(camera,distant) {
+    const now=performance.now()
+    if (!ready) return false
+    skin.tick?.(now*.001)
+    replant(now)
+    const force=resky
+    resky=false
+    return choose(camera,distant,force)
   }
+  function count() {
+    const all=[...near.flat(),...low.flatMap(p=>p.batches),...atlases.flatMap(a=>[a.cards,a.farCards])].filter(b=>b?.count), dark=[...casters,...atlases.map(a=>a.sunCards)].filter(b=>b?.count)
+    const sum=list=>list.reduce((s,b)=>s+b.count*b.triangles,0), total=key=>atlases.reduce((s,a)=>s+a[key].count,0)
+    return {rows:n,draws:all.length+group.children.filter(o=>o.name==='Woods canopy').length,triangles:sum(all),shadowDraws:dark.length,shadowTriangles:sum(dark),cards:total('cards')+total('farCards'),sunCards:total('sunCards'),plants:rows.x.length-spare.length,
+      batches:all.map(b=>[b.name,b.count,Math.round(b.count*b.triangles)])}
+  }
+
+  // One part of the forest for one part of the page. The first place chooses
+  // for all of them once per frame.
+  return {place(ctx) {
+    const {manifest}=ctx, me={live:false}
+    let settling
+    places.push(me)
+    return {
+      group,count,
+      async update() {
+        if (!manifest) return
+        settling??=settle(ctx).catch(error=>{ settling=null; throw error })
+        me.live=true
+        await settling
+      },
+      stream:(camera,distant)=>places.find(p=>p.live)===me && stream(camera,distant),
+      setSky(key) {
+        if (!FIRST[key] || key===sky) return
+        sky=key
+        resky=true
+      },
+    }
+  }}
 }

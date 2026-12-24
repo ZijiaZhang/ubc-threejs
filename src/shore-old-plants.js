@@ -1,5 +1,6 @@
-// Plants the campus had on the shore before it was shaped. The woods replace
-// some of them and the others stand on the new ground (woods/old.bin).
+// Plants the campus had on the shore and on the outer map before those were
+// made. The woods replace some and the others stand on the new ground (woods/old.bin).
+import { outerIndex, outerLoad, outerOn } from './outer-files.js'
 import { shoreIndex, shoreLoad, shoreOn } from './shore-files.js'
 
 const OLD=0x314f4853, AWAY=1e6
@@ -8,12 +9,13 @@ const OLD=0x314f4853, AWAY=1e6
 // numbers it returned, first the row where a compact table begins.
 export async function oldPlants() {
   const none=()=>{}
-  if (!shoreOn) return none
+  if (!shoreOn && !outerOn) return none
   try {
-    const files=(await shoreIndex())?.woods?.old
-    if (!files?.length) return none
+    const list=async(index,load)=>Promise.all(((await index())?.woods?.old ?? []).map(f=>load(f,0)))
+    const lists=(await Promise.all([list(shoreIndex,shoreLoad),list(outerIndex,outerLoad)])).flat()
+    if (!lists.length) return none
     const change=new Map()
-    for (const buffer of await Promise.all(files.map(f=>shoreLoad(f,0)))) {
+    for (const buffer of lists) {
       const view=new DataView(buffer), n=view.getUint32(4,true), b=new Uint8Array(buffer,16)
       if (view.getUint32(0,true)!==OLD) throw Error('Not a list of old plants')
       for (let i=0,id=0;i<n;i++) {

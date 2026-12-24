@@ -42,8 +42,9 @@ function materialFor(source) {
 // Add the shadowed back-light and wax lobe of leaf-light.js to Lambert.
 // Pigment alpha in the flower beds specifies transmission, not coverage.
 class LeafLight extends T.PhongLightingModel {
-  constructor(sky,thickness,pass) {
+  constructor(sky,thickness,pass,gloss) {
     super(false)
+    this.gloss = gloss
     this.sky = sky
     this.thickness = thickness
     this.pass = pass
@@ -72,7 +73,8 @@ class LeafLight extends T.PhongLightingModel {
     const smith=z=>a2.add(a2.oneMinus().mul(z.mul(z))).sqrt()
     const G=float(.5).div(front.mul(smith(nv)).add(nv.mul(smith(front))).max(.0001))
     const F=vh.oneMinus().pow(5).mul(.973).add(.027)
-    const wax=D.mul(G).mul(F).mul(front).mul(smoothstep(0,.18,nv))
+    let wax=D.mul(G).mul(F).mul(front).mul(smoothstep(0,.18,nv))
+    if (this.gloss) wax=wax.min(this.gloss)
     const reflected=diffuseColor.rgb.mul(front).mul(.973)
     reflectedLight.directDiffuse.addAssign(reflected.add(through).add(wax).mul(lightColor).mul(1/Math.PI))
   }
@@ -199,14 +201,14 @@ function street(m,source,isCard) {
   const sway=gust.add(flicker.mul(.38)).mul(smoothstep(0,4,p.y))
   m.positionNode=pose(p.add(vec3(.018,0,.008).mul(sway)))
   m.castShadowPositionNode=pose(p)
-  const {kind,width,height}=foliage
+  const {kind,width,height,wax}=foliage
   let sky=float(kind==='tree' ? 1.7 : 1.34).mul(.64)
   if (width>0 && height>0) {
     const openness=p.y.div(height).add(p.xz.dot(p.xz).mul(1.65/(width*width)))
     sky=sky.mul(mix(.58,1.06,smoothstep(.45,1,openness)))
   }
   const gain=varying(sky)
-  m.setupLightingModel=()=>new LeafLight(gain)
+  m.setupLightingModel=()=>new LeafLight(gain,null,null,wax)
 }
 
 function bed(m,source) {
