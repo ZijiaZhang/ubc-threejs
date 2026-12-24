@@ -4,6 +4,8 @@ import { outerIndex, outerLoad, outerOn } from './outer-files.js'
 import { shoreIndex, shoreLoad, shoreOn } from './shore-files.js'
 
 const OLD=0x314f4853, AWAY=1e6
+// The campus trees wait for this list. A lost answer must not hold up the start.
+const PATIENCE=30000
 
 // A function (ids, roots, first) to call after restoreRows. ids are the row
 // numbers it returned, first the row where a compact table begins.
@@ -12,7 +14,7 @@ export async function oldPlants() {
   if (!shoreOn && !outerOn) return none
   try {
     const list=async(index,load)=>Promise.all(((await index())?.woods?.old ?? []).map(f=>load(f,0)))
-    const lists=(await Promise.all([list(shoreIndex,shoreLoad),list(outerIndex,outerLoad)])).flat()
+    const lists=(await Promise.race([Promise.all([list(shoreIndex,shoreLoad),list(outerIndex,outerLoad)]),new Promise((_,no)=>setTimeout(()=>no(Error('No answer in time')),PATIENCE))])).flat()
     if (!lists.length) return none
     const change=new Map()
     for (const buffer of lists) {

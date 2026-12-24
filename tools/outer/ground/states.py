@@ -42,6 +42,8 @@ def main():
     edge=np.minimum(d['homes'],d['village']); on=1-np.clip((edge-26)/18,0,1)
     from roads import lines, MALL
     road=shapely.STRtree([shapely.LineString(l.p) for l in lines().values()]); far=road.query_nearest(pts,return_distance=True,all_matches=False)[1].reshape(H,W); on=np.maximum(on,1-np.clip((far-17)/9,0,1))>.5
+    # the lawns of the campus across the Mall stay as they were, with their blades
+    other=shapely.STRtree([shapely.LineString(l.p) for n,l in lines().items() if n!=MALL]); across=(lines()[MALL].near(P[:,0],P[:,1])[1].reshape(H,W)<-3)&(Z>-640)&(Z<-150)&(other.query_nearest(pts,return_distance=True,all_matches=False)[1].reshape(H,W)>23)&(edge>30); on&=~across; print('campus side of the Mall %.2f ha'%(across.sum()*step*step/1e4))
     # a lawn that is ours in part is ours up to the next road or path, so that no seam runs through the grass
     from terrain import paved
     known=(X>4)&(X<1296)&(Z>-1416)&(Z<416); hard=np.zeros((H,W),bool); hard[known]=paved(X[known],Z[known],2.1); lab,n=nd.label(known&~hard); size=np.bincount(lab.ravel(),minlength=n+1); ours=np.bincount(lab.ravel(),on.ravel(),minlength=n+1)
@@ -73,7 +75,11 @@ def main():
     t=shapely.STRtree([shapely.LineString(np.reshape(l,(-1,2))) for l in verges(('chancellor','university'))]); q=t.query_nearest(pts,return_distance=True,all_matches=False)[1].reshape(H,W); q=np.clip((24-q)/6,0,1)*(X>868); mow=np.random.default_rng(4).random((H,W)); mow=.60+.16*nd.gaussian_filter(mow,1.2)
     green=np.where(q>0,mow*q,green); litter=np.where(q>0,0,litter); wear=np.where(q>0,.11*q,wear); on=np.maximum(on,q>0)
     from roads import pale
-    q=shapely.distance(shapely.intersection(pale(),shapely.box(430,-930,1300,90)),pts).reshape(H,W)<6.5; green=np.where(q,.64,green); litter=np.where(q,0,litter); wear=np.where(q,.11,wear); on=np.maximum(on,q)
+    from terrain import ground as page
+    q=shapely.distance(shapely.intersection(pale(),shapely.box(430,-930,1300,90)),pts).reshape(H,W); beside=(q>=6.5)&(q<16); q=q<6.5
+    for a in(-3.6,0,3.6):      # and their asphalt at the mouths of side roads, as far as a cell reaches: litter beside it would leave a dark wedge
+        for b in(-3.6,0,3.6): x_,z_=X[beside]+a,Z[beside]+b; q[beside]|=(page(x_,z_,True)[1]==11)&shapely.contains(plan['asphalt'],shapely.points(x_,z_))
+    green=np.where(q,.64,green); litter=np.where(q,0,litter); wear=np.where(q,.11,wear); on=np.maximum(on,q)
     # the road along the beaches is as grey; west of the homes it turns dark like the campus over 60 m
     from roads import big, SHORE
     l=big('shore')[0]; q=shapely.distance(shapely.LineString(l),pts).reshape(H,W)<SHORE; g=.64*ease(620,690,X); q&=g>.03; green=np.where(q,np.maximum(g,.12),green); litter=np.where(q,0,litter); wear=np.where(q,.11,wear); on=np.maximum(on,q)

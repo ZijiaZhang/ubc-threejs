@@ -155,5 +155,5 @@ export function mobilePost(renderer,scene,camera,sun,floating) {
     }
     quad.render(renderer)
   }
-  return {configure,draw,reset,temporal:()=>!!history}
+  return {configure,draw,reset,temporal:()=>!!history,toScreen:()=>!target}
 }

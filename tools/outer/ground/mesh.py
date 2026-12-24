@@ -67,14 +67,43 @@ def triangles(parts,cells):
     return c
 def weld(c):
     q=np.round(c.reshape(-1,2)*1000).astype(np.int64); u,i,k=np.unique(q,axis=0,return_index=True,return_inverse=True); return u/1000.,k.reshape(-1,3)
+def net(pieces):
+    """plan triangles of several pieces at once, each a pair (parts, cells) and none over another: corners on a common edge
+    belong to both sides of it, so one height for every corner leaves no step between two streets. (n,3,2) and the piece of each"""
+    own=[]; of=[]
+    for k,(parts,cells) in enumerate(pieces):
+        parts=np.array([p if p.is_valid else p.buffer(0) for g in parts for p in polys(g,1e-3)],object)
+        if not len(parts): continue
+        if cells: c=np.array([c if c.is_valid else c.buffer(0) for c in cells],object); i,j=STRtree(c).query(parts,predicate='intersects'); parts=np.array([p for q in shapely.intersection(parts[i],c[j]) for p in polys(q,1e-3)],object)
+        own.append(parts); of.append(np.full(len(parts),k))
+    if not own: return np.zeros((0,3,2)),np.zeros(0,int)
+    own=np.concatenate(own); of=np.concatenate(of); faces=np.array(polys(shapely.polygonize([shapely.union_all(shapely.boundary(own),grid_size=.002)]),1e-4),object)
+    i,j=STRtree(own).query(shapely.point_on_surface(faces),predicate='intersects'); first=np.full(len(faces),len(own)); np.minimum.at(first,i,j); m=first<len(own); faces,of=faces[m],of[first[m]]
+    q=shapely.constrained_delaunay_triangles(faces); n=shapely.get_num_geometries(q); c=shapely.get_coordinates(shapely.get_parts(q)).reshape(-1,4,2)[:,:3]; of=np.repeat(of,n)
+    a=(c[:,1,0]-c[:,0,0])*(c[:,2,1]-c[:,0,1])-(c[:,1,1]-c[:,0,1])*(c[:,2,0]-c[:,0,0]); c[a>0]=c[a>0][:,::-1]; m=np.abs(a)>2e-5; return c[m],of[m]
+def along(l,p):
+    "metres along a line and signed offset; beyond its ends it goes straight on, or slabs and cracks would be drawn out of one point"
+    p=np.asarray(p,float); q,f=l.near(p[:,0],p[:,1])
+    for m,e,t,last in((q<1e-6,l.p[0],-l.t[0],False),(q>l.length-1e-6,l.p[-1],l.t[-1],True)):
+        v=p-e; s=v@t; m=m&(s>0); r=t if last else -t; q=np.where(m,q+(s if last else -s),q); f=np.where(m,r[0]*v[:,1]-r[1]*v[:,0],f)
+    return np.stack([q,f],1)
 BARY=np.array([[1/3,1/3,1/3],[.5,.5,0],[0,.5,.5],[.5,0,.5],[.7,.15,.15],[.15,.7,.15],[.15,.15,.7]])
-def clear(F,p,y,t,gap,low=False):
+FINE=np.concatenate([BARY,np.array([[i,j,7-i-j] for i in range(8) for j in range(8-i)])/7.])
+def clear(F,p,y,t,gap,low=False,at=BARY):
     "lift corners until no face dips under the page's ground"
-    q=np.einsum('ij,tjk->tik',BARY,p[t]); g=F.T(q[...,0].ravel(),q[...,1].ravel(),low).reshape(q.shape[:2])+gap; big=np.max(np.abs(p[t]-p[t].mean(1,keepdims=True)),(1,2))>.12
-    for _ in range(4):
-        lack=(g-np.einsum('ij,tj->ti',BARY,y[t])).max(1); lack[~big]=0; m=lack>.001
+    q=np.einsum('ij,tjk->tik',at,p[t]); g=F.T(q[...,0].ravel(),q[...,1].ravel(),low).reshape(q.shape[:2])+gap; big=np.max(np.abs(p[t]-p[t].mean(1,keepdims=True)),(1,2))>.12
+    for _ in range(4 if at is BARY else 7):
+        lack=(g-np.einsum('ij,tj->ti',at,y[t])).max(1); lack[~big]=0; m=lack>.001
         if not m.any(): break
         up=np.zeros(len(y)); np.maximum.at(up,t[m].ravel(),np.repeat(lack[m],3)); y=y+up
+    return y
+def even(p,y,r=.4,slope=.6):
+    "corners close to each other keep nearly one height: no little walls across a drive or walk"
+    from scipy.spatial import cKDTree
+    k=cKDTree(p).query_pairs(r,output_type='ndarray')
+    if not len(k): return y
+    d=np.hypot(*(p[k[:,0]]-p[k[:,1]]).T)*slope; y=y.copy()
+    for _ in range(6): a,b=y[k[:,0]],y[k[:,1]]; np.maximum.at(y,k[:,0],b-d); np.maximum.at(y,k[:,1],a-d)
     return y
 def normals(p,y,t):
     v=np.stack([p[:,0],y,p[:,1]],1); a,b,c=v[t[:,0]],v[t[:,1]],v[t[:,2]]; f=np.cross(b-a,c-a); f[f[:,1]<0]*=-1; n=np.zeros_like(v)
@@ -139,7 +168,7 @@ def build(plan,F,near=True,area=None):
     def surface(parts,cells,kind,height,gap,way,edge=None,lift=0.,state=None,sunk=None):
         c=triangles(parts,cells)
         if not len(c): return
-        p,t=weld(c); y=height(p[:,0],p[:,1])+lift; y=clear(F,p,y,t,gap,kind==30) if gap is not None else y; v,n=normals(p,y,t)
+        p,t=weld(c); y=height(p[:,0],p[:,1])+lift; y=clear(F,p,y,t,gap,kind==30,BARY if kind==5 else FINE) if gap is not None else y; y=even(p,y) if kind!=5 else y; v,n=normals(p,y,t)
         if sunk: k=sunk(p); v[k,1]=np.minimum(y[k],F.T(p[k,0],p[k,1])-.05)          # the rim goes into the ground of the page, no sheet of grass in the air
         o.add(v,n,kind,edge(p) if edge else np.zeros(len(p)),way(p),t,(state(p) if callable(state) else state) if state is not None else (.5,.3,.3))
     # ---- roads: greyed with age, as dark as the campus where its own asphalt goes on
@@ -149,31 +178,46 @@ def build(plan,F,near=True,area=None):
     inner=plan['carriage'].buffer(-.55).simplify(.05)                           # the gutter keeps its width where the road changes its own
     old=.92; age=lambda p: (young(p)*ease(.3,13,shapely.distance(seam,shapely.points(p))) if not seam.is_empty else young(p),.45,.30)
     curbed=lambda p: (young(p)*ease(.3,13,shapely.distance(seam,shapely.points(p))),.45,.62)          # over .5: a gutter of concrete beside the curb
-    done=None
+    done=None; pieces=[]; looks=[]
     for name,l in F.L.items():
         if name==MALL: continue
-        old=OLD.get(name,.92); S=plan['streets'][name]; mine=clip(l_band(l,S['h']+.6).intersection(plan['mine']))
+        S=plan['streets'][name]; mine=clip(l_band(l,S['h']+.6).intersection(plan['mine']))
         if done is not None: mine=mine.difference(done)
-        done=l_band(l,S['h']+.6).buffer(-.02) if done is None else done.union(l_band(l,S['h']+.6).buffer(-.02))
+        done=l_band(l,S['h']+.6) if done is None else done.union(l_band(l,S['h']+.6))
         if mine.is_empty: continue
         rim=[inner if name in VILLAGE else l_band(l,S['h']-.55),l_band(l,1.6)] if near else [LineString(l.p).simplify(.06).buffer(40,single_sided=True)]; parts=[mine]      # from afar only the crown
         for r in rim: last=parts.pop(); parts+= [last.difference(r),last.intersection(r)]
-        road_edge=lambda p: 1-ease(.03,.5,shapely.distance(curbset,shapely.points(p)))
-        surface(parts,bands(l,step*1.34*(1.7 if name in VILLAGE else 1.),S['h']+4) if near else fitted(l,F,step*1.6*(1.7 if name in VILLAGE else 1.),S['h']+4,S['h']),30,F.road,.008,lambda p,l=l: np.stack(l.near(p[:,0],p[:,1]),1),road_edge if near else None,0.,curbed if name in VILLAGE else age)
-    old=.9; rest=clip(plan['mine'].difference(done.buffer(-.03)).difference(l_band(F.L[MALL],1.1)))
-    def nearest(p): k,q,of,_,_=F.streets(p[:,0],p[:,1]); return np.stack([q,of],1)
-    surface([rest],grid(rest,step if near else 5.5) if not rest.is_empty else [],30,F.road,.008,nearest,(lambda p: 1-ease(.03,.5,shapely.distance(curbset,shapely.points(p)))) if near else None,0.,age); o=hems(o); log('road',o.count)
+        pieces.append((parts,bands(l,step*1.34*(1.7 if name in VILLAGE else 1.),S['h']+4) if near else fitted(l,F,step*1.6*(1.7 if name in VILLAGE else 1.),S['h']+4,S['h'])))
+        looks.append((lambda p,l=l: along(l,p),OLD.get(name,.92),curbed if name in VILLAGE else age))
+    rest=clip(plan['mine'].difference(done).difference(l_band(F.L[MALL],1.1)))
+    for g in polys(rest,1e-3):      # every corner keeps to one street
+        k=F.streets(*np.array([shapely.point_on_surface(g).coords[0]]).T)[0][0]; pieces.append(([g],grid(g,step if near else 5.5))); looks.append((lambda p,l=F.L[F.names[k]]: along(l,p),.9,age))
+    c,of=net(pieces)
+    if len(c):
+        p,t=weld(c); y=clear(F,p,F.road(p[:,0],p[:,1]),t,.008,True,FINE); v,n=normals(p,y,t); edge=1-ease(.03,.5,shapely.distance(curbset,shapely.points(p))) if near else np.zeros(len(p))
+        for k,(way,old,look) in enumerate(looks):
+            u,q=np.unique(t[of==k],return_inverse=True)
+            if len(u): o.add(v[u],n[u],30,edge[u],way(p[u]),q.reshape(-1,3),look(p[u]))
+    o=hems(o); log('road',o.count)
     # ---- curbs
+    free=[tuple(np.round(c[i],2)) for c in curbs for i in(0,-1)]
     for j,c in enumerate(curbs):
         if not ok(LineString(c)): continue
-        q=resample(c,2.4 if near else 8.,None if near else .12); out,miter,L=direction(q); s_=np.concatenate([[0],np.cumsum(L)])+round(200*dice(j,'curb'))/8
+        q=resample(c,2.4 if near else 8.,None if near else .12)
+        if not LineString(c).is_closed:
+            for _ in(0,1):      # a corner 1.1 m from either end, where it begins to go down
+                d=np.hypot(*(q[1]-q[0])); q=np.vstack([q[:1],q[:1]+(q[1]-q[0])*1.1/d,q[1:]]) if d>1.5 else q; q=q[::-1]
+        out,miter,L=direction(q); s_=np.concatenate([[0],np.cumsum(L)])+round(200*dice(j,'curb'))/8
         e=q+out*.15*miter[:,None]; low=q-out*.03; R=F.road(low[:,0],low[:,1]); inside=shapely.distance(plan['carriage'],shapely.points(q))
         A=np.where(inside<.02,R,F.apron(q[:,0],q[:,1])); top=np.maximum(F.verge(e[:,0],e[:,1]),A+.006)
+        for i,on in((0,1),(-1,-1)):
+            if LineString(c).is_closed or free.count(tuple(np.round(q[i],2)))>1: continue
+            top=np.minimum(top,A+.012+(top-A)*ease(0,1.1,np.hypot(*(q-q[i]).T)))
         top=np.where(inside<.02,np.minimum(top,np.maximum(R+.16,F.T(e[:,0],e[:,1])+.01)),top); o.runs.append(np.c_[q,A,top,s_]); o.count[31]=o.count.get(31,0)+2*(len(q)-1)*(len(PRO[near])-1)
     log('curbs',o.count)
     # the gutter of the Mall is cast concrete, its curb and road are not the village's
     l=F.L[MALL]; g=clip(l_band(l,1.).difference(l_band(l,.52)).intersection(LineString(l.p).buffer(3.,single_sided=True)))
-    if not g.is_empty: surface([g],bands(l,2.9 if near else 9.,3),38,F.T,.012,lambda p,l=l: np.stack(l.near(p[:,0],p[:,1]),1),None,.015,(.55,.22,.20))
+    if not g.is_empty: surface([g],bands(l,2.9 if near else 9.,3),38,F.T,.012,lambda p,l=l: along(l,p),None,.015,(.55,.22,.20))
     # beside the page's own walks, which lie lower than ours, grass and new pieces of walk come down to them
     pave=plan['paving']; shapely.prepare(pave)
     def bank(x,z): V=F.verge(x,z); T=F.T(x,z)+.02; return np.where(V>T,T+(V-T)*ease(.05,1.7,shapely.distance(pave,shapely.points(x,z))),V)
@@ -183,13 +227,13 @@ def build(plan,F,near=True,area=None):
         g=clip(w['poly'])
         if g.is_empty: continue
         l=F.L[w['street']] if w['street'] else Line(w['line']); inn=g.buffer(-.2,join_style='mitre') if near else None; parts=[g] if inn is None or inn.is_empty else [g.difference(inn),inn]; b=w['poly'].boundary
-        surface(parts,bands(l,step,16) if w['street'] else parted(g,bands(l,step*1.6 if w['b']>1 else .5 if near else 2.,3.6)),KIND[w['mat']],F.verge if w['b']>1 else (lambda x,z: np.maximum(bank(x,z),F.T(x,z)+.035)),.02,lambda p,l=l,w=w:(lambda q,f:np.stack([q,np.abs(f)-w['a']],1))(*l.near(p[:,0],p[:,1])),(lambda p,b=b:(shapely.distance(b,shapely.points(p))<.02).astype(float)) if near else None,.014,(.25+.5*dice(w['street'] or w['n'],w['side'],'tone') if w['mat'] not in('bark','dirt') else .8,.45,.25+.3*dice(w['street'] or w['n'],w['side'],'moss')))
+        surface(parts,bands(l,step,16) if w['street'] else parted(g,bands(l,step*1.6 if w['b']>1 else .5 if near else 2.,3.6)),KIND[w['mat']],F.verge if w['b']>1 else (lambda x,z: np.maximum(bank(x,z),F.T(x,z)+.035)),.02,lambda p,l=l,w=w:(lambda v:np.stack([v[:,0],np.abs(v[:,1])-w['a'] if w['street'] else v[:,1]],1))(along(l,p)),(lambda p,b=b:(shapely.distance(b,shapely.points(p))<.02).astype(float)) if near else None,.014,(.25+.5*dice(w['street'] or w['n'],w['side'],'tone') if w['mat'] not in('bark','dirt') else .8,.45,.25+.3*dice(w['street'] or w['n'],w['side'],'moss')))
     o.walking=False; log('walks',o.count)
     for i,w in enumerate(plan['plazas']):
         g=clip(w['poly'])
         if g.is_empty or (w['mat']=='bark' and not near): continue
         b=g.boundary; h=F.verge if w['raised'] else (lambda x,z: F.T(x,z)+.022)
-        surface([g],grid(g,(4. if w['raised'] or w['mat']!='concrete' else 1.6) if near else 11.),KIND['paver' if w['mat']=='tar' else w['mat']],h,.02,(lambda p,l=F.L[w['street']] if w['street'] else None: np.stack(l.near(p[:,0],p[:,1]),1) if l else np.zeros((len(p),2)) if w['mat']=='bark' else (p-[1245,160])@np.array([[.473,-.882],[.882,.473]]) if w['mat']=='paver' else (p-[600,60])@np.array([[.9455,.3256],[-.3256,.9455]])),(lambda p,b=b:(shapely.distance(b,shapely.points(p))<.02).astype(float)*.6) if near else None,.014,dict(brick=(.62,.12,.22),concrete=(.55,.12,.12),tar=(.16,.16,.38),paver=(0.,.10,.14),bark=(.2,.8,.4))[w['mat']])
+        surface([g],grid(g,(4. if w['raised'] or w['mat']!='concrete' else 1.6) if near else 11.),KIND['paver' if w['mat']=='tar' else w['mat']],h,.02,(lambda p,l=F.L[w['street']] if w['street'] else None: along(l,p) if l else np.zeros((len(p),2)) if w['mat']=='bark' else (p-[1245,160])@np.array([[.473,-.882],[.882,.473]]) if w['mat']=='paver' else (p-[600,60])@np.array([[.9455,.3256],[-.3256,.9455]])),(lambda p,b=b:(shapely.distance(b,shapely.points(p))<.02).astype(float)*.6) if near else None,.014,dict(brick=(.62,.12,.22),concrete=(.55,.12,.12),tar=(.16,.16,.38),paver=(0.,.10,.14),bark=(.2,.8,.4))[w['mat']])
     log('plazas',o.count)
     # ---- drives and their aprons
     for d in plan['drives']:
@@ -199,15 +243,15 @@ def build(plan,F,near=True,area=None):
             if isap:
                 P,t=sl.at(d['q']); n=np.array([-t[0][1],t[0][0]])*d['side']; start=P[0]+n*(S['h']-.2); full=LineString([start-n*2,start+n*8]); shift=-2.
                 g=part.buffer(.035)
-            else: full=l; shift=float((S['walk'][d['side']][1] if d['side'] in S['walk'] else (S['face'][d['side']] or S['h']))-S['h']); g=part.buffer(.02)
+            else: full=longer(l); shift=-4.+float((S['walk'][d['side']][1] if d['side'] in S['walk'] else (S['face'][d['side']] or S['h']))-S['h']); g=part.buffer(.02).simplify(.015)
             def way(p,full=full,shift=shift):
                 q=shapely.points(p); s=shapely.line_locate_point(full,q); f=shapely.get_coordinates(shapely.line_interpolate_point(full,s)); h=shapely.get_coordinates(shapely.line_interpolate_point(full,np.minimum(s+.1,full.length)))-shapely.get_coordinates(shapely.line_interpolate_point(full,np.maximum(s-.1,0)))
                 r=p-f; return np.stack([s+shift+500,np.sign(h[:,0]*r[:,1]-h[:,1]*r[:,0])*np.hypot(*r.T)],1)
             inn=g.buffer(-.25,join_style='mitre') if near else None; parts=[g] if inn is None or inn.is_empty else [g.difference(inn),inn]
-            cells=bands(Line(np.asarray(full.coords)),2.2 if near else 7.,7) if len(c)>1 else grid(g,step)
+            cells=bands(Line(np.asarray(full.coords)),(.9 if isap else 1.5) if near else 2.4 if isap else 6.,7) if len(c)>1 else grid(g,step)
             b=g.boundary
             h=F.apron if isap else (lambda x,z: np.maximum(F.verge(x,z)+.0,F.T(x,z)+.022))
-            surface(parts,cells,KIND[mat],h,None if isap else .016,way,(lambda p,b=b:((shapely.distance(b,shapely.points(p))<.02)&(shapely.distance(curbset,shapely.points(p))<.06 if isap else True)).astype(float)) if near else None,.0 if isap else .012,tone(d['house'],'a' if isap else 'd',mat))
+            surface(parts,cells,KIND[mat],h,.006 if isap else .016,way,(lambda p,b=b:((shapely.distance(b,shapely.points(p))<.02)&(shapely.distance(curbset,shapely.points(p))<.06 if isap else True)).astype(float)) if near else None,.0 if isap else .012,tone(d['house'],'a' if isap else 'd',mat))
     log('drives',o.count)
     from embreex.rtcore_scene import EmbreeScene
     from embreex.mesh_construction import TriangleMesh
@@ -272,13 +316,13 @@ def build(plan,F,near=True,area=None):
             if part is None or not ok(part): continue
             c=np.asarray(q['line']); from_=LineString(c) if part is q['poly'] else None
             if from_ is None: e=np.asarray(part.minimum_rotated_rectangle.exterior.coords); a=np.hypot(*(e[1]-e[0])); b_=np.hypot(*(e[2]-e[1])); from_=LineString([(e[0]+e[3])/2,(e[1]+e[2])/2]) if a>b_ else LineString([(e[0]+e[1])/2,(e[2]+e[3])/2])
-            def way(p,full=from_):
+            def way(p,full=longer(from_)):
                 r=shapely.points(p); s=shapely.line_locate_point(full,r); f=shapely.get_coordinates(shapely.line_interpolate_point(full,s)); h=shapely.get_coordinates(shapely.line_interpolate_point(full,np.minimum(s+.1,full.length)))-shapely.get_coordinates(shapely.line_interpolate_point(full,np.maximum(s-.1,0)))
-                u=p-f; return np.stack([s+500,np.sign(h[:,0]*u[:,1]-h[:,1]*u[:,0])*np.hypot(*u.T)],1)
+                u=p-f; return np.stack([s+496,np.sign(h[:,0]*u[:,1]-h[:,1]*u[:,0])*np.hypot(*u.T)],1)
             surface([part],bands(Line(np.asarray(from_.coords)),1.6 if near else 6.,3),KIND[q['mat']],lambda x,z: np.maximum(F.verge(x,z)+.004,F.T(x,z)+.03),.02,way,(lambda p,b=part.boundary:(shapely.distance(b,shapely.points(p))<.02).astype(float)) if near else None,.014,tone(q['house'],'p',q['mat']))
     log('paths',o.count)
     # ---- verge
-    hard=unary_union([plan['carriage'].buffer(.12)]+[d['apron'].buffer(.12) for d in plan['drives']]+[w['poly'].buffer(-.1) for w in plan['walks']]+[d['poly'].buffer(-.1) for d in plan['drives'] if d['poly'] is not None]+[q[k].buffer(-.08) for q in plan['paths'] if q['mat']!='steps' for k in('poly','across') if q.get(k) is not None])
+    bare=plan.get('bare',Polygon()); hard=unary_union([plan['carriage'].buffer(.12).difference(bare),plan['carriage'].buffer(.05)]+[d['apron'].buffer(.12) for d in plan['drives']]+[w['poly'].buffer(-.1) for w in plan['walks']]+[d['poly'].buffer(-.1) for d in plan['drives'] if d['poly'] is not None]+[q[k].buffer(-.08) for q in plan['paths'] if q['mat']!='steps' for k in('poly','across') if q.get(k) is not None])
     sharp=unary_union([curbset]+[w['poly'].boundary for w in plan['walks']]+[d['apron'].boundary for d in plan['drives']]); shapely.prepare(sharp)
     slabs=unary_union([w['poly'].buffer(.008) for w in plan['walks']]+[w['poly'].buffer(.008) for w in plan['plazas']])
     hold=unary_union([hard,slabs]); shapely.prepare(hold)                       # where grass ends at a curb, a walk or a drive
@@ -297,6 +341,9 @@ BARS=((836.2,-11.9,'university_n'),(814.5,13.,'university_s'))         # stop li
 HUMPS=(('allison',.30),('allison',.62),('allison',.84),('toronto',.42),('acadia_south',.55))
 # ends of streets with a stop sign, as in tools/outer/edges/layout.py
 STOPS=(('allison',0),('knox',1),('knox',0),('mcmaster',0),('mcmaster',1),('campus',0),('campus',1),('wycliffe',0),('wycliffe',1),('newton',0),('kingston',0),('western_crescent',0),('western_crescent',1),('college_highroad',0))
+def longer(l,by=4.):
+    "a line that goes straight on for some metres at both ends"
+    c=np.asarray(l.coords); r=min(1.2,l.length*.4); a=c[0]-np.array(l.interpolate(r).coords[0]); b=c[-1]-np.array(l.interpolate(l.length-r).coords[0]); return LineString(np.vstack([c[:1]+a/max(np.hypot(*a),1e-9)*by,c,c[-1:]+b/max(np.hypot(*b),1e-9)*by]))
 def tone(house,what,mat):
     "age or colour, litter, moss of one drive"
     a,b,c=[dice(house,what,k) for k in range(3)]; return (.25+.75*a if mat=='tar' else a,.15+.4*b,.08+.55*c*c)

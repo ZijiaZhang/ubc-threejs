@@ -10,7 +10,7 @@ import numpy as np
 from folders import WEB, PARTS as FOLDER
 import codec
 from masonry import oc, bar, shade
-from terrain import ground, CACHE
+from terrain import drawn, ground, CACHE
 M={n:i for i,n in enumerate(codec.MATERIALS)}; PAINT,RUST,LAMP,PLAIN,TIMBER,METAL=M['painted'],M['rust'],M['lamp'],M['plain'],M['timber'],M['metal']
 PARTS=dict(lantern=128,hydrant=129,bin=130,binb=131,parking=132,stop=133,pole=134,polecan=135,wires=136,table=137,trampoline=138,woodpile=139,planter=140,grill=141,parasol=142,bend=143,trolley=144,span=145,hang=146,davit=147,signal=148,post=149)
 def lathe(m,prof,n,rgb,kind,flute=0.,turn=0.):
@@ -49,13 +49,14 @@ def lantern(level):
     return m
 def hydrant(level):
     m=oc.Mesh(); red=(172,36,28); n=(12,6)[level]
-    lathe(m,[(.15,-.1,.5),(.15,.05,.9),(.115,.055,.5),(.112,.07,.8)],n,(30,30,32),PAINT); lathe(m,[(.112,.07),(.112,.17,1.25)],n,(104,58,44),METAL); lathe(m,[(.112,.17,.82),(.112,.56),(.14,.565,.9),(.14,.60),(.125,.605,.8)] if level==0 else [(.112,.17,.82),(.112,.56),(.135,.60)],n,red,METAL)      # paint that lets go, splashed soil at the foot; lathe(m,[(.13,.60,.9),(.12,.66),(.085,.72),(.04,.745),(.036,.79),(.0,.795)] if level==0 else [(.13,.60),(.08,.72),(.0,.78)],n,(206,202,190),METAL)
+    lathe(m,[(.15,-.1,.5),(.15,.05,.9),(.115,.055,.5),(.112,.07,.8)],n,(30,30,32),PAINT); lathe(m,[(.112,.07),(.112,.17,1.25)],n,(104,58,44),METAL); lathe(m,[(.112,.17,.82),(.112,.56),(.14,.565,.9),(.14,.60),(.125,.605,.8)] if level==0 else [(.112,.17,.82),(.112,.56),(.135,.60)],n,red,METAL)      # paint that lets go, splashed soil at the foot
+    lathe(m,[(.13,.60,.9),(.12,.66),(.085,.72),(.04,.745),(.036,.79),(.0,.795)] if level==0 else [(.13,.60),(.08,.72),(.0,.78)],n,(206,202,190),METAL)
     for a,r,l,h in((0,.055,.21,.44),(np.pi,.055,.21,.44),(np.pi/2,.075,.20,.40)):
         q=oc.Mesh(); lathe(q,[(r*.8,.08),(r*.8,l-.05),(r,l-.05,.9),(r,l),(0,l+.012)] if level==0 else [(r,.08),(r,l),(0,l+.01)],(8,5)[level],red if a!=np.pi/2 else (222,220,212),PAINT); o=q.arrays(); c,s=np.cos(a),np.sin(a); X=np.array([[0,1,0],[c,0,s],[-s,0,c]],float); X[2]=np.cross(X[0],X[1])
         o['xyz']=(o['xyz'].astype(float)[:,[0,1,2]]@np.array([X[0],X[1],X[2]])+[0,h,0]).astype('f4'); o['n']=(o['n'].astype(float)@np.array([X[0],X[1],X[2]])).astype('f4'); m.add(o)
     return m
 def bin_(level,lid):
-    m=oc.Mesh(); body=(48,51,55); b=[(-.21,-.26),(.21,-.26),(.21,.22),(-.21,.22)]; t=[(-.285,-.34),(.285,-.34),(.285,.33),(-.285,.33)]; P=lambda q,y: np.array([q[0],y,q[1]])
+    m=oc.Mesh(); body=(74,78,83); b=[(-.21,-.26),(.21,-.26),(.21,.22),(-.21,.22)]; t=[(-.285,-.34),(.285,-.34),(.285,.33),(-.285,.33)]; P=lambda q,y: np.array([q[0],y,q[1]])
     def face(p,rgb,kind=PLAIN):
         f=np.cross(p[1]-p[0],p[2]-p[0]); c=np.mean(p,0); m.poly(p if f@(c-[0,.55,0])>0 else p[::-1],rgb,kind)
     for k in range(4): j=(k+1)%4; face([P(b[k],.05),P(b[j],.05),P(t[j],.97),P(t[k],.97)],shade(body,(.92,1.0,.96,.9)[k]))
@@ -170,7 +171,7 @@ def quat(yaw,pitch=0.):
 def main():
     a=sys.argv[1:]; opt=lambda k: a[a.index(k)+1] if k in a else None
     out=next((v for i,v in enumerate(a) if not v.startswith('--') and (i==0 or not a[i-1].startswith('--'))),WEB+'/public/outer/props')
-    LEVELS=[('lantern',.36,None,[(lantern(0),26,14),(lantern(1),85,40),(lantern(2),330,150)],3),('hydrant',.45,None,[(hydrant(0),22,10),(hydrant(1),95,45)],1),('bin',.6,None,[(bin_(0,(44,82,52)),24,12),(bin_(1,(44,82,52)),130,55)],2),('binb',.6,None,[(bin_(0,(34,36,40)),24,12),(bin_(1,(34,36,40)),130,55)],2),
+    LEVELS=[('lantern',.36,None,[(lantern(0),26,14),(lantern(1),85,40),(lantern(2),330,150)],3),('hydrant',.45,None,[(hydrant(0),22,10),(hydrant(1),95,45)],1),('bin',.6,None,[(bin_(0,(44,82,52)),24,12),(bin_(1,(44,82,52)),130,55)],2),('binb',.6,None,[(bin_(0,(60,64,70)),24,12),(bin_(1,(60,64,70)),130,55)],2),
       ('parking',.3,None,[(sign('parking',0),20,10),(sign('parking',1),90,40)],1),('stop',.4,None,[(sign('stop',0),28,14),(sign('stop',1),130,60)],1),('bend',.42,None,[(sign('bend',0),26,14),(sign('bend',1),120,55)],1),('pole',1.2,None,[(pole(0,False),30,0),(pole(1,False),420,200)],2),('polecan',1.2,None,[(pole(0,True),30,0),(pole(1,True),420,200)],2),('wires',5.2,5.,[(wires(0),45,0),(wires(1),170,0)],0),
       ('trolley',4.6,None,[(trolley(0),34,0),(trolley(1),300,60)],2),('span',11.2,11.,[(span(0),60,0),(span(1),190,0)],0),('hang',1.,None,[(hang(0),26,0),(hang(1),220,60)],1),('davit',2.9,None,[(davit(0),40,0),(davit(1),420,0)],2),('signal',4.2,None,[(signal(0),34,0),(signal(1),260,60)],2),('post',.6,None,[(post(0),28,0),(post(1),170,45)],1)]
     # behind the houses: seen through a gap from the street, whole only from above
@@ -188,7 +189,7 @@ def main():
         # the sphere for culling is about the foot
         p['size']={'lantern':5.1,'pole':10.2,'polecan':10.2,'wires':11.,'stop':3.,'bend':2.9,'parking':2.5,'table':1.5,'trampoline':3.2,'woodpile':1.75,'parasol':2.75,'trolley':8.6,'span':13.,'hang':5.4,'davit':9.4,'signal':7.4,'post':4.2}.get(p['name'],1.1)
     json.dump(dict(file='props/meshes.bin',parts=parts,glass=dict(low=[.115,4.165],high=[.205,4.665]),glow=[[PARTS['lantern'],0],[PARTS['hang'],OFF]]),open(out+'/manifest.json','w'),separators=(',',':'))
-    T=json.load(open(CACHE+'/things.json')); n=len(T); xz=np.array([t['at'] for t in T],float); y=ground(xz[:,0],xz[:,1]); y=np.where(np.isfinite(y),y,[t.get('y',np.nan) for t in T]).astype(float); assert np.isfinite(y).all()
+    T=json.load(open(CACHE+'/things.json')); n=len(T); xz=np.array([t['at'] for t in T],float); y=drawn(xz[:,0],xz[:,1]); y=np.where(np.isfinite(y),y,[t.get('y',np.nan) for t in T]).astype(float); assert np.isfinite(y).all()
     y=np.where([t['what'] in('wires','span') for t in T],[t.get('y') if t['what'] in('wires','span') else 0 for t in T],y).astype(float)
     H=np.array([{'lantern':2.6,'pole':5.,'polecan':5.,'wires':9.,'trolley':5.,'span':5.7,'hang':4.6,'davit':5.,'signal':4.,'post':2.4,'stop':2.2,'bend':2.2,'parking':1.8,'trampoline':1.,'parasol':2.1}.get(t['what'],.6) for t in T])
     if opt('--points'):

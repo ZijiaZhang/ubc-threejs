@@ -127,7 +127,7 @@ function plantGeometry(buffer,plant,level,loose) {
     }
     for (let i=0;i<wi;i++) index[6*n+i]=base+f[i]
     // Boughs of the conifers get a mark in the last number: on a lone tree they end where their twigs were cut, not as bare rods.
-    if (loose) for (let i=0,first=0,end=-1;i<=wi;i+=3) {
+    if (loose && /^(cedar|fir|spruce|column)/.test(plant.name)) for (let i=0,first=0,end=-1;i<=wi;i+=3) {
       const from=i<wi ? Math.min(f[i],f[i+1],f[i+2]) : wn
       if (from>end) {
         let low=Infinity

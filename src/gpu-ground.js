@@ -261,7 +261,7 @@ function lawn(surface) {
       gardenLawn({hash,noise},surface,blades,state)
       color.assign(mix(color,vec3(.082,.060,.040).mul(grain.mul(.5).add(.7)),smoothstep(.52,1,bank.mul(1.25).add(medium.sub(.5).mul(.25))).mul(.8)))
     } else If(k.equal(0).or(k.equal(3)).or(k.equal(5)).and(state.y.add(state.z,state.w).greaterThan(0)),()=>{
-      const ours=smoothstep(0,.14,state.y.add(state.z,state.w)), lawn0=color.toVar(), rough0=rough.toVar(), slope0=slope.toVar()
+      const ours=smoothstep(0,.14,state.y.add(state.z,state.w)).mul(select(surface.p.x.lessThan(480).and(surface.p.y.lessThan(640)),smoothstep(0,.04,state.z).max(smoothstep(.34,.50,state.y)),1)), lawn0=color.toVar(), rough0=rough.toVar(), slope0=slope.toVar()
       gardenLawn({hash,noise},surface,blades,state)
       color.assign(mix(lawn0,color,ours))
       rough.assign(mix(rough0,rough,ours))

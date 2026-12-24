@@ -29,6 +29,15 @@ def street(x,z):
         from embreex.mesh_construction import TriangleMesh
         q=np.load(OUTER+'/c/work/near.npz'); t=q['tri'][q['finish'][q['tri'][:,0],0]==30]; _T=rtcs.EmbreeScene(); TriangleMesh(_T,q['xyz'][t].astype('f4').reshape(-1,3).copy(),np.arange(3*len(t),dtype='i4').reshape(-1,3))
     y=ground(x,z); x=np.asarray(x,'f8'); z=np.asarray(z,'f8'); d=_T.run(np.stack([x.ravel(),np.full(x.size,400.),z.ravel()],1).astype('f4'),np.tile(np.float32([[0,-1,0]]),(x.size,1)),query='DISTANCE').reshape(x.shape); return np.fmax(y,np.where(d<1000,400-d,np.nan))
+_D=[]
+def drawn(x,z):
+    "y of what one sees under a street thing: verge, walk or drive where we laid one, the lower of its two versions (phones see the far one everywhere), else the page's ground"
+    if not _D:
+        from embreex import rtcore_scene as rtcs
+        from embreex.mesh_construction import TriangleMesh
+        for n in('near','far'): q=np.load(os.environ.get('GROUND_WORK',OUTER+'/c/work')+f'/{n}.npz'); s=rtcs.EmbreeScene(); TriangleMesh(s,q['xyz'].astype('f4'),q['tri'].astype('i4')); _D.append(s)
+    x=np.asarray(x,'f8'); z=np.asarray(z,'f8'); y=ground(x,z); o=np.stack([x.ravel(),np.full(x.size,400.),z.ravel()],1).astype('f4'); d=np.tile(np.float32([[0,-1,0]]),(x.size,1)); h=[400-s.run(o,d,query='DISTANCE').astype('f8').reshape(x.shape) for s in _D]
+    h=[np.where(np.isfinite(v)&(v>-500),v,y) for v in h]; return np.fmax(y,np.minimum(*h))
 _K=None
 def paved(x,z,reach=0.):
     "asphalt, paving, courts within reach of the points: kinds 10 to 17, from a raster of 25 cm made once"

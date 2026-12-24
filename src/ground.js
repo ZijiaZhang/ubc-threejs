@@ -266,8 +266,11 @@ export async function groundMaterial(renderer, oakUniforms) {
   if (shoreOn) material.reliefs = shoreReliefs(renderer)
   material.near=(id,priority)=>Promise.all([original[id+'Color'](priority),original[id+'Detail'](priority)])
   // The coarsest survey mesh has no surveyed grass-edge strip.
-  // Nor has the campus the state of a garden: see outer-paving.js.
-  material.defaultAttributeValues = { grassMargin:[0], state:[1,0,0,0] }
+  // Nor has the campus the state of a garden: see outer-paving.js. WebGL keeps
+  // such a constant for the whole context and three.js sets it only while it
+  // builds the vertex state of a mesh, so any other material may leave its own
+  // there. Zeros therefore mean the campus, and the shader fills in the rest.
+  material.defaultAttributeValues = { grassMargin:[0], state:[0,0,0,0] }
   material.userData.surfaceLight = true
   material.onBeforeRender = () => { time.value = performance.now() * .001 }
   material.onBeforeCompile = function(shader) {
@@ -288,7 +291,7 @@ export async function groundMaterial(renderer, oakUniforms) {
       #include <begin_vertex>
       vGround = vec4(position.x, -position.z, finish);
       vMargin = grassMargin;
-      ${garden ? 'vState = state;' : ''}
+      ${garden ? 'vState = state.x > 0. ? state : vec4(1.,0.,0.,0.);' : ''}
       ${street ? 'vWay = way;' : ''}
       ${beach ? 'vShore = shore; vShade = vec4(shade.xy,vec2(-normal.x,normal.z)/max(normal.y,.2)); vPlace = shorePlace(vGround.xy);' : ''}
     `)
@@ -358,7 +361,7 @@ export function streetMaterial(material) {
   street.onBeforeCompile = material.plainCompile
   street.onBeforeRender = material.onBeforeRender
   street.near = material.near
-  street.defaultAttributeValues = {grassMargin:[0],state:[1,0,0,0],way:[0,0]}
+  street.defaultAttributeValues = {grassMargin:[0],state:[0,0,0,0],way:[0,0]}
   street.userData = {vertexLight:true}
   street.customProgramCacheKey = () => 'street'
   street.side = THREE.FrontSide
@@ -603,7 +606,8 @@ ${beach ? `    // By the sea the grass dries out in patches of a few metres.
     }`}
 ${garden ? `    // The lawns of the homes. The campus has no state and stays as it is.
 ${street ? '    gardenLawn(blades,vState,p,coarse,medium,grain,pixel,closeUp,albedo,finishRoughness,slope);' : `    if ((k == 0 || k == 3 || k == 5) && vState.y+vState.z+vState.w > 0.) {
-      float ours = smoothstep(0.,.14,vState.y+vState.z+vState.w), rough0 = finishRoughness;
+      // Along Wesbrook Mall no litter and little green is the grey of the road that reaches beyond its curb: such grass is still the campus's.
+      float ours = smoothstep(0.,.14,vState.y+vState.z+vState.w)*(p.x < 480. && p.y < 640. ? max(smoothstep(0.,.04,vState.z),smoothstep(.34,.50,vState.y)) : 1.), rough0 = finishRoughness;
       vec3 lawn0 = albedo;
       vec2 slope0 = slope;
       gardenLawn(blades,vState,p,coarse,medium,grain,pixel,closeUp,albedo,finishRoughness,slope);

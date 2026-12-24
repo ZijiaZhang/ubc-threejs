@@ -352,6 +352,56 @@ def build():
         seen=v['poly'] if seen is None else seen.union(v['poly'])
     strip=ours.union(unary_union(fil)).difference(asphalt.buffer(-.4))
     return dict(streets={n:dict(h=s.h,walk=s.walk,face=s.face,line=np.asarray(s.l.p)) for n,s in streets.items()},carriage=carriage,strip=strip,pave=pave,curbs=curbs,walks=walks,plazas=plazas,zebra=zebra,marks=paint,median=[m for m in median],drives=drives,paths=paths,verge=verge,asphalt=asphalt,paving=paving,notes=notes)
+def own_curbs():
+    "stretches (metres along the Mall) where the page has a raised curb of its own beside the lots"
+    f=WORK+'/slabs_mall.f32'
+    if not os.path.exists(f):
+        import subprocess; from folders import CAMPUS; subprocess.run(['node',HERE+'/slabs.mjs',CAMPUS+'/public',f,'360','520','-670','-130'],check=True)
+    t=np.fromfile(f,'f4').reshape(-1,3,3).astype(float); m=t.mean(1); h=m[:,1]-ground(m[:,0],m[:,2]); u,v=t[:,1]-t[:,0],t[:,2]-t[:,0]; t=t[(h>.04)&(h<.3)&(np.abs(u[:,0]*v[:,2]-u[:,2]*v[:,0])>.004)]
+    q=np.concatenate([t[:,i]*(1-f_)+t[:,(i+1)%3]*f_ for i in range(3) for f_ in np.linspace(0,.9,10)]); l=lines()[MALL]; a,o=l.near(q[:,0],q[:,2]); a=np.unique(a[(o>.4)&(o<1.3)&(a>.1)&(a<l.length-.1)].astype(int))
+    return [(r[0]-1.,r[-1]+2.) for r in np.split(a,np.flatnonzero(np.diff(a)>12)+1) if len(r)>5]
+def mend(P):
+    "what the rules above leave wrong in single places; the last step of the plan"
+    solid=[Polygon(o) for p in('homes','village') for o in json.load(open(OUTER+f'/parts/{p}/solid.json'))['outlines'] if len(o)>2]; solid=[p if p.is_valid else p.buffer(0) for p in solid]; tree=STRtree(solid); near=lambda g,r=0: [solid[i] for i in tree.query(g.buffer(r) if r else g)]
+    L=lines(); note=[]
+    # a slit of lawn between two streets that nearly touch is road
+    c=P['carriage']; slit=unary_union([g for g in polys(c.buffer(.35,quad_segs=6).buffer(-.35,quad_segs=6).difference(c),.1)])
+    if not slit.is_empty:
+        P['carriage']=unary_union([c,slit.buffer(.004)]).buffer(.01).buffer(-.01); P['pave']=unary_union([P['pave'],slit]); note.append('slits %.1f m2'%slit.area)
+        for v in P['verge']: v['poly']=v['poly'].difference(slit.buffer(.02))
+        P['curbs']=[k for q in P['curbs'] for k in strands(q.difference(slit.buffer(.03)))  if k.length>.3]
+    # a walk goes round the corner of a house that stands in it, on the side of the street
+    for w in P['walks']:
+        if not w['street']: continue
+        hit=[q for q in near(w['poly']) if q.intersection(w['poly']).area>.03]
+        if not hit: continue
+        h=unary_union(hit); s=P['streets'][w['street']]; line=LineString(s['line']); lane=side(line,w['side']*max(s['h']+CURB+.22,w['a']-1.1),w['side']*w['b']).difference(P['carriage'].buffer(CURB+.2)); wide=min(1.15,w['b']-w['a'])
+        g=w['poly'].union(h.buffer(.18+wide,quad_segs=3).intersection(lane)).buffer(.6,quad_segs=3).buffer(-.6,quad_segs=3).difference(h.buffer(.18,join_style='mitre')); g=unary_union(polys(g.buffer(-.1).buffer(.1,join_style='mitre'),.5)); note.append('walk of %s round a house %s'%(w['street'],np.round(h.intersection(w['poly']).centroid.coords[0]).tolist())); w['poly']=g.simplify(.02)
+    walk=unary_union([w['poly'] for w in P['walks']])
+    # a garden path ends at the walk
+    keep=[]
+    for q in P['paths']:
+        g=q['poly']
+        if g is not None and g.intersection(walk).area>.3:
+            s=min((n for n in L if n!=MALL),key=lambda n:LineString(L[n].p).distance(g)); a=next((w['a'] for w in P['walks'] if w['street']==s and w['poly'].distance(g)<.1),0); left=[k for k in polys(g.difference(walk.buffer(.004)),.6) if abs(L[s].near(*np.array(k.centroid.coords[0]))[1][0])>a]
+            note.append('path of %s %.1f of %.1f m2 left'%(q['house'],sum(k.area for k in left),g.area)); q['poly']=unary_union(left) if left else None
+            lawn=polys(g.difference(walk).difference(unary_union(left+[P['pave'].buffer(CURB+.01)]+near(g,.2))),.05); of=[v for v in P['verge'] if v['street']==s]
+            for k in lawn:
+                v=min(of,key=lambda v:v['poly'].distance(k)); v['poly']=unary_union([v['poly'],k.buffer(.02)]).difference(walk)
+        if q['poly'] is not None: keep.append(q)
+    P['paths']=keep
+    # a drive starts square at its apron or walk, whatever way it goes on
+    n=0; aprons=unary_union([d['apron'] for d in P['drives'] if d['apron'] is not None]); body=lambda g: unary_union([q.buffer(.12,join_style='mitre') for q in near(g,.3)])
+    for d in P['drives']:
+        if d['poly'] is None: continue
+        c=LineString(d['line']); t=L[d['street']].at(d['q'])[1][0]; foot=np.array(d['start']); u=np.array([-t[1],t[0]])*d['side']; e=min(2.4,c.length*.5); a=np.array(c.interpolate(e).coords[0]); b=np.array(c.interpolate(e+.2).coords[0])-a; b/=max(np.hypot(*b),1e-9); r=np.array([-b[1],b[0]]); w=d['width']/2
+        g=shapely.MultiPoint([foot+t*w-u*.03,foot-t*w-u*.03,a+r*w,a-r*w]).convex_hull; more=g.difference(d['poly'].buffer(.004)).difference(aprons).difference(walk).difference(P['carriage']).difference(body(g))
+        if more.area>.08: more=unary_union(polys(more.buffer(.006),.02)); d['poly']=max(polys(d['poly'].union(more).buffer(.01).buffer(-.01)),key=lambda q:q.area); P['curbs']=[k for q in P['curbs'] for k in (strands(q.difference(more.buffer(.13))) if q.distance(more)<.13 else [q]) if k.length>.3]; n+=1
+    note.append('%d drives squared at the foot'%n); drive=unary_union([d['poly'] for d in P['drives'] if d['poly'] is not None])
+    for v in P['verge']: v['poly']=v['poly'].difference(walk).difference(drive)
+    # where the Mall has a curb of its own there is no second one behind it
+    l=L[MALL]; bare=unary_union([substring(LineString(l.p),max(0,a),min(l.length,b)).buffer(2.,cap_style='flat',single_sided=True) for a,b in own_curbs()]); P['bare']=bare; m=sum(q.length for q in P['curbs']); P['curbs']=[k for q in P['curbs'] for k in strands(q.difference(bare)) if k.length>.3]; note.append('curbs beside those of the page %.0f m less'%(m-sum(q.length for q in P['curbs'])))
+    print('\n'.join(note)); return P
 def picture(p,f,b,k=None):
     from PIL import Image,ImageDraw
     x0,z0,x1,z1=b; k=k or min(3000/(x1-x0),3000/(z1-z0)); im=Image.new('RGB',(int((x1-x0)*k),int((z1-z0)*k)),(168,160,110)); d=ImageDraw.Draw(im)
@@ -387,5 +437,5 @@ def lists(p,f):
         paths=[dict(house=q['house'],width=round(q['width'],2),rings=ring(q['poly'])+(ring(q['across']) if q.get('across') is not None else [])) for q in p['paths']])
     json.dump(d,open(f,'w'),separators=(',',':')); print(f,os.path.getsize(f))
 if __name__=='__main__':
-    p=build(); pickle.dump(p,open(WORK+'/plan.pkl','wb')); report(p); lists(p,OUTER+'/gate/ground-lines.json')
+    p=mend(build()); pickle.dump(p,open(WORK+'/plan.pkl','wb')); report(p); lists(p,OUTER+'/gate/ground-lines.json')
     if len(sys.argv)>1: picture(p,sys.argv[1],[float(v) for v in sys.argv[2:6]] or (300,-1200,1120,20))

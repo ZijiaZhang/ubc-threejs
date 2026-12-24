@@ -364,7 +364,8 @@ function raster(buffer,verges=[],shore=[]) {
         const i=Math.floor(u), j=Math.floor(s), a=u-i, b=s-j, k=4*(j*w+i)
         for (let c=offset;c<4;c++) {
           const value=(data[k+c]*(1-a)+data[k+4+c]*a)*(1-b)+(data[k+4*w+c]*(1-a)+data[k+4*w+4+c]*a)*b
-          target[4*v+c]=Math.round(value)
+          // No sky at all is the mark of the campus in ground.js.
+          target[4*v+c]=c ? Math.round(value) : Math.max(1,Math.round(value))
           if (c ? value>1 : value<254) any=true
         }
       }
@@ -374,7 +375,7 @@ function raster(buffer,verges=[],shore=[]) {
     thin(x,z) {
       if (beyond(z)) return 1-.97*Math.max(0,beside(x,z))
       const i=Math.floor((x-x0)/step), j=Math.floor((z-z0)/step), k=4*(j*w+i)
-      if (i<0 || j<0 || i>=w || j>=h) return 1
+      if (i<0 || j<0 || i>=w || j>=h || x<480 && z>-640 && !data[k+2] && data[k+1]<110) return 1   // the last: only the grey of the Mall, see ground.js
       return 1-Math.min(1,(data[k+1]+data[k+2]+data[k+3])/85)*(.965-.035*data[k+1]/255)
     },
   }
@@ -448,7 +449,7 @@ export function createOuterGround(scene,ctx) {
   function drop(tile) {
     scene.remove(tile.sheet.mesh)
     tile.sheet.mesh.geometry.dispose()
-    tile.sheet.mesh.dispose?.()
+    tile.sheet.mesh.dispatchEvent({type:'dispose'})
     tile.sheet=null
   }
 

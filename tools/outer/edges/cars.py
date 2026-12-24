@@ -260,8 +260,8 @@ def car(x,z,yaw,form,paint,ground,seed=1,lean=False):
         o=dict(o); p=(o['xyz'].astype(float)-[mid,0,0])*size; o['xyz']=(p*[-1,1,-1]@M+[x,y+.004,z]).astype('f4'); o['n']=(o['n'].astype(float)*[-1,1,-1]@M).astype('f4'); q=oc.Mesh(); q.add(o); out.append(q)
     # the road under it: the light on the streets is known every two metres only, and a car without its dark foot floats
     wide=float(np.max(F['W']['y'])); P=[]
-    for inn in(.02,.30): lx,lz,cut=L/2-.10-inn,wide-inn,.50-.4*inn; P+=[(sx*(lx-e*cut),sz*(lz-(1-e)*cut)) for sx,sz,es in((1,1,(0,1)),(-1,1,(1,0)),(-1,-1,(0,1)),(1,-1,(1,0))) for e in es]
-    P=np.array(P); shift=mid-L/2; f=c+(P[:,:1]+shift)*u+P[:,1:]*w; y_=np.asarray(ground(f[:,0],f[:,1]),float); y_=np.where(np.isfinite(y_),y_,y); V=np.stack([f[:,0],y_+.022,f[:,1]],1); T=np.array([t for k in range(8) for t in((k,(k+1)%8,8+(k+1)%8),(k,8+(k+1)%8,8+k))]+[(8,8+k,9+k) for k in range(1,7)]); g_=np.cross(V[T[:,1]]-V[T[:,0]],V[T[:,2]]-V[T[:,0]]); T=np.where((g_[:,1]<0)[:,None],T[:,[0,2,1]],T); out[0].tris(V,T,np.array([(84,82,79)]*8+[(17,17,18)]*8),K['plaster'],np.repeat([[0,1.,0]],16,0))
+    for inn in(.24,.50): lx,lz,cut=L/2-.10-inn,wide-inn*.8,.50-.4*inn; P+=[(sx*(lx-e*cut),sz*(lz-(1-e)*cut)) for sx,sz,es in((1,1,(0,1)),(-1,1,(1,0)),(-1,-1,(0,1)),(1,-1,(1,0))) for e in es]
+    P=np.array(P); shift=mid-L/2; f=c+(P[:,:1]+shift)*u+P[:,1:]*w; y_=np.asarray(ground(f[:,0],f[:,1]),float); y_=np.where(np.isfinite(y_),y_,y); V=np.stack([f[:,0],y_+.022,f[:,1]],1); T=np.array([t for k in range(8) for t in((k,(k+1)%8,8+(k+1)%8),(k,8+(k+1)%8,8+k))]+[(8,8+k,9+k) for k in range(1,7)]); g_=np.cross(V[T[:,1]]-V[T[:,0]],V[T[:,2]]-V[T[:,0]]); T=np.where((g_[:,1]<0)[:,None],T[:,[0,2,1]],T); out[0].tris(V,T,np.array([(92,90,87)]*8+[(30,30,31)]*8),K['plaster'],np.repeat([[0,1.,0]],16,0))
     return out
 if __name__=='__main__':
     from terrain import ground

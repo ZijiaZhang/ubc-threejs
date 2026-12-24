@@ -19,7 +19,7 @@ const later=time=>new Promise(resolve=>setTimeout(resolve,time))
 // {update, stream, setSky, floor, blocked, surface} for main.js and walk.js.
 // createOuterX(scene, ctx) gives {update(point,distant), stream(camera,
 // distant,turning), setSky(key)}; ctx is made in start().
-export function createOuter(scene,state,{ground,trees,buildings,camera,renderer,attach}) {
+export function createOuter(scene,state,{ground,trees,buildings,camera,renderer,attach,toScreen}) {
   const walk=outerWalk(), parts=new Map(), warned=new Set()
   const none={modules:{},walk,update:async()=>{},stream:()=>false,setSky(){},count:()=>({}),
     floor:()=>undefined,blocked:()=>false,surface:()=>undefined}
@@ -42,7 +42,7 @@ export function createOuter(scene,state,{ground,trees,buildings,camera,renderer,
     const part=parts.get(name) ?? {}
     parts.set(name,part)
     if (part.api) return part
-    ctx??={index,walk,load:outerLoad,url:outerUrl,codec,state,camera,renderer,attach,mobile,ground,trees,modules:{},
+    ctx??={index,walk,load:outerLoad,url:outerUrl,codec,state,camera,renderer,attach,toScreen,mobile,ground,trees,modules:{},
       height:(x,z)=>ground.shore?.height?.(x,z) ?? ground.sample(x,z)?.y,
       material:buildings.outerMaterial}
     part.api=ctx.modules[name]=PARTS[name](scene,{...ctx,manifest:index[name] ?? null})
@@ -61,7 +61,7 @@ export function createOuter(scene,state,{ground,trees,buildings,camera,renderer,
     walk,floor:walk.floor,blocked:walk.blocked,surface:walk.surface,
     get modules() {return ctx?.modules ?? {}},
     async update(point) {
-      try {index??=await outerIndex()}
+      try {index??=await Promise.race([outerIndex(),later(PATIENCE).then(()=>{throw Error('No answer in time')})])}
       catch (error) {return warn('its index',error)}
       if (!zone) {
         zone=[]

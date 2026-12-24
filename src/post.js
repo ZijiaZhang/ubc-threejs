@@ -115,6 +115,8 @@ export function postProcessing(renderer,scene,camera,sun,floating) {
   return {
     configure,
     reset(){atmosphere?.reset()},
+    // Does the campus go straight to the screen? outer-warm.js has to know.
+    toScreen:()=>!!direct,
     draw() {
       if (direct) return renderer.render(scene,camera)
       if (!advanced) return composer.render()

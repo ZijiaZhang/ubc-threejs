@@ -87,6 +87,8 @@ export function createOuterTiles(scene,ctx) {
     if (!row.mesh) return
     scene.remove(row.mesh)
     row.mesh.geometry.dispose()
+    // The node renderer would keep the mesh and its arrays with the shared material.
+    row.mesh.dispatchEvent({type:'dispose'})
     row.mesh=row.whole=row.ranges=row.setSky=null
     row.shown=false
     dirty=true

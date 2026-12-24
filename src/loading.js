@@ -11,7 +11,7 @@ const phases={
   settings:['Applying graphics settings'],
   wait:['Finishing active requests'],
   sky:['Updating the sky and lighting'],
-  nearby:['Loading the area','Terrain','Buildings','Paths','Trees','Lighting','Gardens','Museum','Interiors'],
+  nearby:['Loading the area','Terrain','Buildings','Paths','Trees','Lighting','Gardens','Museum','Interiors','Beaches','Neighbourhood'],
   view:['Setting up the view'],
   compile:['Compiling shaders'],
   draw:['Drawing the first frame']

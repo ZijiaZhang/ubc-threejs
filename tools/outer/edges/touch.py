@@ -5,6 +5,7 @@
 - Of 249 cars 126 were the same small SUV. Where two of them stand in one view every other one becomes a hatchback or a saloon, and no two neighbours
   share form and paint. Every car gets a size of its own within three percent (cars.py).
 - Two cars stand in the lanes behind the shops, where vans and staff park.
+- One gate gets the post on its other side.
 - A round bush stood on the lawn of the college at Western Parkway where the street has none.
 """
 import json, os
@@ -13,11 +14,12 @@ from folders import *
 from terrain import CACHE
 from noise import cell
 GONE={'shrub470'}
+POSTS=[('acadia_northr1001p','acadia_northr1000p',[688.81,-1073.43])]     # the gate had a post on one side only: name, its twin, place
 MOVE={}                                                           # id: ([x,z],yaw)
 LANE=[('lane0',[753.8,70.96],2.673,'hatch',(150,154,158)),('lane2',[817.0,49.2],1.102,'saloon',(214,215,214))]
 PAINTS=[(214,215,214),(150,154,158),(64,67,72),(42,44,49),(48,64,92),(112,26,28),(70,86,78),(166,152,128)]
 def main():
-    f=CACHE+'/layout.json'; items=[i for i in json.load(open(f)) if i['id'] not in GONE and not i['id'].startswith('lane')]; items+=[dict(type='car',id=n,at=p,yaw=y,form=f_,paint=list(c),seed=4600+k,curb=True) for k,(n,p,y,f_,c) in enumerate(LANE)]; cars=[i for i in items if i['type']=='car']
+    f=CACHE+'/layout.json'; items=[i for i in json.load(open(f)) if i['id'] not in GONE and not i['id'].startswith('lane')]; items+=[dict(type='car',id=n,at=p,yaw=y,form=f_,paint=list(c),seed=4600+k,curb=True) for k,(n,p,y,f_,c) in enumerate(LANE)]; items+=[dict(next(i for i in items if i['id']==b),id=a,at=p) for a,b,p in POSTS if not any(i['id']==a for i in items)]; cars=[i for i in items if i['type']=='car']
     for i in cars:
         i.setdefault('first',[i['form'],i['paint']]); i['form'],i['paint']=i['first']
         if i['id'] in MOVE: i['at'],i['yaw']=MOVE[i['id']]

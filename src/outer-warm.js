@@ -5,7 +5,7 @@
 // other two compile in gpu-post.js.
 import { BufferAttribute, BufferGeometry, HalfFloatType, Mesh, WebGLRenderTarget } from 'three'
 
-export function outerWarm(scene,{material,renderer,camera,attach},done) {
+export function outerWarm(scene,{material,renderer,camera,attach,toScreen},done) {
   if (!renderer.isWebGLRenderer) return {wait:()=>Promise.resolve(),start(){}}
   // The same attributes as a tile, or the program would be another one.
   const g=new BufferGeometry()
@@ -15,7 +15,7 @@ export function outerWarm(scene,{material,renderer,camera,attach},done) {
   g.setAttribute('bakedLight',new BufferAttribute(new Uint8Array(12),4,true))
   const probe=new Mesh(g,material), jobs=new Map()
   probe.castShadow=probe.receiveShadow=true
-  let small, last=true, active=false
+  let small, active=false
   // What the program depends on besides the material: the screen wants tone
   // mapping, a target does not, and the shadow filter changes with quality.
   const key=target=>[target ? 1 : 0,renderer.shadowMap.enabled,renderer.shadowMap.type,material.version].join()
@@ -46,16 +46,16 @@ export function outerWarm(scene,{material,renderer,camera,attach},done) {
     if (r!==renderer || !active || !view.isPerspectiveCamera) return
     const ready=jobs.get(key(target))?.ready ?? false
     material.visible=ready
-    if (view===camera) last=!!target
     if (!ready) setTimeout(()=>compile(!!target),0)
   }
   return {
     // From the first tile on, so that a walk elsewhere pays nothing.
     start() {active=true},
-    // For a landing, behind the loading screen.
+    // For a landing, behind the loading screen: the program of the picture that
+    // comes next. A phone in the lower quality draws straight to the screen.
     wait() {
       active=true
-      return compile(last)
+      return compile(!toScreen?.())
     },
   }
 }

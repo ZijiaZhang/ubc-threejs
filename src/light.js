@@ -225,7 +225,7 @@ export function daylight(scene, camera, renderer) {
     invalidate();
   }
   return {
-    reflection, resize, invalidate, configurePost, bind:field.bind, attach:field.attach,
+    reflection, resize, invalidate, configurePost, bind:field.bind, attach:field.attach, toScreen:post.toScreen,
     refreshProbes:probes.request,
     bake(enabled) {
       field.enabled(enabled);
