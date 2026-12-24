@@ -7,6 +7,7 @@ import { onAtlasStep, renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
 import { materialCompression } from './astc-textures.js'
 import { frameTiming } from './frame-timing.js'
+import { gpuTime } from './gpu-time.js'
 import { lodLabel } from './lod.js'
 import { currentPreset } from './graphics-presets.js'
 
@@ -19,7 +20,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
   // The comparison renderer owns its context. Reuse the CPU timers without
   // probing WebGL fences, even when Three falls back to its WebGL 2 backend.
   const comparison=!!renderer.backend
-  const timing=frameTiming(comparison ? {} : renderer.getContext())
+  const timing=frameTiming(comparison ? {} : renderer.getContext(),gpuTime(renderer))
   document.addEventListener('visibilitychange',timing.reset)
   let lastWrite=0, fps='–', timer
   let previousBytes=0, previousTime=performance.now(), speed=0
@@ -75,9 +76,9 @@ export function monitor(renderer,readMemory,state,camera,display) {
       const warm=backend.isWebGPUBackend ? (display().prewarmed?' · Preloaded':' · Not preloaded') : ''
       const lines=[api+' · LOD '+lodLabel(lod??state.lod)+warm,view,frame]
       if (passes) lines.push(passes)
-      if (timing.lines.length) lines.push(timing.lines[0])
+      if (timing.lines.length) lines.push(timing.lines[0],timing.lines[1])
       if (timing.slow) lines.push(timing.slow)
-      if (timing.lines[3]) lines.push(timing.lines[3])
+      if (timing.lines[4]) lines.push(timing.lines[4])
       const extra=['fog','bloom','ao','exposure'].filter(name=>effects?.[name])
         .map(name=>name==='fog'?volume?'Volumetric · 24 steps':'Screen-space shafts':label(name)).join(', ')
       const shading=[position,bake,farShadows?'2 cascades':state.features.shadows?'Near shadows':'Shadows off']

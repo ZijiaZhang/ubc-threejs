@@ -2,13 +2,13 @@
 // work is still outstanding. If the early check misses, check again after
 // another 20 ms and at the next animation callback. Timers can run late,
 // so report their observed delay. Never flush or gate rendering on a result.
-export function frameTiming(gl) {
+export function frameTiming(gl,gpu) {
   let supported=!!(gl.fenceSync && gl.clientWaitSync && gl.deleteSync)
   let fence=null, next=0, last=0, start=0, drawing=0
   let submitted=0, timer=0, delay=0
   let first=0, second=0, late=0, retries=0, retryDelay=0, crossed=0
   let intervals=0, elapsed=0, frames=0, update=0, draw=0, shadows=0, busy=0, checks=0
-  let lines=[], initial=null
+  let lines=[], initial=null, measured=null
   const stalls=[]
   let peak=0
 
@@ -25,8 +25,9 @@ export function frameTiming(gl) {
     discard()
     clear()
     next=last=0
+    gpu.reset()
     lines=[]
-    initial=null
+    initial=measured=null
     stalls.length=peak=0
   }
   function begin() {
@@ -70,10 +71,12 @@ export function frameTiming(gl) {
     discard()
   }
   function beforeDraw() {
+    gpu.begin()
     drawing=performance.now()
   }
   function end(shadow) {
     const now=performance.now()
+    gpu.end()
     update+=drawing-start
     draw+=now-drawing
     frames++
@@ -89,20 +92,32 @@ export function frameTiming(gl) {
       next=now+140
     }
   }
+  // Without a timer in the browser, what is left of the frame after the CPU's
+  // part. Too much while the frame waits for the screen, and too little while the
+  // card works at the same time as the CPU.
+  function gpuLine(rest) {
+    measured=gpu.take() ?? measured     // a slow card may not answer in every window
+    const limit=gpu.limit ? '≤ ' : ''
+    if (gpu.supported && measured) return 'GPU '+limit+measured.mean.toFixed(1)+' ms · Peak '+limit+measured.peak.toFixed(1)+' ms'
+    if (gpu.supported) return 'GPU –'
+    return 'GPU ≈ '+Math.max(0,rest).toFixed(1)+' ms (Frame − CPU, rough guess)'
+  }
   function report() {
     while (stalls.length && start-stalls[0].time>5000) stalls.shift()
     peak=0
     for (const event of stalls) peak=Math.max(peak,event.interval)
     if (frames && intervals) {
-      const gpu=checks?busy+'/'+checks+' @'+Math.round(delay/checks)+' ms':'–'
+      const pending=checks?busy+'/'+checks+' @'+Math.round(delay/checks)+' ms':'–'
       const interval=elapsed/intervals
+      const cpu=(update+draw)/frames
       const costs=' · Update '+(update/frames).toFixed(1)+' · Submit '+(draw/frames).toFixed(1)+' ms'
       // Compare with one full early window from this visit, never with a
       // partial window after enabling the overlay or returning from a menu.
       if (!initial && elapsed>=600) initial={interval, costs}
       lines=[
         'Frame '+interval.toFixed(1)+costs,
-        supported||checks?'GPU pending '+gpu+(retries?' · '+late+'/'+retries+' @'+Math.round(retryDelay/retries)+' ms':''):'GPU timing unavailable',
+        gpuLine(interval-cpu),
+        supported||checks?'GPU pending '+pending+(retries?' · '+late+'/'+retries+' @'+Math.round(retryDelay/retries)+' ms':''):'GPU timing unavailable',
         'Pending at next frame '+(checks?crossed+'/'+checks:'–')+' · Shadow updates '+shadows,
       ]
       if (initial && interval>initial.interval*1.35)
