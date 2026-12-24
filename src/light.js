@@ -120,6 +120,21 @@ export async function panorama(name, field) {
   return { texture, altitude:elevation, angle:2*Math.PI*(u-.5), bearing:azimuth };
 }
 
+// On a phone the sun has casters of its own in a room, see rooms.js. They stand
+// on the layer of the sun alone, and a mirrored floor must not show them.
+export function floorPass(pass) {
+  const {draw}=pass;
+  if (mobile) pass.draw=(scene,mirror,shape)=>{
+    const casters=[];
+    for (const {children} of scene.children) for (const mesh of children) {
+      if (mesh.isMesh && mesh.visible && !mesh.layers.isEnabled(0) && mesh.layers.test(mirror.layers)) casters.push(mesh);
+    }
+    for (const mesh of casters) mesh.visible=false;
+    try {draw(scene,mirror,shape);} finally {for (const mesh of casters) mesh.visible=true;}
+  };
+  return pass;
+}
+
 export function makeRenderer(canvas) {
   const renderer = new T.WebGLRenderer({canvas, powerPreference:'high-performance', antialias:false});
   renderer.shadowMap.enabled = features.shadows;
@@ -151,7 +166,7 @@ export function daylight(scene, camera, renderer) {
   const skies = {};
   let skyTarget;
   const lastPos = new T.Vector3(), lastRotation = new T.Quaternion();
-  let high=false, aa='auto', scale='auto', display, baked=true, range=175, indoor=false, whale=false;
+  let high=false, aa='auto', scale='auto', pixels='auto', display, baked=true, range=175, indoor=false, whale=false;
   const gl=renderer.getContext();
   const limit=Math.min(renderer.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
@@ -164,7 +179,7 @@ export function daylight(scene, camera, renderer) {
   let resumeCapture=0;
   const street=mobile ? streetMeter(renderer) : null;
   const reflection = {uniforms:probes.uniforms,evening:{value:0},night:lamps.uniforms.afterDark,walls,
-    floor:!mobile && !bakedReflections && floating ? mirrorPass(renderer) : null};
+    floor:!bakedReflections && floating ? floorPass(mirrorPass(renderer)) : null};
   function invalidate(probeToo = false, resetHistory = probeToo) {
     renderer.shadowMap.needsUpdate = features.shadows;
     if (probeToo) probes.request();
@@ -199,7 +214,7 @@ export function daylight(scene, camera, renderer) {
   }
   function resize() {
     if (!innerWidth || !innerHeight) return;
-    const {width,height,limited}=sizeFor(high,scale,limit);
+    const {width,height,limited}=sizeFor(high,scale,pixels,limit);
     camera.aspect = innerWidth / innerHeight;
     // Avoid a 130-degree horizontal lens stretching both edges of an ultrawide.
     camera.fov = camera.aspect < .9 ? 72 : T.MathUtils.clamp(
@@ -274,14 +289,16 @@ export function daylight(scene, camera, renderer) {
         invalidate();
       }
     },
-    graphics(mode,resolution) {
+    graphics(mode,resolution,most=pixels) {
       aa=mode;
       scale=resolution;
+      pixels=most;
       resize();
     },
-    quality(value,distant,mode=aa,resolution=scale,side='auto') {
+    quality(value,distant,mode=aa,resolution=scale,side='auto',most=pixels) {
       aa=mode;
       scale=resolution;
+      pixels=most;
       high = value;
       scene.fog.near = distant ? 48 : 39;
       scene.fog.far = distant ? 745 : 555;

@@ -41,6 +41,10 @@
   </div>
   <form id="launch">
     <div class="menu-heading"><h1>Campus Walk</h1><button id="resume" type="button" hidden>Resume <svg><use href="#go"/></svg></button></div>
+    <div id="closed-note" role="status" hidden>
+      <p>The last walk closed by itself. Its settings may be too much for this device.</p>
+      <button type="button" id="use-suggested">Use suggested settings</button>
+    </div>
     <div class="row"><label for="spawn">Start at</label><span class="select-box"><select id="spawn"></select></span></div>
     <div class="row"><b>Time<span id="start-time" aria-live="polite"></span></b><div class="pills" role="group" aria-label="Time">
       <button type="button" data-light="sun"><svg><use href="#sun"/></svg>Day</button>
@@ -62,6 +66,9 @@
         <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings" aria-label="Compare LOD distances">LOD<small>Distances ›</small></button>
         <div class="pills lod-tiers" role="group" aria-label="Level of detail"></div>
       </div>
+      <div class="row reach-control" hidden><b>Model distance</b><div class="pills lod-reach" role="group" aria-label="Model distance">
+        <button type="button" data-reach="auto" title="Near on phones, far on computers">Auto</button><button type="button" data-reach="near">Near</button><button type="button" data-reach="far">Far</button>
+      </div></div>
       <div class="row quality-control"><b>Quality</b><div class="pills" role="group" aria-label="Quality">
         <button type="button" data-quality="low">Performance</button><button type="button" data-quality="high">Quality</button>
       </div></div>
@@ -71,12 +78,17 @@
       <div class="row" id="reflection-row"><b>Reflections<small>Quality only</small></b><div class="pills" role="group" aria-label="Reflections (Quality mode only)">
         <button type="button" data-reflection="baked">Baked</button><button type="button" data-reflection="live">Live</button>
       </div></div>
+      <div class="row"><b>Textures</b><div class="pills" role="group" aria-label="Textures">
+        <button type="button" data-textures="auto" title="Small on phones, full on computers">Auto</button><button type="button" data-textures="small">Small</button><button type="button" data-textures="full">Full</button>
+      </div></div>
     <div class="display">
       <div class="row"><label for="start-antialias">Anti-aliasing</label><span class="select-box"><select id="start-antialias"></select></span></div>
       <div class="row"><label for="start-resolution">Render scale</label><span class="select-box"><select id="start-resolution"></select></span></div>
+      <div class="row"><label for="start-pixels">Pixel limit</label><span class="select-box"><select id="start-pixels"></select></span></div>
       <div class="row"><label for="start-shadow-size">Shadow size</label><span class="select-box"><select id="start-shadow-size"></select></span></div>
       <output class="render-size" id="start-render-size" aria-live="polite"></output>
       <p class="fallback" hidden></p>
+      <p class="demanding" role="status" hidden>Above the suggested settings for this device. The walk may run slowly, get warm or close.</p>
     </div>
     </div>
     <div class="extra-row">
@@ -135,6 +147,10 @@
       <button id="lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings" aria-label="Compare LOD distances">LOD<small>Distances ›</small></button>
       <div class="switch lod-tiers" role="group" aria-label="Level of detail"></div>
     </div>
+    <div class="row reach-control" hidden><b>Model distance</b><div class="switch lod-reach" role="group" aria-label="Model distance">
+      <button data-reach="auto" title="Near on phones, far on computers">Auto</button>
+      <button data-reach="near">Near</button><button data-reach="far">Far</button>
+    </div></div>
     <div class="row quality-control"><b>Quality</b><div class="switch" role="group" aria-label="Quality"><button id="low">Performance</button><button id="high">Quality</button></div></div>
     <div class="row"><b>View distance</b><div class="switch" role="group" aria-label="View distance">
       <button data-range="auto" title="Long in Quality mode, Standard in Performance mode">Auto</button>
@@ -143,9 +159,11 @@
     <div class="display">
       <div class="row"><label for="antialias">Anti-aliasing</label><span class="select-box"><select id="antialias"></select></span></div>
       <div class="row"><label for="resolution">Render scale</label><span class="select-box"><select id="resolution"></select></span></div>
+      <div class="row"><label for="pixels">Pixel limit</label><span class="select-box"><select id="pixels"></select></span></div>
       <div class="row"><label for="shadow-size">Shadow size</label><span class="select-box"><select id="shadow-size"></select></span></div>
       <output class="render-size" id="render-size" aria-live="polite"></output>
       <p class="fallback" hidden></p>
+      <p class="demanding" role="status" hidden>Above the suggested settings for this device. The walk may run slowly, get warm or close.</p>
     </div>
     <section id="walk-effects" hidden aria-label="Effects">
       <div class="row"><b>Effects</b><small id="effect-note" aria-live="polite"></small></div>

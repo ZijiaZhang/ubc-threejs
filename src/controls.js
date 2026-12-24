@@ -1,4 +1,5 @@
-import { displayInputs, periods, savePreferences } from './display.js';
+import { demanding, displayInputs, periods, savePreferences } from './display.js';
+import { markWalk } from './device.js';
 import { lodMenu } from './lod-menu.js';
 import { presetMenu } from './graphics-presets.js';
 import { setLod } from './lod.js';
@@ -108,37 +109,44 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   }
   $('options').onclick=()=>{prefs.hidden=!prefs.hidden;syncEffects();};
   $('home').onclick=()=>{prefs.hidden=true;menu();};
-  const syncDisplay=displayInputs($('antialias'),$('resolution'),$('shadow-size'),$('render-size'),(aa,scale,shadow)=>{
+  const inputs={aa:$('antialias'),scale:$('resolution'),pixels:$('pixels'),shadow:$('shadow-size')};
+  const showDisplay=displayInputs(inputs,$('render-size'),values=>{
     if (!state.busy) {
-      changeDisplay(aa,scale,shadow);
+      changeDisplay(values);
       savePreferences(state);
     }
-    syncDisplay(state,display());
+    syncDisplay();
     syncPreset(state);
   });
+  function syncDisplay() {
+    showDisplay(state,display());
+    if ($('menu').hidden) markWalk(demanding(state));
+  }
   const syncPreset=presetMenu(prefs.querySelector('.preset-row'),async values=>{
     if (state.busy) return;
     prefs.hidden=true;
+    markWalk(demanding({...state,...values}));
     await changeQuality(values.high,values.range,values);
     quality();
     bakeLabel();
   });
   const syncLod=lodMenu($('lod'),value=>{
     if (!state.busy) {
-      state.lod=value;
+      Object.assign(state,value);
       setLod(state);
       savePreferences(state);
     }
     syncLod(state);
+    syncDisplay();
     syncPreset(state);
   });
   document.addEventListener('pointerdown',event=>{
     if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
   });
-  const settings = prefs.querySelectorAll('.switch:not(.lod-tiers,.presets) button');
+  const settings = prefs.querySelectorAll('.switch:not(.lod-tiers,.lod-reach,.presets) button');
   function quality() {
     syncPreset(state);
-    syncDisplay(state,display());
+    syncDisplay();
     syncLod(state);
     syncEffects();
     for (const button of settings) {

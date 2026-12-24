@@ -1,5 +1,5 @@
 import { engine } from './gpu-mode.js'
-import { lodNames, lodRows, lodLabel } from './lod.js'
+import { lodNames, lodRows, lodLabel, nearby } from './lod.js'
 
 function add(parent,tag,text) {
   const node=document.createElement(tag)
@@ -45,7 +45,7 @@ function compare(settings) {
   })
   const view=settings.range==='long'?'Long':'Standard'
   document.getElementById('lod-note').textContent=lodLabel(settings.lod)+' · '+view+
-    ' view distance. Models may switch sooner in dense areas.'+(columns[0].some(r=>r.disabled)?' Grey rows are off.':'')
+    ' view distance · '+(nearby(settings)?'Near':'Far')+' model distance. Models may switch sooner in dense areas.'+(columns[0].some(r=>r.disabled)?' Grey rows are off.':'')
   dialog.onpointerdown=dialog.onkeydown=event=>event.stopPropagation()
   document.getElementById('cancel-lod').onclick=()=>dialog.close()
   dialog.showModal()
@@ -57,25 +57,29 @@ export function lodMenu(button,commit) {
   const group=row.querySelector('.lod-tiers')
   const quality=container.querySelector('.quality-control')
   const auto=container.querySelector('[data-range="auto"],[data-distance="auto"]')
+  const reachRow=container.querySelector('.reach-control'), distances=reachRow.querySelectorAll('button')
   let settings
   for (const [tier,label] of Object.entries(lodNames)) {
     const option=add(group,'button',label)
     option.type='button'
     option.dataset.lod=tier
-    option.onclick=()=>{if (tier!==settings.lod) commit(tier)}
+    option.onclick=()=>{if (tier!==settings.lod) commit({lod:tier})}
+  }
+  for (const option of distances) option.onclick=()=>{
+    if (option.dataset.reach!==settings.reach) commit({reach:option.dataset.reach})
   }
   button.onclick=()=>compare(settings)
   return next=>{
     settings=next
     const original=(settings.renderer??engine)==='original'
-    row.hidden=original
+    row.hidden=reachRow.hidden=original
     auto.hidden=!original
     // Only the original renderer bundles its details in two quality modes.
     quality.hidden=!original
     if (original) return
     button.querySelector('small').textContent=typeof settings.lod==='string'?'Distances ›':'Custom ›'
-    for (const option of group.children) {
-      const active=settings.lod===option.dataset.lod
+    for (const option of [...group.children,...distances]) {
+      const {lod,reach}=option.dataset, active=lod ? settings.lod===lod : settings.reach===reach
       option.classList.toggle('chosen',active)
       option.setAttribute('aria-pressed',String(active))
     }

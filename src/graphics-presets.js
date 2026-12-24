@@ -10,12 +10,12 @@ const settings={
 }
 
 // Only graphics fields belong to a preset. Keep the current location, time,
-// renderer, debug state and options exclusive to a different backend.
+// renderer, debug state, textures and options exclusive to a different backend.
 function graphics(id,renderer) {
   const high=id==='high', mid=id!=='low'
   const options={...featureDefaults,farShadows:mid,volume:high,fog:mid,bloom:mid,ao:high,exposure:mid}
   const features=Object.fromEntries(Object.entries(options).filter(([name])=>featureVisible(name,renderer)))
-  return {display:{...settings[id],reflection:high && !mobile?'live':'baked',baked:true},features}
+  return {display:{...settings[id],pixels:'auto',reach:'auto',reflection:high && !mobile?'live':'baked',baked:true},features}
 }
 const profiles=Object.fromEntries(['webgpu','webgl2'].map(renderer=>
   [renderer,Object.fromEntries(Object.keys(tiers).map(id=>[id,graphics(id,renderer)]))]))

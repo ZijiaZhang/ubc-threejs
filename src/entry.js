@@ -1,8 +1,9 @@
 import places from './starts.json'
 import { suggested } from './destinations.js'
-import { mobile, recovery } from './device.js'
+import { mobile, recovery, markWalk, closedWalk } from './device.js'
 import { engine, gpuMode, autoRenderer, WebGPUUnavailable } from './gpu-mode.js'
-import { displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
+import { demanding, displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
+import { loadedTextures } from './detail-size.js'
 import { lodParam } from './lod.js'
 import { lodMenu } from './lod-menu.js'
 import { presetMenu } from './graphics-presets.js'
@@ -19,20 +20,21 @@ const menu=$('menu'), spawn=$('spawn'), vista=$('vista'), renderer=$('renderer')
 const params=new URLSearchParams(location.search)
 const initial={...preferences(params),features:featureSettings(params),reflection:reflectionSetting(params),
   baked:params.get('bake')!=='off',debug:(!autoRenderer && gpuMode && !params.has('debug')) || debugEnabled(params)}
-const choices=menu.querySelectorAll('.pills:not(.lod-tiers,.presets) button')
+const choices=menu.querySelectorAll('.pills:not(.lod-tiers,.lod-reach,.presets) button')
 let draft, defaultDebug, session, picture, resume, starting=false
 
 // Only UI, location names and the selected still are needed before launch.
 const stops=places.flatMap(([name],i)=>suggested(name) ? [i] : [])
 for (const i of stops) spawn.add(new Option(places[i][0],String(i)))
-const syncDisplay=displayInputs($('start-antialias'),$('start-resolution'),$('start-shadow-size'),$('start-render-size'),(aa,scale,shadow)=>{
-  Object.assign(draft,{aa,scale,shadow})
-  syncDisplay(draft)
-  syncPreset(draft)
-})
+const syncDisplay=displayInputs({aa:$('start-antialias'),scale:$('start-resolution'),pixels:$('start-pixels'),shadow:$('start-shadow-size')},
+  $('start-render-size'),values=>{
+    Object.assign(draft,values)
+    syncDisplay(draft)
+    syncPreset(draft)
+  })
 const syncPreset=presetMenu(menu.querySelector('.preset-row'),values=>{Object.assign(draft,values);update()})
-const syncLod=lodMenu($('start-lod'),value=>{draft.lod=value;update()})
-const needsReload=()=>draft.renderer!==engine || session && ((draft.reflection==='baked')!==bakedReflections ||
+const syncLod=lodMenu($('start-lod'),value=>{Object.assign(draft,value);update()})
+const needsReload=()=>draft.renderer!==engine || draft.textures!==loadedTextures || session && ((draft.reflection==='baked')!==bakedReflections ||
   needsFeatureReload(draft.features))
 renderer.onchange=()=>{
   draft.features=adaptFeatures(draft.features,draft.renderer,renderer.value)
@@ -70,8 +72,9 @@ function update() {
   $('detail-count').textContent=extra || count ? String(count+extra) : ''
   $('start-walk').querySelector('span').textContent=needsReload()?'Reload & walk':'Start walk'
   for (const button of choices) {
-    const {light:time,quality,distance,reflection}=button.dataset
-    const selected=time===light || quality===(high?'high':'low') || distance===range || reflection===draft.reflection
+    const {light:time,quality,distance,reflection,textures}=button.dataset
+    const selected=time===light || quality===(high?'high':'low') || distance===range || reflection===draft.reflection ||
+      textures===draft.textures
     button.setAttribute('aria-pressed',String(selected))
   }
   syncDisplay(draft)
@@ -95,20 +98,27 @@ $('next-place').onclick=()=>changePlace(stops.indexOf(draft.place)+1)
 $('prev-place').onclick=()=>changePlace(stops.indexOf(draft.place)-1)
 spawn.onchange=()=>changePlace(spawn.selectedIndex)
 for (const button of choices) button.onclick=()=>{
-  const {light,quality,distance,reflection}=button.dataset
+  const {light,quality,distance,reflection,textures}=button.dataset
   if (light) draft.light=light
   if (quality) draft.high=quality==='high'
   if (distance) draft.range=distance
   if (reflection) draft.reflection=reflection
+  if (textures) draft.textures=textures
   update()
 }
 function openMenu(options,back) {
-  const {high,range,light,aa,scale,shadow,place,baked,lod}=options
+  const {high,range,light,aa,scale,pixels,shadow,place,baked,lod,reach,textures}=options
+  markWalk(false)
   defaultDebug=!back && !params.has('debug')
-  draft={renderer:engine,high,range,light,aa,scale,shadow,baked,lod,place:stops.includes(place)?place:2,
+  draft={renderer:engine,high,range,light,aa,scale,pixels,shadow,baked,lod,reach,textures,place:stops.includes(place)?place:2,
     features:{...initial.features,...options.features},reflection:options.reflection,debug:options.debug}
-  resume=back
+  resume=back && (()=>{
+    markWalk(demanding(options))
+    back()
+  })
   $('resume').hidden=!back
+  $('closed-note').hidden=!closed
+  closed=false
   $('hud').hidden=true
   $('world').inert=true
   $('loading').hidden=true
@@ -143,6 +153,7 @@ async function launch(options) {
   starting=true
   if (!gpuMode) options={...options,features:originalFeatures(options.features)}
   closeMenu()
+  markWalk(demanding(options))
   startLoad(session?'restart':'start',places[options.place]?.[0]??'UBC Vancouver')
   try {
     Object.assign(features,options.features)
@@ -180,19 +191,41 @@ function retryRenderer(options,backend) {
 }
 // A backend switch and a WebGPU fallback must replay the same selection,
 // including any in-world changes that superseded the original deep link.
-function startParams({place,light,high,range,aa,scale,shadow,debug,reflection,features,baked,lod},renderer) {
+function startParams({place,light,high,range,aa,scale,pixels,shadow,debug,reflection,features,baked,lod,reach,textures},renderer) {
   const {off,on}=featureLists(features,renderer)
-  const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,shadow,reflection,
-    lod:lodParam(lod),off,bake:baked?'on':'off',debug:Number(debug)})
+  const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,pixels,shadow,reflection,
+    lod:lodParam(lod),reach,textures,off,bake:baked?'on':'off',debug:Number(debug)})
   if (mobile) query.set('on',on)
   return query
 }
-$('launch').onsubmit=e=>{
-  e.preventDefault()
+function save() {
   savePreferences(draft)
   saveFeatures(draft.features,draft.renderer)
   saveReflection(draft.reflection)
   saveDebug(draft.debug)
+}
+// Everything as on a first visit. Neither the link nor the browser may bring
+// the settings back that were too much.
+$('use-suggested').onclick=()=>{
+  const {high,range,aa,scale,pixels,shadow,lod,reach,textures}=preferences(new URLSearchParams(),{})
+  Object.assign(draft,{high,range,aa,scale,pixels,shadow,lod,reach,textures,reflection:'baked',
+    features:adaptFeatures(featureSettings(new URLSearchParams('off=&on=')),engine,draft.renderer)})
+  if (draft.renderer!=='original') resolveRange(draft)
+  for (const key of ['quality','range','aa','scale','pixels','shadow','lod','triangles','reach','textures','reflection','off','on'])
+    params.delete(key)
+  history.replaceState(history.state,'','?'+params)
+  save()
+  $('closed-note').hidden=true
+  update()
+}
+$('launch').onsubmit=e=>{
+  e.preventDefault()
+  save()
+  // The exact camera of a link belongs to its own place.
+  if (!session && draft.place!==initial.place) {
+    params.set('menu','1')
+    history.replaceState(history.state,'','?'+params)
+  }
   // Release the old GL context and module caches before changing asset sets.
   if (needsReload()) {
     const query=startParams(draft,draft.renderer)
@@ -206,6 +239,8 @@ $('launch').onsubmit=e=>{
 // Existing deep links from the lighting gallery and benchmark tools still
 // enter their exact camera. A normal visit always starts with the menu.
 const retry=recovery()
+// Do not repeat a walk that was too much for the device.
+let closed=!retry && closedWalk()
 // iOS can reload a tab without firing webglcontextlost or pagehide.
 // A direct link may enter 3D once. Reopening the same history entry
 // must leave a lightweight menu where the previous sample is readable.
@@ -220,7 +255,7 @@ if (params.has('restart')) {
   history.replaceState({...history.state,campusDirect:true},'')
 }
 if (retry) launch({...initial,...retry})
-else if (direct && !repeated) launch(initial)
+else if (direct && !repeated && !closed) launch(initial)
 else {
   openMenu(initial)
   if (gpuMode && params.get('panel')==='lod') $('start-lod').click()

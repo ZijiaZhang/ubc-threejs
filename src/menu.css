@@ -76,6 +76,10 @@
 .render-size,.fallback {display:block;color:#c1d6d5;font-size:12px;line-height:1.55;text-align:right;font-variant-numeric:tabular-nums}
 .render-size {margin-top:-6px}
 .fallback {margin:4px 0 0}
+#menu .demanding,#preferences .demanding {margin:7px 0 0;color:#ffdc9f;font-size:12px;line-height:1.45;text-wrap:pretty}
+#closed-note {margin-bottom:14px;padding:11px 13px;border:1px solid #ffdc9f66;border-radius:12px;background:#ffdc9f14;font-size:13px;line-height:1.45}
+#closed-note p {margin:0 0 9px}
+#use-suggested {width:100%;min-height:38px;border-radius:10px;background:#ffdc9f;color:#33270c;font-weight:600}
 .extra-row,.toggle,.detail-actions {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .extra-row {margin-top:12px;border-top:1px solid #fff3;padding-top:7px;font-size:14px}
 #advanced,.extra-row .toggle {min-height:40px;gap:7px}
@@ -154,7 +158,7 @@
 #preferences .switch {gap:3px;width:var(--field);flex:none}
 #preferences .switch button {flex:1 0 auto;padding-inline:5px;white-space:nowrap}
 #preferences .links {justify-content:center}
-@media (min-width:761px) and (max-height:960px) {
+@media (min-width:761px) and (max-height:1080px) {
   #menu {padding-block:36px 30px}
   .menu-links {top:auto;bottom:22px;right:auto;left:var(--gutter)}
   .intro {padding-bottom:53px}
@@ -164,9 +168,10 @@
   .menu-graphics {padding-top:15px;margin-top:15px}
   #start-walk {margin-top:10px}
 }
-@media (min-width:761px) and (max-height:840px) {
+@media (min-width:761px) and (max-height:940px) {
   #menu {padding-block:18px}
-  #launch {padding-block:16px}
+  #launch {padding-block:12px}
+  .extra-row {margin-top:6px}
   #launch .menu-heading {margin-bottom:12px}
   #launch .row {margin-bottom:7px}
   #launch select {height:35px}
@@ -250,6 +255,11 @@
   #menu {grid-template-rows:auto auto;row-gap:20px}
   .menu-links {position:static;grid-column:1}
   .intro {padding-bottom:0}
+}
+@media (min-width:761px) and (min-height:561px) and (max-height:940px) {
+  /* In a low window the options scroll above the start button. */
+  #launch {max-height:calc(100dvh - 36px);overflow:auto;scrollbar-width:thin}
+  #start-walk {position:sticky;bottom:0;box-shadow:0 6px 0 8px #0a2128}
 }
 @media (min-width:761px) and (min-height:561px) {
   #menu:has(#last-debug[open]) .menu-links {top:calc(58px + clamp(40px,6.5vh,86px));bottom:auto;left:var(--gutter);right:auto}

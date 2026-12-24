@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mobile, retryAt } from './device.js';
 import { makeRenderer, daylight } from './light.js';
 import { gpuMode } from './gpu-mode.js';
-import { setLod } from './lod.js';
+import { levels, setLod } from './lod.js';
 import { startLoad, loadStage, loadGroup, stopLoad } from './loading.js';
 import { savePreferences } from './display.js';
 import { features, needsFeatureReload, saveFeatures, saveReflection } from './features.js';
@@ -50,7 +50,7 @@ export async function init(options,openMenu) {
 async function setup(options,openMenu) {
   loadStage('renderer');
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62,1,.11,900);
-  const comparison = gpuMode ? await (await import('./gpu-renderer.js')).comparisonView(canvas,scene,camera,fail) : null;
+  const comparison = gpuMode ? await (await import('./gpu-renderer.js')).comparisonView(canvas,scene,camera,lost) : null;
   const renderer = comparison?.renderer ?? makeRenderer(canvas);
   if (!comparison) configureASTC(renderer);
   const readMemory = comparison ? () => null : trackMemory(renderer.getContext());
@@ -63,7 +63,8 @@ async function setup(options,openMenu) {
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
   setLod(state);
-  light.quality(state.high,state.distant,state.aa,state.scale,state.shadow);
+  const setQuality=()=>light.quality(state.high,state.distant,state.aa,state.scale,state.shadow,state.pixels);
+  setQuality();
   light.bake(state.baked);
   debug=monitor(renderer,readMemory,state,camera,light.display);
   debug.loading('Loading campus');
@@ -71,21 +72,26 @@ async function setup(options,openMenu) {
   let view;
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
+    lost('context');
+  });
+  // The WebGPU renderers report this too, WebGL 2 in both ways.
+  function lost(what='device') {
+    if (failed) return;
     renderer.setAnimationLoop(null);
     sound.setEnabled(false);
-    if (!mobile) return fail(new Error('Graphics context lost. Please reload.'));
+    if (!mobile) return fail(new Error('Graphics '+what+' lost. Please reload.'));
     failed=true;
-    debug.done('WebGL context lost');
+    debug.done('Graphics '+what+' lost');
     const point=state.busy ? null : view;
     state.busy=true;
     $('menu').hidden=true;
     $('loading').hidden=false;
     $('loading').classList.remove('fade');
-    stopLoad('Graphics context lost');
+    stopLoad('Graphics '+what+' lost');
     $('retry').textContent=point ? 'Resume in Performance mode' : 'Reload in Performance mode';
     $('retry').hidden=false;
     $('retry').onclick=()=>retryAt(state.place,state.light,point,state.baked);
-  });
+  }
   loadStage('map');
   const [data,open]=await Promise.all([json('./places.json'),coveredGround()]);
   const places=data.places;
@@ -120,11 +126,11 @@ async function setup(options,openMenu) {
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
     display:light.display,changeDisplay,changeEffects:light.configurePost,menu:pause});
-  function changeDisplay(aa,scale,shadow) {
-    const same=shadow===state.shadow;
-    Object.assign(state,{aa,scale,shadow});
-    if (same) light.graphics(aa,scale);
-    else light.quality(state.high,state.distant,aa,scale,shadow);
+  function changeDisplay(values) {
+    const same=values.shadow===state.shadow;
+    Object.assign(state,values);
+    if (same) light.graphics(state.aa,state.scale,state.pixels);
+    else setQuality();
     scanDirty=true;
   }
   let resizeTimer;
@@ -140,7 +146,7 @@ async function setup(options,openMenu) {
     resizeTimer=setTimeout(resize,140);
   });
   const last = new T.Vector3(Infinity,0,0);
-  let pending = null, loadedLod;
+  let pending = null, loadedLevels;
   let nextStream=0, probeDue=0, scanDirty=true;
   function warmMaterials() {
     scanDirty=false;
@@ -152,7 +158,7 @@ async function setup(options,openMenu) {
       });
   }
   function loadAround(point,yaw=view.yaw) {
-    loadedLod=state.lod;
+    loadedLevels=levels;
     point.yaw=yaw;
     // Lead the next terrain disk along the actual path, including strafing.
     // A map jump instead uses its selected camera heading.
@@ -247,7 +253,7 @@ async function setup(options,openMenu) {
   async function changeQuality(high,range=state.range,preset) {
     if (state.busy) return;
     if (preset) {
-      savePreferences(preset);
+      savePreferences({...state,...preset});
       saveFeatures(preset.features);
       saveReflection(preset.reflection);
       if (preset.reflection!==state.reflection || needsFeatureReload(preset.features)) {
@@ -269,7 +275,7 @@ async function setup(options,openMenu) {
         light.bake(state.baked);
       }
       setLod(state);
-      light.quality(high,state.distant,state.aa,state.scale,state.shadow);
+      setQuality();
       await loadAround(view.position.clone());
       trees.update(camera.position,state.distant);
       await reveal();
@@ -317,9 +323,8 @@ async function setup(options,openMenu) {
     Object.assign(state,options);
     setLod(state);
     debug.sync();
-    if (oldHigh!==state.high || oldDistance!==state.distant || oldShadow!==state.shadow)
-      light.quality(state.high,state.distant,state.aa,state.scale,state.shadow);
-    else light.graphics(state.aa,state.scale);
+    if (oldHigh!==state.high || oldDistance!==state.distant || oldShadow!==state.shadow) setQuality();
+    else light.graphics(state.aa,state.scale,state.pixels);
     const destination=places[state.place]??places[2];
     if (state.light!==oldLight) await Promise.all([rooms.prepare(state.light),light.setSky(state.light,destination,state.distant)]);
     light.bake(state.baked);
@@ -353,7 +358,7 @@ async function setup(options,openMenu) {
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors);
     light.adapt(inRoom(),state.light,dt,rooms.mood(camera),view.museum);
     if ($('hud').classList.contains('indoors')!==view.indoors) $('hud').classList.toggle('indoors',view.indoors);
-    if (!pending && (loadedLod!==state.lod || Math.hypot(last.x-x,last.z-z)>8))
+    if (!pending && (loadedLevels!==levels || Math.hypot(last.x-x,last.z-z)>8))
       loadAround(view.position.clone()).catch(fail);
     if (scanDirty) {
       if (!scanDue) scanDue=now+500;

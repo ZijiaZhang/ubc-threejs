@@ -10,7 +10,7 @@ import { mobile } from './device.js'
 import { shadowSize, sizeFor } from './display.js'
 import { lodParam } from './lod.js'
 import { compileProgress } from './loading.js'
-import { panorama } from './light.js'
+import { floorPass, panorama } from './light.js'
 import { gpuField } from './gpu-field.js'
 import { gpuAtlas } from './gpu-atlas.js'
 import { gpuReflections } from './gpu-reflections.js'
@@ -45,7 +45,7 @@ export function reloadView(state,view,renderer=engine) {
       renderer,
       place:state.place,pose:[x,y,z,view.yaw,view.pitch].join(','),debug:Number(state.debug),
       light:state.light,range:state.range,quality:state.high?'high':'low',scale:state.scale,
-      aa:state.aa,shadow:state.shadow,lod:lodParam(state.lod),reflection:state.reflection,bake:state.baked?'on':'off',
+      aa:state.aa,pixels:state.pixels,shadow:state.shadow,lod:lodParam(state.lod),reach:state.reach,textures:state.textures,reflection:state.reflection,bake:state.baked?'on':'off',
       off,on
     })
     for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
@@ -69,7 +69,7 @@ function sceneMaterials(field,street,reflection) {
   }
 }
 
-export async function comparisonView(canvas,scene,camera,fail) {
+export async function comparisonView(canvas,scene,camera,lost) {
   const native=engine==='webgpu'
   if (native && !navigator.gpu) throw new WebGPUUnavailable('WebGPU requires a compatible browser and HTTPS.')
   // The TSL scene pass calls compileAsync internally with its own render
@@ -95,7 +95,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   }
   renderer.onDeviceLost=()=>{
     renderer.setAnimationLoop(null)
-    fail(new Error('Graphics device lost. Please reload.'))
+    lost()
   }
   // All campus texture loaders use the same small capabilities interface.
   renderer.capabilities={getMaxAnisotropy:()=>Math.min(16,renderer.getMaxAnisotropy())}
@@ -132,12 +132,12 @@ export async function comparisonView(canvas,scene,camera,fail) {
   const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
   const budgetDraw=gpuBudget(renderer,scene,shadow)
   const reflection=gpuReflections(renderer,scene,camera)
-  reflection.floor=!mobile && !bakedReflections ? gpuMirrorPass(renderer) : null
+  reflection.floor=bakedReflections ? null : floorPass(gpuMirrorPass(renderer))
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection)
   const post=gpuPost(renderer,scene,camera,sun)
-  let scale,display,samples,aa='auto',baked=true,range=175,indoor=false,texels=2048,chosen=false
+  let scale,display,samples,aa='auto',pixels='auto',baked=true,range=175,indoor=false,texels=2048,chosen=false
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
@@ -174,7 +174,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   }
   function resize() {
     if (!innerWidth || !innerHeight) return
-    const {width,height,limited}=sizeFor(true,scale,8192)
+    const {width,height,limited}=sizeFor(true,scale,pixels,8192)
     camera.aspect=innerWidth/innerHeight
     camera.fov=camera.aspect<.9 ? 72 : T.MathUtils.clamp(T.MathUtils.radToDeg(2*Math.atan(1.58/camera.aspect)),48,62)
     camera.updateProjectionMatrix()
@@ -207,7 +207,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
       return field.stream(view,distant) || changed
     },
     bake(value){baked=value;field.enabled(value);atlas.enabled(value);invalidate(true)},
-    quality(high,distant,mode=aa,next=scale,side='auto') {
+    quality(high,distant,mode=aa,next=scale,side='auto',most=pixels) {
       scene.fog.near=distant?48:39
       scene.fog.far=distant?745:555
       // One atlas, two viewports. Keep its mobile footprint close to the
@@ -216,9 +216,9 @@ export async function comparisonView(canvas,scene,camera,fail) {
       texels=shadowSize({shadow:side,high})
       range=distant?240:175
       reach()
-      this.graphics(mode,next)
+      this.graphics(mode,next,most)
     },
-    graphics(mode,next) {aa=mode;scale=next;resize()},
+    graphics(mode,next,most=pixels) {aa=mode;scale=next;pixels=most;resize()},
     async setSky(key,point,distant) {
       const gi=field.select(key,point,distant)
       const [{texture,angle}, {azimuth,elevation}]=await Promise.all([panorama(key,gi),gi,street.select(key)])

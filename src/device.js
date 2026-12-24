@@ -15,7 +15,10 @@ export function retryAt(place,light,view,baked) {
   const pose=view && {x:view.position.x,z:view.position.z,yaw:view.yaw,pitch:view.pitch,
     landing:view.indoors ? view.position.y : undefined}
   try { sessionStorage.setItem(key,JSON.stringify({place,light,pose,baked})) } catch {}
-  location.reload()
+  // The size of the textures is read before anything else.
+  const url=new URL(location)
+  url.searchParams.set('textures','auto')
+  location.replace(url)
 }
 
 export function recovery() {
@@ -30,6 +33,31 @@ export function recovery() {
     if (!['sun','gold','night'].includes(light)) return
     if (pose && ![pose.x,pose.z,pose.yaw,pose.pitch].every(Number.isFinite)) return
     if (pose?.landing!==undefined && !Number.isFinite(pose.landing)) return
-    return {place,light,pose,baked,high:false,aa:'off',scale:'auto',shadow:'auto',range:'standard'}
+    return {place,light,pose,baked,high:false,aa:'off',scale:'auto',pixels:'auto',shadow:'auto',range:'standard',
+      lod:'low',reach:'auto',reflection:'baked'}
   } catch {}
+}
+
+// iOS closes a page that takes too much memory and loads it again, without any
+// event. While a walk in front of the visitor asks for more than we suggest, a
+// mark says so. Only a page that was closed like that leaves the mark behind.
+const mark='ubc-walk.demanding.v1'
+let marked=false
+export function markWalk(on=marked) {
+  if (!mobile) return
+  marked=on
+  try {
+    if (marked && !document.hidden) localStorage.setItem(mark,'1')
+    else localStorage.removeItem(mark)
+  } catch {}
+}
+export function closedWalk() {
+  try {return mobile && localStorage.getItem(mark)!==null} catch {return false}
+}
+if (mobile) {
+  document.addEventListener('visibilitychange',()=>markWalk())
+  window.addEventListener('pageshow',()=>markWalk())
+  window.addEventListener('pagehide',()=>{
+    try {localStorage.removeItem(mark)} catch {}
+  })
 }
