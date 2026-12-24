@@ -332,6 +332,7 @@ async function setup(options,openMenu) {
     debug.sync();
     if (oldHigh!==state.high || oldDistance!==state.distant || oldShadow!==state.shadow) setQuality();
     else light.graphics(state.aa,state.scale,state.pixels);
+    rooms.mirror?.dispose();
     const destination=places[state.place]??places[2];
     if (state.light!==oldLight) await Promise.all([rooms.prepare(state.light),light.setSky(state.light,destination,state.distant)]);
     light.bake(state.baked);

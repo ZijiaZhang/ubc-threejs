@@ -33,7 +33,8 @@
     "test:walls": "node tools/wall-reflection-test.mjs",
     "test:ios": "node tools/ios-test.mjs",
     "test:android": "node tools/android-test.mjs",
-    "test:textures": "node tools/textures-test.mjs"
+    "test:textures": "node tools/textures-test.mjs",
+    "test:gpu-time": "node tools/gpu-time-test.mjs"
   },
   "dependencies": {
     "n8ao": "2.1.2",
