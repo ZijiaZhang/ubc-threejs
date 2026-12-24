@@ -11,7 +11,7 @@ import { reflectCamera, cropCamera, clipCamera } from './mirror-camera.js'
 // are drawn once more from below the floor, in front of the panorama, which has
 // the campus outside the windows. That picture is then blurred, first across
 // and then along the view, where the lobe of a rough surface is much longer.
-// Everything else that shines, and phones, keep the panoramas of room-views.js.
+// Everything else that shines keeps the panoramas of room-views.js.
 
 // Objects that the mirror draws
 const MIRROR=5
@@ -30,8 +30,10 @@ export function smoothFloors(index,meshes) {
   const {kinds}=index.walk, rows=skinRows(kinds), rough=code=>rows[rows.length/kinds.length*(code&31)+1].y
   const decks=[0,...index.walk.decks.filter(([,,[a,b]])=>!a && !b).map(d=>d[1])]
   const heights=new Map()
-  for (const {index:tri,attributes:{position:{array:p},normal:{array:n},grain}} of meshes) {
+  for (const {index:tri,attributes:{position:{array:p},normal,grain}} of meshes) {
+    // The casters of a phone have neither.
     if (!grain) continue
+    const n=normal.array
     for (let i=0;i<tri.count;i+=3) {
       const [a,b,c]=[tri.array[i],tri.array[i+1],tri.array[i+2]], y=p[3*a+1]
       if (n[3*a+1]<125 || n[3*b+1]<125 || Math.abs(p[3*b+1]-y)>.004 || Math.abs(p[3*c+1]-y)>.004) continue

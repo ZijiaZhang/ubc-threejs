@@ -94,6 +94,32 @@ async function visit(url,renderer,device,textures,shot) {
   return {files,sizes:loaded,pictures,mib}
 }
 
+// The row of the start menu on a first visit and back to automatic during the walk
+async function choose(renderer,device,other) {
+  const context=await browser.newContext(devices[device]), page=await context.newPage(), own=other==='full' ? 'small' : 'full'
+  page.on('pageerror',e=>errors.push(e.message))
+  let files=[]
+  page.on('request',r=>{if (r.url().startsWith(base)) files.push(new URL(r.url()).pathname.slice(1))})
+  await page.goto(base+'?'+new URLSearchParams({renderer,menu:1,inspect:1}),{waitUntil:'domcontentloaded'})
+  for (const [button,size] of [[other,other],['auto',own]]) {
+    if (button==='auto') await page.evaluate(()=>document.querySelector('#home').click())
+    await page.click('#launch [data-textures="'+button+'"]')
+    assert.equal(await page.textContent('#start-walk span'),'Reload & walk')
+    files=[]
+    await Promise.all([page.waitForEvent('domcontentloaded'),page.click('#start-walk')])
+    await page.waitForFunction(()=>window.campus&&!campus.state.busy&&document.querySelector('#loading').hidden
+      ||document.querySelector('#retry')?.hidden===false,null,{timeout:120000})
+    assert(await page.locator('#retry').isHidden(),await page.textContent('#status'))
+    await page.waitForTimeout(3000)
+    const key='./ground/paving.jpg', count=[small,full].map(list=>files.filter(file=>list.has(file)).length)
+    console.log(renderer,device,'menu',button,'small and full files',count.join(' and '))
+    assert.deepEqual(files.filter(foreign[size]),[])
+    for (const file of parts(size==='small' ? mobileMaps[key] : key)) assert(files.includes(file.slice(2)),file)
+    assert.deepEqual(await page.evaluate(()=>[campus.state.textures,JSON.parse(localStorage.getItem('ubc-walk.display.v1')).textures]),[button,button])
+  }
+  await context.close()
+}
+
 // Mean brightness of two pictures and how far their blocks of 16 pixels are apart
 async function compare(page,a,b) {
   return page.evaluate(async list=>{
@@ -146,6 +172,7 @@ try {
     }
     await page.close()
     assert.deepEqual(errors,[])
+    await choose(renderer,device,auto==='small' ? 'full' : 'small')
     // The automatic choice is the one of the device.
     const {files}=await visit(base,renderer,device)
     for (const place of ['mall','room']) assert.deepEqual([...files[place]].sort(),[...results[auto].files[place]].sort())

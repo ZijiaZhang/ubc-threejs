@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
+import {lightingViews} from '../src/lighting-views.js'
 
 const modes=process.env.RENDERER?[process.env.RENDERER]:['webgpu','original']
 const chrome='AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0'
@@ -141,6 +142,14 @@ try {
       [large,true,rich ? 'taa-smaa' : 'fxaa',4096,4096,'live'])
     assert.deepEqual(full.canvas,large)
     await page.screenshot({path:out+'/'+renderer+'-most.jpg',quality:92})
+    // The polished floor of a room mirrors it, as on a computer.
+    await page.evaluate(view=>campus.go(view),lightingViews.esb)
+    await ready()
+    await page.waitForFunction(()=>{
+      const {list,mirror}=campus.rooms
+      return list.find(room=>room.code==='ESB').plane?.value.y===1 && mirror.uniforms.floorMap.value
+    },null,{timeout:60000})
+    await page.screenshot({path:out+'/'+renderer+'-floor.jpg',quality:92})
     assert.equal(await mark(page),'1')
     await page.tap('#options')
     const hint=page.locator('#preferences .demanding')

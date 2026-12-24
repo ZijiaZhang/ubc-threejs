@@ -189,7 +189,7 @@ try{
     await page.selectOption('#spawn','1')
     await page.tap('[data-quality="high"]')
     await page.waitForFunction(()=>document.querySelector('#vista img:last-child')?.src.endsWith('/menu/sun-1.webp'))
-    assert.deepEqual(await page.locator('#start-antialias option').evaluateAll(list=>list.map(o=>o.value)),['auto','off','fxaa'])
+    assert.deepEqual(await page.locator('#start-antialias option').evaluateAll(list=>list.map(o=>o.value)),['auto','off','fxaa','smaa','taa','taa-smaa'])
     await page.tap('#start-walk')
   }
   await ready()
