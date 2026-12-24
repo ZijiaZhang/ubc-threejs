@@ -42,8 +42,23 @@ function passage(door) {
   return {z,at:(u,v)=>within([x0,y0,x1,y1],x(u,v),y(u,v),0),free:(u,v,r)=>y(u,v)>y0+r && y(u,v)<y1-r}
 }
 
+// The leaves of a double door are passages side by side. They are one way in:
+// kept clear of each, a visitor would run into a post that nobody sees. Where
+// there is one, it is among the solids.
+function wide(doors) {
+  const ways=[]
+  for (const door of doors) {
+    const [x0,y0,x1,y1]=door.box ?? [], place=d=>JSON.stringify([d.at,d.turn,d.z])
+    const beside=door.box && ways.find(way=>way.box && place(way)===place(door) && way.box[0]===x0 && way.box[2]===x1 &&
+      (Math.abs(way.box[3]-y0)<.15 || Math.abs(y1-way.box[1])<.15))
+    if (beside) beside.box=[x0,Math.min(y0,beside.box[1]),x1,Math.max(y1,beside.box[3])]
+    else ways.push(Array.isArray(door) ? door : {...door})
+  }
+  return ways
+}
+
 export function decks({origin,walk}) {
-  const {turn,solids,decks:floors,zones,top=Infinity}=walk, doors=walk.doors.map(passage)
+  const {turn,solids,decks:floors,zones,top=Infinity}=walk, doors=wide(walk.doors).map(passage)
   const c=Math.cos(turn*Math.PI/180), s=Math.sin(turn*Math.PI/180)
   const cells=new Map(), key=(u,v)=>Math.floor(u)*4096+Math.floor(v)
   const file=(points,row,kind)=>{

@@ -182,6 +182,14 @@ for (const code of Object.keys(codes)) {
   // The two bays of ESB on Main Mall have fixed glass in their middle, see above.
   for (const {name,inward,outward} of (await tryDoors(index,floor)).slice(code==='ESB' ? 2 : 0))
     assert(!inward && !outward,`${code} ${name} in: ${inward ?? 'open'}, out: ${outward ?? 'open'}`);
+  // Between the leaves of a double door only a real post stands in the way.
+  if (code==='IBLC') for (const {at:[p,q],turn,box:[x0,,x1,y1],z} of [8,10,12].map(i=>index.walk.doors[i])) {
+    const c=Math.cos(turn*Math.PI/180), s=Math.sin(turn*Math.PI/180);
+    for (let x=x0+.05;x<x1;x+=.1) {
+      const {x:east,z:south}=place(p+c*x-s*y1,q+s*x+c*y1);
+      assert(floor(east,south,index.origin[1]+z,.26)!=null,`${code}: something unseen in the middle of the door at ${p}, ${q}`);
+    }
+  }
   const spots=ways(index,floor,{place});
   const guide=walker(new PerspectiveCamera(),{...world,rooms:{floor}},()=>false);
   let metres=0;
