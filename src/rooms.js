@@ -2,6 +2,7 @@ import * as T from 'three'
 import { binary, json, roomFile, unpack } from './assets.js'
 import { geometry, material as fixture, vertexLight } from './beaty.js'
 import { mobile } from './device.js'
+import { smallTextures } from './detail-size.js'
 import { features } from './features.js'
 import { levels } from './lod.js'
 import { lux, readRoom } from './eyes.js'
@@ -255,7 +256,7 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
   }
   // The pages of a room next door are half the size.
   function closeUp(room,d) {
-    room.fine=!mobile && features.atlas!==false && d<(room.fine ? 60 : 32)
+    room.fine=!smallTextures && features.atlas!==false && d<(room.fine ? 60 : 32)
     return room.fine
   }
 
@@ -294,8 +295,8 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
   }
   async function build(room,priority,fine,pages) {
     const {index}=room, spaces=index.walk.spaces.length
-    // A phone gets along with panoramas of half the size.
-    const view=index.views==='webp' ? [index.view[0]/(mobile ? 2 : 1),index.view[1]] : index.view
+    // Small textures include panoramas of half the size.
+    const view=index.views==='webp' ? [index.view[0]/(smallTextures ? 2 : 1),index.view[1]] : index.view
     const cast=mobile && features.shadows ? index.shade : null
     const [skins,shadows,sight,panoramas,feet,...packets]=await Promise.all([skinMaps(),cast && unpack(roomFile(room.path+cast.file),priority),
       index.outlook && unpack(roomFile(room.path+index.outlook.file),priority),

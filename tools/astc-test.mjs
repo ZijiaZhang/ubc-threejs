@@ -7,6 +7,7 @@ import {createServer as createViteServer} from 'vite'
 
 const vite=await createViteServer({
   appType:'custom',
+  cacheDir:'test-results/vite',
   server:{middlewareMode:true,hmr:false,host:'127.0.0.1'},
   optimizeDeps:{include:['three']},
   // Let Vite resolve the same Three instance as the texture loaders.
@@ -102,6 +103,38 @@ try{
   assert.equal(result.maps,51)
   assert.equal(result.arrays,2)
   console.log('ASTC 4x4 uploads, disposal and scan upgrade passed (bytes)',result)
+
+  // Only the small textures of a phone are ASTC. Full ones, and the small ones
+  // of a computer, are plain pictures even where the browser supports it.
+  const computer=await browser.newPage()
+  computer.on('pageerror',e=>errors.push(e.message))
+  for(const [device,tab,textures,expected] of [
+    ['phone',page,'small',['ASTC',1024,'ASTC',1024]],
+    ['phone',page,'full',['plain',2048,'plain',1024]],
+    ['computer',computer,'small',['plain',1024,'plain',1024]],
+    ['computer',computer,'full',['plain',2048,'plain',1024]],
+  ]){
+    await tab.goto('http://127.0.0.1:'+server.address().port+'/?renderer=original&textures='+textures)
+    const got=await tab.evaluate(async()=>{
+      const [T,{configureASTC},{texture}]=await Promise.all([
+        import('/test-three.js'),import('/src/astc-textures.js'),import('/src/assets.js'),
+      ])
+      const renderer=new T.WebGLRenderer({canvas:document.querySelector('canvas')}), list=[]
+      configureASTC(renderer)
+      // The second one has the same size for everybody.
+      for(const url of ['./ground/paving.jpg','./ground/PaverWear.png']){
+        const map=await texture(url)
+        renderer.initTexture(map)
+        if(renderer.getContext().getError())throw Error('GL error '+url)
+        list.push(map.isCompressedTexture?'ASTC':'plain',map.image.width)
+      }
+      renderer.dispose()
+      return list
+    })
+    console.log(device,textures,got.join(' '))
+    assert.deepEqual(got,expected,device+' '+textures)
+  }
+  assert.deepEqual(errors,[])
 } finally {
   await browser?.close()
   server.close()

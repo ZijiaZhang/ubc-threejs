@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { mobile } from './device.js';
+import { smallTextures } from './detail-size.js';
 import { features } from './features.js';
 import { restoreTile, restoreOwnedTile } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
@@ -136,9 +137,9 @@ export function promoteMesh(url,priority) {
 }
 export const gpuTexture=(key,priority=0)=>loadPacked(key,priority,unpackMesh)
 export async function texture(url,priority=0,raw=false) {
-  // Select the encoded asset before fetching or decoding any desktop parts.
-  if (mobile) url=mobileMaps[url] ?? url
-  if (mobile && !raw) {
+  // Select the encoded asset before fetching or decoding any full parts.
+  if (smallTextures) url=mobileMaps[url] ?? url
+  if (smallTextures && !raw) {
     const compressed=await gpuTexture(url,priority)
     if (compressed) return compressed
   }
@@ -165,7 +166,7 @@ export async function scan(url) {
   const mip='./mips/'+url.split('/').pop()+'.png'
   const map=await texture(mip)
   map.loadOriginal=refine(async priority=>{
-    if (mobile && mobileMaps[url]===mip) return
+    if (smallTextures && mobileMaps[url]===mip) return
     const full=await texture(url,priority)
     map.dispose()
     map.image=full.image

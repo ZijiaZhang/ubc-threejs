@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { roomFile } from './assets.js'
 import { mobile } from './device.js'
+import { smallTextures } from './detail-size.js'
 
 // The materials of the rooms. Each is a few numbers on top of the shared tiles
 // of tools/campus/room_skins.py, so a new building adds no textures. All
@@ -64,7 +65,7 @@ export function skinTable(rows) {
 
 // Every plane of a tile is a grey picture of its own, see room_skins.py.
 async function tiles(name) {
-  const file=name+(mobile ? '-s' : '')+'.webp', response=await fetch(roomFile(file))
+  const file=name+(smallTextures ? '-s' : '')+'.webp', response=await fetch(roomFile(file))
   if (!response.ok) throw Error(file+' · HTTP '+response.status)
   const image=await createImageBitmap(await response.blob(),{premultiplyAlpha:'none',colorSpaceConversion:'none'})
   const n=image.width/4, layers=image.height/n, data=new Uint8Array(4*n*n*layers)
@@ -82,7 +83,7 @@ async function tiles(name) {
   map.wrapS=map.wrapT=T.RepeatWrapping
   map.magFilter=T.LinearFilter
   map.minFilter=T.LinearMipmapLinearFilter
-  map.anisotropy=mobile ? 2 : 8
+  map.anisotropy=smallTextures ? 2 : 8
   map.generateMipmaps=true
   map.onUpdate=()=>{map.image.data=null}
   map.needsUpdate=true
