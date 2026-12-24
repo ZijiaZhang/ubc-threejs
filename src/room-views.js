@@ -21,7 +21,7 @@ export function roomViews({walk,view:[width,max],contact},bytes,floor) {
     boxes[3*i+2].fromArray([...eye,0])
   })
   // Seen from above, 4 cm a pixel: how open the ground floor is at its feet
-  const [u,v,across,deep,step]=contact, shade=new Uint8Array(floor)
+  const [u,v,across,deep,step]=contact ?? [0,0,1,1,1], shade=contact ? new Uint8Array(floor) : new Uint8Array([255])
   if (shade.length!==across*deep) throw Error('Unexpected size of the floor shadows')
   const feet=new T.DataTexture(shade,across,deep,T.RedFormat)
   feet.unpackAlignment=1
@@ -29,6 +29,8 @@ export function roomViews({walk,view:[width,max],contact},bytes,floor) {
   feet.minFilter=T.LinearMipmapLinearFilter
   feet.generateMipmaps=true
   feet.needsUpdate=true
+  // The roughness below is in levels of a panorama of 128.
+  boxes[0].w=Math.log2(width/128)
   const a=turn*Math.PI/180
   return {roomMap:{value:map},roomFeet:{value:feet},roomPlan:{value:new T.Vector4(u,v,1/(across*step),1/(deep*step))},roomBoxes:{value:boxes},
     roomFrame:{value:new T.Vector4(Math.cos(a),Math.sin(a),spaces.length,max)}}
@@ -50,6 +52,7 @@ export const roomViewShader=/* glsl */ `
   vec3 roomView(vec3 p,vec3 ray,float lod) {
     vec3 total=vec3(0.);
     float sum=0.;
+    lod+=roomBoxes[0].w;
     ray+=vec3(1.e-5);
     for (int i=0;i<${LIMIT};i++) {
       if (float(i)>=roomFrame.z) break;
@@ -89,5 +92,19 @@ export const roomViewShader=/* glsl */ `
     vec4 r=rough*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04);
     float a=min(r.x*r.x,exp2(-9.28*nv))*r.x+r.y;
     return f0*(r.z-1.04*a)+r.w+1.04*a;
+  }
+  // How much of its surroundings a surface mirrors. Cloth has a glow at its rim
+  // instead, from the ends of its fibres. All directions point away from the
+  // surface, in the axes of the room.
+  vec3 roomShare(vec3 n,vec3 eye,vec3 f0,vec3 sheen,float rough,float gloss) {
+    float nv=clamp(dot(n,eye),0.,1.);
+    return gloss*mirrored(f0,rough,nv)+sheen*pow(1.-nv,3.);
+  }
+  // What it mirrors, sharper the smoother it is. The panorama knows nothing of
+  // what hides a window from this place, and the rougher the surface, the more
+  // of that light would be lost.
+  vec3 roomSeen(vec3 p,vec3 ray,float rough) {
+    vec3 seen=roomView(p,ray,clamp(7.*rough-.4,0.,5.));
+    return seen/(1.+2.5*rough*rough*dot(seen,vec3(.2126,.7152,.0722)));
   }
 `

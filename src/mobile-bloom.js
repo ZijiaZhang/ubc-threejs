@@ -1,10 +1,12 @@
 import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { glow } from './eyes.js'
 
 const glsl = /* glsl */ `
   uniform sampler2D bloomTexture;
+  uniform float bloomStrength;
   vec3 bloomLight(vec2 uv) {
-    return .079 * texture2D(bloomTexture,uv).rgb;
+    return bloomStrength * texture2D(bloomTexture,uv).rgb;
   }
 `
 
@@ -38,7 +40,7 @@ export function mobileBloom() {
   })
   const down = Array.from({length:5},target)
   const up = Array.from({length:4},target)
-  const uniforms = {bloomTexture:{value:up[0].texture}}
+  const uniforms = {bloomTexture:{value:up[0].texture},bloomStrength:{value:glow()}}
   const source = {value:null}, radius = {value:new T.Vector2()}
   const threshold = {value:1.44}
   const bright = filter({source,radius,threshold}, /* glsl */ `
@@ -89,6 +91,7 @@ export function mobileBloom() {
     // The night preset exposes dimmer interiors. Pick up their ceiling lights
     // without changing scene exposure or including the dark sky.
     threshold.value = dark ? .24 : 1.44
+    uniforms.bloomStrength.value = glow()
     source.value = hdrTexture
     radius.value.set(.25/down[0].width,.25/down[0].height)
     quad.material = bright

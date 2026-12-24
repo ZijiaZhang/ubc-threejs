@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import { features } from './features.js';
-import { GREY, ROOM, OPEN, WIDE, eyeShader, indoors } from './eyes.js';
+import { SHADE, SHADY, STREET, deep, inside, meter as room, share, wide } from './eyes.js';
 
 function target(w=1,h=1) {
   return new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false});
@@ -157,26 +157,48 @@ const temporal = rays + /* glsl */`
 
 const meter = /* glsl */`
   uniform sampler2D image, lastReading;
-  uniform float dt, valid, indoors;
+  uniform float dt, valid, inside, share, deep, wide;
+  uniform vec4 room;
+  const vec3 k=vec3(.2126,.7152,.0722);
+  // The colour at one place of the frame, and how much it counts
+  vec4 glance(int i,int j) {
+    vec2 at=vec2(float(i),float(j));
+    vec2 coord=(at+.5+.32*sin(at.yx*4.47))/vec2(24.,14.);
+    vec4 p=textureLod(image,coord,0.);
+    if (any(isnan(p.rgb)) || any(isinf(p.rgb))) return vec4(0.);
+    float w=exp(-5.*dot(coord-.5,coord-.5));
+    #ifdef DEPTH_IN_ALPHA
+      w*=p.a>500.?.22:1.;
+    #endif
+    return vec4(p.rgb,w);
+  }
   void main(){
+    vec4 goal=mix(vec4(${STREET.map(n=>n.toFixed(6))}),room,inside);
     float energy=0., total=0.;
     for(int j=0;j<14;j++) for(int i=0;i<24;i++){
-      vec2 at=vec2(float(i),float(j));
-      vec2 coord=(at+.5+.32*sin(at.yx*4.47))/vec2(24.,14.);
-      vec4 p=texture2D(image,coord);
-      if (any(isnan(p.rgb)) || any(isinf(p.rgb))) continue;
-      float w=exp(-5.*dot(coord-.5,coord-.5));
-      #ifdef DEPTH_IN_ALPHA
-        w*=p.a>500.?.22:1.;
-      #endif
-      energy+=w*log2(clamp(dot(p.rgb,vec3(.2126,.7152,.0722)),mix(.014,.0005,indoors),1.8));
-      total+=w;
+      vec4 p=glance(i,j);
+      energy+=p.a*log2(clamp(dot(p.rgb,k),goal.z,goal.w));
+      total+=p.a;
     }
-    float target=total>0. ? clamp(exp2((log2(mix(${GREY},${ROOM},indoors))-energy/total)*mix(.38,.85,indoors)),.82,mix(${OPEN},${WIDE}.,indoors)) : 1.;
-    float old=max(.01,texture2D(lastReading,vec2(.5)).r);
+    energy/=max(total,1.e-6);
+    float dark=goal.x-energy, more=(1.-inside)*${SHADY}*max(0.,dark-${SHADE.toFixed(4)});
+    float target=total>0. ? clamp(exp2(dark*goal.y+more),mix(.82,.5,inside),mix(deep,wide,inside)) : 1.;
+    // The colour of the light in a room, from what is about as bright as the
+    // room. The greyer a thing, the more it tells.
+    vec4 seen=vec4(0.);
+    if (inside>0.) for(int j=0;j<14;j++) for(int i=0;i<24;i++){
+      vec4 p=glance(i,j);
+      float y=max(dot(p.rgb,k),1.e-6), x=y*exp2(-energy), most=max(p.r,max(p.g,p.b));
+      float near=2.*x/(1.+x*x), grey=min(p.r,min(p.g,p.b))/max(most,1.e-6);
+      seen+=vec4(p.rgb/y,1.)*p.a*near*near*grey*grey;
+    }
+    vec3 tinge=seen.a>1.e-6 ? clamp(seen.rgb/seen.a,.4,1.8) : vec3(1.);
+    vec3 white=pow(tinge,vec3(-share));
+    white*=dot(tinge,k)/dot(tinge*white,k);
+    vec4 old=max(texture2D(lastReading,vec2(.5)),.01);
     // Even steps in stops. The eye takes longer to get used to the dark.
-    float damp=exp(-dt*(old>target?3.3:mix(1.55,1.1,indoors)));
-    gl_FragColor=vec4(vec3(valid>.5 ? target*pow(old/target,damp) : target),1.);
+    float damp=exp(-dt*(old.r>target?3.3:mix(1.55,1.1,inside)));
+    gl_FragColor=valid>.5 ? vec4(target*pow(old.r/target,damp),mix(white,old.gba,exp(-1.55*dt))) : vec4(target,white);
   }
 `;
 
@@ -262,7 +284,7 @@ export class TemporalHistory {
 
 export function exposureMeter({depthInAlpha=true}={}) {
   const readings=[target(),target()];
-  const u={image:{value:null},lastReading:{value:null},dt:{value:0},valid:{value:0},indoors};
+  const u={image:{value:null},lastReading:{value:null},dt:{value:0},valid:{value:0},inside,share,deep,wide,room};
   const adapt=program(u,meter), reading={value:null};
   if (depthInAlpha) adapt.material.defines.DEPTH_IN_ALPHA=1;
   return {
@@ -309,8 +331,9 @@ export class Atmosphere extends Pass {
     output.uniforms.reading=this.exposure.reading;
     this.meterEnabled=output.uniforms.meterEnabled={value:false};
     output.uniforms.invSize=u.invSize;
+    output.uniforms.inside=inside;
     output.material.fragmentShader=output.material.fragmentShader
-      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform bool meterEnabled; uniform vec2 invSize;'+eyeShader)
+      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform bool meterEnabled; uniform vec2 invSize; uniform float inside;')
       .replace('// tone mapping', `
         vec3 sides = texture2D(tDiffuse,vUv+vec2(invSize.x,0.)).rgb
           +texture2D(tDiffuse,vUv-vec2(invSize.x,0.)).rgb
@@ -320,8 +343,10 @@ export class Atmosphere extends Pass {
         vec3 bound=.085*gl_FragColor.rgb;
         gl_FragColor.rgb += clamp(delta*.30,-bound,bound);
         vec2 lens=vUv-.5;
-        float adaptation=meterEnabled ? texture2D(reading,vec2(.5)).r : 1.;
-        gl_FragColor.rgb = openEye(gl_FragColor.rgb,adaptation)*(1.-.38*dot(lens,lens));
+        vec4 eye=texture2D(reading,vec2(.5));
+        if (meterEnabled) gl_FragColor.rgb=openEye(gl_FragColor.rgb,eye.r,eye.gba,inside);
+        // Corners darker than the middle suit the street, not a room.
+        gl_FragColor.rgb*=1.-.38*(1.-inside)*dot(lens,lens);
       `);
   }
   reset() {

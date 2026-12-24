@@ -122,14 +122,19 @@ for(const part of exhibit) {
   assert(part.triangles>0 && part.vertices>0)
 }
 // Ground floors behind the glass of other buildings
-check('rooms/skins.bin')
+for (const name of ['skins','skins-fine','skins-s','skins-fine-s']) check('rooms/'+name+'.webp')
 for (const [code,uid] of Object.entries(JSON.parse(readFileSync('src/rooms.json')))) {
   const dir='rooms/'+code.toLowerCase()+'/', room=read(dir+'index.json')
   assert.equal(room.uid,uid)
   assert.equal(room.triangles,shells.find(row=>row.uid===uid)?.triangles,code+' was exported for another shell')
-  for (const name of ['shell','Views','Floor']) check(dir+name+'.bin')
+  for (const name of ['shell','Views',...room.contact ? ['Floor'] : []]) check(dir+name+'.bin')
+  if (room.pages) for (const {files} of [room.pages,room.pages.small]) for (const name of Object.values(files)) check(dir+name)
   assert.equal(gunzipSync(readFileSync(root+'/'+dir+'shell.bin')).length,room.triangles)
-  for (const mesh of room.meshes) [mesh.file,mesh.light].filter(Boolean).forEach(name=>check(dir+name))
+  for (const mesh of room.meshes) [mesh.file,mesh.light].flatMap(q=>q?.sun ? Object.values(q) : q ?? []).forEach(name=>check(dir+name))
+  const {file,turns,tilts,spaces}=room.outlook
+  check(dir+file)
+  assert.equal(spaces.length,room.walk.spaces.length)
+  assert.equal(gunzipSync(readFileSync(root+'/'+dir+file)).length,turns*tilts*spaces.reduce((sum,[i,j,k])=>sum+i*j*k,0))
   check(dir+room.shade.file)
   assert.equal(gunzipSync(readFileSync(root+'/'+dir+room.shade.file)).length,14*room.shade.vertices+9*room.shade.triangles)
 }

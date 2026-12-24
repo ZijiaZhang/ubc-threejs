@@ -3,6 +3,7 @@ import * as T from 'three';
 import { mobile } from './device.js';
 import { gpuMode } from './gpu-mode.js';
 import { renderCapture } from './atlas-light.js';
+import { reflectCamera, cropCamera, clipCamera } from './mirror-camera.js';
 
 // Eight corners of the actual water face in props/0_0_-1.bin, in campus metres.
 const height = 86.636962890625;
@@ -20,7 +21,6 @@ export function createFountain(scene,renderer,drawMirror) {
   const mirror = new T.PerspectiveCamera();
   const frustum = new T.Frustum(), viewProjection = new T.Matrix4();
   const eye = new T.Vector3(), point = new T.Vector3(), last = new T.Vector3();
-  const plane = new T.Plane(), clip = new T.Vector4(), corner = new T.Vector4();
   const uniforms = {
     basinHeight:{value:height}, basinView:{value:new T.Matrix4()},
     basinMap:{value:null}, basinWeight:{value:0}
@@ -29,31 +29,18 @@ export function createFountain(scene,renderer,drawMirror) {
   const lastRotation = new T.Quaternion();
 
   function frame(camera) {
-    mirror.coordinateSystem=camera.coordinateSystem;
-    const gpuDepth=mirror.coordinateSystem===T.WebGPUCoordinateSystem;
-    mirror.position.copy(eye);
-    mirror.position.y = 2*height-eye.y;
-    mirror.up.setFromMatrixColumn(camera.matrixWorld,1);
-    mirror.up.y *= -1;
-    point.setFromMatrixColumn(camera.matrixWorld,2).negate();
-    point.y *= -1;
-    mirror.lookAt(point.add(mirror.position));
-    mirror.updateMatrixWorld();
-    mirror.near = camera.near;
-    mirror.far = camera.far;
+    reflectCamera(mirror,camera,eye,height);
     if (mobile) mirror.layers.set(2);
     else mirror.layers.mask = camera.layers.mask;
-    const projection = mirror.projectionMatrix.copy(camera.projectionMatrix);
-    const m = projection.elements;
-    m[8] *= -1;
 
     // Spend the texture on the visible part of the pool. Leave a margin for
     // ripple displacement and for head motion between successive captures.
-    viewProjection.multiplyMatrices(projection,mirror.matrixWorldInverse);
+    viewProjection.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
+    const near=mirror.coordinateSystem===T.WebGPUCoordinateSystem?0:-1;
     let l=1, r=-1, b=1, t=-1;
     for (const p of rim) {
       point.copy(p).applyMatrix4(viewProjection);
-      if (point.z < (gpuDepth?0:-1) || point.z > 1) {
+      if (point.z < near || point.z > 1) {
         // At the lip the near plane can pass through the octagon.
         l=b=-1; r=t=1;
         break;
@@ -62,23 +49,10 @@ export function createFountain(scene,renderer,drawMirror) {
       b=Math.min(b,point.y); t=Math.max(t,point.y);
     }
     if (l>=r || b>=t) return false;
-    const sx=2/(r-l+.18), sy=2/(t-b+.18);
-    m[0] *= sx; m[8] = (m[8]+(l+r)*.5)*sx;
-    m[5] *= sy; m[9] = (m[9]+(b+t)*.5)*sy;
-
-    // Oblique near-plane clipping (Lengyel). Cut just above the highest
-    // modelled wave crest so the water never draws into its own reflection.
-    plane.setComponents(0,1,0,-height-.016).applyMatrix4(mirror.matrixWorldInverse);
-    clip.set(plane.normal.x,plane.normal.y,plane.normal.z,plane.constant);
-    const inverse = mirror.projectionMatrixInverse.copy(projection).invert();
-    corner.set(Math.sign(clip.x),Math.sign(clip.y),1,1).applyMatrix4(inverse);
-    const denom = clip.dot(corner);
-    if (denom < .0001) return false;
-    // The near plane is z=0 on WebGPU, z=-w on WebGL.
-    clip.multiplyScalar((gpuDepth?1:2)/denom);
-    m[2]=clip.x; m[6]=clip.y; m[10]=clip.z+(gpuDepth?0:1); m[14]=clip.w;
-    inverse.copy(projection).invert();
-    return true;
+    cropCamera(mirror,l,r,b,t,.18);
+    // Cut just above the highest modelled wave crest so the water never draws
+    // into its own reflection.
+    return clipCamera(mirror,height+.016);
   }
 
   function capture() {

@@ -1,4 +1,4 @@
-// node tools/rooms-walk-test.mjs
+// node tools/rooms-walk-test.mjs [folder of the packages, public/rooms]
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
@@ -8,31 +8,72 @@ import { walker,footprints } from '../src/walk.js';
 import { doorways,frame,tryDoors } from './room-doors.mjs';
 import codes from '../src/rooms.json' with {type:'json'};
 
+// A new building needs one entry here: the spaces of its plan that nobody can
+// enter, because they lie behind glass, below a railing or high up. Every other
+// space has to be reached on foot from one of the doors.
+const closed={
+  ESB:['test hall north','test hall south'],
+  ALUM:[],
+  KLIB:[],
+  CIRS:['stairwell','policy lab','meeting room','glass house'],
+  NEST:[],
+  IBLC:[],
+  CHAN:[],
+  AQUA:['leisure pool','25 m pool','50 m pool south','50 m pool north','changing'],
+  FSC:['lecture halls'],
+  MOA:[],
+  KAIS:['office'],
+  HEBB:[],
+};
+const folder=(process.argv[2] ?? 'public/rooms')+'/';
+
+const pictures=(path,count)=>{
+  const file=readFileSync(path);
+  assert.equal(file.toString('latin1',0,4),'VGL1',path);
+  assert.equal(file.readUInt32LE(4),count,path);
+  let at=8+4*count;
+  for (let i=0;i<count;i++) {
+    assert.equal(file.toString('latin1',at+8,at+12),'WEBP',path+' '+i);
+    at+=file.readUInt32LE(8+4*i);
+  }
+  assert.equal(at,file.length,path);
+};
 // The packages belong to the published shells and to one another.
 for (const [code,uid] of Object.entries(codes)) {
-  const dir='public/rooms/'+code.toLowerCase()+'/';
+  const dir=folder+code.toLowerCase()+'/';
   const index=JSON.parse(readFileSync(dir+'index.json'));
   const row=JSON.parse(readFileSync('public/buildings/index.json')).find(r=>r.uid===uid);
   assert(index.uid===uid && index.triangles===row.triangles);
   const tags=gunzipSync(readFileSync(dir+'shell.bin'));
   assert.equal(tags.length,row.triangles);
   assert(tags.includes(1) && tags.includes(2) && Math.max(...new Set(tags))===2);
+  // Five panoramas per space in one file, and two pictures per page of light.
+  if (index.views==='webp') pictures(dir+'Views.bin',5*index.walk.spaces.length);
+  if (index.pages) {
+    const {count,files,small}=index.pages, plain=index.meshes.find(mesh=>mesh.paged);
+    for (const name of [...Object.values(files),...Object.values(small.files)]) pictures(dir+name,2*count);
+    const raw=gunzipSync(readFileSync(dir+plain.file)), at=13*plain.vertices;
+    assert(raw.subarray(at,at+plain.vertices).every(page=>page<count),code+' uses a page that does not exist');
+  }
   for (const mesh of index.meshes) {
     const raw=gunzipSync(readFileSync(dir+mesh.file));
-    assert.equal(raw.length,14*mesh.vertices+9*mesh.triangles,mesh.name);
+    assert.equal(raw.length,(mesh.paged ? 24 : 14)*mesh.vertices+9*mesh.triangles,mesh.name);
     assert.equal(mesh.groups.reduce((n,g)=>n+g[1],0),3*mesh.triangles,mesh.name);
     if (!mesh.light) continue;
-    const light=gunzipSync(readFileSync(dir+mesh.light));
-    assert.equal(light.length,44+12*mesh.vertices,mesh.light);
-    const sum=await crypto.subtle.digest('SHA-256',raw);
-    assert(Buffer.from(sum).equals(light.subarray(12,44)),mesh.light+' was baked for another mesh');
+    // A file for each time of day, or all three in one in an older package
+    const sum=Buffer.from(await crypto.subtle.digest('SHA-256',raw)), split=typeof mesh.light==='object';
+    for (const name of split ? Object.values(mesh.light) : [mesh.light]) {
+      const light=gunzipSync(readFileSync(dir+name));
+      assert.equal(light.length,44+(split ? 4 : 12)*mesh.vertices,name);
+      assert(sum.equals(light.subarray(12,44)),name+' was baked for another mesh');
+    }
   }
 }
 
 // Walk with the collision and step limits of the browser. The surroundings
 // are level paving at the height of the surveyed ground.
 globalThis.matchMedia=()=>({matches:true});
-const index=JSON.parse(readFileSync('public/rooms/esb/index.json'));
+const index=JSON.parse(readFileSync(folder+'esb/index.json'));
 const oy=index.origin[1], {place,local}=frame(index);
 const {buildings}=JSON.parse(readFileSync('public/places.json'));
 const room=decks(index), rooms={floor:room}, world={
@@ -112,16 +153,63 @@ for (const [u0,v0,u1,v1] of index.walk.doors) for (let k=-4;k<=12;k++) {
   assert(free>.1,`Shut in at the door ${u0}, ${v0} from ${u.toFixed(2)}, ${v.toFixed(2)}`);
 }
 assert(waiting>5,'No waiting visitor met the opening room');
-console.log('Verified the ground floor of ESB: doors, atrium, stair and glass');
+console.log('Verified the atrium of ESB: doors, stair and glass');
 
-// The other buildings, on the real ground with the barriers of the campus:
-// every door lets a visitor in and out again, and someone who leans on it
-// while the room opens can walk on.
-for (const code of Object.keys(codes)) if (code!=='ESB') {
-  const index=JSON.parse(readFileSync('public/rooms/'+code.toLowerCase()+'/index.json')), floor=decks(index), {place}=frame(index);
+// The shortest ways over a grid of 20 cm from the doors to everything that a
+// visitor can reach
+const CELL=.2;
+function ways({origin:[,oy],walk},floor,{place}) {
+  const queue=[], seen=new Map(), key=(i,j,y)=>`${i},${j},${Math.round(y/1.2)}`;
+  const visit=(i,j,from,last,most=.36)=>{
+    const p=place(i*CELL,j*CELL), h=floor(p.x,p.z,oy+from,.27), y=h==null ? h : h-oy;
+    if (y==null || y-from>most || from-y>.5 || seen.has(key(i,j,y))) return;
+    const spot={u:i*CELL,v:j*CELL,y,i,j,last};
+    seen.set(key(i,j,y),spot);
+    queue.push(spot);
+  };
+  for (const {inner:[u,v],z} of doorways(walk)) for (let k=0;k<9;k++) visit(Math.round(u/CELL)+k%3-1,Math.round(v/CELL)+Math.floor(k/3)-1,z);
+  for (const spot of queue) for (const [i,j] of [[1,0],[-1,0],[0,1],[0,-1]]) visit(spot.i+i,spot.j+j,spot.y,spot);
+  return queue;
+}
+
+// Every building, on the real ground with the barriers of the campus: every
+// door lets a visitor in and out again, someone who leans on it while the room
+// opens can walk on, and the visitor walks from the doors to every space.
+for (const code of Object.keys(codes)) {
+  const index=JSON.parse(readFileSync(folder+code.toLowerCase()+'/index.json')), floor=decks(index), {place}=frame(index);
   assert(index.walk.doors.length && index.walk.zones.length && index.walk.spaces.length<=12,code);
-  for (const {name,inward,outward} of await tryDoors(index,floor))
+  assert(closed[code],code+' needs an entry at the top');
+  // The two bays of ESB on Main Mall have fixed glass in their middle, see above.
+  for (const {name,inward,outward} of (await tryDoors(index,floor)).slice(code==='ESB' ? 2 : 0))
     assert(!inward && !outward,`${code} ${name} in: ${inward ?? 'open'}, out: ${outward ?? 'open'}`);
+  const spots=ways(index,floor,{place});
+  const guide=walker(new PerspectiveCamera(),{...world,rooms:{floor}},()=>false);
+  let metres=0;
+  for (const {name,box:[u0,v0,z0,u1,v1,z1]} of index.walk.spaces) {
+    const inside=spots.filter(({u,v,y})=>u>u0+.4 && u<u1-.4 && v>v0+.4 && v<v1-.4 && y>z0-.4 && y<z1-1.7);
+    if (closed[code].includes(name)) {
+      assert(inside.length*CELL**2<2,`${code}: one can walk into ${name}`);
+      continue;
+    }
+    assert(inside.length,`${code}: nobody gets to ${name}`);
+    // The place farthest from the doors comes last.
+    const route=[];
+    for (let spot=inside.at(-1);spot;spot=spot.last) route.unshift(spot);
+    const [first]=route;
+    assert(guide.enter({...place(first.u,first.v),yaw:0,pitch:0,landing:index.origin[1]+first.y}));
+    for (const {u,v,y} of route) {
+      const p=place(u,v);
+      let left=60;
+      for (;left && Math.hypot(guide.position.x-p.x,guide.position.z-p.z)>.13;left--) {
+        guide.yaw=Math.atan2(guide.position.x-p.x,guide.position.z-p.z);
+        guide.update(1/60,0,1,false);
+      }
+      assert(left,`${code}: the way to ${name} stops before u ${u.toFixed(1)} v ${v.toFixed(1)}, ${y.toFixed(2)} above the floor`);
+      metres+=CELL;
+    }
+    for (let i=0;i<40;i++) guide.update(1/60,0,0,false);
+    assert(Math.abs(guide.position.y-index.origin[1]-route.at(-1).y)<.4,`${code}: another level than that of ${name}`);
+  }
   const rooms={floor:()=>undefined}, y=index.origin[1];
   const guest=walker(new PerspectiveCamera(),{...world,rooms,ground:{sample:()=>({y,surface:'stone'})}},()=>false);
   for (const {name,z,inner,outer} of doorways(index.walk)) for (let k=0;k<=10;k++) {
@@ -140,7 +228,7 @@ for (const code of Object.keys(codes)) if (code!=='ESB') {
     }
     assert(free>.1,`${code} shuts somebody in at ${name}`);
   }
-  console.log(`Verified the ground floor of ${code}: ${index.walk.doors.length} doors open both ways`);
+  console.log(`Verified the ground floor of ${code}: ${index.walk.doors.length} doors open both ways, ${metres.toFixed(0)} m walked to its spaces, ${Math.max(...spots.map(q=>q.y)).toFixed(1)} m up`);
 }
 
 // The terrain ends at the outlines of src/open-ground.json, and every source

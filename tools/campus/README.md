@@ -48,6 +48,25 @@ npm run test:ios
 
 `places.json` 的测绘轮廓常沿屋顶或上层外墙走。`node tools/bake-covered.mjs` 用网页的地面、街具和建筑网格，从开阔地面出发按 `walk.js` 的步高搜索轮廓后能站人的位置，写入 `public/ground/covered.bin`。轮廓外的栏杆、楼梯侧墙、柱子和矮墙写入 `public/ground/barriers.bin`，它们围住的地面也一并记录，从地图落在里面的访客可以走出来。横跨测绘步道、附近又没有绕行路线的栏杆会留出缺口。更换建筑、街具、地形或轮廓后需重新运行，约六分钟。留意新增的大面积区域，空壳建筑的缝隙会让搜索进入室内。这类区域写进脚本开头的 `indoors`，门洞写进 `plugs`。完成后运行 `npm run test:walk`。
 
+## 楼内首层的光照
+
+`export_rooms.py` 把 `GroundRooms.py` 搭好的首层导出到 `public/rooms/<楼号>/`，并烘焙日间、傍晚、夜间和室内灯具的光照。第一步在 Blender 中读取模型，第二步在 `--python` 指定的环境中计算。周围的街道和建筑取自 `test-results/gpu-bake/scene`，玻璃和访客可站的位置取自 `Build/Post/GroundShell/<楼号>/`。
+
+```powershell
+blender -b --factory-startup GroundESB.blend --python-exit-code 1 -P tools/campus/export_rooms.py -- --code ESB --python ../ubc-web-source/.venv/Scripts/python.exe --out test-results/try/rooms/esb
+python -B tools/campus/room_view.py test-results/try/rooms/esb look.png "-4.4 -80.7 82 0.03" --light sun,lamps --clay
+```
+
+- 平整的墙、地面、天花板和桌面使用光照页，弯曲和细小的物件仍按顶点存储光照。`room_light.py` 先从访客能站的位置和楼外街道判断哪些面看得见，再把 0.25 平方米以上的平面展开成矩形。台面 0.1 平方米起。离访客 6 米以内的纹素为台面 2.5 厘米、地面 4 厘米、墙面 5 厘米、天花板 8 厘米，更远处为 15 至 25 厘米。每栋楼最多 18 页，超出时整体放大纹素。看不见的面不占页面，也不细分。
+- `room_trace.py` 用 NVIDIA Warp 在显卡上追踪。光照估计和太阳、天空的数值与 `transport.py` 一致。先用少量光线算出每个面反射出的光，再从每个纹素发出 1024 条光线读取这些结果，所以比室外的估计多一次反弹。降噪只在同一张展开面内进行，离家具越近，滤波范围越小。本机没有 Warp 时自动改用 Embree，追踪慢两百倍左右，只适合配合 `--samples 4` 之类的小数值试算。加 `--cpu` 可以强制使用。
+- 灯光从灯具发光面（材质 `Lamp`）的三角形上取样。`data.json` 中的灯位与下方 0.6 米内的发光面配对，没有配对的灯位把光通量分给 3 米内朝下的空闲发光面，仍找不到时当作小球。小型筒灯的光束较窄，灯管和灯盘向整个半球发光。访客可站地面上灯光的第 80 百分位固定为同一亮度，因此调整瓦数只改变明暗分布。屋顶没有真正打开的天窗也是一块 `Lamp`，颜色写成 `Tone(颜色, 'gloss')` 后，网页让它显示天空：白天亮，傍晚偏暖，夜里近乎全黑。烘焙仍把它当作灯，夜里它下方的地面还会有一点光。
+- `Light*.bin` 是 WebP 容器，每页两张图。第一张是平方根编码的光照，每张展开面有自己的增益。第二张的绿色是天空可见比例，灯光页中是反射用的接触遮挡，不足 8% 的天空光逐渐并入第一张，避免暗处出现色块，红色和蓝色是光线偏向，供法线贴图使用。名称带 `S` 的是手机使用的半尺寸版本，不含偏向。
+- `FabricSun.bin`、`ContentsGold.bin` 等是其余物件顶点上的光照，每个时段一个文件，每个顶点四字节：四次方根编码的光照和平方根编码的天空可见比例。灯光与时段无关，存在网格文件里。文件头带有对应网格的摘要，`node tools/rooms-walk-test.mjs <文件夹>` 会核对。
+- 使用 RTX 4090、每个纹素 1024 条光线时，ESB 约 9 分钟，占用显存 2.9 GB，成品 6.1 MB。ALUM 为 3 至 5 分钟、4.7 MB，MOA 为 5 至 10 分钟、5.2 MB。显卡同时有其他任务时会更慢。
+- 加 `--pages` 只重做已有目录中的光照页，加 `--shade` 只重做手机的阴影模型。改动模型后需要完整运行。`--samples 64` 可以在几分钟内得到粗略结果。
+- `room_view.py` 读取成品并从给定位置画出只有烘焙光照的画面，不需要浏览器。参数依次为 u、v、朝向、俯仰和可选的楼层高度。`--clay` 把所有表面换成同一种灰色，`--small` 使用手机的页面，`--page 3` 直接输出某一页。发布前先检查灯下的光斑、桌椅的影子和窗边的明暗过渡。
+- 首次处理一栋楼时，周围 170 米的网格缓存在 `test-results/rooms/near-*.npz`，每个 50 到 840 MB。旁边的 `seen-*.npz` 记录访客看得见哪些面，`--pages` 靠它得到与上次相同的展开面。模型或地形变化后会生成新文件，旧文件可以删除。
+
 ## 混合光照
 
 网页版只使用混合光照。日间、傍晚和夜间各自加载间接光，太阳阴影和灯光由浏览器实时计算。重新导入时保留 `public/finishes` 下的 `sun.bin`、`gold.bin` 及同名 JSON 天空全景索引。夜空由 `src/night-sky.js` 生成。

@@ -112,7 +112,7 @@ async function setup(options,openMenu) {
     light.setSky(state.light,first,state.distant)
   ]);
   const beaty = createBeaty(scene,state,light.reflection);
-  const rooms = createRooms(scene,state,light.reflection,buildings);
+  const rooms = createRooms(scene,state,light.reflection,buildings,camera,renderer);
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
   view = walker(camera,{ground,props,buildings,trees,rooms},walls,open);
@@ -195,7 +195,7 @@ async function setup(options,openMenu) {
     rooms.setSky(state.light);
     beds.update();
     horizon?.update(camera.position,state.light);
-    light.adapt(inRoom(),state.light);
+    light.adapt(inRoom(),state.light,undefined,rooms.mood(camera,true),view.museum);
     light.invalidate(true);
     if (comparison) {
       loadStage('compile')
@@ -284,7 +284,8 @@ async function setup(options,openMenu) {
     state.light = next;
     try {
       await pending;
-      await light.setSky(state.light,{x:view.position.x,y:view.position.y,z:view.position.z,yaw:view.yaw},state.distant);
+      await Promise.all([rooms.prepare(state.light),
+        light.setSky(state.light,{x:view.position.x,y:view.position.y,z:view.position.z,yaw:view.yaw},state.distant)]);
       trees.update(camera.position,state.distant);
       await reveal();
     } catch(error) { fail(error); }
@@ -319,15 +320,15 @@ async function setup(options,openMenu) {
       light.quality(state.high,state.distant,state.aa,state.scale);
     else light.graphics(state.aa,state.scale);
     const destination=places[state.place]??places[2];
-    if (state.light!==oldLight) await light.setSky(state.light,destination,state.distant);
+    if (state.light!==oldLight) await Promise.all([rooms.prepare(state.light),light.setSky(state.light,destination,state.distant)]);
     light.bake(state.baked);
     input.refresh();
     await go(destination,true);
   }
   let time=0, frames=0, start=0;
   let lastYaw,lastPitch,turnUntil=0,scanDue=0,streamPhase=0,vegetationDirty=false;
-  function draw() {
-    light.draw(props.reflect,state.light);
+  function draw(dt=0) {
+    light.draw(props.reflect,state.light,display=>rooms.reflect(view,display,dt));
   }
   function tick(now) {
     // Render every foreground animation callback, including at rest.
@@ -349,7 +350,8 @@ async function setup(options,openMenu) {
     const {x,z} = view.position;
     museumLocation();
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors);
-    light.adapt(inRoom(),state.light,dt);
+    light.adapt(inRoom(),state.light,dt,rooms.mood(camera),view.museum);
+    if ($('hud').classList.contains('indoors')!==view.indoors) $('hud').classList.toggle('indoors',view.indoors);
     if (!pending && (loadedLod!==state.lod || Math.hypot(last.x-x,last.z-z)>8))
       loadAround(view.position.clone()).catch(fail);
     if (scanDirty) {
@@ -396,7 +398,7 @@ async function setup(options,openMenu) {
     horizon?.update(camera.position,state.light);
     map.update();
     if (state.debug) debug.timing.beforeDraw();
-    draw();
+    draw(dt);
     if (vegetationDirty && light.display().shadowUpdated) vegetationDirty=false;
     if (state.debug) debug.timing.end(light.display().shadowUpdated);
     frames++;

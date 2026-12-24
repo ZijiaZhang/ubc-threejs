@@ -9,7 +9,9 @@ svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-linecap:round;st
 #world,#loading,#hud{position:fixed;inset:0;width:100%;height:100%}
 #world{outline:0;cursor:grab;touch-action:none}
 #world:active{cursor:grabbing}
-#hud{background:linear-gradient(to bottom,#10202842,transparent 19%,transparent 71%,#08171d5e);pointer-events:none}
+#hud{pointer-events:none}
+#hud::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(to bottom,#10202842,transparent 19%,transparent 71%,#08171d5e);transition:opacity 1.2s}
+#hud.indoors::before{opacity:.25}
 #hud button,#preferences{pointer-events:auto}
 header,#where{position:absolute;left:var(--edge)}
 header{top:var(--edge);right:var(--edge);display:flex;align-items:center;justify-content:space-between}

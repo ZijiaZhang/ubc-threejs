@@ -12,10 +12,12 @@ const root='./beaty/'
 const pivot=new T.Vector3(193.6621117,93.106,379.1004846)
 const cos=.88294759,sin=.46947156
 
-export function geometry(record,buffer,units) {
+// The plain faces of a room have a page of light and a place on it instead of
+// the byte for the lamps, see room-light.js. side is the size of a page.
+export function geometry(record,buffer,units,side) {
   const count=record.vertices, length=3*record.triangles
   const data=new Uint8Array(buffer)
-  if(data.length!==14*count+3*length) throw Error('Unexpected museum mesh size: '+record.file)
+  if(data.length!==(record.paged?24:14)*count+3*length) throw Error('Unexpected museum mesh size: '+record.file)
   let cursor=0
   function restore(target,offset,stride,n,mul) {
     let value=0
@@ -39,9 +41,21 @@ export function geometry(record,buffer,units) {
       grain[4*i+1]=rgb[3]>>5
     }
     tint[4*i]=rgb[0]; tint[4*i+1]=rgb[1]; tint[4*i+2]=rgb[2]
-    tint[4*i+3]=data[cursor+count+i]
+    if(!record.paged) tint[4*i+3]=data[cursor+count+i]
   }
   cursor+=2*count
+  let place, gain
+  if(record.paged) {
+    place=new Uint16Array(4*count)
+    gain=new Uint8Array(4*count)
+    for(let i=0;i<count;i++) {
+      place[4*i+2]=data[cursor-count+i]
+      for(let c=0;c<4;c++)gain[4*i+c]=data[cursor+c*count+i]
+    }
+    cursor+=4*count
+    // From 1/32 of a texel to the range of the attribute
+    for(let c=0;c<2;c++) restore(place,c,4,count,65535/(32*side))
+  }
   const index=count<65536 ? new Uint16Array(length) : new Uint32Array(length)
   restore(index,0,1,length,1)
   const g=new T.BufferGeometry()
@@ -49,6 +63,10 @@ export function geometry(record,buffer,units) {
   g.setAttribute('normal',new T.BufferAttribute(normal,3,true))
   g.setAttribute('finish',new T.BufferAttribute(tint,4,true))
   if(grain) g.setAttribute('grain',new T.BufferAttribute(grain,4,true))
+  if(place) {
+    g.setAttribute('pagePlace',new T.BufferAttribute(place,4,true))
+    g.setAttribute('pageGain',new T.BufferAttribute(gain,4,true))
+  }
   g.setIndex(new T.BufferAttribute(index,1))
   let start=0
   for(const [slot,[,size]] of record.groups.entries()) {
@@ -223,12 +241,23 @@ function exhibit(type,shared,lighting) {
   return surface
 }
 
+// A pane in a closed roof shows the sky and no lamp: by day, in the evening and
+// at night. The plans give such a lamp the finish of gloss.
+export const SKYLIGHT=[[.47,.47,.47],[.62,.45,.36],[.009,.013,.021]]
+const sky=SKYLIGHT.map(c=>`vec3(${c})`)
 const vertexShader=/* glsl */ `
   #include <fog_pars_vertex>
   attribute vec4 finish;
   varying vec4 tint;
   varying vec3 face,eye,point;
+  #ifdef SKYLIT
+    attribute vec4 grain;
+    varying float kind;
+  #endif
   void main(){
+    #ifdef SKYLIT
+      kind=mod(floor(grain.x*255.+.5),32.);   // above: the traces
+    #endif
     tint=finish;
     face=normal;
     point=position;
@@ -245,6 +274,10 @@ const fragmentShader=/* glsl */ `
   varying vec3 face,eye,point;
   uniform float sunset,night,lens;
   ${reflectionShader}
+  #ifdef SKYLIT
+    varying float kind;
+    uniform float skylight;
+  #endif
   #ifdef ROOM
     uniform float lamps;
     ${roomViewShader}
@@ -253,7 +286,11 @@ const fragmentShader=/* glsl */ `
     vec3 color=sRGBTransferEOTF(tint).rgb;
     float alpha=1.;
     #ifdef LAMP
-      color*=lens;
+      vec3 light=vec3(lens);
+      #ifdef SKYLIT
+        if (abs(kind-skylight)<.5) light=mix(mix(${sky[0]},${sky[1]},sunset),${sky[2]},night);
+      #endif
+      color*=light;
     #else
       vec3 n=normalize(face)*(gl_FrontFacing?1.:-1.);
       vec3 v=normalize(eye);
@@ -261,11 +298,15 @@ const fragmentShader=/* glsl */ `
       vec3 sky=mix(vec3(.30,.46,.70),vec3(.58,.36,.21),sunset);
       vec3 fallback=mix(vec3(.065,.055,.043),sky,smoothstep(-.16,.23,ray.y))*(1.-.94*night);
       vec3 env,film=vec3(.11);
+      float mirror=.81;
       #ifdef ROOM
         // Partitions mirror the room and are no brighter than it, the panes of
-        // the facade mirror the campus.
+        // the facade mirror the campus. A picture taken in the middle of the
+        // room does not fit the wall behind the glass, so a partition keeps
+        // it soft and faint even where glass would mirror all.
         if (tint.a<.5) {
-          env=roomView(roomAxes(point),roomAxes(ray),.6);
+          mirror=.3;
+          env=roomView(roomAxes(point),roomAxes(ray),2.);
           film=roomView(roomAxes(point),roomAxes(n),5.)*.3;
         } else
       #endif
@@ -275,7 +316,7 @@ const fragmentShader=/* glsl */ `
       #else
         float fresnel=pow(1.-clamp(dot(v,n),0.,1.),5.);
         color=mix(color*film,env,.61+.38*fresnel);
-        alpha=mix(.105,.81,fresnel);
+        alpha=mix(.105,mirror,fresnel);
       #endif
     #endif
     gl_FragColor=vec4(color,alpha);
@@ -290,6 +331,7 @@ export function material(type,shared,lighting) {
   const glass=type==='Glass'
   const defines={[type.toUpperCase()]:1}
   if (glass && shared.roomMap) defines.ROOM=1
+  if (type==='Lamp' && shared.skylight) defines.SKYLIT=1
   return new T.ShaderMaterial({
     name:'Beaty '+type, vertexShader,fragmentShader,defines,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),...shared,...lighting},

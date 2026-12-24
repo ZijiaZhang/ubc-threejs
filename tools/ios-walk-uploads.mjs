@@ -101,7 +101,7 @@ try{
   assert(!result.lost&&result.error===0)
   assert.match(result.stats,/^Frame [\d.]+ · Update [\d.]+ · Submit [\d.]+ ms/m)
   assert.match(result.stats,/^GPU pending /m)
-  assert.match(result.stats,/^Next frame pending /m)
+  assert.match(result.stats,/^Pending at next frame /m)
   assert.match(result.stats,/^Main [\d.]+ · Shadows /m)
   assert.equal(result.total.emptySamples,0)
   assert(result.position[2]-start[2]>8&&result.speed<.01,'Expected a real walk and stop')

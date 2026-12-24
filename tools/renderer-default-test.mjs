@@ -45,7 +45,7 @@ try {
       const program=renderer.info.programs.find(p=>gl.getUniformLocation(p.program,'meterEnabled')!==null)
       const reading=gl.getUniform(program.program,gl.getUniformLocation(program.program,'meterEnabled'))
       return [state.place,state.light,light.display().aa,light.display().effects.exposure,
-        renderer.toneMappingExposure,!!reading,gl.getError()]
+        +renderer.toneMappingExposure,!!reading,gl.getError()]
     })
     await page.click('#options')
     for (const enabled of [true,false,true,false]) {

@@ -1,9 +1,9 @@
 import { NodeMaterial, PhysicalLightingModel } from 'three/webgpu'
 import {
-  Fn, If, Loop, attribute, cameraPosition, diffuseColor, faceDirection, float, int, ivec2, mix,
-  positionLocal, positionWorld, reflect, smoothstep, sRGBTransferEOTF, texture,
-  uniform, uniformArray, vec2, vec3, vec4,
+  Fn, If, Loop, attribute, cameraPosition, diffuseColor, faceDirection, float, int, ivec2, mix, positionLocal,
+  positionWorld, reflect, smoothstep, sRGBTransferEOTF, texture, uniform, uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { SKYLIGHT } from './beaty.js'
 
 // The blue whale's fine pores are anchored in the exhibit's local coordinates.
 // Fade each octave independently before its period falls below a pixel.
@@ -119,17 +119,25 @@ export function panesAndFixtures(source,type,reflections,room) {
     const ink=attribute('finish','vec4'), color=sRGBTransferEOTF(ink.rgb).toVar()
     if (type==='Glass') {
       const f=n.dot(v).saturate().oneMinus().pow(5)
-      const env=environment(1.2).toVar(), film=vec3(.11).toVar()
+      const env=environment(1.2).toVar(), film=vec3(.11).toVar(), mirror=float(.81).toVar()
       // Partitions mirror the room and are no brighter than it, the panes of
-      // the facade mirror the campus.
+      // the facade mirror the campus. A picture taken in the middle of the
+      // room does not fit the wall behind the glass, so a partition keeps it
+      // soft and faint even where glass would mirror all.
       if (room) If(ink.a.lessThan(.5),()=>{
         const at=room.axes(positionLocal).toVar()
-        env.assign(room.view(at,room.axes(reflect(v.negate(),n)),.6))
+        env.assign(room.view(at,room.axes(reflect(v.negate(),n)),float(2)))
+        mirror.assign(.3)
         film.assign(room.view(at,room.axes(n),float(5)).mul(.3))
       })
-      return vec4(mix(color.mul(film),env,f.mul(.38).add(.61)),mix(.105,.81,f))
+      return vec4(mix(color.mul(film),env,f.mul(.38).add(.61)),mix(.105,mirror,f))
     }
-    return vec4(color.mul(lens),1)
+    const light=vec3(lens).toVar(), {skylight}=source.uniforms
+    if (skylight) If(varying(attribute('grain','vec4').x.mul(255).round().mod(32)).sub(skylight.value).abs().lessThan(.5),()=>{
+      const [day,dusk,dark]=SKYLIGHT.map(c=>vec3(...c))
+      light.assign(mix(mix(day,dusk,sunset),dark,night))
+    })
+    return vec4(color.mul(light),1)
   })()
   return m
 }

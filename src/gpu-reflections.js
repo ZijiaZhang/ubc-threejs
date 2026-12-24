@@ -108,6 +108,16 @@ function wallNodes(walls) {
   return {sync,shade}
 }
 
+// three lists the materials that show a texture. When one is released, it is
+// crossed off only at the texture it showed last, and any that it showed before,
+// such as the other cube, would keep all of it in memory.
+export function forget(renderer,...textures) {
+  for (const texture of textures) {
+    const {bindGroups}=renderer._textures.get(texture)
+    for (const group of bindGroups ?? []) if (!renderer._bindings.has(group)) bindGroups.delete(group)
+  }
+}
+
 // Keep a complete old cube available until all six faces of the replacement
 // have been drawn. Never bind either capture attachment as an input.
 function liveProbes(renderer,scene,camera,glass,water,weight,basin) {
@@ -186,7 +196,10 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin) {
       const amount=T.MathUtils.smoothstep(fade,0,1)
       if (prior.value===blank.texture) weight.value=amount
       else blend.value=amount
-      if (fade===1) prior.value=blank.texture
+      if (fade===1) {
+        prior.value=blank.texture
+        forget(renderer,black,blank.texture,...targets.map(target=>target.texture))
+      }
       return
     }
     if (defer || reflected || (mobile && now-shot<95) || (!face && !wanted && travel<49)) return

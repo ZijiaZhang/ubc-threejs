@@ -72,16 +72,29 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 | 学生中心（AMS Student Nest） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=nest-door)，另有北、东、西共四处门 | [Agora](https://zijiazhang.github.io/ubc-threejs/?view=nest)、[Agora 底层](https://zijiazhang.github.io/ubc-threejs/?view=nest-agora)、[餐饮区](https://zijiazhang.github.io/ubc-threejs/?view=nest-food) |
 | 巴伯学习中心（Irving K. Barber） | [东门](https://zijiazhang.github.io/ubc-threejs/?view=barber-door)、[西门](https://zijiazhang.github.io/ubc-threejs/?view=barber-west)，另有东南角和咖啡馆的门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=barber)、[老厅](https://zijiazhang.github.io/ubc-threejs/?view=barber-hall)、[咖啡馆](https://zijiazhang.github.io/ubc-threejs/?view=barber-cafe) |
 | 陈氏演艺中心（Chan Centre） | [正门](https://zijiazhang.github.io/ubc-threejs/?view=chan-door)，另有旁门、北门和二层露台门 | [圆厅](https://zijiazhang.github.io/ubc-threejs/?view=chan-rotunda)、[玻璃大厅](https://zijiazhang.github.io/ubc-threejs/?view=chan)、[吧台](https://zijiazhang.github.io/ubc-threejs/?view=chan-bar) |
+| 水上运动中心（Aquatic Centre） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=aqua-door)，另有北门 | [泳池](https://zijiazhang.github.io/ubc-threejs/?view=aqua)、[休闲池](https://zijiazhang.github.io/ubc-threejs/?view=aqua-leisure)、[走廊](https://zijiazhang.github.io/ubc-threejs/?view=aqua-corridor) |
+| 森林科学中心（Forest Sciences Centre） | [西南门](https://zijiazhang.github.io/ubc-threejs/?view=fsc-door)，另有西北门 | [中庭](https://zijiazhang.github.io/ubc-threejs/?view=fsc)、[自习区](https://zijiazhang.github.io/ubc-threejs/?view=fsc-study)、[咖啡馆](https://zijiazhang.github.io/ubc-threejs/?view=fsc-cafe)、楼上走廊 |
+| 赫布楼（Hebb Building） | [East Mall](https://zijiazhang.github.io/ubc-threejs/?view=hebb-door)，另有北、南两处门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=hebb)、[休息区](https://zijiazhang.github.io/ubc-threejs/?view=hebb-lounge)、[教室](https://zijiazhang.github.io/ubc-threejs/?view=hebb-class) |
+| 凯泽楼（Fred Kaiser Building） | [Main Mall](https://zijiazhang.github.io/ubc-threejs/?view=kaiser-door)，另有东门 | [中庭](https://zijiazhang.github.io/ubc-threejs/?view=kaiser)、[二层走廊](https://zijiazhang.github.io/ubc-threejs/?view=kaiser-gallery) |
+| 人类学博物馆（MOA） | [正门](https://zijiazhang.github.io/ubc-threejs/?view=moa-door) | [大展厅](https://zijiazhang.github.io/ubc-threejs/?view=moa)、[从展厅回望](https://zijiazhang.github.io/ubc-threejs/?view=moa-hall)、[商店](https://zijiazhang.github.io/ubc-threejs/?view=moa-shop) |
 
 室内随距离加载和释放，未加载时外墙仍显示原来的窗户和关着的门。布局参考公开的平面图、开发申请图纸和照片，来源没有写明的部分按 UBC 常见做法补全，逐栋注明在 ubc-blender 的 `Scripts/GroundPlans/<代号>.py` 开头。照片、海报和招贴都是自制图形，没有复制原作或商标。地球科学楼靠东侧和南侧玻璃的位置误差可达 3 米，测试大厅的实际地面约低 4 米，这里按室外地面高度表示。
 
-室内模型由 ubc-blender 的 `GroundRooms.py` 生成：`bash Scripts/GroundPlans/build.sh <代号>` 打开外墙、建模并检查走动，做法写在 `Scripts/GroundPlans/README.md`。再用 `tools/campus/export_rooms.py --code <代号>` 导出到 `public/rooms/`，每栋约 9 分钟，`--out` 可导出到别的文件夹试看。天光、反弹光和灯光已预先计算，直射阳光与阴影仍为实时。`node tools/rooms-walk-test.mjs` 检查每扇门都能进出、不会把人关在里面，`node tools/room-check.mjs <代号>` 在导出前检查单栋，并记下人能站到哪些位置（`stand.json`）。导出时据此判断薄墙和天花板哪一面朝向访客，所以改过模型后要先运行它，`build.sh` 已包含这一步。
+室内模型由 ubc-blender 的 `GroundRooms.py` 生成：`bash Scripts/GroundPlans/build.sh <代号>` 打开外墙、建模并检查走动，做法写在 `Scripts/GroundPlans/README.md`。再用 `tools/campus/export_rooms.py --code <代号>` 导出到 `public/rooms/`，每栋 5 至 15 分钟，`--out` 可导出到别的文件夹试看。天光、反弹光和灯光已预先计算，直射阳光与阴影仍为实时。`node tools/rooms-walk-test.mjs` 检查每扇门都能进出、不会把人关在里面，再从门口走到每个空间。新增一栋楼时，在这个脚本开头的 `closed` 里加一行，写明哪些空间本来就进不去。`node tools/room-check.mjs <代号>` 在导出前检查单栋，并记下人能站到哪些位置（`stand.json`）。导出时据此判断薄墙和天花板哪一面朝向访客，所以改过模型后要先运行它，`build.sh` 已包含这一步。
 
-校园地形会从楼底下穿过。低于地形的地面由 `tools/campus/open_ground.py` 处理：它读取 `src/rooms.json` 里每栋楼的轮廓，写入 `src/open-ground.json`，网页加载地形时由 `src/open-ground.js` 沿轮廓切开。被切的三角面仍留在原来的光照图块里，全校光照不必重新烘焙。下载地形时先显示的 8 米粗网格也照样切开。同一工具还收起室内的花园矮墙，去掉长在室内的灌木和草花，并把树冠伸进室内的树挪开。
+校园地形会从楼底下穿过。低于地形的地面由 `tools/campus/open_ground.py` 处理：它读取 `src/rooms.json` 里每栋楼的轮廓，写入 `src/open-ground.json`，网页加载地形时由 `src/open-ground.js` 沿轮廓切开。被切的三角面仍留在原来的光照图块里，全校光照不必重新烘焙。下载地形时先显示的 8 米粗网格也照样切开。同一工具还收起室内的花园矮墙，去掉长在室内的灌木和草花，以及枝叶会穿墙进屋的植物，并把树冠伸进室内的树挪开。
 
-白天和傍晚的室内灯按真实照度计算：地面约 400 勒克斯，与室外阳光的比例和现实一致。走进门后画面像人眼一样在约一秒内变亮，窗外的强光会被压住。夜间室外没有按真实比例变暗，所以夜间灯光仍按观感设定。Beaty 博物馆也沿用原来的灯光和曝光。参数在 `src/eyes.js` 和 `src/rooms.js`。
+白天和傍晚的室内灯按真实照度计算：地面约 400 勒克斯，与室外阳光的比例和现实一致。进门后画面像人眼一样逐渐变亮，并抵消一部分光线的颜色，让白墙看起来是白的。亮度随视线变化：`Outlook.bin` 记下每隔 1.5 米站着时各个方向有多少是窗外（`tools/campus/room_outlook.py`），颜色取自室内全景图，望向窗外时室内变暗，街道变清楚。没有自动曝光的画面设置（例如手机的流畅画质）直接用算出的亮度。室内曝光越高，亮处的光晕越弱，否则一张晒到太阳的桌子会让整个画面蒙上白雾。白天站在门廊下或楼背后，眼前只有阴影时，室外的曝光也会提高，原版 WebGL 的手机画面每半秒读回几行像素来判断。夜间室外没有按真实比例变暗，所以夜间灯光仍按观感设定。Beaty 博物馆也沿用原来的灯光和曝光。参数在 `src/eyes.js` 和 `src/rooms.js`。
 
-墙面、地面和木材来自 Poly Haven 扫描，由 `tools/campus/room_skins.py` 合成一份约 1.4 MB 的共用贴图 `public/rooms/skins.bin`，以后其他楼的室内也用这一份。每种材质的尺寸、接缝、污渍、划痕和墙脚积灰写在 `src/room-skins.js`，按名称与 ubc-blender 的 `RoomKit.py` 里的 `KINDS` 对应，顺序可以不同。在 `KINDS` 里新增材质时，也要在 `src/room-skins.js` 加上同名的一行，否则用到它的那栋楼不会显示室内。最多 32 种。`Floor.bin` 是地面的接触阴影，`Views.bin` 是各房间的倒影。手机的建筑投影用远景的简化外壳，窗户是实心的，所以能进的楼另有一份 `Shade.bin`：`tools/campus/room_casters.py` 从室内朝三个时段的太阳反向追踪，挑出真正挡光的窗框、楼板和家具。人在室内时，手机把投影范围收到 100 米内，窗格影子才看得清。只改投影时给 `export_rooms.py` 加 `--shade`，约 40 秒，不必重新烘焙。每次重新导出后，把 `src/assets.js` 里 `roomFile` 的版本号加一，否则浏览器缓存可能把新索引和旧文件混用。
+平整的墙、地面、天花板和桌面从光照页读取烘焙光照，细小和弯曲的物件把光照存在顶点上。两者都按时段分开存放，只下载当前时段。切换时段时先在后台准备好新的一份，再在同一帧换上。下载失败时保留原来的光照，十秒后重试。隔壁楼和手机使用一半尺寸的光照页。文件格式和烘焙步骤见 [tools/campus/README.md](tools/campus/README.md#楼内首层的光照)。
+
+墙面、地面和木材来自 Poly Haven 扫描和程序生成的细节，由 `tools/campus/room_skins.py` 合成所有楼共用的贴图：`public/rooms/skins.webp` 是混凝土、抛光地面和木纹，`skins-fine.webp` 是石膏板、织物、地毯、磨损和石子，共约 2 MB，名称带 `-s` 的是手机用的小图，共 0.4 MB。每种材质的尺寸、接缝、污渍、划痕和墙脚积灰写在 `src/room-skins.js`，按名称与 ubc-blender 的 `RoomKit.py` 里的 `KINDS` 对应，顺序可以不同。在 `KINDS` 里新增材质时，也要在 `src/room-skins.js` 加上同名的一行，否则用到它的那栋楼不会显示室内。最多 32 种。
+
+磨损的位置在加载时由 `src/room-traces.js` 算出，不占下载量：从各个门到座位的最短路线上地面磨得更旧，门扇和门边有手印，椅背高度有刮痕，木构件的棱边褪漆。
+
+桌面浏览器选用实时倒影时，脚下的光滑地面由 `src/room-mirror.js` 把室内再画一遍，离地越高越模糊。其他反光的表面和手机使用 `Views.bin` 里各空间的全景图。
+
+手机的建筑投影用远景的简化外壳，窗户是实心的，所以能进的楼另有一份 `Shade.bin`：`tools/campus/room_casters.py` 从室内朝三个时段的太阳反向追踪，挑出真正挡光的窗框、楼板和家具。人在室内时，手机把投影范围收到 100 米内，窗格影子才看得清。只改投影时给 `export_rooms.py` 加 `--shade`，约 40 秒，不必重新烘焙。每次重新导出后，把 `src/assets.js` 里 `roomFile` 的版本号加一，否则浏览器缓存可能把新索引和旧文件混用。
 
 ## 室外材质与倒影
 

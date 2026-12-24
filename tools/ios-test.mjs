@@ -96,7 +96,10 @@ try{
     const step=await check('turn'+turn)
     assert(step.yaw-first.yaw>(turn+1)*5.5)
   }
+  // Chrome sends no click for the first tap after a row of synthetic drags.
   await page.tap('#sky')
+  await page.waitForTimeout(700)
+  if (await page.evaluate(()=>campus.state.light==='sun')) await page.tap('#sky')
   await page.waitForFunction(()=>campus.state.gold)
   await ready()
   await page.waitForTimeout(1400)

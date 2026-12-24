@@ -170,6 +170,8 @@ export function gpuField(scene,renderer) {
     // Red, green and blue hold indirect irradiance; alpha attenuates the
     // environment only. Share the result between the AO and emission nodes.
     const irradiance=Fn(builder=>{
+      // Plain walls of a room read theirs from pages, see gpu-rooms.js.
+      if (material.pageLight) return vec4(material.pageLight.rgb.mul(bounce,amount),mix(1,material.pageLight.a,amount))
       if (data.vertexLight) {
         // Vertex-baked surfaces already cover every corner. Decode in the
         // vertex stage and replace both probe terms without a page lookup.

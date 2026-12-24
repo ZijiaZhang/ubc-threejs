@@ -1,5 +1,5 @@
 import {
-  Break, Continue, Fn, If, Loop, float, int, mix, select, smoothstep, step, texture, uniform, uniformArray, vec2, vec3, vec4,
+  Break, Continue, If, Loop, float, int, mix, select, smoothstep, step, texture, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl'
 import { LIMIT } from './room-views.js'
 
@@ -11,7 +11,8 @@ export function roomNodes(source) {
   const frame=uniform(roomFrame.value), key=live('roomKey'), lamps=live('lamps'), lens=live('lens')
   const axes=p=>vec3(frame.x.mul(p.x).sub(frame.y.mul(p.z)),frame.y.negate().mul(p.x).sub(frame.x.mul(p.z)),p.y)
   const world=q=>vec3(frame.x.mul(q.x).sub(frame.y.mul(q.y)),q.z,frame.y.negate().mul(q.x).sub(frame.x.mul(q.y)))
-  function view(p,direction,lod) {
+  function view(p,direction,rough) {
+    const lod=boxes.element(0).w.add(rough)
     const total=vec3(0).toVar(), sum=float(0).toVar(), ray=direction.add(1e-5).toVar()
     Loop(LIMIT,({i})=>{
       If(float(i).greaterThanEqual(frame.z),()=>{Break()})
@@ -49,5 +50,14 @@ export function roomNodes(source) {
     const a=r.x.mul(r.x).min(nv.mul(-9.28).exp2()).mul(r.x).add(r.y).toVar()
     return f0.mul(r.z.sub(a.mul(1.04))).add(r.w.add(a.mul(1.04)))
   }
-  return {axes,world,view,mirrored,relief,contact,lamps}
+  // How much of its surroundings a surface mirrors, and what, see room-views.js
+  function share(n,eye,f0,sheen,rough,gloss) {
+    const nv=n.dot(eye).saturate().toVar()
+    return mirrored(f0,rough,nv).mul(gloss).add(sheen.mul(nv.oneMinus().pow(3)))
+  }
+  function seen(p,ray,rough) {
+    const light=view(p,ray,rough.mul(7).sub(.4).clamp(0,5)).toVar()
+    return light.div(light.dot(vec3(.2126,.7152,.0722)).mul(rough.mul(rough),2.5).add(1))
+  }
+  return {axes,world,view,relief,contact,share,seen,lamps}
 }

@@ -10,7 +10,7 @@ import { N8AOPass } from 'n8ao'
 import { Atmosphere } from './atmosphere.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
-import { eyes } from './eyes.js'
+import { eyes, glow, inside } from './eyes.js'
 
 // SMAA compares linear light before the eye opens for a dim room. Lower its
 // threshold by as much, or it finds no edges in there.
@@ -25,6 +25,24 @@ function adaptedSMAA() {
     return render.apply(this,args)
   }
   return filter
+}
+
+// The baked light of a room already holds the wide shade in its corners. In
+// there the occlusion only marks where small things touch, and leaves sunlight
+// and lamps alone. Outdoors it stays as it is.
+function roomyAO(ao,reading) {
+  const {material}=ao.effectCompositerQuad, render=ao.render
+  Object.assign(material.uniforms,{inside,reading})
+  material.fragmentShader='uniform float inside;\nuniform sampler2D reading;\n'+material.fragmentShader
+    .replace('float finalAo = pow(texel.r, intensity);',`
+      float finalAo=pow(texel.r,intensity);
+      float bright=1.6*texture2D(reading,vec2(.5)).r*dot(sceneTexel.rgb,vec3(.2126,.7152,.0722));
+      finalAo=mix(1.,finalAo,mix(1.,.45/(1.+bright*bright),inside));
+    `)
+  ao.render=function(...args) {
+    ao.configuration.aoRadius=2.2-1.4*inside.value
+    return render.apply(this,args)
+  }
 }
 
 // A single pair of HDR buffers is shared when switching quality. Keep the
@@ -82,6 +100,7 @@ export function postProcessing(renderer,scene,camera,sun,floating) {
         distanceFalloff:1,intensity:2.2,aoSamples:12,denoiseSamples:8})
       const output=new OutputPass()
       atmosphere=new Atmosphere(camera,sun,ao,output)
+      roomyAO(ao,atmosphere.exposure.reading)
       daylight=[ao,atmosphere,new UnrealBloomPass(new T.Vector2(width,height),.079,.60,1.44),output]
     }
     if (!rich && !simple) simple=[new RenderPass(scene,camera),new OutputPass()]
@@ -100,6 +119,7 @@ export function postProcessing(renderer,scene,camera,sun,floating) {
       if (direct) return renderer.render(scene,camera)
       if (!advanced) return composer.render()
       if (atmosphere.temporal) stableView.projectionMatrixInverse.copy(camera.projectionMatrixInverse)
+      daylight[2].strength=glow()
       atmosphere.start()
       try {composer.render()} finally {camera.updateProjectionMatrix()}
     },

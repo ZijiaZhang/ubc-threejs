@@ -1,5 +1,6 @@
 // Both renderers use the same TSL scene, streaming data and display settings.
 import * as T from 'three/webgpu'
+import { Fn, acesFilmicToneMapping, uniform, vec3 } from 'three/tsl'
 import { SunLight } from 'three/addons/lights/SunLight.js'
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { gpuBudget } from './gpu-budget.js'
@@ -13,14 +14,17 @@ import { panorama } from './light.js'
 import { gpuField } from './gpu-field.js'
 import { gpuAtlas } from './gpu-atlas.js'
 import { gpuReflections } from './gpu-reflections.js'
+import { gpuMirrorPass } from './gpu-room-mirror.js'
 import { gpuStreet } from './gpu-street.js'
 import { gpuHorizon } from './gpu-horizon.js'
 import { gpuGround } from './gpu-ground.js'
 import { gpuPlants } from './gpu-plants.js'
 import { gpuArchitecture } from './gpu-architecture.js'
 import { gpuPost } from './gpu-post.js'
-import { features, featureLists, adaptFeatures } from './features.js'
-import { adaptEyes, eyes, SHORT } from './eyes.js'
+import { openEye } from './gpu-effects.js'
+import { sunFilter } from './gpu-penumbra.js'
+import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
+import { adaptEyes, eyes, inside, SHORT } from './eyes.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -95,7 +99,14 @@ export async function comparisonView(canvas,scene,camera,fail) {
   }
   // All campus texture loaders use the same small capabilities interface.
   renderer.capabilities={getMaxAnisotropy:()=>Math.min(16,renderer.getMaxAnisotropy())}
-  renderer.toneMapping=T.ACESFilmicToneMapping
+  // Without the meter the eye opens inside the display curve: gain, how much
+  // blue it adds, and how far inside we are, as coolWhite of eyes.js has it.
+  const bare=uniform(new T.Vector3(1,0,0))
+  renderer.library.addToneMapping(Fn(([color,exposure])=>{
+    const {x:gain,y:cool,z:within}=bare
+    return acesFilmicToneMapping(openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),within),exposure)
+  }),T.CustomToneMapping)
+  renderer.toneMapping=T.CustomToneMapping
   renderer.shadowMap.enabled=features.shadows
   renderer.shadowMap.type=T.PCFShadowMap
   camera.coordinateSystem=renderer.coordinateSystem
@@ -106,7 +117,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   shadow.autoUpdate=false
   shadow.normalBias=.034
   shadow.bias=-.000048
-  shadow.radius=1.65
+  shadow.filterNode=sunFilter
   if (mobile) {
     shadow.camera.layers.enable(1)
     shadow.getCamera(0).layers.enable(1)
@@ -121,6 +132,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
   const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
   const budgetDraw=gpuBudget(renderer,scene,shadow)
   const reflection=gpuReflections(renderer,scene,camera)
+  reflection.floor=!mobile && !bakedReflections ? gpuMirrorPass(renderer) : null
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection)
@@ -156,7 +168,8 @@ export async function comparisonView(canvas,scene,camera,fail) {
   function expose() {
     const metered=display.effects.exposure
     const base=sun.userData.night ? (metered?1.72:2.34) : sun.userData.gold?1.08:1.04
-    renderer.toneMappingExposure=metered ? base : base*eyes.gain
+    renderer.toneMappingExposure=base
+    bare.value.set(metered ? 1 : eyes.gain,eyes.cool,metered ? 0 : inside.value)
   }
   function resize() {
     if (!innerWidth || !innerHeight) return
@@ -174,9 +187,9 @@ export async function comparisonView(canvas,scene,camera,fail) {
     // Per-mesh inputs become available when the streamed geometry joins the
     // scene. Attach the lighting nodes once there, before its first draw.
     attach(){},bind:atlas.bind,refreshProbes:reflection.invalidate,configurePost,
-    adapt(inside,key,dt) {
+    adapt(inside,key,dt,own,museum) {
       // Without its own baked light a room gets the open sky and needs no longer exposure.
-      adaptEyes(inside && baked && features.atlas!==false,key,dt)
+      adaptEyes(inside && baked && features.atlas!==false,key,dt,own,museum)
       expose()
       if (mobile && inside!==indoor) {
         indoor=inside
@@ -247,7 +260,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
       } else await post.compile()
       invalidate()
     },
-    draw(reflect,key) {
+    draw(reflect,key,floor) {
       if (sun.castShadow && (shadowEye.distanceToSquared(camera.position)>2.25 ||
           shadowRotation.angleTo(camera.quaternion)>.072)) invalidate()
       renderer.shadowMap.needsUpdate=shadow.needsUpdate
@@ -262,6 +275,7 @@ export async function comparisonView(canvas,scene,camera,fail) {
       // Fit the depth atlas to the walker, never to a cube face or mirror.
       shadow.needsUpdate=false
       reflection.draw(key,display.shadowUpdated)
+      display.floorMirror=!!floor?.(display)
       shadow.needsUpdate=display.shadowUpdated
       display.glassWalls=reflection.walls?.uniforms.wallCount.value ?? 0
       budgetDraw(post,display)

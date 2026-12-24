@@ -118,9 +118,12 @@ function gzip(id,url,priority) {
 export function unpack(url,priority=0) {
   return gzip(url,url,priority)
 }
+export function binary(url,priority=0) {
+  return request(url,priority,()=>retry(url,async attempt=>(await load(url,priority,attempt)).arrayBuffer()))
+}
 // The files of a room belong together. Raise the version with every export, or
 // the browser cache may pair a new index with old meshes.
-export const roomFile=path=>'./rooms/'+path+'?v=6'
+export const roomFile=path=>'./rooms/'+path+'?v=7'
 // An owner may overwrite or detach the packet after use. A simultaneous
 // UV restore needs its own bytes even if the same URL is in flight.
 export function unpackMesh(url,priority=0) {

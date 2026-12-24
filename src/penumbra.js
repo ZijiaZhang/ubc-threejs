@@ -3,7 +3,7 @@ import { ShaderChunk } from 'three';
 // Override just the SunLight sampling inside participating campus materials.
 // With a raw depth atlas the same texture supports the blocker search and
 // atmospheric scattering. The SunLight projection is orthographic.
-const blockerFilter = /* glsl */ `
+const campusFilters = /* glsl */ `
   // Project the geometric normal into the orthographic cascade. Each tap
   // represents a different point on the receiver, especially at sunset.
   // Only compensate uphill. Continuing the plane downhill would cast a
@@ -79,9 +79,36 @@ const blockerFilter = /* glsl */ `
   }
   #endif
 `;
+// The turned taps leave dots along every edge and the four of a phone a
+// sawtooth. On a lawn both are lost, on the plain floor of a room they are not.
+// The tent of gpu-penumbra.js, spelled out for the raw map, which has no filter.
+const roomFilters = /* glsl */ `
+  #if defined( SHADOWMAP_TYPE_PCF )
+  float filteredSun(sampler2DShadow map, mat4 lightMatrix, vec4 surface, float bias) {
+    vec3 q = (lightMatrix * surface).xyz;
+    if (any(lessThan(q, vec3(0.))) || any(greaterThan(q, vec3(1.)))) return 1.;
+    vec2 size = vec2(textureSize(map,0)), place = q.xy*size+.5, corner = floor(place)-.5, part = fract(place);
+    vec2 near = 3.-2.*part, far = 1.+2.*part, a = (corner+(2.-part)/near-1.)/size, b = (corner+part/far+1.)/size;
+    float z = q.z+bias;
+    return (near.y*(near.x*texture(map,vec3(a,z))+far.x*texture(map,vec3(b.x,a.y,z)))
+           +far.y*(near.x*texture(map,vec3(a.x,b.y,z))+far.x*texture(map,vec3(b,z))))/16.;
+  }
+  #elif defined( SHADOWMAP_TYPE_BASIC )
+  float softSun(sampler2D map, mat4 lightMatrix, vec4 surface, float bias) {
+    vec3 q = (lightMatrix * surface).xyz;
+    if (any(lessThan(q, vec3(0.))) || any(greaterThan(q, vec3(1.)))) return 1.;
+    vec2 size = vec2(textureSize(map,0)), place = q.xy*size+.5, part = fract(place);
+    vec4 across = vec4(1.,2.,1.,0.)+part.x*vec4(-1.,-1.,1.,1.), down = vec4(1.,2.,1.,0.)+part.y*vec4(-1.,-1.,1.,1.);
+    float visible = 0.;
+    for (int y=0;y<4;y++) for (int x=0;x<4;x++)
+      visible += across[x]*down[y]*step(q.z+bias,textureLod(map,(floor(place)-1.5+vec2(x,y))/size,0.).r);
+    return visible/16.;
+  }
+  #endif
+`;
 
-const shadows = ShaderChunk.shadowmap_pars_fragment
-  .replace('float getSunShadow(', blockerFilter+'\nfloat getSunShadow(')
+const shadows = filters => ShaderChunk.shadowmap_pars_fragment
+  .replace('float getSunShadow(', filters+'\nfloat getSunShadow(')
   .replace(/float cascadeShadow = getShadow\([\s\S]*?\);/, fallback => `
     #if defined( SHADOWMAP_TYPE_BASIC )
       float cascadeShadow = softSun(shadowMap,sunShadowMatrix[cascadeOffset+i],
@@ -94,6 +121,12 @@ const shadows = ShaderChunk.shadowmap_pars_fragment
     #endif
   `);
 
+// A room is drawn from both sides. Where the normal of a surface points away
+// from the eye, three moves the lookup into the floor instead of off it and
+// draws stripes. The GPU renderers turn the normal first, as this does.
+const lift='vSunShadowWorldNormal * sunLightShadow.shadowNormalBias';
+const campusShadows = shadows(campusFilters), roomShadows = shadows(roomFilters).replace(lift,lift+' * (gl_FrontFacing ? 1. : -1.)');
+
 export function patchSun(source) {
-  return source.replace('#include <shadowmap_pars_fragment>',shadows);
+  return source.replace('#include <shadowmap_pars_fragment>',source.includes('roomSkin(') ? roomShadows : campusShadows);
 }

@@ -140,7 +140,8 @@ def within(points, u, v):
 
 
 def rooms(code, ground):
-    """A test for points x, y, z of the web that lie in the rooms of a building."""
+    """A test for points x, y, z of the web that lie in the rooms of a building, or
+    also in its porches and on the paths through it."""
     walk = json.loads((SHELL/code/'walk.json').read_text(encoding='utf8'))
     places = json.loads((ROOT/'public/places.json').read_text(encoding='utf8'))['buildings']
     outline = [r for b in places if b['code'] == code for r in b['polygons']]
@@ -148,11 +149,13 @@ def rooms(code, ground):
     zones = [z['points'] if isinstance(z, dict) else z for z in walk['zones']]
     zones = [z if isinstance(z[0], (list, tuple)) else [(z[0], z[1]), (z[2], z[1]), (z[2], z[3]), (z[0], z[3])] for z in zones]
 
-    def test(p):
+    def test(p, porches=True):
         x, y = p[:, 0]-ground['origin'][0], -p[:, 2]-ground['origin'][1]
         u, v, z = c*x+s*y, -s*x+c*y, p[:, 1]-walk['floor']
         own = np.any([within(q, p[:, 0], p[:, 2]) for q in outline], 0)
-        out = np.any([within(q, u, v) for q in zones]+[within(q, p[:, 0], -p[:, 2]) for q in ground['pieces']], 0) & (z > -6) & (z < 12)
+        out = np.zeros(len(p), bool)
+        if porches:
+            out = np.any([within(q, u, v) for q in zones]+[within(q, p[:, 0], -p[:, 2]) for q in ground['pieces']], 0) & (z > -6) & (z < 12)
         for b in (q['box'] for q in walk['spaces']):
             out |= own & (u > b[0]) & (u < b[3]) & (v > b[1]) & (v < b[4]) & (z > b[2]-1.5) & (z < b[5])
         return out
@@ -160,8 +163,10 @@ def rooms(code, ground):
 
 
 def weed(book):
-    """The cells of shrubs and ground cover without what grows in the rooms."""
-    cells = json.loads((ROOT/'public/trees/cells/index.json').read_text(encoding='utf8'))['cells']
+    """The cells of shrubs and ground cover without what grows in the rooms, or
+    beside them with its leaves through the wall. Over a porch they may lean."""
+    index = json.loads((ROOT/'public/trees/cells/index.json').read_text(encoding='utf8'))
+    cells, half = index['cells'], np.array([m['size'][0]/2 if 'size' in m else .5 for m in index['models']])
     tests = [(rooms(c, g), g['origin']) for c, g in book.items()]
     for cell in cells:
         name = 'trees/cells/'+cell['name']
@@ -173,6 +178,11 @@ def weed(book):
         rows = np.frombuffer(raw, 'u1').reshape(35, -1).T.copy()
         roots = rows[:, 5:17].copy().view('<f4')
         gone = np.any([t(roots) for t in near], 0)
+        axes = rows[:, 17:35].copy().view('<i2').reshape(-1, 3, 3)[:, 0]/2048
+        reach = np.minimum(.8*half[rows[:, 4] & 127]*np.linalg.norm(axes, axis=1), .9)
+        for a in np.arange(12)*np.pi/6:
+            leaf = roots+np.stack((np.cos(a)*reach, 0*reach+.1, np.sin(a)*reach), 1)
+            gone |= np.any([t(leaf, False) for t in near], 0)
         if gone.any():
             ids = rows[:, :4].copy().view('<u4').ravel().cumsum(dtype='u4')[~gone]
             rows = rows[~gone]
