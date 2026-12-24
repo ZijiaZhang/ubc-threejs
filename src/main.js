@@ -124,7 +124,7 @@ async function setup(options,openMenu) {
   const beaty = createBeaty(scene,state,light.reflection);
   const rooms = createRooms(scene,state,light.reflection,buildings,camera,renderer);
   const shore = createShore(scene,state,{ground,trees,camera,renderer});
-  const outer = createOuter(scene,state,{ground,trees,buildings,camera,renderer,attach:light.attach});
+  const outer = createOuter(scene,state,{ground,trees,buildings,camera,renderer,attach:light.attach,toScreen:light.toScreen});
   ground.setOaks(trees.mall.trunks);
   // The houses of the outer map are solid from the first landing on.
   const walls = footprints([...data.buildings,...outside.outlines]);
