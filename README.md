@@ -318,6 +318,6 @@ npm run dev
 
 `public/` 已包含全部运行资源。仅在重新导入场景时才需要源工程及专用模型，参见[导入、烘焙和校验](tools/campus/README.md)。
 
-推送到 `main` 会触发 [GitHub Pages 工作流](.github/workflows/pages.yml)。Ubuntu 构建任务检查关键文件和站点体积后发布 `dist/`。也可以在 Actions 中手动运行。
+推送到 `main` 会触发 [GitHub Pages 工作流](.github/workflows/pages.yml)。Ubuntu 构建任务先用 `tools/repack.py` 把 `dist/` 里的数据文件压得更紧（无损，逐个解压比对，`public/` 不变），再检查关键文件和站点体积，然后发布 `dist/`。压好的文件存入 Actions 缓存，下次只压有变化的；缓存失效时要全部重压，构建会多花几分钟。也可以在 Actions 中手动运行。
 
 素材和数据各有授权条件，请参阅[来源与署名](https://zijiazhang.github.io/ubc-threejs/credits.html)、[橡树叶贴图许可](public/trees/red-oak/LICENSE-leaf.txt)和[第三方软件许可](public/THIRD-PARTY.txt)。
