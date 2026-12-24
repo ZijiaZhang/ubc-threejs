@@ -5,6 +5,7 @@
 // haze over the water.
 import * as T from 'three'
 import { coastDistance, seaHaze } from './far-sea.js'
+import { outerOn } from './outer-files.js'
 
 // Outline in degrees over the horizontal, seen from 65 m over the sea. Bearings
 // run clockwise from north. Peaks after OpenStreetMap (ODbL), rounded, with
@@ -60,9 +61,18 @@ const WOOD={sun:new T.Color(0x4a5e58),gold:new T.Color(0x7a6156),night:new T.Col
 // The fog hides where the streamed campus ends. Between houses it may start at
 // 48 m. On an open shore that turns the wood into pale ghosts: there it only
 // takes the last stretch, and its colour is that of a far wood.
+// The streets and woods round the campus want the same air as the shore, the
+// campus keeps its own: x of the line between them, north to south.
+const EAST=[[-60,230],[60,600],[1400,600],[1800,250]]
+function eastAir(x,z) {
+  let k=1
+  while (k<EAST.length-1 && z>EAST[k][0]) k++
+  const [a,b]=[EAST[k-1],EAST[k]]
+  return T.MathUtils.smoothstep(x-T.MathUtils.lerp(a[1],b[1],T.MathUtils.clamp((z-a[0])/(b[0]-a[0]),0,1)),0,200)
+}
 export function shoreAir(fog,position,light) {
   seaHaze.setHex(HAZE[light] ?? HAZE.sun)
-  const near=1-T.MathUtils.smoothstep(coastDistance(position.x,position.z),160,460)
+  const near=Math.max(1-T.MathUtils.smoothstep(coastDistance(position.x,position.z),160,460),outerOn ? eastAir(position.x,position.z) : 0)
   fog.near=T.MathUtils.lerp(fog.far>600?48:39,.6*fog.far,near)
   fog.color.copy(seaHaze).lerp(WOOD[light] ?? WOOD.sun,near)
 }

@@ -38,7 +38,7 @@ const stubs = {
   ],
   'buildings.js': [
     ['facade(renderer,reflection), json','Promise.resolve(new T.MeshBasicMaterial()), json'],
-    ['  return {\n    step(','  return {\n    rows,\n    step('],
+    ['    step(x,z,base,previous) {','    rows,\n    step(x,z,base,previous) {'],
   ],
 };
 registerHooks({load(url,context,next) {

@@ -14,6 +14,7 @@ import { behindCrest, shadesNobody } from './shore-crest.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels, setAside } from './glazing.js';
 import { buildingWater } from './building-water.js';
+import { dressShader } from './outer-skins.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
 import roomCodes from './rooms.json' with {type:'json'};
 import windowFinishes from './window-finishes.json' with {type:'json'};
@@ -316,6 +317,7 @@ async function facade(renderer, reflection) {
       if (evening>0.) {
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vCampus,(vec4(normal,0.)*viewMatrix).xyz);
       }
+      /*glass*/
       if((kind==1 ${reflection.walls?'|| channelPane':''}) &&
          (hasReflection>0. || nightMode>0. || opacity<1. ${reflection.walls?'|| wallCount>0':''})){
         vec3 V = normalize(vViewPosition);
@@ -335,6 +337,7 @@ async function facade(renderer, reflection) {
         outgoingLight = mix(outgoingLight,reflected,amount);
         if(opacity<1.) diffuseColor.a = mix(opacity,.85,fresnel);
       }
+      /*end of glass*/
       #include <opaque_fragment>`);
   };
   return material;
@@ -538,6 +541,16 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     json(structures+'index.json?v=barber'), facade(renderer,reflection), json(finishes+'walls.json'),
     json(structures+'horizon/index.json?v=barber'),
   ]);
+  // Houses of the outer map wear the same skin and some of their own, lit per
+  // vertex. The clone is made before irradiance.js binds the original, or it
+  // would get its light twice.
+  const outerMaterial=material.clone(), facadeShader=material.onBeforeCompile;
+  outerMaterial.onBeforeCompile=function(shader) {
+    facadeShader.call(this,shader);
+    dressShader(shader);
+  };
+  outerMaterial.customProgramCacheKey=()=>'outer-skins';
+  outerMaterial.userData={vertexLight:true,outer:true};
   if (reflection.walls) reflection.wallRows=rows;
   // A single decompressed packet can exceed 5 MiB. Keep outstanding
   // transfers shared independently of the completed packet cache.
@@ -805,6 +818,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   }
   const lens = {position:null, rotation:{y:0}, projectionMatrix:camera.projectionMatrix};
   return {
+    outerMaterial,
     step(x,z,base,previous) {
       const level = previous ?? base;
       if (level == null) return;

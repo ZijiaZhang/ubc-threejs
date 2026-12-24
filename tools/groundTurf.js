@@ -136,7 +136,7 @@ export async function createTurf(scene) {
     let seed = Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ Math.imul(cell, 83492791)
     const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
     bounds.makeEmpty()
-    let count = 0, border = false, beach = false
+    let count = 0, border = false, beach = false, garden = 0
     function place(x,z,hit,ny,span,height,turn) {
       pose.scale.set(span, height, span)
       pose.position.set(x, hit.y, z)
@@ -151,8 +151,8 @@ export async function createTurf(scene) {
       const z = (cz + (Math.floor(i / side) + random()) / side) * cell
       const hit = sample(x, z)
       if (hit?.kind !== 5) continue
-      // Only the ground of the shore answers with this order.
-      if (hit.order === -1) beach = true
+      // Only the shore and the outer streets answer with this order; the verges there have grass of their own colour.
+      if (hit.order === -1 && !hit.street) beach = true
       if (hit.edgeDistance < .20) border = true
       // The authored verge signal can extend metres into a long survey
       // triangle. Use the measured margin for the near tufts on those faces.
@@ -171,6 +171,7 @@ export async function createTurf(scene) {
       if ((turn * 23) % 1 >= density) continue
       const span = width * (.40 + .60 * density)
       place(x,z,hit,ny,span,height * (.56 + .44 * density),turn)
+      if (growth?.mown) garden = Math.max(garden, growth.mown(x,z))
     }
     // Keep the mown lawn's seed sequence intact. A second, finer scatter
     // follows the lowered soil, leaving intermittent bare patches by the lip.
@@ -241,11 +242,13 @@ export async function createTurf(scene) {
     }
     // On the dry patches of the beach lawn the blades are straw as well, or
     // they stand on it like black pins in the shade.
-    if (beach) {
+    if (beach || garden) {
       const matrices=mesh.instanceMatrix.array, tint=new Float32Array(3*count)
       for (let i=0;i<count;i++) {
-        const dry=.85*dryGrass(matrices[16*i+12],-matrices[16*i+14])
-        tint.set([1+2.3*dry,1+1.2*dry,1+2.5*dry],3*i)
+        const x=matrices[16*i+12], z=matrices[16*i+14], straw=dryGrass(x,-z)
+        // The few tufts of a mown lawn have its pale green, dark ones look like pins.
+        const lawn=beach || !garden ? 0 : growth.mown(x,z), dry=beach ? .85*straw : lawn*(.25+.5*straw)
+        tint.set([1+1.25*lawn+2.3*dry,1+.85*lawn+1.2*dry,1+.70*lawn+2.5*dry],3*i)
       }
       mesh.instanceColor=new THREE.InstancedBufferAttribute(tint,3)
     }

@@ -1,12 +1,16 @@
-import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { MeshStandardNodeMaterial, Vector3 } from 'three/webgpu'
 import { gpuPaver } from './gpu-ground.js'
 import { gpuMuseum } from './gpu-museum.js'
 import { gpuRooms } from './gpu-rooms.js'
+import { gpuSkins, hash, brickFace } from './gpu-outer-skins.js'
+import { gpuLeaf } from './gpu-outer-leaf.js'
+import { gpuShops } from './gpu-outer-shops.js'
+import { gpuPanes } from './gpu-outer-panes.js'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, faceDirection, float, fract, fwidth,
   interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, screenCoordinate,
-  sin, smoothstep, step, texture, time,
-  uniform, varying, vec2, vec3, vec4,
+  sign, sin, smoothstep, step, texture, time,
+  uniform, varying, vec2, vec3, vec4, specularF90,
 } from 'three/tsl'
 
 // The two legacy material factories close over the campus scans and their
@@ -24,6 +28,10 @@ const scan=(map,uv,mean)=>map && mean
   ? texture(map,uv).rgb.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4)
   : vec3(1)
 const detail=(map,uv)=>map ? texture(map,uv).rgb : vec3(.5,.5,.81)
+const sunward=uniform(new Vector3(0,1,0)).onRenderUpdate(({scene},self)=>{
+  const sun=scene?.children.find(o=>o.isSunLight)
+  if (sun) self.value.copy(sun.position).normalize()
+})
 const facing=normal=>normal.dot(cameraPosition.sub(positionWorld).normalize()).abs().saturate()
 
 function standard(source) {
@@ -115,7 +123,7 @@ function siteWater(m,raw,water,jet,u,base,n) {
     rough:rough.add(pond.select(flow.mul(.073).sub(.016),0))}
 }
 
-function campus(source,u,site,edges,reflections) {
+function campus(source,u,site,edges,reflections,outer) {
   const m=standard(source)
   const ink=attribute('finish','vec4'), raw=ink.a.mul(255), tag=raw.round()
   const evening=level(u.evening)
@@ -125,6 +133,7 @@ function campus(source,u,site,edges,reflections) {
   const glass=site ? is(kind,1) : is(kind,1).add(step(16,tag))
   const base=ink.rgb.pow(2.2)
   const n=attribute('normal','vec3').normalize()
+  let panes, gloss=float(.113)
   const facingEye=facing(n), grazing=facingEye.oneMinus().pow(4)
   if (site) {
     // Every vertex has the same tile radius. Keep it as an object uniform
@@ -179,7 +188,11 @@ function campus(source,u,site,edges,reflections) {
       strength=mix(strength,layer===1 ? .81 : .66,mask)
     }
   }
-  const surface=glass.add(metal).add(water).add(jet).add(paver).oneMinus()
+  // The scan of all plain surfaces is concrete and has the marks of its formwork: hardly any of it on white paint.
+  if (outer) strength=strength.mul(smoothstep(.44,.62,min(base.r,min(base.g,base.b))).mul(is(kind,0),.75).oneMinus())
+  // 15 is the paint of a car: no metal, a clear coat that mirrors sky and street.
+  const coat=outer ? is(kind,15) : float(0)
+  const surface=glass.add(metal,coat).add(water).add(jet).add(paver).oneMinus()
   const fade=smoothstep(site?32:90,site?134:290,distance).oneMinus()
   const amount=mix(strength,.66,cedar).mul(fade).mul(surface)
   let color=base.mul(mix(vec3(1),tint,amount))
@@ -187,22 +200,60 @@ function campus(source,u,site,edges,reflections) {
   let rough=mix(.81,.55,cedar).add(texel.b.sub(.81).mul(amount))
   let metallic=metal.mul(.55).add(glass.mul(.29))
   let emission=vec3(0)
+  // 242: a shop window. Its colour is a place in the room behind it, or what
+  // is lit from inside and mirrors nothing. No varyings of its own: a pane has
+  // the same bytes in all corners, and WebGPU stops at 16.
+  const shop=outer && is(raw,242), id=outer && ink.b.mul(255).round()
+  const box=outer && shop.mul(step(6.5,id.mod(8)),step(15.5,id))
 
   if (!site) {
     // The campus brickwork uses staggered 228 x 79 mm courses.
     const pitch=vec2(.228,.079), grid=st.div(pitch)
     const cell=vec2(grid.x.add(grid.y.floor().mod(2).mul(.5)),grid.y)
-    const d=vec2(.5).sub(fract(cell).sub(.5).abs()).mul(pitch)
     const aa=max(fwidth(st).mul(.5),vec2(.0001))
+    const face=outer && brickFace(st,is(kind,7).mul(smoothstep(.0012,.005,max(aa.x,aa.y)).oneMinus())).toVar()
+    let d=vec2(.5).sub(fract(cell).sub(.5).abs()).mul(pitch)
+    if (outer) d=d.add(face.yz).toVar()
     const seam=smoothstep(vec2(.0045).sub(aa),vec2(.0045).add(aa),d).oneMinus()
-    const joint=max(seam.x,seam.y).mul(is(kind,7)).mul(smoothstep(.01,.04,max(aa.x,aa.y)).oneMinus())
-    color=mix(color,vec3(.29,.264,.224),joint.mul(.76))
+    const wide=max(aa.x,aa.y), brick=is(kind,7), kept=smoothstep(.01,.04,wide).oneMinus()
+    let joint=max(seam.x,seam.y).mul(brick,kept)
+    if (outer) {
+      // From a few steps on, joints melt into the colour of the wall; what is
+      // left is that no brick has the colour of the next.
+      const drawn=max(seam.x.mul(min(1,float(.0045).div(aa.x))),seam.y.mul(min(1,float(.0045).div(aa.y))))
+      joint=mix(.13,drawn,smoothstep(.0035,.010,wide).oneMinus()).mul(brick,kept)
+      const fired=hash(cell.floor()).toVar()
+      color=color.mul(vec3(.27,.36,.42).mul(fired.x.sub(.5)).mul(brick,smoothstep(.014,.039,wide).oneMinus()).add(1)).mul(face.x)
+      // The joint lies back: round edges, and a shadow under every brick.
+      const edge=smoothstep(vec2(.0040),vec2(.0095).add(aa),d).oneMinus().mul(seam.oneMinus()).mul(sign(fract(cell).sub(.5)))
+      bump=bump.add(T.mul(edge.x).add(B.mul(edge.y)).mul(brick,smoothstep(.0012,.005,wide).oneMinus(),.42))
+    }
+    color=mix(color,outer ? vec3(.235,.212,.182) : vec3(.29,.264,.224),joint.mul(.76))
     // Dusk occupancy is encoded per corner. Resolve the flag before the
     // sill-to-head value interpolates across the window.
     const dusk=varying(is(raw.round().mod(16),1).mul(step(16,raw)))
     const room=raw.sub(9).div(32).floor()
     const lamp=mix(vec3(1,.56,.27),vec3(.93,.88,.84),fract(room.mul(.618).add(.24)))
-    emission=lamp.mul(glass).mul(mix(evening.mul(dusk).mul(.12),float(.112),night))
+    let glow=float(.112)
+    if (outer) {
+      // About a third of the panes have a lamp, the others stay dark. The room
+      // is brighter towards its ceiling, rooms 1, 4 and 6 have
+      // folds of curtains and a blind drawn half down, shops use the others.
+      const taken=varying(step(16,raw)), height=raw.sub(17).sub(room.mul(32)).div(16).clamp()
+      const phase=fract(room.mul(.391).add(.29)), curtained=step(.63,fract(room.mul(.618).add(.24))), blind=curtained.mul(smoothstep(.52,.56,height))
+      const folds=st.x.mul(31).add(st.x.mul(26).sin().mul(.32)).sin().mul(.13).mul(smoothstep(12,40,distance).oneMinus()).sub(.13).mul(curtained).add(1)
+      glow=mix(height.mul(.115).add(.045),float(.052),blind).mul(phase.mul(.95).add(.5)).mul(folds).mul(taken)
+    }
+    emission=lamp.mul(glass).mul(mix(evening.mul(dusk).mul(.12),glow,night))
+    if (outer) emission=mix(emission,gpuShops({mask:shop,code:ink.rgb,eye:cameraPosition.sub(P).normalize(),T,B,N:n,distance,day:evening.oneMinus(),night:max(night,evening.mul(.8))}),shop)
+    if (outer) {
+      // Dressed panes draw their own room, see outer-panes.js.
+      const taken=varying(step(16,raw))
+      panes=gpuPanes({ink,coat,glass:glass.mul(box.mul(-.88).add(1)),kind:raw,n,P,evening,night,lit:mix(evening.mul(dusk).mul(3.2),taken,night)})
+      emission=mix(emission,panes.lamp,panes.mask)
+    }
+    // 241 is the glass of a porch lamp.
+    if (outer) emission=emission.add(vec3(2,1.2,.54).mul(is(raw,241)).mul(evening.max(night)))
   } else {
     const surface=siteWater(m,raw,water,jet,u,base,n)
     bump=bump.add(surface.bump)
@@ -221,6 +272,24 @@ function campus(source,u,site,edges,reflections) {
     }
   }
 
+  if (outer) {
+    // The houses of the outer map: siding, shingles, shakes, stone and the
+    // leaves of hedges, see outer-skins.js.
+    const looks=ink.rgb.mul(255).round().mod(2), hedge=is(kind,9)
+    const skin=gpuSkins({kind,look:varying(looks.dot(vec3(1,2,4))),base,n,P}), leaf=gpuLeaf({mask:hedge,base,n,P,distance})
+    color=mix(mix(color.mul(mix(1,skin.wear,surface)),skin.color,skin.mask),mix(leaf.color,vec3(.85,1,.95).mul(leaf.color.dot(vec3(.25,.60,.15))),night.mul(.6)),hedge)
+    bump=mix(mix(bump,skin.bump,skin.mask),leaf.bump,hedge)
+    rough=mix(mix(rough,skin.rough,skin.mask),leaf.rough,hedge)
+    metallic=mix(metallic,skin.metal,skin.mask)
+    // Leaves scatter and shingles are all edges: with the sheen of a smooth
+    // surface hedges have white rims against the sun and roofs are pale.
+    const sheen=m.setupSpecular
+    m.setupSpecular=function() {
+      sheen.call(this)
+      specularF90.assign(mix(mix(1,.2,skin.mask.mul(step(.1,skin.metal).oneMinus())),.12,hedge))
+    }
+  }
+
   const slab=gpuPaver({paver,base,n,edges,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
   color=mix(color,slab.color,paver)
   bump=mix(bump,slab.bump,paver)
@@ -229,13 +298,26 @@ function campus(source,u,site,edges,reflections) {
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
   bump=bump.add(T.mul(warp.x).add(B.mul(warp.y)).mul(glass).mul(.004))
   color=mix(color,base.mul(vec3(.50,.61,.65)),glass)
+  if (outer) color=mix(color,vec3(.008),shop)
+  if (panes) {
+    color=mix(color,panes.color,panes.mask)
+    bump=bump.add(panes.bump)
+    metallic=metallic.mul(glass.oneMinus())
+    gloss=mix(.113,panes.rough,panes.mask)
+    m.setupLightingModel=panes.lighting
+  }
   m.colorNode=color
   const normal=n.add(bump).normalize()
   m.normalNode=cameraViewMatrix.mul(vec4(normal,0)).xyz.mul(faceDirection)
+  if (outer) {
+    // A wall the sun only grazes would shade itself in upright stripes, one
+    // for every few texels of the shadow map. Ask for its shadow further out.
+    m.receivedShadowPositionNode=positionWorld.add(n.mul(smoothstep(.04,.34,n.dot(sunward)).oneMinus().mul(.11)))
+  }
   m.emissiveNode=emission
-  m.roughnessNode=mix(mix(rough,.32,metal),.113,glass).clamp(.065,1)
+  m.roughnessNode=mix(mix(mix(rough,.32,metal),.34,coat),gloss,glass).clamp(.065,1)
   m.metalnessNode=metallic
-  reflections?.apply(m,normal,glass,site?water:null,!site)
+  if (!outer) reflections?.apply(m,normal,glass,site?water:null,!site)
   return m
 }
 
@@ -254,10 +336,11 @@ export function gpuArchitecture(reflections) {
     if (a?.paverEdge) a.paverEdge.normalized=true
     const site=!!a?.siteRange || material.userData?.surfaceLight==='paving'
     const family=site?'site':'facade'
-    const key=[family,material.side,material.transparent,material.opacity,material.depthWrite,!!a?.paverEdge].join(':')
+    const key=[family,material.side,material.transparent,material.opacity,material.depthWrite,!!a?.paverEdge,
+      material.userData?.vertexLight===true,material.userData?.outer===true].join(':')
     if (!cache.has(key)) {
       if (!uniforms.has(family)) uniforms.set(family,bindings(material))
-      const m=campus(material,uniforms.get(family),site,!!a.paverEdge,reflections)
+      const m=campus(material,uniforms.get(family),site,!!a.paverEdge,reflections,material.userData?.outer===true)
       m.name='GPU '+family
       cache.set(key,m)
     }

@@ -215,6 +215,12 @@ export function gpuField(scene,renderer) {
           indirect.assign(mix(indirect,light.rgb.pow2().mul(.25,reach),weight))
         })
       }
+      // The new houses and hedges of the outer map take some of the sky away.
+      if (ground && builder.hasGeometryAttribute('state')) {
+        const open=varying(attribute('state','vec4').x)
+        access.mulAssign(open)
+        indirect.mulAssign(open)
+      }
       return vec4(indirect.mul(bounce,amount),mix(1,access,amount))
     })().toVar()
     const priorAO=material.aoNode ?? (material.aoMap?materialAO:null)

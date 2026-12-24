@@ -25,6 +25,7 @@ export function inside(rings,x,z,margin) {
 
 export function footprints(buildings) {
   const cells = new Map();
+  function add(buildings) {
   for (const {polygons} of buildings) {
     const points = polygons.flat();
     const xs = points.map(p=>p[0]), zs = points.map(p=>p[1]);
@@ -36,11 +37,14 @@ export function footprints(buildings) {
       cells.get(cell).push(polygons);
     }
   }
-  return (x,z,m=radius) => cells.get(key(x,z))?.some(p=>inside(p,x,z,m)) ?? false;
+  }
+  add(buildings);
+  // Houses of the outer map may arrive later than places.json.
+  return Object.assign((x,z,m=radius) => cells.get(key(x,z))?.some(p=>inside(p,x,z,m)) ?? false,{add});
 }
 
 export function walker(camera, world, walls, {covered = () => false, barrier = () => false} = {}) {
-  const {trees,ground,props,buildings,rooms,shore} = world;
+  const {trees,ground,props,buildings,rooms,shore,outer} = world;
   const position = new Vector3();
   const velocity = new Vector2(), wish = new Vector2();
   let phase = 0, swing = 0, floorY = 0, surface = 'stone';
@@ -63,12 +67,12 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     const hit = ground.sample(x,z);
     const paving = props.floor(x,z,hit?.y ?? null,previous);
     const base = paving ?? hit?.y;
-    const y = shore?.floor(x,z,base,previous) ?? buildings.step(x,z,base,previous) ?? base;
-    if (!Number.isFinite(y) || props.blocked(x,z,y) || shore?.blocked(x,z,y,position)) return;
+    const y = shore?.floor(x,z,base,previous) ?? outer?.floor(x,z,base,previous) ?? buildings.step(x,z,base,previous) ?? base;
+    if (!Number.isFinite(y) || props.blocked(x,z,y) || shore?.blocked(x,z,y,position) || outer?.blocked(x,z,y)) return;
     // A bridge clears its pond. Pool shells in the building bank lie lower.
     if (hit?.surface==='water' && y-hit.y<(y===paving ? .04 : .7)) return;
     if (outlined && !covered(x,z,y) || !loose && barrier(x,z,y)) return;
-    return {y,surface:hit && y-hit.y<.04 ? hit.surface : shore?.surface(x,z,y) ?? 'stone'};
+    return {y,surface:hit && y-hit.y<.04 ? hit.surface : shore?.surface(x,z,y) ?? outer?.surface(x,z,y) ?? 'stone'};
   }
   // Nowhere to go but through a barrier: a spot that the table left open in
   // the middle of closed ground.

@@ -132,6 +132,46 @@ node tools/shore/load/menu.mjs public/menu       # 四个海滩起点的菜单�
 
 海岸和树高来自 CanElevation 公开激光测量，小径、台阶和丁坝的走向部分参考 OpenStreetMap。漂木、石块和坡上的树由程序摆放，不对应现场的某一根或某一棵。灯塔上的壁画为自制图案。
 
+## 外围街区
+
+校园北面和东面的住宅区、University Boulevard 的店铺和村子、Wesbrook Mall 的灌木坡都是另一套数据，放在 `public/outer/`。房屋的位置、尺寸、檐高和屋顶形式来自公开激光测量，树篱和庭院树也是。房屋的样子由程序从十种类型中生成，不对应任何一户真实的住家，车牌、门牌和店名一律没有。地址加 `?outer=off` 会回到原来的外围，网页也不请求 `public/outer/` 里的任何文件。
+
+| 文件 | 内容 |
+| --- | --- |
+| `src/outer.js` | 总开关。读取 `public/outer/index.json`，建立各模块。某个模块或文件失败时只写一条警告，其余照常 |
+| `src/outer-tiles.js`、`src/outer-codec.js` | 房屋、店铺、树篱、院墙、路沿和车道的网格。近处每 64 米一块，远处每 256 米一块，近块出现时远块让出位置，不会画两遍 |
+| `src/outer-skins.js`、`src/outer-leaf.js` 和同名的 `gpu-*` | 墙板、砖石、屋瓦、玻璃和树篱的材质，分别供 WebGL 原版和 TSL 渲染器使用。没有新增贴图 |
+| `src/outer-props.js`、`src/outer-woods.js`、`src/outer-ground.js` | 路灯和消防栓等小物件、树木、草坪与地面的遮暗 |
+| `src/outer-walk.js` | 房屋轮廓、树篱、院墙和台阶的行走判断。轮廓和 `places.json` 一起下载，第一次落脚之前就已生效 |
+| `src/street-light.js` | 街上的路灯和校园的路灯一样实时照亮所有东西。`public/outer/lamps.bin` 存有每盏灯的位置和它投下的阴影 |
+
+各部分的生成工具在 `tools/outer/`（`homes`、`village`、`edges`、`ground`、`woods`、`load`），每栋房屋或每段树篱写成一个 `<部分>/<编号>.npz`，格式见 `tools/outer/load/outer_codec.py`。之后依次运行
+
+```sh
+python tools/outer/load/light.py --snap <文件夹> --out <文件夹>    # 追踪天光、反光和窗光；大墙面在光线转折处自动加点；路灯阴影；地面遮暗
+python tools/outer/load/pack.py --parts <文件夹>/fine --light <文件夹>/light.npz --tight   # 写入 public/outer/tiles、walk.bin、index.json
+python tools/outer/village/lanterns.py           # 村区街道的路灯写进路边物件清单，在 edges/things.py 之前运行一次
+python tools/outer/edges/parked.py <图片>         # 沿路边停放的车和公交候车亭，在 layout.py、lanterns.py 和地面平面图之后，edges/build.py 之前
+python tools/outer/edges/touch.py                # 之后运行：错开相邻同款的车，小巷里的车，撤掉街上没有的灌木。可以重复运行
+python tools/outer/edges/furniture.py            # 大街上的灯杆、架空线、信号灯和木电杆，写进路边物件清单，在 edges/things.py 之前。可以重复运行
+python tools/outer/ground/highways.py            # 干道的标线和路沿；NW Marine Drive 贴着海滩地面铺（shore_soup.mjs 读取），海滩地面改动后先删掉缓存 shoreside.f32、shoreland.f32
+python tools/outer/ground/clear.py               # 地面平面图改动后更新不长草的范围 ground/clear.bin，在 pack.py --index 之前
+python tools/outer/woods/files.py old            # 海滩的 woods/models.bin 改动后重新找出没有枝条相连的针叶（loose.py）
+python tools/outer/load/pack.py --index          # 其他文件改动后只更新清单
+node tools/outer/load/verify.mjs public          # 清单、预算（整个 public/outer 不超过 16.5 MB）、每个网格、轮廓、行走行
+python tools/outer/load/solid_test.py            # 沿所有道路和小径走一遍，不能被挡住，院子里不能出不来
+python tools/outer/load/phone_load.py            # 手机在地图上每隔 8 米、16 个方向各画多少三角形，上限 81,000；--thin 从路边撤掉放不下的车
+npm run build
+node tools/outer/load/walk.mjs lines random links                  # 用网页自身的行走代码再走一遍，并打开旧链接
+node tools/outer/load/page.mjs spots             # 各地点的三角形、绘制次数和显存。另有 off、break、links、time
+```
+
+`light.py` 需要 `embreex` 和校园的原始网格，做法与校园光照相同。追踪时不含校园原有的路灯和街上的路灯，它们在夜里实时照明；门灯和亮着的窗户则写在网格的光照表里。改动草坪颜色后，要把新颜色写进 `trace.py` 的 `LAWN` 再追踪一次，浅色墙面的反光随它变化。
+
+Blender 里的模型是 `UBC_Campus/Blender/Modules/Outer*.blend`，由 `tools/outer/load/OuterCommon.py` 从同一批 `npz` 生成，手工修改可以写回，再用 `InstallOuter.py` 装进校园文件。
+
+停在路边的车有 223 辆，车头顺着行车方向，让开车道口、路口、消防栓和停车标志；店铺后面的小巷里另有 2 辆。每条街停多少辆、减速带和候车亭放在哪里是按街景目测估计的，不是测量结果。University Boulevard 上带吊灯和架空线的钢杆、W 16th Avenue 和 SW Marine Drive 的灰色弯臂灯杆、信号灯以及 Western Parkway 的木电杆也是这样摆的：样子照街景，位置按间距推算。
+
 ## 室外材质与倒影
 
 [查看路沿](https://zijiazhang.github.io/ubc-threejs/?view=verge&quality=high)时，可以沿草坪边缘走动，观察路侧高差、窄带露土和不规则的草簇。网页和 Blender 共用铺砖磨损贴图，按位置调节边角破损、粗糙度、污渍和细裂纹。石材的缺损由材质表现，不影响通行。

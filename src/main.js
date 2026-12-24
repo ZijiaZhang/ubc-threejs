@@ -9,6 +9,8 @@ import { features, needsFeatureReload, saveFeatures, saveReflection } from './fe
 import { createBeaty } from './beaty.js';
 import { createRooms } from './rooms.js';
 import { createShore } from './shore-world.js';
+import { createOuter } from './outer.js';
+import { outerSolid, besideHouses } from './outer-walk.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
 import { createProps } from './props.js';
@@ -94,7 +96,7 @@ async function setup(options,openMenu) {
     $('retry').onclick=()=>retryAt(state.place,state.light,point,state.baked);
   }
   loadStage('map');
-  const [data,open]=await Promise.all([json('./places.json'),coveredGround()]);
+  const [data,open,outside]=await Promise.all([json('./places.json'),coveredGround(),outerSolid()]);
   const places=data.places;
   // No glass and no pool near the beaches, the last four starting points.
   light.reflection.places=places.slice(0,22);
@@ -122,11 +124,14 @@ async function setup(options,openMenu) {
   const beaty = createBeaty(scene,state,light.reflection);
   const rooms = createRooms(scene,state,light.reflection,buildings,camera,renderer);
   const shore = createShore(scene,state,{ground,trees,camera,renderer});
+  const outer = createOuter(scene,state,{ground,trees,buildings,camera,renderer,attach:light.attach});
   ground.setOaks(trees.mall.trunks);
-  const walls = footprints(data.buildings);
-  view = walker(camera,{ground,props,buildings,trees,rooms,shore},walls,open);
+  // The houses of the outer map are solid from the first landing on.
+  const walls = footprints([...data.buildings,...outside.outlines]);
+  outside.listen = walls.add;
+  view = walker(camera,{ground,props,buildings,trees,rooms,shore,outer},walls,open);
   comparison?.enableSwap(state,view);
-  const map = atlas(data,view,walls,go);
+  const map = atlas(data,view,walls,go,outside);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
     display:light.display,changeDisplay,changeEffects:()=>light.configurePost(true),menu:pause});
   // Returns a promise where the new picture still has to be prepared.
@@ -172,7 +177,7 @@ async function setup(options,openMenu) {
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
       beds.prepare(point,state.distant,gpuMode ? state.lod!=='low' : state.high),beaty.update(point),rooms.update(point),
-      shore.update(point),
+      shore.update(point),outer.update(point),
     ]).then(()=>{
       if (rooms.sync()) view.settle();
       trees.mall.floor(point,ground.sample);
@@ -211,6 +216,7 @@ async function setup(options,openMenu) {
     beaty.setSky(state.light);
     rooms.setSky(state.light);
     shore.setSky(state.light);
+    outer.setSky(state.light);
     beds.update();
     horizon?.update(camera.position,state.light);
     light.adapt(inRoom(),state.light,undefined,rooms.mood(camera,true),view.museum);
@@ -244,6 +250,7 @@ async function setup(options,openMenu) {
     if (!initial && state.busy) return;
     map.close();
     show(place.name || 'Campus walk',initial?null:'move');
+    place=besideHouses(place,data,walls,outside.outlines);
     try {
       await pending;
       await loadAround(new T.Vector3(place.x,0,place.z),place.yaw);
@@ -394,7 +401,8 @@ async function setup(options,openMenu) {
       const terrain=(!mobile || streamPhase===2) && ground.stream(camera,state.distant,turning);
       if (mobile) streamPhase=(streamPhase+1)%3;
       const rootsChanged=terrain && trees.mall.floor(camera.position,ground.sample);
-      if (shore.stream(camera,state.distant,turning)) {
+      const beach=shore.stream(camera,state.distant,turning);
+      if (outer.stream(camera,state.distant,turning) || beach) {
         light.bind();
         vegetationDirty=true;
       }
@@ -432,7 +440,7 @@ async function setup(options,openMenu) {
     }
   }
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {beaty,rooms,shore,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats};
+    window.campus = {beaty,rooms,shore,outer,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats};
   }
 
   await go(first,true);
