@@ -99,13 +99,16 @@ async function choose(renderer,device,other) {
   const context=await browser.newContext(devices[device]), page=await context.newPage(), own=other==='full' ? 'small' : 'full'
   page.on('pageerror',e=>errors.push(e.message))
   let files=[]
-  page.on('request',r=>{if (r.url().startsWith(base)) files.push(new URL(r.url()).pathname.slice(1))})
+  page.on('request',r=>{
+    // The walk behind the menu may still ask for a last file while the page reloads.
+    if (r.isNavigationRequest()) files=[]
+    if (r.url().startsWith(base)) files.push(new URL(r.url()).pathname.slice(1))
+  })
   await page.goto(base+'?'+new URLSearchParams({renderer,menu:1,inspect:1}),{waitUntil:'domcontentloaded'})
   for (const [button,size] of [[other,other],['auto',own]]) {
     if (button==='auto') await page.evaluate(()=>document.querySelector('#home').click())
     await page.click('#launch [data-textures="'+button+'"]')
     assert.equal(await page.textContent('#start-walk span'),'Reload & walk')
-    files=[]
     await Promise.all([page.waitForEvent('domcontentloaded'),page.click('#start-walk')])
     await page.waitForFunction(()=>window.campus&&!campus.state.busy&&document.querySelector('#loading').hidden
       ||document.querySelector('#retry')?.hidden===false,null,{timeout:120000})
