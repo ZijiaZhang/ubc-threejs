@@ -54,7 +54,8 @@ export function markWalk(on=marked) {
 export function closedWalk() {
   try {return mobile && localStorage.getItem(mark)!==null} catch {return false}
 }
-if (mobile) {
+export function watchWalk() {
+  if (!mobile) return
   document.addEventListener('visibilitychange',()=>markWalk())
   window.addEventListener('pageshow',()=>markWalk())
   window.addEventListener('pagehide',()=>{

@@ -1,6 +1,6 @@
 import places from './starts.json'
 import { suggested } from './destinations.js'
-import { mobile, recovery, markWalk, closedWalk } from './device.js'
+import { mobile, recovery, watchWalk, markWalk, closedWalk } from './device.js'
 import { engine, gpuMode, autoRenderer, WebGPUUnavailable } from './gpu-mode.js'
 import { demanding, displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
 import { loadedTextures } from './detail-size.js'
@@ -241,6 +241,7 @@ $('launch').onsubmit=e=>{
 const retry=recovery()
 // Do not repeat a walk that was too much for the device.
 let closed=!retry && closedWalk()
+watchWalk()
 // iOS can reload a tab without firing webglcontextlost or pagehide.
 // A direct link may enter 3D once. Reopening the same history entry
 // must leave a lightweight menu where the previous sample is readable.

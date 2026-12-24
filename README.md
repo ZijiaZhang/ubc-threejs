@@ -219,7 +219,8 @@ npm run dev
 - `node tools/ios-budget-test.mjs` 统计巴克喷泉精细档首次进入、停留、旋转和切换两档时的 WebGL 分配量。设置 `MENU=1` 从菜单选择喷泉和精细画质，设置 `MAX_GL_MIB` 可对所有阶段的峰值设上限。统计包含纹理、顶点和索引缓冲、渲染缓冲，另列场景几何的 CPU 数组。默认帧缓冲、驱动开销、图片解码和浏览器进程内存不在统计范围内。
 - `npm run test:menu` 检查菜单首屏请求、时段选择、移动端布局、暂停和换地点。
 - `npm run test:display` 检查分辨率、像素上限、抗锯齿、全屏、设置持久化，以及电脑使用手机的设置。
-- `npm run test:android` 用桌面 Chrome 模拟安卓手机，检查设备识别、渲染像素数、阴影精度和三档预设，再检查两种设备的选项一致、手机使用电脑的设置、手机上的提示和意外关闭后的主菜单，用 `RENDERER=webgpu` 或 `original` 可只测一种。
+- `npm run test:android` 用桌面 Chrome 模拟安卓手机，检查设备识别、渲染像素数、阴影精度和三档预设，再检查两种设备的选项一致、手机使用电脑的设置和室内地面的实时倒影、手机上的提示和意外关闭后的主菜单，用 `RENDERER=webgpu` 或 `original` 可只测一种。
+- `npm run test:textures` 分别在手机和电脑上选「小」「全」和自动纹理，检查下载的文件和画面，再从主菜单切换一次。用 `RENDERER=webgpu` 或 `original`、`DEVICE=phone` 或 `computer` 可只测一种。把 `BEFORE` 设为旧版构建的文件夹时，只核对自动纹理下载的文件是否与旧版相同。
 - `npm run measure` 在空缓存的 Chrome 中测量首帧、原地停留、向前快走、转身及切换时段的累计资源量，保存截图和请求明细到 `test-results/stream/`。设置 `URL` 可以测试已部署的站点。
 
 ## 按位置加载
