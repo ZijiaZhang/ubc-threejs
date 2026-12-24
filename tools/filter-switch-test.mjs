@@ -15,7 +15,8 @@ try {
     const page=await browser.newPage({viewport:{width:900,height:560}})
     page.on('pageerror',e=>errors.push(e.stack||e.message))
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,400))})
-    const query={renderer,inspect:1,debug:1,place:2,light:'sun',quality:'high',lod:'low',range:'standard',aa:'taa-smaa',scale:'75',shadow:'2048'}
+    // Live reflections are drawn in the first seconds, with shaders of their own.
+    const query={renderer,inspect:1,debug:1,reflection:'baked',place:2,light:'sun',quality:'high',lod:'low',range:'standard',aa:'taa-smaa',scale:'75',shadow:'2048'}
     await page.goto(new URL('?'+new URLSearchParams(query),base).href,{waitUntil:'domcontentloaded'})
     await page.waitForFunction(()=>window.campus&&!campus.state.busy&&document.querySelector('#loading').hidden,null,{timeout:120000})
     await page.waitForTimeout(1500)
