@@ -74,7 +74,7 @@ export function displayMode(aa,high,floating=true,post=features.post,renderer=en
     if (!floating || aa==='off' || (aa==='auto' && !high)) return 'off'
     if (aa==='auto') return 'fxaa'
     // The original renderer has no SMAA on a phone.
-    return renderer!=='original' ? aa : high && aa.startsWith('taa') ? 'taa' : 'fxaa'
+    return renderer!=='original' ? aa : high && aa==='taa' ? 'taa' : 'fxaa'
   }
   if (high && !post && (aa==='auto'||aa==='taa'||aa==='taa-smaa'))
     return aa==='taa-smaa' && floating ? 'smaa' : 'fxaa'

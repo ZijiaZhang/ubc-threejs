@@ -30,11 +30,51 @@ const checkLighting=async(baked=true)=>{
   }),[baked,true,true,true,0])
   assert.equal(await page.getAttribute('#bake','aria-pressed'),String(baked))
 }
+const checkLists=async start=>{
+  for (const [id,values] of Object.entries({antialias:'auto,off,fxaa,smaa,taa,taa-smaa',resolution:'auto,25,33,40,50,60,75,100,125,150,175,200',
+    pixels:'auto,0.7,1,1.3,2.5,4,8.3','shadow-size':'auto,512,768,1024,1536,2048,4096'}))
+    assert.equal(await page.locator(start+id+' option').evaluateAll(list=>list.map(o=>o.value).join()),values,start+id)
+}
 const info=()=>page.evaluate(()=>[campus.state.place,campus.state.high,campus.state.light,campus.scene.fog.far,campus.light.display().aa])
 try {
   await page.goto(url.href,{waitUntil:'networkidle'})
   await page.waitForTimeout(500)
   await shot('desktop')
+  // The start button stays in view, however low the window is.
+  for (const height of [600,720,860,1000]) {
+    await page.setViewportSize({width:1280,height})
+    assert(await page.locator('#start-walk').evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight),'Start button at '+height)
+  }
+  // Every choice is on the menu, and each row keeps to one line of a small phone.
+  await page.setViewportSize({width:360,height:640})
+  await page.selectOption('#renderer','webgpu')
+  for (const [name,values] of Object.entries({reach:'auto,near,far',textures:'auto,small,full',reflection:'baked,live',lod:'low,balanced,high,ultra'}))
+    assert.equal(await page.locator('#launch [data-'+name+']').evaluateAll((list,name)=>list.map(b=>b.dataset[name]).join(),name),values)
+  await checkLists('#start-')
+  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#launch .row')].filter(row=>row.offsetHeight &&
+    (row.offsetHeight>48 || row.scrollWidth>row.clientWidth+1 || row.getBoundingClientRect().right>innerWidth)).map(row=>row.textContent.trim().slice(0,30))),[])
+  assert(await page.evaluate(()=>document.querySelector('#menu').scrollWidth<=innerWidth))
+  await shot('small')
+  // The table of distances follows the choice of near or far.
+  const buildings=async reach=>{
+    await page.click('#launch [data-reach="'+reach+'"]')
+    await page.click('#start-lod')
+    const row=await page.locator('#lod-list tr[data-key="facade"] td').allTextContents()
+    assert.match(await page.textContent('#lod-note'),reach==='near' ? /Near model distance/ : /Far model distance/)
+    await page.click('#cancel-lod')
+    return row.join()
+  }
+  const far=await buildings('far')
+  assert.equal(await buildings('auto'),far)
+  assert.notEqual(await buildings('near'),far)
+  await page.click('#launch [data-reach="auto"]')
+  await page.selectOption('#renderer','original')
+  // Textures are read with the page.
+  await page.click('[data-textures="small"]')
+  assert.equal(await page.textContent('#start-walk span'),'Reload & walk')
+  await page.click('[data-textures="auto"]')
+  assert.equal(await page.textContent('#start-walk span'),'Start walk')
+  assert(await page.locator('.demanding').evaluateAll(list=>list.every(p=>p.hidden)))
   await page.setViewportSize({width:390,height:844})
   await shot('portrait')
   console.log('Opening requests',resources.slice(0,9))
@@ -84,6 +124,7 @@ try {
   await page.click('#close-map')
   await page.evaluate(()=>window.firstRenderer=campus.renderer)
   await page.click('#options')
+  await checkLists('#')
   await page.click('#home')
   await page.click('[data-light="night"]')
   await page.click('#resume')
@@ -131,5 +172,13 @@ try {
   assert(!resources.some(path=>path.includes('/finishes/solar/') || path.includes('/finishes/baked-')))
   assert.deepEqual(await page.evaluate(()=>campus.view.position.toArray()),position)
   assert.equal((await info())[2],'night')
+  // A choice of textures loads the page again and is remembered.
+  await page.click('#home')
+  await page.click('[data-textures="small"]')
+  await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.click('#start-walk')])
+  await ready()
+  assert.deepEqual(await info(),[2,true,'night',555,'taa-smaa'])
+  assert.equal(await page.evaluate(()=>campus.state.textures),'small')
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('ubc-walk.display.v1')).textures),'small')
   assert.deepEqual(errors,[])
 } finally {await browser.close();await server?.close()}

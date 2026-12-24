@@ -5,9 +5,9 @@ import {chromium} from 'playwright-core'
 import {preview} from 'vite'
 
 const presets={
-  low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75', shadow:'auto'},
-  medium:{lod:'balanced', high:false,range:'long',    aa:'fxaa',scale:'100',shadow:'auto'},
-  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'125',shadow:'auto'},
+  low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75', pixels:'auto',shadow:'auto',reach:'auto'},
+  medium:{lod:'balanced', high:false,range:'long',    aa:'fxaa',scale:'100',pixels:'auto',shadow:'auto',reach:'auto'},
+  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'125',pixels:'auto',shadow:'auto',reach:'auto'},
 }
 function effects(tier){
   const mid=tier!=='low',high=tier==='high'
@@ -37,6 +37,8 @@ async function menu(mode){
       assert.equal(await page.getAttribute('#launch [data-'+key+'="'+value+'"]','aria-pressed'),'true',key)
     assert.equal(await page.inputValue('#start-antialias'),p.aa)
     assert.equal(await page.inputValue('#start-resolution'),p.scale)
+    assert.equal(await page.inputValue('#start-pixels'),'auto')
+    assert.equal(await page.getAttribute('#launch [data-reach="auto"]','aria-pressed'),'true')
     assert.equal(await page.inputValue('#spawn'),'1')
     assert.equal(await page.isChecked('#start-debug'),debug)
     await tap('advanced')
@@ -51,6 +53,18 @@ async function menu(mode){
   await checkButtons('launch',null)
   await page.tap('#launch [data-lod="high"]')
   await checkButtons('launch','high')
+  // Pixel limit and model distance belong to a preset, textures do not.
+  await page.tap('#launch [data-textures="small"]')
+  await checkButtons('launch','high')
+  await page.selectOption('#start-pixels','1')
+  await page.tap('#launch [data-reach="near"]')
+  await checkButtons('launch',null)
+  await press('launch','high')
+  await checkButtons('launch','high')
+  assert.equal(await page.inputValue('#start-pixels'),'auto')
+  assert.equal(await page.getAttribute('#launch [data-reach="auto"]','aria-pressed'),'true')
+  assert.equal(await page.getAttribute('#launch [data-textures="small"]','aria-pressed'),'true')
+  await page.tap('#launch [data-textures="auto"]')
 }
 
 async function scene(tier,pose){
@@ -78,8 +92,8 @@ async function scene(tier,pose){
   assert.deepEqual(row.settings,{...p,reflection:'baked',place:1,light:'gold',debug:true})
   assert.deepEqual([row.aa,row.lod],[p.aa,p.lod])
   for(const group of ['features','actual','savedEffects'])assert.deepEqual(row[group],flags,group)
-  const {lod,high,range,aa,scale,shadow}=p
-  assert.deepEqual(row.display,{lod,quality:high?'high':'low',range,aa,scale,shadow})
+  const {lod,high,range,aa,scale,pixels,shadow,reach}=p
+  assert.deepEqual(row.display,{lod,quality:high?'high':'low',range,aa,scale,pixels,shadow,reach,textures:'auto'})
   assert.deepEqual([row.reflection,row.debug],['baked','1'])
   if(pose)assert(row.pose.every((v,i)=>Math.abs(v-pose[i])<.01),'Preset moved the walker')
   if(await page.isHidden('#preferences'))await tap('options')

@@ -218,8 +218,8 @@ npm run dev
 - `npm run test:ios` 使用桌面 Chrome 模拟 iPhone，检查连续触控转向、横竖屏切换、切换时段和强制中断后的恢复。另在 Main Mall、巴克喷泉、IKB 和 Beaty 停留并检查补载后的几何数据量，步行靠近喷泉复测铺装。设置 `ENGINE=webkit` 并安装 Playwright WebKit 后可用桌面 WebKit 复查转向、时段和地点切换。设备模拟无法复现系统内存限制。
 - `node tools/ios-budget-test.mjs` 统计巴克喷泉精细档首次进入、停留、旋转和切换两档时的 WebGL 分配量。设置 `MENU=1` 从菜单选择喷泉和精细画质，设置 `MAX_GL_MIB` 可对所有阶段的峰值设上限。统计包含纹理、顶点和索引缓冲、渲染缓冲，另列场景几何的 CPU 数组。默认帧缓冲、驱动开销、图片解码和浏览器进程内存不在统计范围内。
 - `npm run test:menu` 检查菜单首屏请求、时段选择、移动端布局、暂停和换地点。
-- `npm run test:display` 检查分辨率、像素上限、抗锯齿、全屏和设置持久化。
-- `npm run test:android` 用桌面 Chrome 模拟安卓手机，检查设备识别、渲染像素数、阴影精度和三档预设，再检查两种设备的选项一致、互用对方的设置、手机上的提示和意外关闭后的主菜单，用 `RENDERER=webgpu` 或 `original` 可只测一种。
+- `npm run test:display` 检查分辨率、像素上限、抗锯齿、全屏、设置持久化，以及电脑使用手机的设置。
+- `npm run test:android` 用桌面 Chrome 模拟安卓手机，检查设备识别、渲染像素数、阴影精度和三档预设，再检查两种设备的选项一致、手机使用电脑的设置、手机上的提示和意外关闭后的主菜单，用 `RENDERER=webgpu` 或 `original` 可只测一种。
 - `npm run measure` 在空缓存的 Chrome 中测量首帧、原地停留、向前快走、转身及切换时段的累计资源量，保存截图和请求明细到 `test-results/stream/`。设置 `URL` 可以测试已部署的站点。
 
 ## 按位置加载

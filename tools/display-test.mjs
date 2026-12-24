@@ -25,7 +25,7 @@ async function ready() {
 }
 const capture = name=>page.screenshot({path:'test-results/display-'+name+'.jpg',quality:92});
 
-async function check(aa,scale,high) {
+async function check(aa,scale,high,budget=8294400) {
   assert(await panel.isVisible(),'Display controls unexpectedly closed');
   const result = await page.evaluate(async()=>{
     await new Promise(requestAnimationFrame);
@@ -55,9 +55,9 @@ async function check(aa,scale,high) {
   assert(label.includes(String(w)) && label.includes(String(h)),label);
   // This viewport uses DPR 1.5, distinguishing CSS pixels from native pixels.
   const ratio=scale==='auto' ? (high?dpr:1) : dpr*Number(scale)/100;
-  const max=Math.sqrt(8294400/(width*height)), expected=Math.min(max,ratio);
+  const max=Math.sqrt(budget/(width*height)), expected=Math.min(max,ratio);
   if (scale!=='auto') assert.equal(display.limited,ratio>max);
-  assert(w*h<=8294400 && Math.abs(w-width*expected)<=1 && Math.abs(h-height*expected)<=1);
+  assert(w*h<=budget && Math.abs(w-width*expected)<=1 && Math.abs(h-height*expected)<=1);
   assert.equal(error,0,'WebGL error');
   assert(lit>w*.05,'Black or transparent WebGL output');
 }
@@ -69,8 +69,10 @@ try {
   const position=()=>page.evaluate(()=>[campus.view.position.x,campus.view.position.z]);
   const before=await position();
   for (const id of ['antialias','resolution']) await page.locator('#'+id).press('ArrowDown',{delay:100});
-  await check('off','50',true);
+  await check('off','25',true);
   assert.deepEqual(await position(),before,'Arrow keys moved the walker while editing');
+  await page.selectOption('#resolution','50');
+  await check('off','50',true);
   await page.keyboard.press('Escape');
   await panel.waitFor({state:'hidden',timeout:2000});
   await page.click('#options');
@@ -103,6 +105,15 @@ try {
   await page.setViewportSize({width:1600,height:900});
   await check('auto','200',false);
   await capture('limit');
+  // A chosen limit takes the place of the automatic one.
+  for (const [pixels,budget] of [['0.7',655360],['1',983040],['1.3',1310720],['2.5',2457600],['4',4147200],['8.3',8294400]]) {
+    await page.selectOption('#pixels',pixels);
+    await check('auto','200',false,budget);
+  }
+  await page.selectOption('#resolution','auto');
+  await page.selectOption('#pixels','0.7');
+  await check('auto','auto',false,655360);
+  await page.selectOption('#pixels','auto');
   await page.setViewportSize({width:360,height:760});
   await page.selectOption('#antialias','smaa');
   await page.selectOption('#resolution','75');
@@ -115,6 +126,29 @@ try {
   await page.reload({waitUntil:'domcontentloaded'});
   await ready();
   await check('smaa','75',await page.evaluate(()=>campus.state.high));
+  assert.deepEqual(errors,[]);
+
+  // A computer with the settings of a phone
+  await page.setViewportSize({width:1600,height:900});
+  for (const renderer of ['original','webgpu']) {
+    const query={renderer,inspect:1,quality:'high',range:'standard',lod:'low',aa:'fxaa',scale:'auto',pixels:'0.7',shadow:'768',
+      reach:'near',textures:'small',reflection:'baked'};
+    await page.goto(new URL('?'+new URLSearchParams(query),url).href,{waitUntil:'domcontentloaded'});
+    await ready();
+    const row=await page.evaluate(()=>{
+      const {light,renderer,scene,state}=campus, {width,height,aa,shadow}=light.display(), {domElement:c}=renderer;
+      return {size:[width,height],canvas:[c.width,c.height],aa,shadow,map:scene.children.find(o=>o.isSunLight).shadow.mapSize.x,
+        chosen:[state.pixels,state.reach,state.textures,state.reflection],mark:localStorage.getItem('ubc-walk.demanding.v1')};
+    });
+    const small=[1600,900].map(v=>Math.floor(v*Math.sqrt(655360/1440000)));
+    console.log(renderer,row);
+    assert.deepEqual(row,{size:small,canvas:small,aa:'fxaa',shadow:768,map:768,chosen:['0.7','near','small','baked'],mark:null});
+    // Nothing is above what a computer can do, so it gets no hint.
+    await page.selectOption('#pixels','8.3');
+    await page.selectOption('#shadow-size','4096');
+    await page.selectOption('#antialias','taa-smaa');
+    assert(await panel.locator('.demanding').isHidden());
+  }
   assert.deepEqual(errors,[]);
 } finally {
   await browser.close();

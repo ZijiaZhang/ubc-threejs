@@ -1,5 +1,6 @@
 // Android gets the light assets and shadows of a phone, in both of its guises,
-// but as many pixels as a PC unless the visitor picks fewer.
+// but as many pixels as a PC unless the visitor picks fewer. Every choice of a
+// PC is open to it, with a hint and a way back after a page that had to close.
 // Desktop Chrome exercising the branch, not a physical device test. Build first.
 // RENDERER=webgpu|original exercises one renderer.
 import assert from 'node:assert/strict'
@@ -24,6 +25,9 @@ async function phone(agent='Mozilla/5.0 (Linux; Android 16; Pixel 10 Pro) '+chro
     const media=matchMedia
     if (mouse) globalThis.matchMedia=query=>query==='(pointer:coarse)' ? {matches:false} : media(query)
   },{platform,mouse:options.isMobile===false})
+  return tab(context)
+}
+async function tab(context) {
   const page=await context.newPage()
   page.on('pageerror',e=>errors.push(e.message))
   page.on('crash',()=>errors.push('Page crashed'))
@@ -32,8 +36,13 @@ async function phone(agent='Mozilla/5.0 (Linux; Android 16; Pixel 10 Pro) '+chro
 }
 const open=(page,query)=>page.goto(new URL('?'+new URLSearchParams(query),base).href,{waitUntil:'domcontentloaded'})
 const sizes=page=>page.locator('#start-shadow-size option').allTextContents()
+// All that the start menu offers, without what Auto stands for
+const offers=page=>page.evaluate(()=>[...document.querySelectorAll('#launch select:not(#spawn),#launch .row .pills')].map(o=>
+  [...o.children].filter(c=>getComputedStyle(c).display!=='none').map(c=>c.textContent.trim().replace(/^Auto .*/,'Auto')).join(', ')))
+const mark=page=>page.evaluate(()=>localStorage.getItem('ubc-walk.demanding.v1'))
 try {
-  // Who is a phone? The menu of one offers no shadows of 4096 px.
+  // Who is a phone? Its automatic shadows are smaller. The choices are the same.
+  let choices
   const linux='Mozilla/5.0 (X11; Linux x86_64) '+chrome+' Safari/537.36'
   for (const [name,expected,...how] of [
     ['Android',true],
@@ -46,13 +55,18 @@ try {
     await open(page,{menu:1,renderer:'webgpu'})
     const list=await sizes(page)
     console.log(name,'·',list.join(', '))
-    assert.equal(!list.includes('4096 px'),expected,name)
+    assert(list.includes('4096 px'),name)
+    assert.equal(/ (768|1536) px/.test(list[0]),expected,name)
+    choices??=await offers(page)
+    assert(choices.length>9 && choices.some(o=>/^Auto, Off, FXAA, SMAA, TAA, TAA/.test(o)),choices.join('\n'))
+    assert.deepEqual(await offers(page),choices,name)
+    assert.equal(await page.locator('.demanding:visible').count(),0,name)
     await page.context().close()
   }
   for (const renderer of modes) {
     const page=await phone()
-    // Choices from the time when Android was a desktop. A shadow map of
-    // 4096 px is no longer on the list and falls back to the automatic one.
+    // Choices from the time when Android was a desktop. A phone gave them up
+    // when it had fewer to offer, and they do not come back by themselves.
     await page.addInitScript(()=>localStorage.getItem('ubc-walk.display.v1') || localStorage.setItem('ubc-walk.display.v1',
       JSON.stringify({quality:'low',range:'standard',aa:'smaa',scale:'auto',shadow:'4096',lod:'low'})))
     await open(page,{renderer,inspect:1,debug:1,place:2,light:'sun'})
@@ -112,7 +126,118 @@ try {
       assert.equal(await page.getAttribute('#launch [data-preset="'+preset+'"]','aria-pressed'),'true')
       assert.equal((await sizes(page))[0],'Auto · '+(preset==='high'?1536:768)+' px')
     }
-    await page.context().close()
+    if (rich) await page.tap('#launch [data-preset="low"]')
+    assert(await page.locator('.demanding:visible').count()===0)
+
+    // The settings of a computer
+    const most={aa:'taa-smaa',scale:'100',pixels:'4',shadow:'4096',reach:'far',textures:'full',reflection:'live',quality:'high',range:'long'}
+    const large=[412,892].map(v=>Math.floor(v*Math.sqrt(4147200/(412*892))))
+    await open(page,{renderer,inspect:1,debug:1,place:2,light:'sun',lod:'high',...most})
+    await ready()
+    const full=await state()
+    console.log(renderer,JSON.stringify(full))
+    // The original renderer has no SMAA on a phone.
+    assert.deepEqual([full.size,full.limited,full.aa,full.shadow,full.map,full.baked],
+      [large,true,rich ? 'taa-smaa' : 'fxaa',4096,4096,'live'])
+    assert.deepEqual(full.canvas,large)
+    await page.screenshot({path:out+'/'+renderer+'-most.jpg',quality:92})
+    assert.equal(await mark(page),'1')
+    await page.tap('#options')
+    const hint=page.locator('#preferences .demanding')
+    assert(await hint.isVisible())
+    if (!rich) assert.match(await page.textContent('#preferences .fallback'),/^Active setting · FXAA$/)
+    await page.screenshot({path:out+'/'+renderer+'-hint.jpg',quality:92})
+    // Out of sight or in the menu the page may go without a complaint.
+    const hide=hidden=>page.evaluate(hidden=>{
+      if (hidden) Object.defineProperty(document,'hidden',{get:()=>true,configurable:true})
+      else delete document.hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    },hidden)
+    await hide(true)
+    assert.equal(await mark(page),null)
+    await hide(false)
+    assert.equal(await mark(page),'1')
+    await page.tap('#home')
+    assert.equal(await mark(page),null)
+    assert(await page.locator('#launch .demanding').isVisible())
+    assert(await page.locator('#closed-note').isHidden())
+    await page.tap('#resume')
+    assert.equal(await mark(page),'1')
+    // Modest choices take the hint and the mark away. Full textures stay.
+    await page.tap('#options')
+    for (const [id,value] of [['pixels','auto'],['resolution','50'],['shadow-size','auto'],['antialias','fxaa']]) await page.selectOption('#'+id,value)
+    assert(await hint.isVisible())
+    assert.equal(await mark(page),'1')
+    await open(page,{renderer,inspect:1,debug:1,place:2,light:'sun',lod:'high',...most,textures:'small',reflection:'baked',reach:'near'})
+    await ready()
+    await page.tap('#options')
+    for (const [id,value] of [['pixels','auto'],['resolution','50'],['shadow-size','auto'],['antialias','fxaa']]) {
+      // Without SMAA nothing is left for the last step of the original renderer.
+      const above=rich || id!=='antialias'
+      assert.equal(await hint.isVisible(),above,id)
+      assert.equal(await mark(page),above ? '1' : null)
+      await page.selectOption('#'+id,value)
+    }
+    assert(await hint.isHidden())
+    assert.equal(await mark(page),null)
+    if (rich) {
+      await page.tap('#preferences [data-reach="far"]')
+      assert(await hint.isVisible())
+      assert.equal((await state()).chosen[0],'50')
+      await page.tap('#preferences [data-reach="auto"]')
+      assert(await hint.isHidden())
+    }
+
+    // A page that had to close leads to the menu, also from a direct link.
+    await page.selectOption('#shadow-size','4096')
+    assert.equal(await mark(page),'1')
+    page.removeAllListeners('crash')
+    const context=page.context(), closed=page.waitForEvent('crash')
+    ;(await context.newCDPSession(page)).send('Page.crash').catch(()=>{})
+    await closed
+    await page.close()
+    const next=await tab(context)
+    await open(next,{renderer,inspect:1,place:2,light:'gold',...most})
+    await next.locator('#closed-note').waitFor()
+    assert(await next.evaluate(()=>!window.campus))
+    assert.equal(await mark(next),null)
+    assert(await next.locator('#launch .demanding').isVisible())
+    await next.screenshot({path:out+'/'+renderer+'-closed.jpg',quality:92})
+    await next.tap('#use-suggested')
+    assert(await next.locator('#closed-note').isHidden())
+    assert(await next.locator('#launch .demanding').isHidden())
+    for (const id of ['antialias','resolution','pixels','shadow-size']) assert.equal(await next.inputValue('#start-'+id),'auto',id)
+    assert.equal(await next.getAttribute('#launch [data-textures="auto"]','aria-pressed'),'true')
+    assert.equal(await next.getAttribute('#launch [data-reflection="baked"]','aria-pressed'),'true')
+    assert.equal(await next.getAttribute('#launch [data-light="gold"]','aria-pressed'),'true')
+    // Nothing brings the old settings back.
+    await next.reload({waitUntil:'domcontentloaded'})
+    if (await next.locator('#menu').isVisible()) {
+      assert(await next.locator('#closed-note').isHidden())
+      assert(await next.locator('#launch .demanding').isHidden())
+    }
+    assert.deepEqual(await next.evaluate(()=>{
+      const {aa,scale,pixels,shadow,reach,textures}=JSON.parse(localStorage.getItem('ubc-walk.display.v1'))
+      return [aa,scale,pixels,shadow,reach,textures]
+    }),Array(6).fill('auto'))
+
+    // A lost device comes back with modest settings and full ones still saved.
+    await open(next,{renderer,inspect:1,debug:1,place:2,light:'sun',lod:'high',...most})
+    await next.waitForFunction(()=>window.campus&&!campus.state.busy&&document.querySelector('#loading').hidden,null,{timeout:120000})
+    await next.evaluate(rich=>{
+      const {renderer}=campus
+      if (rich) renderer.onDeviceLost({api:'WebGPU',message:'Test',reason:null})
+      else renderer.getContext().getExtension('WEBGL_lose_context').loseContext()
+    },rich)
+    await next.locator('#retry').waitFor()
+    await Promise.all([next.waitForEvent('domcontentloaded'),next.tap('#retry')])
+    await next.waitForFunction(()=>window.campus&&!campus.state.busy&&document.querySelector('#loading').hidden,null,{timeout:120000})
+    assert.deepEqual(await next.evaluate(()=>{
+      const {aa,scale,pixels,shadow,reach,textures,reflection,high}=campus.state
+      return [aa,scale,pixels,shadow,reach,textures,reflection,high]
+    }),['off','auto','auto','auto','auto','auto','baked',false])
+    assert.equal(await mark(next),null)
+    await context.close()
     assert.deepEqual(errors,[])
   }
 } finally {
