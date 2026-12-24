@@ -36,7 +36,7 @@ function composite(aa,air,ao,bloom,exposure) {
       ${exposure?`uniform sampler2D reading;
       vec3 metered(vec3 color) {
         vec4 eye=texture2D(reading,vec2(.5));
-        return openEye(color,eye.r,eye.gba,inside);
+        return openEye(color,eye);
       }`:''}
       ${aa==='fxaa'?fxaa(exposure):'varying vec2 vUv; uniform sampler2D tDiffuse;'}
       ${depth?'uniform highp sampler2D sceneDepth;':''}

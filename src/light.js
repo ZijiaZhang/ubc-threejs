@@ -5,8 +5,8 @@ import { displayMode, shadowSize, sizeFor } from './display.js';
 import { mobile } from './device.js';
 import { features, bakedReflections } from './features.js';
 import { json, unpack } from './assets.js';
-import { adaptEyes, eyes, eyeShader, inside, SHORT } from './eyes.js';
-import { streetMeter } from './street-meter.js';
+import { adaptEyes, eyes, eyeShader, frame, SHORT } from './eyes.js';
+import { frameMeter } from './frame-meter.js';
 import { twilight } from './night-sky.js';
 import { streetLighting } from './street-light.js';
 import { reflectionBank } from './reflections.js';
@@ -18,7 +18,7 @@ import { wallReflections } from './wall-reflections.js';
 
 // Without the meter the eye opens inside the display curve, which every material
 // has. Three gives that one uniform, so it carries four numbers here: exposure,
-// gain, how far inside we are, and how much blue the eye adds.
+// gain, how far the eye is used to the dark, and how much blue it adds.
 const curve=T.ShaderChunk.tonemapping_pars_fragment;
 T.ShaderChunk.tonemapping_pars_fragment=curve.replaceAll('toneMappingExposure','toneMappingExposure.x')
   .replace('uniform float toneMappingExposure.x;','uniform vec4 toneMappingExposure;\n'+eyeShader+`
@@ -166,7 +166,7 @@ export function daylight(scene, camera, renderer) {
   const skies = {};
   let skyTarget;
   const lastPos = new T.Vector3(), lastRotation = new T.Quaternion();
-  let high=false, aa='auto', scale='auto', pixels='auto', display, baked=true, range=175, indoor=false, whale=false;
+  let high=false, aa='auto', scale='auto', pixels='auto', display, range=175, indoor=false, whale=false;
   const gl=renderer.getContext();
   const limit=Math.min(renderer.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS));
@@ -177,7 +177,7 @@ export function daylight(scene, camera, renderer) {
   const walls=bakedReflections && features.glass ? wallReflections(renderer,camera) : null;
   const liveView=mobile && !bakedReflections ? new T.Quaternion() : null;
   let resumeCapture=0;
-  const street=mobile ? streetMeter(renderer) : null;
+  const meter=frameMeter(renderer);
   const reflection = {uniforms:probes.uniforms,evening:{value:0},night:lamps.uniforms.afterDark,walls,
     floor:!bakedReflections && floating ? floorPass(mirrorPass(renderer)) : null};
   function invalidate(probeToo = false, resetHistory = probeToo) {
@@ -185,14 +185,11 @@ export function daylight(scene, camera, renderer) {
     if (probeToo) probes.request();
     if (resetHistory) {
       post.reset();
-      street?.reset();
+      meter.reset();
     }
   }
-  // The high preset also meters scene luminance. Match its dark adaptation
-  // on the direct rendering path without lifting the whole daylight curve.
   const rich=()=>high && floating && !mobile && features.post;
   const metering=()=>high && floating && (mobile || features.post) && features.exposure;
-  const nightExposure=()=>metering() ? 1.72 : 2.34;
   function reach() {
     const near=mobile && indoor;
     sun.shadow.camera.far = near ? SHORT : range;
@@ -201,10 +198,10 @@ export function daylight(scene, camera, renderer) {
     sun.shadow.normalBias = mobile || sun.shadow.mapSize.x<2048 ? 185/sun.shadow.mapSize.x*(near ? SHORT/175 : 1) : .034;
   }
   function expose() {
-    const base=sun.userData.night ? nightExposure() : sun.userData.gold ? 1.08 : 1.04;
-    const {gain,cool}=eyes, own=!metering();
+    const base=sun.userData.night ? 1.72 : sun.userData.gold ? 1.08 : 1.04;
+    const {gain,cool,awake}=eyes, own=!metering();
     // A number to everyone but the uniform above
-    renderer.toneMappingExposure=Object.assign(new Number(base),{x:base,y:own ? gain : 1,z:own ? inside.value : 0,w:cool});
+    renderer.toneMappingExposure=Object.assign(new Number(base),{x:base,y:own ? gain : 1,z:own ? awake : 0,w:cool});
   }
   function configurePost() {
     expose();
@@ -231,7 +228,6 @@ export function daylight(scene, camera, renderer) {
     reflection, resize, invalidate, configurePost, bind:field.bind, attach:field.attach,
     refreshProbes:probes.request,
     bake(enabled) {
-      baked=enabled;
       field.enabled(enabled);
       invalidate(true);
     },
@@ -279,8 +275,8 @@ export function daylight(scene, camera, renderer) {
     },
     display:()=>display,
     adapt(inside,key,dt,own,museum) {
-      // Without its own baked light a room gets the open sky and needs no longer exposure.
-      adaptEyes(inside && baked && features.atlas!==false,key,dt,own,museum);
+      frame.live=!metering();
+      adaptEyes(inside,key,dt,own,museum);
       whale=museum;
       expose();
       if (mobile && inside!==indoor) {
@@ -363,7 +359,7 @@ export function daylight(scene, camera, renderer) {
       const before=renderer.info.render.triangles;
       post.draw();
       const after=renderer.info.render.triangles;
-      if (street && !indoor && !whale && !sun.userData.night && !metering()) street.measure(key,renderer.toneMappingExposure.x);
+      if (!whale && !metering()) meter.measure(key,renderer.toneMappingExposure.x);
       // Capture local buildings and trees in windows. Never sample the
       // target being written, or change the walking camera's shadow atlas.
       if (!bakedReflections && high && features.glass && !(mobile && water) && probes.update(updatingShadows || defer)) captured('glass');

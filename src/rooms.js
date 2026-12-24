@@ -126,7 +126,7 @@ const luma=(r,g,b)=>.2126*r+.7152*g+.0722*b
 // room_outlook.py. Undefined outside the spaces.
 function glances({roomBoxes:{value:boxes},roomFrame:{value:frame}},bytes,width,plan,sight) {
   const data=new Uint8Array(bytes), height=width/2, n=width*height, lit=[], typical={}
-  const seen=Array.from(places,()=>[0,0,0,0,0]), low=[0,0,0], high=[0,0,0], eye=[0,0,0], start=[0,0,0]
+  const seen=Array.from(places,()=>[0,0,0,0]), low=[0,0,0], high=[0,0,0], eye=[0,0,0], start=[0,0,0]
   const share=sight && new Uint8Array(sight), pieces=plan && plan.turns*plan.tilts, starts=[], corners=[0,0,0,0], parts=[0,0,0,0]
   if (plan) plan.spaces.reduce((at,[i,j,k])=>{starts.push(at);return at+i*j*k*pieces},0)
   const spot=(space,key)=>[4*(4*space+(key==='night'?2:key==='gold'?1:0))*n,4*(4*space+3)*n]
@@ -210,7 +210,6 @@ function glances({roomBoxes:{value:boxes},roomFrame:{value:frame}},bytes,width,p
         if (part>.01) for (let q=0;q<3;q++) out[q]=Math.exp((1-part)*Math.log(out[q]+1e-6)+part*other[q])
       }
       out[3]=weight
-      out[4]=open
     }
     return readRoom(seen,key)
   }
@@ -454,8 +453,7 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
       if (y!==undefined) return y
     }
   }
-  // How far the eye opens for what the visitor sees of the room, and how much of
-  // that is outdoors
+  // How far the eye opens for what the visitor sees of the room
   const right=new T.Vector3(), up=new T.Vector3(), ahead=new T.Vector3()
   let felt, feltAt=-1, feltKey
   function mood(camera,now=false) {

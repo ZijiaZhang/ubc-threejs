@@ -25,7 +25,7 @@ import { gpuPost } from './gpu-post.js'
 import { openEye } from './gpu-effects.js'
 import { sunFilter } from './gpu-penumbra.js'
 import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
-import { adaptEyes, eyes, inside, SHORT } from './eyes.js'
+import { adaptEyes, eyes, SHORT } from './eyes.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -114,11 +114,11 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // All campus texture loaders use the same small capabilities interface.
   renderer.capabilities={getMaxAnisotropy:()=>Math.min(16,renderer.getMaxAnisotropy())}
   // Without the meter the eye opens inside the display curve: gain, how much
-  // blue it adds, and how far inside we are, as coolWhite of eyes.js has it.
+  // blue it adds, and how far it is used to the dark, see coolWhite of eyes.js.
   const bare=uniform(new T.Vector3(1,0,0))
   renderer.library.addToneMapping(Fn(([color,exposure])=>{
-    const {x:gain,y:cool,z:within}=bare
-    return acesFilmicToneMapping(openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),within),exposure)
+    const {x:gain,y:cool,z:awake}=bare
+    return acesFilmicToneMapping(openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),awake),exposure)
   }),T.CustomToneMapping)
   renderer.toneMapping=T.CustomToneMapping
   renderer.shadowMap.enabled=features.shadows
@@ -153,7 +153,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // The shadows and mirrors that were drawn without the room come again.
   const patience=native ? patientPipelines(renderer.backend,scene,camera,()=>invalidate()) : null
   const post=gpuPost(renderer,scene,camera,sun,{aside,trial:patience?.trial,changed(){configurePost();invalidate()}})
-  let scale,display,samples,aa='auto',pixels='auto',baked=true,range=175,indoor=false,texels=2048,chosen=false
+  let scale,display,samples,aa='auto',pixels='auto',range=175,indoor=false,texels=2048,chosen=false
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
@@ -204,9 +204,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
   }
   function expose() {
     const metered=display.effects.exposure
-    const base=sun.userData.night ? (metered?1.72:2.34) : sun.userData.gold?1.08:1.04
+    const base=sun.userData.night ? 1.72 : sun.userData.gold?1.08:1.04
     renderer.toneMappingExposure=base
-    bare.value.set(metered ? 1 : eyes.gain,eyes.cool,metered ? 0 : inside.value)
+    bare.value.set(metered ? 1 : eyes.gain,eyes.cool,metered ? 0 : eyes.awake)
   }
   function resize(walking) {
     if (!innerWidth || !innerHeight) return
@@ -226,8 +226,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     // scene. Attach the lighting nodes once there, before its first draw.
     attach(){},bind:atlas.bind,refreshProbes:reflection.invalidate,configurePost,
     adapt(inside,key,dt,own,museum) {
-      // Without its own baked light a room gets the open sky and needs no longer exposure.
-      adaptEyes(inside && baked && features.atlas!==false,key,dt,own,museum)
+      adaptEyes(inside,key,dt,own,museum)
       expose()
       if (mobile && inside!==indoor) {
         indoor=inside
@@ -243,7 +242,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       const changed=atlas.stream(view)
       return field.stream(view,distant) || changed
     },
-    bake(value){baked=value;field.enabled(value);atlas.enabled(value);invalidate(true)},
+    bake(value){field.enabled(value);atlas.enabled(value);invalidate(true)},
     quality(high,distant,mode=aa,next=scale,side='auto',most=pixels,walking=false) {
       scene.fog.near=distant?48:39
       scene.fog.far=distant?745:555
