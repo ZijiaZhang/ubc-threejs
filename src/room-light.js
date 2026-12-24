@@ -1,15 +1,16 @@
 import * as T from 'three'
 import { binary, roomFile, unpack } from './assets.js'
 import { mobile } from './device.js'
+import { smallTextures } from './detail-size.js'
 
 // The baked light of the plain walls, floors and ceilings of a room, on pages
 // from tools/campus/export_rooms.py. Per page the campus keeps three layers:
 //   the light of one time of day, and the share of the sky
 //   the light of the lamps, and how open a place is for reflections
 //   where the two come from, as a tilt along two axes of the face
-// Phones take pages of half the size without the third. Everything small or
+// Small textures are pages of half the size without the third. Everything tiny or
 // curved has its light in the vertices, a file for each time of day.
-export const LAYERS=mobile ? 2 : 3
+export const LAYERS=smallTextures ? 2 : 3
 const LEAN=1.5
 
 // 'VGL1', the number of files, their lengths, the files
@@ -40,7 +41,7 @@ async function pixels(part,width,height) {
     }
     if (!context) {
       const canvas=document.createElement('canvas')
-      canvas.width=canvas.height=mobile ? 321 : 642
+      canvas.width=canvas.height=smallTextures ? 321 : 642
       context=canvas.getContext('2d',{willReadFrequently:true,alpha:false})
     }
     context.drawImage(image,0,0,width,height)

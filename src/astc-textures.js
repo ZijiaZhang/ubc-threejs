@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { mobile } from './device.js'
+import { smallTextures } from './detail-size.js'
 import { astcMaps } from './astc-maps.js'
 
 let enabled=false, arrays=false, fallback=false
@@ -30,7 +31,9 @@ function supported(gl, format, array=false) {
 }
 
 export function configureASTC(renderer) {
-  if (!mobile) return
+  // Every ASTC file is one of the small pictures. A computer has the memory
+  // for the plain ones.
+  if (!mobile || !smallTextures) return
   const gl=renderer.getContext()
   const ext=gl.getExtension('WEBGL_compressed_texture_astc')
   enabled=!!ext && supported(gl,ext.COMPRESSED_RGBA_ASTC_4x4_KHR) &&

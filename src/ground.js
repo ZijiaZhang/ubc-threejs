@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mobile } from './device.js'
+import { smallTextures } from './detail-size.js'
 import { features } from './features.js'
 import { paverWear } from './paver-edges.js'
 import { createTurf } from '../tools/groundTurf.js'
@@ -197,7 +198,7 @@ async function groundMaterial(renderer, oakUniforms) {
     detail.minFilter = THREE.LinearMipmapLinearFilter
     detail.magFilter = THREE.LinearFilter
     detail.generateMipmaps = true
-    // These packed layers are immutable on iOS. They never receive the
+    // These packed layers are immutable on phones. They never receive the
     // dynamic page updates used by the nearby lighting arrays.
     if (mobile) detail.onUpdate=()=>{ detail.image.data=null }
     detail.needsUpdate = true
@@ -208,8 +209,8 @@ async function groundMaterial(renderer, oakUniforms) {
   delete textures.roadRepairs
   const detail=textures.surfaceDetail?.value ?? combine(paired.map(id=>textures[id+'Detail'].value))
   original.grassDetail=original.asphaltDetail=original.gritDetail=refine(async priority=>{
-    // On iOS all final layers are the 512 px mips already combined above.
-    if (mobile) return
+    // The small layers are the 512 px mips already combined above.
+    if (smallTextures) return
     const maps=await Promise.all(['grass','asphalt','grit'].map(id=>texture('./ground/'+id+'-detail.jpg',priority)))
     const next=combine(maps)
     textures.surfaceDetail.value.dispose()
