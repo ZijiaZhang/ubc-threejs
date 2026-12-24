@@ -5,6 +5,8 @@ import {
   select, smoothstep, step, texture, time, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { ridgelines } from './horizon.js'
+import { shoreOn } from './shore-files.js'
+import { gpuFarShore } from './gpu-far-shore.js'
 
 // Use the same angular hash and pixel footprint as horizon.js so the
 // neighbourhood lights stay in place when switching renderers.
@@ -23,6 +25,7 @@ function settlement(t,h,blur,density,seed) {
 }
 
 export function gpuHorizon(scene) {
+  if (shoreOn) return gpuFarShore(scene,settlement)
   // Shape the geometry itself so the TAA velocity pass sees the same rays
   // as the vertex shader, including when comparing with the previous frame.
   const geometry=new T.CylinderGeometry(1,1,.41,72,1,true,Math.PI*75/180,Math.PI*240/180)

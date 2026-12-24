@@ -19,6 +19,7 @@ import { patientPipelines } from './gpu-patience.js'
 import { gpuStreet } from './gpu-street.js'
 import { gpuHorizon } from './gpu-horizon.js'
 import { gpuGround } from './gpu-ground.js'
+import { gpuShoreSkins } from './gpu-shore-skins.js'
 import { gpuPlants } from './gpu-plants.js'
 import { gpuArchitecture } from './gpu-architecture.js'
 import { gpuPost } from './gpu-post.js'
@@ -55,9 +56,10 @@ export function reloadView(state,view,renderer=engine) {
 
 function sceneMaterials(field,street,reflection) {
   const ground=gpuGround(), plants=gpuPlants(), architecture=gpuArchitecture(reflection)
+  const shore=gpuShoreSkins()
   function convert(mesh,source) {
     if (!source || source.isNodeMaterial) return source
-    const material=ground(mesh,source) ?? architecture(mesh,source) ?? plants(mesh,source) ?? source
+    const material=ground(mesh,source) ?? shore(mesh,source) ?? architecture(mesh,source) ?? plants(mesh,source) ?? source
     field.apply(material,source,mesh)
     street.apply(material,source)
     return material

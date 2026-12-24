@@ -28,6 +28,10 @@ const categories=new Map([
   ['UBC Farm','Research site'],
   ['Point Grey','Vancouver'],
   ['Engineering Cairn','Landmark'],
+  ['Wreck Beach','Beach'],
+  ['Tower Beach','Beach'],
+  ['Acadia Beach','Beach'],
+  ['Spanish Banks','Beach'],
   ['Neville Scarfe Building','SCRF'],
 ])
 

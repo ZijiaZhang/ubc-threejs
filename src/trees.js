@@ -9,13 +9,15 @@ import { fields, restoreMeshes, restoreRows } from './plant-codec.js'
 import { geometry, plantUsage, sameInstances, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
 import { leafLighting } from './leaf-light.js'
+import { oldPlants } from './shore-old-plants.js'
+import { behindCrest, lookAround } from './shore-crest.js'
 
 const CELL = 24
 const cellKey = (x, z) => x * 65536 + z
 
 // Both the colour and shadow passes use an upright quad anchored to the surveyed
 // root. Select the closest of four Cycles azimuths plus their reverse views.
-function faceCamera(shader) {
+export function faceCamera(shader) {
   shader.vertexShader = shader.vertexShader
     .replace('#include <uv_vertex>', `
       vec3 root = instanceMatrix[3].xyz;
@@ -56,14 +58,14 @@ function faceCamera(shader) {
     '#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, -0.58);')
 }
 
-function leafDepth(shader) {
+export function leafDepth(shader) {
   // Keep the cached shadow map in the resting pose so wind doesn't make
   // shadows jump each time the cascades are refreshed.
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <map_fragment>', 'diffuseColor.a *= texture2D(map, vMapUv, -0.42).a;')
 }
 
-function leafShader(clock, model) {
+export function leafShader(clock, model) {
   const { kind } = model
   return shader => {
     shader.uniforms.breezeTime = clock
@@ -112,7 +114,7 @@ function leafShader(clock, model) {
   }
 }
 
-function closeMaterial(s, model, textures, clock) {
+export function closeMaterial(s, model, textures, clock) {
   const leaf = s.cut || s.map.includes('leaves') || model.kind === 'shrub'
   const Material = leaf ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial
   const m = new Material({
@@ -164,7 +166,7 @@ export function sizePlantBatch(mesh, count) {
   if (mesh.instanceColor) mesh.instanceColor = dynamic(3)
 }
 
-function batch(group, model, geometry, material, count, card) {
+export function batch(group, model, geometry, material, count, card) {
   if (!card) staticPlant(geometry)
   const mesh = plantBatch(geometry, material, count, true)
   if (mobile && card && model.kind==='tree') mesh.layers.enable(2)
@@ -180,7 +182,7 @@ function batch(group, model, geometry, material, count, card) {
   return mesh
 }
 
-function billboard(group, model, textures, jacaranda) {
+export function billboard(group, model, textures, jacaranda) {
   const { size, sheet } = model
   if (!sheet) return null
   const [span, center] = size
@@ -279,9 +281,9 @@ const plantPath = './trees/cells/'
 
 export async function createTrees(scene, renderer, camera) {
   const textures = new Map()
-  const [manifest, trunksData, mall] = await Promise.all([
+  const [manifest, trunksData, mall, reseat] = await Promise.all([
     json(plantPath+'index.json'), unpack(plantPath+'trunks.bin'),
-    createMallOaks(scene, renderer, camera), MeshoptSimplifier.ready,
+    createMallOaks(scene, renderer, camera), oldPlants(), MeshoptSimplifier.ready,
   ])
   const { models, trees, count } = manifest
   // The model library precedes the 1.3M planting rows in the desktop export.
@@ -400,6 +402,7 @@ export async function createTrees(scene, renderer, camera) {
     if (lodScale) scales.set(lodScale.subarray(0, trees))
     lodScale = scales
     const trunks = restoreRows(rows, layout, trunksData)
+    reseat(trunks, roots)
     if (compact) {
       ids = new Uint32Array(n)
       ids.set(trunks)
@@ -474,6 +477,7 @@ export async function createTrees(scene, renderer, camera) {
     let first = trees
     for (const buffer of buffers) {
       const original = restoreRows(rows, layout, buffer, first)
+      reseat(original, roots, first)
       ids.set(original, first)
       for (let end = first + original.length; first < end; first++) register(first)
     }
@@ -511,7 +515,9 @@ export async function createTrees(scene, renderer, camera) {
         once(cell.name, () => unpack(plantPath + cell.name + '.bin', d > radius ? 1 : 0))
       } else if (!cell.loaded) cells.push(once(cell.name, async () => {
         const input = await unpack(plantPath + cell.name + '.bin', d > radius ? 1 : 0)
-        for (const id of restoreRows(data, manifest, input)) register(id)
+        const original = restoreRows(data, manifest, input)
+        reseat(original, roots)
+        for (const id of original) register(id)
         cell.loaded = true
       }))
     }
@@ -570,9 +576,11 @@ export async function createTrees(scene, renderer, camera) {
   const understorey = models.filter(m => m.kind === 'shrub' || m.kind === 'stone')
   const groundCover = models.filter(m => m.kind === 'herb')
   const previous = new Map([[trunks, new Map()], [beds, new Map()], [herbs, new Map()]])
-  let previousQuality, previousLens, previousDetail
+  let previousQuality, previousLens, previousDetail, previousCrest
 
   function update(position, high) {
+    if (sunlight) shadow.set(-sunlight.x, -sunlight.z).divideScalar(Math.max(0.1, sunlight.y))
+    const crest = lookAround(position, shadow)
     const mallDirty = mall.update(position, high)
     clock.value = performance.now() * 0.001
     // Only horizontal coverage matters while walking. Looking up or down
@@ -581,11 +589,12 @@ export async function createTrees(scene, renderer, camera) {
     look.y = 0
     look.normalize()
     const lens = camera.projectionMatrix.elements[0]
-    if (sunlight) shadow.set(-sunlight.x, -sunlight.z).divideScalar(Math.max(0.1, sunlight.y))
-    const moved = previousQuality !== high || previousDetail!==levels || last.distanceToSquared(position) >= 1.44
+    const moved = previousQuality !== high || previousDetail!==levels || previousCrest !== crest ||
+      last.distanceToSquared(position) >= 1.44
     if (!moved && lastLook.dot(look) > 0.996 && previousLens === lens && lastShadow.equals(shadow)) return mallDirty
     previousQuality = high
     previousDetail = levels
+    previousCrest = crest
     previousLens = lens
     if (moved) last.copy(position)
     lastLook.copy(look)
@@ -643,6 +652,13 @@ export async function createTrees(scene, renderer, camera) {
             }
             let priority = d
             if (treesOnly) {
+              // Behind the crest of the cliff a tree only has to cast its shadow. The
+              // wood in front hides the rest of a crown that stands half over it.
+              const seen = d > 60 ? .6 : 1
+              if (behindCrest(roots[3 * i], roots[3 * i + 2], roots[3 * i + 1] + seen * crownHeight[i], crownRadius[i])) {
+                m.cards.push(i)
+                continue
+              }
               priority *= lodScale[i]
               const outside = edge(dx, dz) - crownRadius[i]
               // The sun-facing card keeps casting from behind the walker.

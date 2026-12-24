@@ -11,6 +11,7 @@ import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuMode } from './gpu-mode.js'
 import { levels as lod } from './lod.js'
+import { behindCrest, crest, shadesNobody } from './shore-crest.js'
 
 const source = './trees/red-oak/'
 const quality = {
@@ -285,7 +286,7 @@ export async function createMallOaks(scene,renderer,camera) {
       const block=mobile ? 0 : Math.floor(along/84)
       if (!batches.has(block)) batches.set(block,{rows:[],levels:[]})
       const bounds=mobile ? oakBounds.clone().applyMatrix4(pose).expandByScalar(1.2) : null
-      batches.get(block).rows.push({index,pose,color,x,z,bounds})
+      batches.get(block).rows.push({index,pose,color,x,z,top:y+height,bounds})
     }
     for(const {rows,levels} of batches.values()) {
       for(const s of sections) {
@@ -311,10 +312,10 @@ export async function createMallOaks(scene,renderer,camera) {
   const localClip=new T.Matrix4()
   const previousClip=new T.Matrix4()
   const sourceID=row=>row.index
-  let wasHigh, lastDetail
+  let wasHigh, lastDetail, skyline
   function update(position,high) {
     time.value=performance.now()*.001
-    const moved=wasHigh!==high || lastDetail!==lod || last.distanceToSquared(position)>=(mobile ? .16 : 1)
+    const moved=wasHigh!==high || lastDetail!==lod || skyline!==crest.version || last.distanceToSquared(position)>=(mobile ? .16 : 1)
     if (mobile) {
       camera.updateMatrixWorld()
       clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
@@ -324,6 +325,7 @@ export async function createMallOaks(scene,renderer,camera) {
     } else if (!moved) return false
     wasHigh=high
     lastDetail=lod
+    skyline=crest.version
     if (moved) last.copy(position)
     for(const s of sections) {
       const profiles=s.shadowOnly ? shadowQuality : mobile ? phoneQuality : quality
@@ -334,7 +336,10 @@ export async function createMallOaks(scene,renderer,camera) {
     }
     for(const {rows,levels} of batches.values()) {
       for(const row of rows) {
-        if (moved) row.dist=Math.hypot(row.x-position.x,row.z-position.z)
+        if (moved) {
+          row.dist=Math.hypot(row.x-position.x,row.z-position.z)
+          row.hidden=behindCrest(row.x,row.z,row.top,9) && shadesNobody(row.x,row.z,9)
+        }
         if (mobile) {
           row.visible=frustum.intersectsBox(row.bounds)
           row.tested=false
@@ -344,7 +349,7 @@ export async function createMallOaks(scene,renderer,camera) {
         if (!moved && (s.shadowOnly || s.card)) continue
         active.length=0
         if ((high||gpuMode||s.tier>0) && s.limits.w>0) for(const row of rows) {
-          if (mobile && !s.shadowOnly && !s.card && !row.visible) continue
+          if (row.hidden || mobile && !s.shadowOnly && !s.card && !row.visible) continue
           const margin=mobile ? .45 : 1.5
           if (row.dist<s.limits.x-margin||row.dist>s.limits.w+margin) continue
           if (s.strips) {

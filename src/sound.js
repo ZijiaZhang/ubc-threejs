@@ -15,11 +15,14 @@ const surfaces = {
   asphalt: [129, 1.04, 1820, 0.105, 5],
   wood:    [202, 1.10, 1190, 0.085, 1],
   gravel:  [134, 0.87, 3020, 0.122, 16],
+  sand:    [94, 0.62, 2230, 0.128, 9],
   grass:   [102, 0.87, 3970, 0.085, 6],
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const falloff = (d, radius) => 1 / (1 + (d / radius) ** 2);
+// One small wave over 0 to 1: it leans up, breaks and runs out.
+const wave = p => (p -= Math.floor(p)) < 0.2 ? (p / 0.2) ** 2 : Math.exp(-4.2 * (p - 0.2));
 
 function gain(out, volume) {
   const node = out.context.createGain();
@@ -132,6 +135,12 @@ export class Soundscape {
     this.pool = gain(this.spray, 0);
     this.noise(gain(this.pool, 0.102), 650, 0.79);
     this.noise(gain(this.pool, 0.059), 3420, 0.9);
+    this.surf = stereo(this.outdoors);
+    this.swell = gain(this.surf, 0);
+    this.noise(gain(this.swell, 0.14), 260, 0.6);
+    this.noise(gain(this.swell, 0.062), 900, 0.7);
+    this.wash = gain(this.surf, 0);
+    this.noise(gain(this.wash, 0.052), 3900, 0.6);
     this.bell = stereo(this.events);
     this.tower = gain(this.bell, 0);
     this.perch = stereo(this.events);
@@ -205,7 +214,8 @@ export class Soundscape {
     this.nextCall = at + rand(2.2, 8.4);
   }
 
-  update(dt, x, z, yaw, speed, surface, indoors=false) {
+  // sea: the nearest place on the waterline and its distance, if there is one.
+  update(dt, x, z, yaw, speed, surface, indoors=false, sea) {
     if (!this.enabled || document.hidden || this.ctx?.state !== 'running') return;
     const t = this.ctx.currentTime;
     if (speed < 0.12) {
@@ -255,6 +265,14 @@ export class Soundscape {
       bubble.frequency.linearRampToValueAtTime(bubble.frequency.value * 1.24, t + 0.05);
       this.nextDrop = t + rand(0.02, 0.18);
     }
+    // Low waves of the strait, one in about six seconds, no two alike.
+    const near = sea ? falloff(sea.distance, 42) : 0;
+    if (near > 0.01) {
+      pan(this.surf, sea.x, sea.z);
+      const phase = t * 0.16 + 0.11 * Math.sin(t * 0.23), size = 0.75 + 0.25 * Math.sin(2.4 * Math.floor(phase));
+      this.swell.gain.setTargetAtTime(near * (0.35 + 0.65 * size * wave(phase)), t, 0.12);
+      this.wash.gain.setTargetAtTime(near * (0.15 + 0.85 * size * wave(phase - 0.1)), t, 0.2);
+    } else for (const node of [this.swell, this.wash]) node.gain.setTargetAtTime(0, t, 0.4);
     const towerDistance = Math.hypot(x - 10.44, z + 55.55);
     pan(this.bell, 10.44, -55.55);
     this.tower.gain.setTargetAtTime(falloff(towerDistance, 134), t, 0.16);

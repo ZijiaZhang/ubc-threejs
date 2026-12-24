@@ -98,6 +98,40 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 
 手机的建筑投影用远景的简化外壳，窗户是实心的，所以能进的楼另有一份 `Shade.bin`：`tools/campus/room_casters.py` 从室内朝三个时段的太阳反向追踪，挑出真正挡光的窗框、楼板和家具。人在室内时，手机把投影范围收到 100 米内，窗格影子才看得清。只改投影时给 `export_rooms.py` 加 `--shade`，约 40 秒，不必重新烘焙。每次重新导出后，把 `src/assets.js` 里 `roomFile` 的版本号加一，否则浏览器缓存可能把新索引和旧文件混用。
 
+## 海滩
+
+校园西面和北面的海岸从 Wreck Beach 一直铺到 Spanish Banks，包括沙滩、砾石、浅海、海崖、坡上的树林、漂木、六条下坡小径、防波堤、丁坝、两座探照灯塔和岸边设施。树林在 760 米以内开始下载，沙滩上的东西在 300 米以内开始下载。地址加 `?shore=off` 会回到原来的粗略海岸，网页也不请求 `public/shore/` 里的任何文件。
+
+| 文件 | 内容 |
+| --- | --- |
+| `src/shore-world.js` | 总开关。读取 `public/shore/index.json`，建立各模块，转发每帧更新、时段和行走判断。某个模块或文件失败时只写一条警告，其余照常 |
+| `src/shore-ground.js`、`src/shore.js` | 地面与海水 |
+| `src/shore-things.js`、`src/shore-built.js`、`src/shore-woods.js` | 漂木与石块、人造物、树林与林下植物 |
+| `src/shore-skins.js`、`src/gpu-shore-skins.js` | 材质，分别供 WebGL 原版和 TSL 渲染器使用 |
+| `src/shore-codec.js`、`tools/shore/load/codec.py` | 网格 SHM1、摆放行 SHI1、行走行 SHW1 的读写。两边必须一起改，`codec.py <文件夹>` 写出样本后用 `codec-test.mjs <文件夹>` 核对 |
+| `src/shore-walk.js` | 立柱、原木、方块和坡道四种行走形状。台阶是坡道，所以上下楼梯不会一级一级地跳。膝盖以下的细漂木可以跨过去 |
+
+地面按 128 米方格存放。旧地形里被海滩取代的三角面逐个登记在 `ground/faces.json`，下载地形时收成一点，编号不变，全校光照不必重新烘焙。新地面没有下载完时，旧地面一直留着，不会出现空洞。`faces.json` 记有每个旧地形文件的校验值，重新导出校园地形之后要重跑地面工具，`verify.mjs` 会指出哪些文件对不上。
+
+各部分的生成工具在 `tools/shore/`（`ground`、`skins`、`things`、`built`、`woods`、`load`），光照由 `tools/shore/ground/trace.py` 追踪。改动任何文件后依次运行
+
+```sh
+python tools/shore/load/merge.py                 # 合并清单，写入大小和校验值
+node tools/shore/load/verify.mjs public          # 清单、预算、网格、摆放行、行走行、旧地形校验
+npm run build
+node tools/shore/load/walk.mjs                   # 用网页自身的行走代码上下每条小径
+node tools/shore/load/phone.mjs                  # 手机档在各海滩和三个时段的三角形与缓冲
+node tools/shore/load/off.mjs                    # ?shore=off 时没有请求。BEFORE=<旧版 dist> 可逐像素比较
+node tools/shore/load/break.mjs                  # 逐个拿掉文件，漫步仍要能继续
+node tools/shore/load/menu.mjs public/menu       # 四个海滩起点的菜单图片
+```
+
+海浪声来自离水边最近的一点，在 `sound.js` 里合成，没有录音文件。
+
+`coast.json` 是地图和海浪声用的海岸线和沙滩轮廓，由 `coast.py` 从高程生成。Blender 里的模型是 `UBC_Campus/Blender/Modules/Shore*.blend`，用 `tools/shore/load/InstallShore.py` 装进校园文件，步骤写在它的开头。
+
+海岸和树高来自 CanElevation 公开激光测量，小径、台阶和丁坝的走向部分参考 OpenStreetMap。漂木、石块和坡上的树由程序摆放，不对应现场的某一根或某一棵。灯塔上的壁画为自制图案。
+
 ## 室外材质与倒影
 
 [查看路沿](https://zijiazhang.github.io/ubc-threejs/?view=verge&quality=high)时，可以沿草坪边缘走动，观察路侧高差、窄带露土和不规则的草簇。网页和 Blender 共用铺砖磨损贴图，按位置调节边角破损、粗糙度、污渍和细裂纹。石材的缺损由材质表现，不影响通行。
@@ -212,7 +246,7 @@ npm run dev
 - `npm run test:features` 验证细节开关、资源请求、调试面板、上次记录与重新载入。设置 `ENGINE=webkit` 可用桌面 WebKit 测试 iPhone 渲染路径。
 
 - `node tools/surface-test.mjs` 检查台阶、长椅、铺砖和入口灯四个机位，以及按时段加载的表面光照包。设置 `ENGINE=webkit` 可复查移动端。
-- `npm run test:walk` 用网页自身的碰撞代码走台阶、平台、桥、贴墙路线和楼下的架空层。栏杆、花园墙和柱子必须挡住人，从地图落进围栏院子的访客必须能走出来。22 个起始地点必须保持原位，空壳建筑必须关闭。
+- `npm run test:walk` 用网页自身的碰撞代码走台阶、平台、桥、贴墙路线和楼下的架空层。栏杆、花园墙和柱子必须挡住人，从地图落进围栏院子的访客必须能走出来。所有起始地点必须保持原位，空壳建筑必须关闭。
 - `npm run test:museum` 验证步行进馆、折返坡道、上下楼层、玻璃反射过渡和卸载资源。支持 `ENGINE=webkit`。
 - `npm run test:presets`、`npm run test:loading` 和 `npm run test:turn` 分别检查三档画质、进度统计和触屏转向。
 - `python tools/campus/bake_sedgewick.py --verify-only` 在烘焙机上校验六块平台光照及两处原先被错误遮挡的铺砖。重新烘焙时，接收光照和投射阴影都读取修正后的分块网格。
@@ -238,7 +272,7 @@ npm run dev
 
 ## 资源及发布
 
-主菜单的 66 张分时段预览来自真实场景。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄，完成后再次构建。
+主菜单的 78 张分时段预览来自真实场景。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄，完成后再次构建。
 
 网页从模块化 Blender 主场景读取 434 栋建筑、266 个地块、街具、树位以及 96 处花坛。Main Mall 沿用 UE5 红橡网格，位置、树高和朝向来自新版测绘数据。网页复用原有扫描贴图和天空全景。建筑与街具分区后，浏览器使用 `src/tile-codec.js` 无损还原网格。
 

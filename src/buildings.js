@@ -10,6 +10,7 @@ import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
 import { projects, sunSlices } from './props.js';
 import { levels } from './lod.js';
+import { behindCrest, shadesNobody } from './shore-crest.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels, setAside } from './glazing.js';
 import { buildingWater } from './building-water.js';
@@ -883,6 +884,11 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       if (sun) slices.fit(view);
       for (const row of wanted) row.shades=sun && row.d>skylineRadius
         && (shades(row,slices.close,view) || shades(row,slices.far,view));
+      // Houses behind the crest of the cliff whose shadows fall elsewhere.
+      for (const row of rows) if (row.mesh) {
+        const {min,max}=row.world, x=(min.x+max.x)/2, z=(min.z+max.z)/2, wide=Math.hypot(max.x-min.x,max.z-min.z)/2;
+        row.mesh.visible=!(behindCrest(x,z,max.y,wide) && shadesNobody(x,z,wide));
+      }
       if (mobile) selectMobile(view,now,turning);
       const changed=dirty;
       dirty=false;

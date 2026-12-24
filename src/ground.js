@@ -7,6 +7,11 @@ import { createTurf } from '../tools/groundTurf.js'
 import { json, texture, gpuTexture, refine, scan as layered } from './assets.js'
 import { terrainCells } from './terrain-cells.js'
 import { createFallback } from './terrain-fallback.js'
+import { shoreGround } from './shore-ground.js'
+import { coastDistance, farSea, seaHaze } from './far-sea.js'
+import { noiseMap, noiseShader, shoreReliefs } from './shore-reliefs.js'
+import { DEPTH, placeShader, seaShader, shoreShader } from './shore.js'
+import { shoreOn } from './shore-files.js'
 
 // The avenue widens and curves at its south end. Index actual trunks in
 // two-metre squares in the Garden frame, with a 2.1 m root-zone overlap.
@@ -86,6 +91,10 @@ function oakBeds() {
   return { set, growth, uniforms: { oakRect: { value: rect }, oakPlot: plot } }
 }
 
+// Reflected sky on the sea relative to the dimmed sky light of the campus,
+// and how much of the sea shows through the fog that hides the streaming edge.
+export const SEA_MIRROR = '.85', SEA_CLEAR = '.84', SEA_AIR = '.00006', SEA_FOG = '48., 1500.'
+
 export async function createGround(scene, renderer) {
   const oaks = oakBeds()
   const surface = groundMaterial(renderer, oaks.uniforms)
@@ -94,7 +103,9 @@ export async function createGround(scene, renderer) {
     features.grass ? createTurf(scene) : {clear(){},update(){}},
     createFallback(scene, surface),
   ])
-  const { update, sample, stream, lawn } = terrainCells(scene, rows, material, fallback, turf, oaks.growth)
+  const strip = shoreOn ? shoreGround(scene, shoreMaterial(material)) : null
+  if (shoreOn) farSea(scene, material)
+  const { update, sample, stream, lawn } = terrainCells(scene, rows, material, fallback, turf, oaks.growth, strip)
   function setOaks(sites) {
     oaks.set(sites)
     turf.clear()
@@ -117,13 +128,18 @@ export async function createGround(scene, renderer) {
     return Promise.all([...surfaces].map(id=>material.near(id,priority)))
   }
   async function around(point, high) {
+    // The reliefs of the beach are only fetched by those who come near it. A
+    // lost file leaves the sand smooth and is asked for again later.
+    const reach = shoreOn ? coastDistance(point.x,point.z) : Infinity
+    const relief = reach<900 && material.reliefs.load(reach<160 ? 0 : 2)
+      .catch(error=>console.warn('The sand stays smooth',error))
     await update(point,high)
-    await materials(point,2,1,0)
+    await Promise.all([materials(point,2,1,0),reach<160 && relief])
   }
-  return { update:around, sample, stream, setOaks, prepareScans:point=>materials(point,18,3,2) }
+  return { update:around, sample, stream, setOaks, shore:strip, prepareScans:point=>materials(point,18,3,2) }
 }
 
-async function groundMaterial(renderer, oakUniforms) {
+export async function groundMaterial(renderer, oakUniforms) {
   const original = {}
   const textures = {}
   const jobs = []
@@ -230,14 +246,19 @@ async function groundMaterial(renderer, oakUniforms) {
   const material = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })
   // Keep live references so both renderers see the same promoted scans.
   material.groundInputs = { textures, oakUniforms }
+  if (shoreOn) material.reliefs = shoreReliefs(renderer)
   material.near=(id,priority)=>Promise.all([original[id+'Color'](priority),original[id+'Detail'](priority)])
   // The coarsest survey mesh has no surveyed grass-edge strip.
   material.defaultAttributeValues = { grassMargin:[0] }
   material.userData.surfaceLight = true
   material.onBeforeRender = () => { time.value = performance.now() * .001 }
-  material.onBeforeCompile = shader => {
+  material.onBeforeCompile = function(shader) {
+    const beach = this.groundInputs?.shore
     Object.assign(shader.uniforms, textures, oakUniforms, { waterTime: time })
+    if (beach) Object.assign(shader.uniforms,{shoreReliefs:beach,shoreNoiseMap:{value:noiseMap}})
+    if (shoreOn) shader.uniforms.seaHaze = {value:seaHaze}
     shader.vertexShader = `
+      ${beach ? `attribute vec4 shore, shade; varying vec4 vShore; varying vec3 vPlace; varying vec4 vShade;${placeShader}` : ''}
       attribute vec2 finish;
       attribute float grassMargin;
       varying float vMargin;
@@ -246,8 +267,9 @@ async function groundMaterial(renderer, oakUniforms) {
       #include <begin_vertex>
       vGround = vec4(position.x, -position.z, finish);
       vMargin = grassMargin;
+      ${beach ? 'vShore = shore; vShade = vec4(shade.xy,vec2(-normal.x,normal.z)/max(normal.y,.2)); vPlace = shorePlace(vGround.xy);' : ''}
     `)
-    shader.fragmentShader = groundShader + shader.fragmentShader.replace(
+    shader.fragmentShader = groundShader(beach) + shader.fragmentShader.replace(
       '#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
       vec2 slope = vec2(0.);
@@ -258,16 +280,51 @@ async function groundMaterial(renderer, oakUniforms) {
       if (int(vGround.z + .5) == 20 && vMargin > .99) {
         up = .29 + 2.18 * (1. - smoothstep(.0, .52, vGround.w / 255.));
       }
+      // The sea is a level sheet. Ignore the shading of the bed under it.
+      if (seaCover > 0.) normal = normalize(mix(normal, viewMatrix[1].xyz, seaCover));
       normal = normalize(normal + mat3(viewMatrix) * vec3(slope.x, up, -slope.y));
+    `).replace('#include <lights_fragment_end>', `
+      ${beach ? `// Cliffs and gullies keep the sun off themselves: traced for every vertex.
+      reflectedLight.directDiffuse *= vShade.x;
+      reflectedLight.directSpecular *= vShade.x;` : ''}
+      #include <lights_fragment_end>
+    `).replace('#include <aomap_fragment>', `
+      #include <aomap_fragment>
+      // Water mirrors 2 % head on, not 4 %, and as bright a sky as the one above.
+      reflectedLight.directSpecular *= 1. - .45*seaCover;
+      #ifdef USE_ENVMAP
+        // At night the sky in the reflections is already as bright as the real one.
+        reflectedLight.indirectSpecular *= 1. + ${SEA_MIRROR}*seaCover*smoothstep(.06,.15,envMapIntensity);
+      #endif
+    `).replace('#include <fog_fragment>', !shoreOn ? '#include <fog_fragment>' : `
+      // The sea has its own air: it goes on where the fog of the land ends.
+      vec3 openSea = mix(gl_FragColor.rgb, seaHaze, (1.-${SEA_CLEAR}*exp(-${SEA_AIR}*length(vViewPosition)))*smoothstep(${SEA_FOG},length(vViewPosition)));
+      #include <fog_fragment>
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, openSea, seaCover);
     `)
   }
   return material
 }
 
+// The same ground for meshes with the 'shore' attribute. Only a beach in
+// view compiles and pays for the longer shader.
+export function shoreMaterial(material) {
+  const beach = material.clone()
+  beach.groundInputs = {...material.groundInputs, shore:material.reliefs.uniform}
+  beach.onBeforeCompile = material.onBeforeCompile
+  beach.onBeforeRender = material.onBeforeRender
+  beach.near = material.near
+  beach.defaultAttributeValues = {grassMargin:[0],shade:[1,.5,0,0]}
+  // Light comes with every vertex: the strip has no page in the light maps.
+  beach.userData = {vertexLight:true}
+  beach.customProgramCacheKey = () => 'shore'
+  return beach
+}
+
 // East/north metres in the project's Garden frame. Transform derivatives
 // before selecting an individual stone, so crossing a seam keeps the correct
 // mip level even in a grazing view. Detail scans hold GL normal XY + roughness.
-const groundShader = /* glsl */ `
+const groundShader = beach => /* glsl */ `
 varying vec4 vGround;
 varying float vMargin;
 uniform sampler2D grassColor, mulchColor, mulchDetail;
@@ -275,6 +332,10 @@ uniform highp sampler2DArray surfaceDetail, roadMasks;
 uniform sampler2D pavingColor, pavingDetail, gritColor;
 uniform sampler2D asphaltColor;
 uniform float waterTime;
+${beach ? 'varying vec4 vShore; varying vec3 vPlace; varying vec4 vShade;' : ''}
+// How much of the pixel is a sheet of water.
+float seaCover = 0.;
+${shoreOn ? 'uniform vec3 seaHaze;' : ''}
 uniform vec4 oakRect;
 uniform highp sampler2D oakPlot;
 
@@ -291,7 +352,9 @@ float groundNoise(vec2 p) {
              mix(groundHash(cell + vec2(0.,1.)).x, groundHash(cell + 1.).x, f.x), f.y);
 }
 
-// Match the fescue exclusions, then break up the boundary at the scale of
+${shoreOn ? seaShader : ''}
+${beach ? noiseShader+shoreShader(mobile) : ''}
+${beach ? '' : `// Match the fescue exclusions, then break up the boundary at the scale of
 // individual tufts and wood fragments. Keep contact shading close to bark.
 void oakSoil(vec2 p, vec2 g, vec2 dx, vec2 dy, float grain, float medium,
              inout vec3 albedo, inout float rough, inout vec2 slope) {
@@ -374,7 +437,7 @@ float pavingEdges(vec2 unit, vec2 pitch, vec2 footprint, bool bond, float chip,
   return 1. - (1. - cover.x) * (1. - cover.y);
 }
 
-void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, float eyeLift) {
+`}void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, float eyeLift) {
   int k = int(vGround.z + .5);
   float verge = vGround.w / 255.;
   // Interpolate the signed 20 cm verge field before clipping it. Clamping at
@@ -395,15 +458,30 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
   float bank = verge * (.27 + grain * .68);
   slope = vec2(0.);
   finishRoughness = .88;
+${beach ? `
+  // Height of the ground or of the sea bed. The sheet itself lies at 0.
+  float bedHeight = k == 19 ? -${DEPTH.toFixed(1)}*vShore.x : cameraPosition.y - eyeLift;
+  vec2 bh = vec2(dFdx(bedHeight), dFdy(bedHeight));
+  if (k == 9 || k == 19) {
+    float foam;
+    bool land = k == 9;
+    // The slope of the smooth normals, on the sea that of its bed: the faces break at every edge.
+    shoreFinish(p, bedHeight, bh, vShade.zw, vShore.yzw, land ? vShore.x : 0., land ? verge : -verge, vShade.y, vPlace,
+      vec3(cameraPosition.xz*vec2(1.,-1.)-p, eyeLift), dx, dy, pixel,
+      coarse, medium, grain, age, waterTime, albedo, finishRoughness, slope, foam, seaCover);
+    seaCover *= 1.-foam;
+    return;
+  }` : ''}
 
-  if (k == 1 || k == 6) {
+${beach ? '' : `  if (k == 1 || k == 6) {
     vec2 uv = p / 2.13;
     vec3 detail = textureGrad(mulchDetail, uv, dx / 2.13, dy / 2.13).rgb;
     albedo = textureGrad(mulchColor, uv, dx / 2.13, dy / 2.13).rgb;
     albedo *= vec3(.49, .65, .63) * (.68 + .48 * age - .18 * bank);
     slope = (detail.xy * 2. - 1.) * .76;
     finishRoughness = min(.95, detail.z);
-  } else if (k <= 8) {
+  } else
+`}  if (k <= 8) {
     float scale = (k == 8 ? .72 : k == 7 ? .55 : .44);
     vec2 uv = p * scale;
     vec2 alt = rotateUV * p * .324 + .317;
@@ -413,9 +491,9 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
     vec3 detail = textureGrad(surfaceDetail, vec3(uv,0.), dx * scale, dy * scale).rgb;
     vec3 tint = k == 8 ? vec3(.15, .52, .47) : vec3(.263, .56, .246);
     if (k == 0 || k == 3) tint = vec3(.39, .49, .27);
-    if (k == 4 || k == 2) tint = vec3(.195, .45, .20);
-    float dry = smoothstep(.44, .82, age + .115 * grain);
-    vec3 moisture = mix(vec3(.74, .89, .91), vec3(1.64, 1.06, 1.24), dry);
+    if (k == 4 || k == 2) tint = ${beach ? 'vec3(.33, .44, .17)' : 'vec3(.195, .45, .20)'};
+${beach ? '    if (k == 5) tint = vec3(.30, .50, .20);\n' : ''}    float dry = smoothstep(.44, .82, age + .115 * grain);
+    vec3 moisture = mix(${beach ? 'vec3(.92, .96, .82)' : 'vec3(.74, .89, .91)'}, ${beach ? 'vec3(1.26, 1.10, 1.12)' : 'vec3(1.64, 1.06, 1.24)'}, dry);
     vec3 blades = mix(t, b, weight);
     vec2 bladeSlope = detail.xy * 2. - 1.;
     float bladeRoughness = detail.z;
@@ -434,7 +512,23 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
     albedo = mix(albedo, vec3(.071, .042, .019), bank * .71);
     slope = bladeSlope * (.55 + .16 * closeUp);
     finishRoughness = mix(.89, bladeRoughness, .46 + .22 * closeUp);
-    if (margin > 0.) {
+${beach ? `    // By the sea the grass dries out in patches of a few metres.
+    float tuft = shoreNoise(p*2.3+13.), straw = smoothstep(.42,.62,.46*shoreNoise(p*.19+31.)+.28*shoreNoise(p*.61+7.)+.26*tuft);
+    albedo = mix(albedo,vec3(.172,.145,.068)*(.45+4.6*blades.g)*(.70+.30*grain+.32*tuft),.62*straw);
+    // Between the logs and the path of the wide beach a quarter is sand, dark with soil.
+    float bald = smoothstep(1850.,1950.,p.x)*smoothstep(.54,.70,.5*shoreNoise(p*.8+3.)+.5*tuft+.10*(grain-.5));
+    albedo = mix(albedo,vPlace*vec3(.68,.61,.50)*(.72+.3*grain),.74*bald);
+    // Grit that feet and wheels carry from the path into the grass.
+    float spill = smoothstep(.56,.70,verge*.86+.42*(grain-.5)+.30*(medium-.5));
+    if (spill > 0.) {
+      // It has the colour of the path at the edge; under closed crowns it is soil.
+      vec3 grit = textureGrad(gritColor, p/1.51, dx/1.51, dy/1.51).rgb;
+      float rim = smoothstep(.42,.74,verge);
+      grit *= mix(mix(vec3(.86,.98,1.10)*(.70+.5*age),vec3(1.06,1.28,1.64)*(.88+.28*age-.23*bank*(1.-rim)),rim),vec3(.40,.31,.23)*(.75+.5*age),vShore.x);
+      albedo = mix(albedo,grit,spill*.88);
+      slope *= 1.-.6*spill;
+      finishRoughness = mix(finishRoughness,.92,spill);
+    }` : `    if (margin > 0.) {
       // A narrow, uneven scar left by shoes and edging tools. The compressed
       // soil is darkest directly beneath the stone and breaks up into thatch.
       vec2 rootUV = p * .94;
@@ -450,9 +544,9 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
       albedo = mix(albedo,roots,soil) * (1. - occlusion);
       slope = mix(slope, (bark.xy*2.-1.)*.81,soil);
       finishRoughness = mix(finishRoughness,.81+.13*grit,soil);
-    }
-    if (k <= 7) oakSoil(p, g, dx, dy, grain, medium, albedo, finishRoughness, slope);
-  } else if (k == 12 || k == 16 || k == 17) {
+    }`}
+${beach ? '' : `    if (k <= 7) oakSoil(p, g, dx, dy, grain, medium, albedo, finishRoughness, slope);`}
+${beach ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
     // Main Mall's half-bond walk and larger crosswalk panel modules.
     bool bond = k == 17 && g.x > -83.96 && g.x < -75.30 &&
       ((g.y > 26.77 && g.y < 104.) || (g.y > -94.55 && g.y < -65.60));
@@ -556,7 +650,7 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
       - .136*polish + .132*joint - .29*damp + .26*fines
       + .14*damage + .095*fracture - .095*sediment + .13*tracked
       + closeUp * (microRough - .093 * lip), .345, .92);
-  } else if (k == 11 || k == 13 || k == 14 || k == 15 || k >= 21) {
+`}  } else if (k == 11 || k == 13 || k == 14 || k == 15 || k >= 21) {
     vec2 uv = (p + vec2(coarse, medium)*.128) / 2.1;
     vec3 tone = textureGrad(asphaltColor, uv, dx/2.1, dy/2.1).rgb;
     vec3 detail = textureGrad(surfaceDetail, vec3(uv,1.), dx/2.1, dy/2.1).rgb;
@@ -595,7 +689,7 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
       slope *= .72;
       finishRoughness = mix(.69, finishRoughness, loss);
     }
-  } else if (k == 20 && margin > .99) {
+${beach ? '' : `  } else if (k == 20 && margin > .99) {
     // Vertical return of a paved edge. Use height instead of plan area to
     // preserve the stone grain on the cut face. Verge marks depth down it.
     bool east = abs(dx.x) + abs(dy.x) > abs(dx.y) + abs(dy.y);
@@ -606,7 +700,28 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
     float lower = smoothstep(.08, 1., verge + .22*(grain-.5));
     albedo = side * mix(vec3(1.16,1.11,1.08),vec3(.53,.44,.29),lower) * (.82+.32*medium);
     finishRoughness = .72 + .17*lower;
-  } else if (k == 18 || k == 19) {
+`}${beach ? '' : shoreOn ? `  } else if (k == 19) {
+    seaCover = 1.;
+    vec2 rake = (cameraPosition.xz*vec2(1.,-1.)-p)/max(eyeLift,.05);
+    albedo = seaSurface(p,dx,dy,pixel,coarse,medium,seaSilt(p),waterTime,rake,1.,slope,finishRoughness);
+  } else if (k == 18) {
+    // Short, sheltered ripples on ponds. Filter unresolved waves into
+    // roughness at grazing angles.
+    vec2 gx = garden * dx, gy = garden * dy;
+    vec2 q = g * 2.1;
+    float t = waterTime * .78;
+    vec2 phase = vec2(dot(q,vec2(2.18,1.06)),dot(q,vec2(3.14,-2.81)))
+      - t*vec2(3.93,5.23) + vec2(coarse,medium)*2.5;
+    vec2 wave = sin(phase) * (1.-smoothstep(vec2(.12,.055),vec2(.68,.38),vec2(pixel*2.1)));
+    vec2 swell = vec2(.90,.438)*wave.x + vec2(.56,-.50)*wave.y;
+    vec2 a = textureGrad(surfaceDetail,vec3(q*.24+vec2(-.087,.019)*t,2.),gx*(2.1*.24),gy*(2.1*.24)).xy;
+    vec2 b = textureGrad(surfaceDetail,vec3(rotateUV*q*.61+vec2(.023,-.142)*t,2.),
+                         rotateUV*gx*(2.1*.61),rotateUV*gy*(2.1*.61)).xy;
+    float small = 1.-smoothstep(.016,.15,pixel*2.1);
+    slope = transpose(garden)*(swell*.017 + ((a-.5)+transpose(rotateUV)*(b-.5)*.61)*small*.098);
+    albedo = mix(vec3(.012,.057,.056), vec3(.052,.118,.084), .19+.52*age);
+    finishRoughness = .105 + .082*(1.-small);
+` : `  } else if (k == 18 || k == 19) {
     // Short, sheltered ripples on ponds. A longer swell and crossing chop
     // offshore. Filter unresolved waves into roughness at grazing angles.
     bool sea = k == 19;
@@ -627,10 +742,10 @@ void groundFinish(out vec3 albedo, out float finishRoughness, out vec2 slope, fl
     albedo = mix(sea ? vec3(.009,.046,.072) : vec3(.012,.057,.056),
                  sea ? vec3(.025,.103,.12) : vec3(.052,.118,.084),.19+.52*age);
     finishRoughness = (sea ? .147 : .105) + .082*(1.-small);
-  } else {
+`}  } else {
     vec3 detail = textureGrad(surfaceDetail, vec3(p/1.51,2.), dx/1.51, dy/1.51).rgb;
     albedo = textureGrad(gritColor, p/1.51, dx/1.51, dy/1.51).rgb;
-    albedo *= k == 9 ? vec3(1.82,1.84,1.66) : vec3(.84,.78,.66);
+    albedo *= ${beach ? `vec3(1.06,1.28,1.64)` : `k == 9 ? vec3(1.82,1.84,1.66) : vec3(.84,.78,.66)`};
     albedo *= .88 + age*.28 - .23*bank;
     slope = (detail.xy * 2. - 1.) * .63;
     if (k == 20) albedo *= .48;

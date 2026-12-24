@@ -8,6 +8,7 @@ import { openGround } from './open-ground.js'
 import { registerAtlas } from './atlas-uv.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { closeFaces } from './shore-ground.js'
 
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
@@ -180,11 +181,12 @@ function meshFor(cell, data, material, options) {
 // Sparse provenance for the extra triangles along a lawn edge and around open
 // ground floors. The source face IDs of a split form one run, even in cells
 // with nonlocal numbering.
-function shapeForAtlas(data, codes, name) {
+function shapeForAtlas(data, codes, name, cut) {
   const { index } = data
   const count = data.xyz.length/3
   shapeLawn(data,codes)
   const opened = openGround(data,name)
+  if (cut) closeFaces(data,cut)
   // The iOS atlas masks seams without rewriting vertex or index arrays.
   // Only the original vertex count is needed to validate its UV packet.
   if (mobile) {
@@ -211,7 +213,7 @@ function distance(cell, x, z) {
 
 // Exact cells are immutable. Only the dense central sectors subdivide.
 // Their measured bounds overlap where a triangle crosses a split line.
-export function terrainCells(scene, rows, material, fallback, turf, growth) {
+export function terrainCells(scene, rows, material, fallback, turf, growth, strip) {
   let edges
   const sectors = new Map(), byName = new Map(), cells = [], overlaps = new Map()
   for (const [name, tiles] of rows) {
@@ -253,7 +255,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
 
   function query(x, z) {
     const id = key(Math.floor(x / WIDTH), Math.floor(z / WIDTH))
-    return find(sectors.get(id)?.tiles, x, z) ?? find(overlaps.get(id), x, z)
+    return strip?.sample(x, z) ?? find(sectors.get(id)?.tiles, x, z) ?? find(overlaps.get(id), x, z)
   }
 
   function sample(x, z) {
@@ -304,13 +306,13 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       edges = null
       throw error
     })
-    cell.request = Promise.all([unpack(path, priority), edges]).then(([bytes, margins]) => {
+    cell.request = Promise.all([unpack(path, priority), edges, strip?.ready(cell.name)]).then(([bytes, margins, cut]) => {
       const d = distance(cell, eye.x, eye.z)
       if (d > radius + 48) return // Completed after a jump.
       const data = decodeTerrain(bytes)
       if (mobile) bytes.transfer?.(0)
       if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
-      const options = shapeForAtlas(data, margins.get(cell.name), cell.name)
+      const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut)
       cell.mesh = meshFor(cell, data, material, options)
       if (mobile) cell.lastSeen=performance.now()
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
@@ -357,7 +359,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
     }
     close.sort((a, b) => distance(a, x, z) - distance(b, x, z))
     try {
-      await Promise.all(close.map(t => load(t, 0)))
+      await Promise.all([strip?.update({ x, z }, distant), ...close.map(t => load(t, 0))])
       if (current !== revision) return
       changedLawn = true
       refresh()
@@ -414,10 +416,11 @@ export function terrainCells(scene, rows, material, fallback, turf, growth) {
       queued.push({ cell, priority, cost: d + (visible ? 0 : d < 68 ? 62 : 850) })
     }
     queued.sort((a, b) => b.cost - a.cost)
+    const shore = strip?.stream(camera, distant, turning)
     const changed = dirty
     if (changed) refresh()
     pump()
-    return changed
+    return changed || !!shore
   }
 
   return { update, sample, stream, lawn }

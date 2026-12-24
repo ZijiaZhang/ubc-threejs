@@ -86,7 +86,7 @@ try {
   assert.equal(await page.inputValue('#spawn'),'3')
   await page.click('#prev-place')
   const stops=await page.locator('#spawn option').evaluateAll(list=>list.map(o=>Number(o.value)))
-  assert.deepEqual(stops,[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,20,21])
+  assert.deepEqual(stops,[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,20,21,22,23,24,25])
   await page.selectOption('#spawn','14')
   await page.click('#next-place')
   assert.equal(await page.inputValue('#spawn'),'20')

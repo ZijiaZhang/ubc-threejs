@@ -49,7 +49,7 @@ try {
     assert.deepEqual(errors, []);
   }
 
-  let total = 0;
+  let total = 0, count = 0;
   async function capture(i) {
     await settle();
     const frame = await page.evaluate(index => {
@@ -74,7 +74,7 @@ try {
         width: canvas.width, height: canvas.height, count: places.length,
       };
     }, i);
-    assert.equal(frame.count, 22);
+    count = frame.count;
     assert.equal(frame.width, 1920);
     assert.equal(frame.height, 1080);
     assert.match(frame.data, /^data:image\/webp;base64,/);
@@ -91,7 +91,8 @@ try {
 
   // Reuse the loaded geometry for all three light presets. Start each new
   // location with the previous sky to avoid one extra switch per stop.
-  for (const i of [2, 0, 1, ...Array.from({ length: 19 }, (_, n) => n + 3)]) {
+  const length = await page.evaluate(() => window.campus.places.length);
+  for (const i of [2, 0, 1, ...Array.from({ length: length - 3 }, (_, n) => n + 3)]) {
     if (i !== 2) await page.evaluate(index => campus.go(campus.places[index]), i);
     const seen = new Set([await capture(i)]);
     if (selected) continue;
@@ -101,7 +102,7 @@ try {
     }
     assert.deepEqual(seen, new Set(times));
   }
-  console.log(22 * (selected ? 1 : times.length), 'previews, 1920 × 1080,', total, 'bytes');
+  console.log(count * (selected ? 1 : times.length), 'previews, 1920 × 1080,', total, 'bytes');
 } finally {
   await browser?.close();
   await server.close();

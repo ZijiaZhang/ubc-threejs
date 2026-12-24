@@ -2,6 +2,7 @@ import { inside } from './walk.js';
 import { lightingViews, roomDoors } from './lighting-views.js';
 import { suggested } from './destinations.js';
 import { locationCode, locationLabel } from './location-label.js';
+import { shoreOn, shoreCoast } from './shore-files.js';
 
 const $ = id=>document.getElementById(id);
 const distance = (a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -18,6 +19,19 @@ function drawMap(ctx,data,scale,cx,cz) {
   ctx.translate(w/2-scale*cx,h/2-scale*cz);
   ctx.scale(scale,scale);
   ctx.lineJoin=ctx.lineCap='round';
+  // Sea, sand and wood below the roads. Each outline is its first point and
+  // then the steps to the next ones, all in metres.
+  for (const [kind,color] of [['wood','#b4d1b1'],['sand','#ecdfbd'],['sea','#a9cfda']]) {
+    ctx.beginPath();
+    for (const line of data.coast?.[kind] ?? []) {
+      let x=line[0], z=line[1];
+      ctx.moveTo(x,z);
+      for (let i=2;i<line.length;i+=2) ctx.lineTo(x+=line[i],z+=line[i+1]);
+      ctx.closePath();
+    }
+    ctx.fillStyle=color;
+    ctx.fill('evenodd');
+  }
   const draw=(lines,color,stroke)=>{
     ctx.beginPath();
     for (const line of lines) {
@@ -86,6 +100,12 @@ export function atlas(data,view,walls,go) {
   const m=mini.getContext('2d');
   const detail=miniMap.getContext('2d');
 
+  if (shoreOn) shoreCoast().then(coast=>{
+    data.coast=coast;
+    mx=Infinity;
+    redraw();
+  }).catch(error=>console.warn('The map stays without its coast',error));
+
   function locate(place) {
     chosen=place;
     $('name').textContent=place.name;
@@ -117,9 +137,11 @@ export function atlas(data,view,walls,go) {
     if (!dialog.open) return;
     const w=plan.width=back.width=plan.clientWidth*2;
     const h=plan.height=back.height=plan.clientHeight*2;
-    const s=Math.min(w/2320,h/2780);
-    transform={s,ox:w/2-520*s,oz:h/2-740*s};
-    drawMap(back.getContext('2d'),data,s,520,740);
+    // The beaches reach up to the note about the map's sources.
+    const [width,height,x,z,top]=shoreOn ? [3390,3610,635,325,50] : [2320,2780,520,740,0];
+    const s=Math.min(w/width,(h-top)/height);
+    transform={s,ox:w/2-x*s,oz:(h+top)/2-z*s};
+    drawMap(back.getContext('2d'),data,s,x,z);
     drawPins();
   }
   function drawPins() {

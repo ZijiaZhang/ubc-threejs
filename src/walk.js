@@ -40,7 +40,7 @@ export function footprints(buildings) {
 }
 
 export function walker(camera, world, walls, {covered = () => false, barrier = () => false} = {}) {
-  const {trees,ground,props,buildings,rooms} = world;
+  const {trees,ground,props,buildings,rooms,shore} = world;
   const position = new Vector3();
   const velocity = new Vector2(), wish = new Vector2();
   let phase = 0, swing = 0, floorY = 0, surface = 'stone';
@@ -63,12 +63,12 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     const hit = ground.sample(x,z);
     const paving = props.floor(x,z,hit?.y ?? null,previous);
     const base = paving ?? hit?.y;
-    const y = buildings.step(x,z,base,previous) ?? base;
-    if (!Number.isFinite(y) || props.blocked(x,z,y)) return;
+    const y = shore?.floor(x,z,base,previous) ?? buildings.step(x,z,base,previous) ?? base;
+    if (!Number.isFinite(y) || props.blocked(x,z,y) || shore?.blocked(x,z,y,position)) return;
     // A bridge clears its pond. Pool shells in the building bank lie lower.
     if (hit?.surface==='water' && y-hit.y<(y===paving ? .04 : .7)) return;
     if (outlined && !covered(x,z,y) || !loose && barrier(x,z,y)) return;
-    return {y,surface:hit && y-hit.y<.04 ? hit.surface : 'stone'};
+    return {y,surface:hit && y-hit.y<.04 ? hit.surface : shore?.surface(x,z,y) ?? 'stone'};
   }
   // Nowhere to go but through a barrier: a spot that the table left open in
   // the middle of closed ground.
@@ -176,6 +176,8 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     loose = barrier(position.x,position.z,floorY) || held && shutIn();
     // Still no way out: a ledge, climbed in two steps and too high for one down.
     if (held && loose && shutIn()) drop = 1.2;
+    // Down from a driftwood log. Its far end can be higher than a step.
+    else if (shore?.perch(position.x,position.z,floorY)) drop = 1.1;
     held = false;
     tries = 0;
     if (velocity.lengthSq()>.0001) for (let i=0;i<n;i++) {

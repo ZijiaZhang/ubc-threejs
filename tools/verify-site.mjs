@@ -74,6 +74,8 @@ const starts=JSON.parse(readFileSync('src/starts.json'))
 assert.deepEqual(starts,read('places.json').places.map(p=>[p.name,p.zh]))
 for(const i of starts.keys()) for(const light of ['sun','gold','night']) {
   check('menu/'+light+'-'+i+'.webp')
+  // The beaches have neither glass nor pool, see main.js
+  if (i>21) continue
   const path='finishes/reflections/'+i+'-'+light+'.bin'
   check(path)
   const width=i===1 ? 1024 : 512
@@ -252,4 +254,6 @@ for (const file of ['mulch.jpg','mulch-detail.jpg','Repairs.png','Condition.png'
 for (const type of ['normal','base']) for(let i=0;i<4;i++) scan('finishes',type+i+'.webp')
 for (const type of ['bark','relief']) scan('trees/red-oak',type+'.webp')
 for (const type of ['leaf','leaf-detail']) image('trees/red-oak/'+type+'.webp')
+process.argv[2]=root
+await import('./shore/load/verify.mjs')
 console.log('Verified',files.size,'runtime files in',root)

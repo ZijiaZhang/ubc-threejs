@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { unpack } from './assets.js'
 import { mobile } from './device.js'
 import { openBase } from './open-ground.js'
+import { shoreOn, shoreLoad } from './shore-files.js'
 
 const WIDTH = 256, STEP = 8, N = WIDTH / STEP
 // Shared corners, 4 m centres, then one material per triangle clockwise.
@@ -115,8 +116,14 @@ export function boundTerrain(mesh) {
   mesh.intersectsFrustum = intersectsTerrain
 }
 
+// The 8 m grid of the campus with the new shore in it.
+function base() {
+  const old = () => unpack('./ground/cells/base.bin')
+  return shoreOn ? shoreLoad('ground/base.bin', 0).catch(old) : old()
+}
+
 export async function createFallback(scene, material) {
-  const data = new Uint8Array(await unpack('./ground/cells/base.bin'))
+  const data = new Uint8Array(await base())
   const [left, top, nx, nz] = data
   const ox = (left - 5) * WIDTH, oz = (12 - top) * WIDTH
   const w = nx * N + 1, h = nz * N + 1, size = w * h

@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mobile } from '../src/device.js'
 import { gpuMode } from '../src/gpu-mode.js'
 import { levels } from '../src/lod.js'
+import { dryGrass } from '../src/shore-reliefs.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -135,7 +136,7 @@ export async function createTurf(scene) {
     let seed = Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ Math.imul(cell, 83492791)
     const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
     bounds.makeEmpty()
-    let count = 0, border = false
+    let count = 0, border = false, beach = false
     function place(x,z,hit,ny,span,height,turn) {
       pose.scale.set(span, height, span)
       pose.position.set(x, hit.y, z)
@@ -150,6 +151,8 @@ export async function createTurf(scene) {
       const z = (cz + (Math.floor(i / side) + random()) / side) * cell
       const hit = sample(x, z)
       if (hit?.kind !== 5) continue
+      // Only the ground of the shore answers with this order.
+      if (hit.order === -1) beach = true
       if (hit.edgeDistance < .20) border = true
       // The authored verge signal can extend metres into a long survey
       // triangle. Use the measured margin for the near tufts on those faces.
@@ -235,6 +238,16 @@ export async function createTurf(scene) {
           matrices[16*j+k]=value
         }
       }
+    }
+    // On the dry patches of the beach lawn the blades are straw as well, or
+    // they stand on it like black pins in the shade.
+    if (beach) {
+      const matrices=mesh.instanceMatrix.array, tint=new Float32Array(3*count)
+      for (let i=0;i<count;i++) {
+        const dry=.85*dryGrass(matrices[16*i+12],-matrices[16*i+14])
+        tint.set([1+2.3*dry,1+1.2*dry,1+2.5*dry],3*i)
+      }
+      mesh.instanceColor=new THREE.InstancedBufferAttribute(tint,3)
     }
     const budget=mobile && !gpuMode && {select,count,cuts,cell,limit:Infinity,box}
     if (budget) mesh.userData.turf=budget

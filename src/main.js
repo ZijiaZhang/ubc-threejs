@@ -8,6 +8,7 @@ import { savePreferences } from './display.js';
 import { features, needsFeatureReload, saveFeatures, saveReflection } from './features.js';
 import { createBeaty } from './beaty.js';
 import { createRooms } from './rooms.js';
+import { createShore } from './shore-world.js';
 import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
 import { createProps } from './props.js';
@@ -95,7 +96,8 @@ async function setup(options,openMenu) {
   loadStage('map');
   const [data,open]=await Promise.all([json('./places.json'),coveredGround()]);
   const places=data.places;
-  light.reflection.places=places;
+  // No glass and no pool near the beaches, the last four starting points.
+  light.reflection.places=places.slice(0,22);
   const first = {...(places[state.place] ?? places[2])};
   const preset = params.has('menu') ? null : params.get('view');
   if (Object.hasOwn(lightingViews,preset)) Object.assign(first,lightingViews[preset]);
@@ -119,9 +121,10 @@ async function setup(options,openMenu) {
   ]);
   const beaty = createBeaty(scene,state,light.reflection);
   const rooms = createRooms(scene,state,light.reflection,buildings,camera,renderer);
+  const shore = createShore(scene,state,{ground,trees,camera,renderer});
   ground.setOaks(trees.mall.trunks);
   const walls = footprints(data.buildings);
-  view = walker(camera,{ground,props,buildings,trees,rooms},walls,open);
+  view = walker(camera,{ground,props,buildings,trees,rooms,shore},walls,open);
   comparison?.enableSwap(state,view);
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
@@ -169,6 +172,7 @@ async function setup(options,openMenu) {
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
       beds.prepare(point,state.distant,gpuMode ? state.lod!=='low' : state.high),beaty.update(point),rooms.update(point),
+      shore.update(point),
     ]).then(()=>{
       if (rooms.sync()) view.settle();
       trees.mall.floor(point,ground.sample);
@@ -206,6 +210,7 @@ async function setup(options,openMenu) {
     if (failed) return;
     beaty.setSky(state.light);
     rooms.setSky(state.light);
+    shore.setSky(state.light);
     beds.update();
     horizon?.update(camera.position,state.light);
     light.adapt(inRoom(),state.light,undefined,rooms.mood(camera,true),view.museum);
@@ -363,7 +368,7 @@ async function setup(options,openMenu) {
     const turning=now<turnUntil;
     const {x,z} = view.position;
     museumLocation();
-    sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors);
+    sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors,shore.sea(x,z));
     light.adapt(inRoom(),state.light,dt,rooms.mood(camera),view.museum);
     if ($('hud').classList.contains('indoors')!==inRoom()) $('hud').classList.toggle('indoors',inRoom());
     if (!pending && (loadedLevels!==levels || Math.hypot(last.x-x,last.z-z)>8))
@@ -389,6 +394,10 @@ async function setup(options,openMenu) {
       const terrain=(!mobile || streamPhase===2) && ground.stream(camera,state.distant,turning);
       if (mobile) streamPhase=(streamPhase+1)%3;
       const rootsChanged=terrain && trees.mall.floor(camera.position,ground.sample);
+      if (shore.stream(camera,state.distant,turning)) {
+        light.bind();
+        vegetationDirty=true;
+      }
       if (exterior || street || terrain) {
         light.bind();
         // Ground and grass receive shadows. Only new casters change the map.
@@ -423,7 +432,7 @@ async function setup(options,openMenu) {
     }
   }
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {beaty,rooms,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats};
+    window.campus = {beaty,rooms,shore,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats};
   }
 
   await go(first,true);

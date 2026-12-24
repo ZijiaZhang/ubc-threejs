@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { shoreOn } from './shore-files.js';
+import { farShore } from './far-shore.js';
 
 // A distant, illustrative North Shore outside the survey boundary. Bearings
 // run clockwise from north. Heights are angular slopes, not campus elevations.
@@ -37,7 +39,28 @@ export function ridgelines() {
   return bank;
 }
 
+const settlement = /* glsl */ `
+      // A few discontinuous rows of tiny North Shore lights. Use angular
+      // coverage so that the lights soften on a low-resolution display.
+      vec3 settlement(float t, float h, float blur, float density, float seed) {
+        float x = t*990.+seed;
+        float i = floor(x);
+        vec3 r = fract(vec3(i)*vec3(.1031,.1030,.0973));
+        r += dot(r,r.yzx+33.33);
+        r = fract((r.xxy+r.yzz)*r.zyx);
+        float radius = clamp(.15+90.*blur,.24,.48);
+        float core = abs(fract(x)-.5+(r.x-.5)*(.96-2.*radius));
+        float dx = (1.-smoothstep(.0,radius,core))*.30/radius;
+        float dy = (h+(r.y-.5)*.0022)/blur;
+        float coverage = dx*exp2(-1.25*dy*dy)*min(1.,.0011/blur);
+        vec3 lamp = mix(vec3(1.,.52,.20),vec3(.64,.76,1.),smoothstep(.63,.93,r.x));
+        return lamp*coverage*(.14+.42*r.y)*step(r.z,density);
+      }
+`;
+
+// ?shore=off keeps these ridges and the painted sea below them.
 export function createHorizon(scene) {
+  if (shoreOn) return farShore(scene,settlement);
   const material = new T.ShaderMaterial({
     // Composite the sky edge after opaque surfaces. A regular transparent
     // material would trigger two extra full-screen buffers in N8AO.
@@ -61,22 +84,7 @@ export function createHorizon(scene) {
       uniform float dusk, night, tide;
       uniform sampler2D profile;
 
-      // A few discontinuous rows of tiny North Shore lights. Use angular
-      // coverage so that the lights soften on a low-resolution display.
-      vec3 settlement(float t, float h, float blur, float density, float seed) {
-        float x = t*990.+seed;
-        float i = floor(x);
-        vec3 r = fract(vec3(i)*vec3(.1031,.1030,.0973));
-        r += dot(r,r.yzx+33.33);
-        r = fract((r.xxy+r.yzz)*r.zyx);
-        float radius = clamp(.15+90.*blur,.24,.48);
-        float core = abs(fract(x)-.5+(r.x-.5)*(.96-2.*radius));
-        float dx = (1.-smoothstep(.0,radius,core))*.30/radius;
-        float dy = (h+(r.y-.5)*.0022)/blur;
-        float coverage = dx*exp2(-1.25*dy*dy)*min(1.,.0011/blur);
-        vec3 lamp = mix(vec3(1.,.52,.20),vec3(.64,.76,1.),smoothstep(.63,.93,r.x));
-        return lamp*coverage*(.14+.42*r.y)*step(r.z,density);
-      }
+      ${settlement}
       void main(){
         vec2 direction = normalize(ray.xz);
         float elevation = ray.y / length(ray.xz);

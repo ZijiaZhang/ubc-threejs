@@ -1,9 +1,14 @@
-import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { MeshStandardNodeMaterial, PhysicalLightingModel } from 'three/webgpu'
+import { DEPTH } from './shore.js'
+import { shoreOn } from './shore-files.js'
+import { seaSurface, seaSilt, shoreFinish, shoreNoise, shorePlace, shoreWay } from './gpu-shore.js'
+import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG } from './ground.js'
+import { seaHaze } from './far-sea.js'
 import {
-  Fn, If, Loop, Break, property, attribute, cameraPosition, cameraViewMatrix,
-  positionWorld, normalViewGeometry, faceDirection, time, texture, uniform,
+  Fn, If, Loop, Break, exp, materialEnvIntensity, property, attribute, cameraPosition, cameraViewMatrix,
+  positionWorld, normalGeometry, normalViewGeometry, faceDirection, time, texture, uniform,
   vec2, vec3, ivec2, float, int, mat3, abs, atan, clamp, dot, floor,
-  fract, inverseSqrt, length, max, min, mix, select, sign, sin, smoothstep, step,
+  fract, inverseSqrt, length, max, min, mix, output, select, sign, sin, smoothstep, step, varying, vec4,
 } from 'three/tsl'
 
 // Use the survey's east/north frame and the same grid origins as ground.js.
@@ -224,7 +229,7 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
     sediment.mul(-.095),tracked.mul(.13),closeUp.mul(micro.sub(lip.mul(.093)))),.345,.92))
 }
 
-function lawn({k,p,dx,dy,age,medium,grain,bank,margin,closeUp,sample,detail,color,slope,rough}) {
+function lawn({k,p,dx,dy,age,medium,grain,bank,verge,wood,beach,margin,closeUp,sample,detail,color,slope,rough}) {
   const scale = select(k.equal(8),.72,select(k.equal(7),.55,.44))
   const uv = p.mul(scale), alt = rotate(p).mul(.324).add(.317)
   const ax = rotate(dx).mul(.324), ay = rotate(dy).mul(.324)
@@ -234,9 +239,10 @@ function lawn({k,p,dx,dy,age,medium,grain,bank,margin,closeUp,sample,detail,colo
   const scan = detail(0,uv,dx.mul(scale),dy.mul(scale))
   const tint = select(k.equal(8),vec3(.15,.52,.47),vec3(.263,.56,.246)).toVar()
   If(k.equal(0).or(k.equal(3)),()=>{tint.assign(vec3(.39,.49,.27))})
-  If(k.equal(4).or(k.equal(2)),()=>{tint.assign(vec3(.195,.45,.20))})
+  If(k.equal(4).or(k.equal(2)),()=>{tint.assign(beach ? vec3(.33,.44,.17) : vec3(.195,.45,.20))})
+  if (beach) If(k.equal(5),()=>{tint.assign(vec3(.30,.50,.20))})
   const dry = smoothstep(.44,.82,age.add(grain.mul(.115)))
-  const moisture = mix(vec3(.74,.89,.91),vec3(1.64,1.06,1.24),dry)
+  const moisture = mix(beach ? vec3(.92,.96,.82) : vec3(.74,.89,.91),beach ? vec3(1.26,1.10,1.12) : vec3(1.64,1.06,1.24),dry)
   const blend = weight.mul(closeUp)
   const altScan = detail(0,alt,ax,ay)
   const gain = inverseSqrt(blend.mul(2,blend.oneMinus()).oneMinus())
@@ -246,7 +252,26 @@ function lawn({k,p,dx,dy,age,medium,grain,bank,margin,closeUp,sample,detail,colo
   tint.mulAssign(mix(vec3(1),vec3(1.27,.96,.92),thatch))
   const shade = closeUp.mul(.14,fade(.065,.2,blades.g)).oneMinus()
   color.assign(mix(blades.mul(tint,moisture,shade,grain.mul(.35).add(.82)),vec3(.071,.042,.019),bank.mul(.71)))
-  If(margin.greaterThan(0),()=>{
+  if (beach) {
+    // By the sea the grass dries out in patches of a few metres.
+    const tuft = shoreNoise(p.mul(2.3).add(13)).toVar(), straw = smoothstep(.42,.62,shoreNoise(p.mul(.19).add(31)).mul(.46).add(shoreNoise(p.mul(.61).add(7)).mul(.28),tuft.mul(.26)))
+    color.assign(mix(color,vec3(.172,.145,.068).mul(blades.g.mul(4.6).add(.45),grain.mul(.30).add(.70,tuft.mul(.32))),straw.mul(.62)))
+    // Between the logs and the path of the wide beach a quarter is sand, dark with soil.
+    const bald = smoothstep(1850,1950,p.x).mul(smoothstep(.54,.70,shoreNoise(p.mul(.8).add(3)).mul(.5).add(tuft.mul(.5),grain.sub(.5).mul(.10))))
+    color.assign(mix(color,varying(shorePlace(positionWorld.xz.mul(vec2(1,-1)))).mul(vec3(.68,.61,.50),grain.mul(.3).add(.72)),bald.mul(.74)))
+    // Grit that feet and wheels carry from the path into the grass.
+    const spill = smoothstep(.56,.70,verge.mul(.86).add(grain.sub(.5).mul(.42),medium.sub(.5).mul(.30))).toVar()
+    If(spill.greaterThan(0),()=>{
+      // It has the colour of the path at the edge; under closed crowns it is soil.
+      const rim = smoothstep(.42,.74,verge).toVar()
+      const loose = vec3(.86,.98,1.10).mul(age.mul(.5).add(.70)), path = vec3(1.06,1.28,1.64).mul(age.mul(.28).add(.88,bank.mul(-.23,rim.oneMinus())))
+      const grit = sample('gritColor',p.div(1.51),dx.div(1.51),dy.div(1.51)).rgb.mul(
+        mix(mix(loose,path,rim),vec3(.40,.31,.23).mul(age.mul(.5).add(.75)),wood))
+      color.assign(mix(color,grit,spill.mul(.88)))
+      slope.mulAssign(spill.mul(-.6).add(1))
+      rough.assign(mix(rough,.92,spill))
+    })
+  } else If(margin.greaterThan(0),()=>{
     const earth = sample('mulchColor',p.mul(.94),dx.mul(.94),dy.mul(.94)).rgb
     const bark = sample('mulchDetail',p.mul(.94),dx.mul(.94),dy.mul(.94)).rgb
     const grit = smoothstep(.085,.251,earth.r)
@@ -343,11 +368,14 @@ function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample
   })
 }
 
-function groundNode(source,hasMargin) {
-  const { textures, oakUniforms } = source.groundInputs
+function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
+  const { textures, oakUniforms, shore:beach } = source.groundInputs
   const maps = Object.fromEntries(Object.entries(textures).map(([id,t])=>[id,texture(t.value,vec2(0))]))
   const plot = oakUniforms?.oakPlot.value && texture(oakUniforms.oakPlot.value,ivec2(0))
   const rect = plot && uniform(oakUniforms.oakRect.value)
+  // The reliefs of the beach, and what the ground itself leaves of the sun.
+  const reliefs = beach && texture(beach.value,vec2(0))
+  const shade = beach && hasShade ? varying(attribute('shade','vec4').xy) : vec2(1,.5)
   const sample = (name,uv,dx,dy,layer) => {
     const tex = maps[name].sample(uv).grad(dx,dy)
     return layer == null ? tex : tex.depth(layer)
@@ -360,6 +388,8 @@ function groundNode(source,hasMargin) {
   mat.name = hasMargin ? 'Campus terrain' : 'Campus terrain base'
   const rough = property('float','surveyRoughness')
   const offset = property('vec3','surveyRelief')
+  // How much of the pixel is a sheet of water.
+  const sea = property('float','seaCover')
   mat.colorNode = Fn(()=>{
     const finish = attribute('finish','vec2')
     const k = int(finish.x.add(.5)), verge = finish.y.div(255)
@@ -380,22 +410,51 @@ function groundNode(source,hasMargin) {
     const bank = verge.mul(grain.mul(.68).add(.27))
     const color = vec3(0).toVar(), slope = vec2(0).toVar(), up = float(0).toVar()
     rough.assign(.88)
-    const surface = { k,p,dx,dy,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,
+    sea.assign(0)
+    const water = {p,dx,dy,pixel,coarse,medium,grain,age,t:time}
+    // Height of the ground or of the sea bed. The sheet itself lies at 0.
+    const zones = beach && attribute('shore','vec4')
+    const height = beach && select(k.equal(19),zones.x.mul(-DEPTH),positionWorld.y).toVar()
+    const hx = height && height.dFdx().toVar(), hy = height && height.dFdy().toVar()
+    const surface = { k,p,dx,dy,g,gx,gy,coarse,medium,age,grain,bank,verge,wood:beach && zones.x,beach,margin,pixel,closeUp,
       toEye,eyeLift,sample,detail,color,slope,rough,maps }
-    If(k.equal(1).or(k.equal(6)),()=>{
+    // The slope of the smooth normals, on the sea that of its bed: the faces break at every edge.
+    const rise = beach && varying(vec2(normalGeometry.x.negate(),normalGeometry.z).div(max(normalGeometry.y,.2)))
+    const way = beach && shoreWay(water,height,rise)
+    // Three.js can only start a chain with If. Keep the beach as its first link.
+    const chain = beach ? If(k.equal(9).or(k.equal(19)),()=>{
+      const land = select(k.equal(9),1,0).toVar(), relief = (layer,uv,ux,uy)=>reliefs.sample(uv).depth(layer).grad(ux,uy)
+      shoreFinish({noise:shoreNoise,gusts:noise,hash,detail,sample,relief},water,
+        {h:height,dh:vec2(hx,hy),slope:rise,way,zones:zones.yzw,forest:zones.x.mul(land).toVar(),trail:verge.mul(land.mul(2).sub(1)).toVar(),
+          cavity:shade.y,place:varying(shorePlace(positionWorld.xz.mul(vec2(1,-1)))),view:vec3(toEye,eyeLift)},
+        {color,rough,slope,water:sea,foam:float(0).toVar()})
+    }) : null
+    // The strip has lawn, gravel and asphalt besides the beach: a shorter shader.
+    let kinds = chain
+    const when = (test,run)=>{ kinds = kinds ? kinds.ElseIf(test,run) : If(test,run) }
+    if (!beach) when(k.equal(1).or(k.equal(6)),()=>{
       const uv = p.div(2.13), ax = dx.div(2.13), ay = dy.div(2.13)
       const chip = sample('mulchDetail',uv,ax,ay)
       color.assign(sample('mulchColor',uv,ax,ay).rgb.mul(vec3(.49,.65,.63),age.mul(.48).add(.68,bank.mul(-.18))))
       slope.assign(slopeOf(chip).mul(.76))
       rough.assign(min(.95,chip.z))
-    }).ElseIf(k.lessThanEqual(8),()=>{
+    })
+    when(k.lessThanEqual(8),()=>{
       lawn(surface)
       if (plot) oakSoil(surface,plot,rect)
-    }).ElseIf(k.equal(12).or(k.equal(16)).or(k.equal(17)),()=>{
+    })
+    if (!beach) when(k.equal(12).or(k.equal(16)).or(k.equal(17)),()=>{
       pave(surface)
-    }).ElseIf(k.equal(11).or(k.greaterThanEqual(13).and(k.lessThanEqual(15))).or(k.greaterThanEqual(21)),()=>{
+    })
+    if (shoreOn && !beach) when(k.equal(19),()=>{
+      sea.assign(1)
+      const open = seaSurface({gusts:noise,detail},water,seaSilt(p),toEye.div(max(eyeLift,.05)),float(1))
+      color.assign(open.body); slope.assign(open.tilt); rough.assign(open.rough)
+    })
+    when(k.equal(11).or(k.greaterThanEqual(13).and(k.lessThanEqual(15))).or(k.greaterThanEqual(21)),()=>{
       road(surface)
-    }).ElseIf(k.equal(20).and(margin.greaterThan(.99)),()=>{
+    })
+    if (!beach) when(k.equal(20).and(margin.greaterThan(.99)),()=>{
       const east = abs(dx.x).add(abs(dy.x)).greaterThan(abs(dx.y).add(abs(dy.y)))
       const uv = vec2(select(east,p.x,p.y),positionWorld.y).mul(.68)
       const sx = vec2(select(east,dx.x,dx.y),xGrad.z).mul(.68)
@@ -404,9 +463,10 @@ function groundNode(source,hasMargin) {
       color.assign(sample('gritColor',uv,sx,sy).rgb.mul(mix(vec3(1.16,1.11,1.08),vec3(.53,.44,.29),lower),medium.mul(.32).add(.82)))
       rough.assign(lower.mul(.17).add(.72))
       up.assign(fade(0,.52,verge).mul(2.18).add(.29))
-    }).ElseIf(k.equal(18).or(k.equal(19)),()=>{
-      const sea=k.equal(19), scale=select(sea,.68,2.1)
-      const q=g.mul(scale), t=time.mul(select(sea,1,.78))
+    })
+    if (!beach) when(shoreOn ? k.equal(18) : k.equal(18).or(k.equal(19)),()=>{
+      const open=k.equal(19), scale=shoreOn ? 2.1 : select(open,.68,2.1), either=(a,b)=>shoreOn ? b : select(open,a,b)
+      const q=g.mul(scale), t=time.mul(either(1,.78))
       const phase=vec2(dot(q,vec2(2.18,1.06)),dot(q,vec2(3.14,-2.81)))
         .sub(t.mul(vec2(3.93,5.23))).add(vec2(coarse,medium).mul(2.5))
       const footprint=pixel.mul(scale)
@@ -416,14 +476,15 @@ function groundNode(source,hasMargin) {
       const b=detail(2,rotate(q).mul(.61).add(vec2(.023,-.142).mul(t)),
         rotate(gx).mul(scale,.61),rotate(gy).mul(scale,.61)).xy
       const small=fade(.016,.15,footprint)
-      const chop=a.sub(.5).add(unRotate(b.sub(.5)).mul(.61)).mul(small,select(sea,.165,.098))
-      slope.assign(unGarden(swell.mul(select(sea,.043,.017)).add(chop)))
-      color.assign(mix(select(sea,vec3(.009,.046,.072),vec3(.012,.057,.056)),
-        select(sea,vec3(.025,.103,.12),vec3(.052,.118,.084)),age.mul(.52).add(.19)))
-      rough.assign(select(sea,.147,.105).add(small.oneMinus().mul(.082)))
-    }).Else(()=>{
+      const chop=a.sub(.5).add(unRotate(b.sub(.5)).mul(.61)).mul(small,either(.165,.098))
+      slope.assign(unGarden(swell.mul(either(.043,.017)).add(chop)))
+      color.assign(mix(either(vec3(.009,.046,.072),vec3(.012,.057,.056)),either(vec3(.025,.103,.12),vec3(.052,.118,.084)),age.mul(.52).add(.19)))
+      rough.assign(small.oneMinus().mul(.082).add(either(.147,.105)))
+    })
+    kinds.Else(()=>{
       const uv = p.div(1.51), ax = dx.div(1.51), ay = dy.div(1.51)
-      const tint = select(k.equal(9),vec3(1.82,1.84,1.66),vec3(.84,.78,.66))
+      // Along the beaches a pale grey gravel lies on the paths.
+      const tint = beach ? vec3(1.06,1.28,1.64) : select(k.equal(9),vec3(1.82,1.84,1.66),vec3(.84,.78,.66))
       color.assign(sample('gritColor',uv,ax,ay).rgb.mul(tint,age.mul(.28).add(.88,bank.mul(-.23)),select(k.equal(20),.48,1)))
       slope.assign(slopeOf(detail(2,uv,ax,ay)).mul(.63))
     })
@@ -431,7 +492,38 @@ function groundNode(source,hasMargin) {
     return color
   })()
   mat.roughnessNode = rough
-  mat.normalNode = normalViewGeometry.mul(faceDirection).add(mat3(cameraViewMatrix).mul(offset)).normalize()
+  if (source.groundInputs.far) {
+    // Not vertexNode: the fog would then read its distance from the moved depth.
+    mat.setupVertex = builder => {
+      const clip = MeshStandardNodeMaterial.prototype.setupVertex.call(mat,builder)
+      return vec4(clip.xy,clip.w,clip.w)
+    }
+    mat.depthWrite = false
+  }
+  // The sea is a level sheet. Ignore the shading of the bed under it.
+  const sheet = mat3(cameraViewMatrix).mul(vec3(0,1,0))
+  mat.normalNode = (shoreOn ? mix(normalViewGeometry.mul(faceDirection),sheet,sea) : normalViewGeometry.mul(faceDirection)).add(mat3(cameraViewMatrix).mul(offset)).normalize()
+  // Water mirrors 2 % head on, not 4 %, and as bright a sky as the one above.
+  if (shoreOn) mat.setupLightingModel = () => new (class extends PhysicalLightingModel {
+    // Cliffs and gullies keep the sun off themselves: traced for every vertex.
+    direct(input,builder) {
+      super.direct(beach && hasShade ? {...input,lightColor:input.lightColor.mul(shade.x)} : input,builder)
+    }
+    indirect(builder) {
+      super.indirect(builder)
+      const light = builder.context.reflectedLight
+      light.directSpecular.mulAssign(sea.mul(-.45).add(1))
+      light.indirectSpecular.mulAssign(sea.mul(+SEA_MIRROR,smoothstep(.06,.15,materialEnvIntensity)).add(1))
+    }
+  })()
+  if (shoreOn) mat.setupFog = function(builder,plain) {
+    const fogged = MeshStandardNodeMaterial.prototype.setupFog.call(this,builder,plain)
+    if (fogged===plain) return plain
+    // The sea has its own air: it goes on where the fog of the land ends.
+    const far = length(cameraPosition.sub(positionWorld)), [from,to] = SEA_FOG.split(',').map(Number)
+    const open = mix(output.rgb,uniform(seaHaze),exp(far.mul(-SEA_AIR)).mul(-SEA_CLEAR).add(1).mul(smoothstep(from,to,far)))
+    return vec4(mix(fogged.rgb,open,sea),plain.a)
+  }
   return mat
 }
 
@@ -440,7 +532,7 @@ export function gpuGround() {
   return function convert(mesh, material) {
     const attrs = mesh.geometry?.attributes
     if (attrs?.finish?.itemSize !== 2 || !material?.groundInputs) return null
-    if (!cache.has(material)) cache.set(material,groundNode(material,!!attrs.grassMargin))
+    if (!cache.has(material)) cache.set(material,groundNode(material,attrs))
     return cache.get(material)
   }
 }
