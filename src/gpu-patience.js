@@ -4,13 +4,12 @@
 // these meshes out of the picture until all of them are ready.
 //
 // `trial` does the same for the filters that a function draws, and tells when all
-// of them could be drawn. The function's own picture has gaps. The campus waits
-// only in `target`, which is not in the visitor's picture of that frame.
+// of them could be drawn. The function's own picture has gaps.
 export function patientPipelines(backend,scene,camera,ready) {
   const make=backend.createRenderPipeline, jobs=new Set()
-  let tried=null, own=null
+  let tried=null
   backend.createRenderPipeline=function(object,promises) {
-    if (tried && !promises && (object.scene!==scene || own && object.context.renderTarget===own)) {
+    if (tried && !promises && object.scene!==scene) {
       const parts=[], made=this.get(object.pipeline)
       make.call(this,object,parts)
       made.error=true
@@ -35,10 +34,9 @@ export function patientPipelines(backend,scene,camera,ready) {
   }
   return {
     settled:()=>Promise.all(jobs),
-    trial(draw,target) {
+    trial(draw) {
       const parts=tried=[]
-      own=target
-      try {draw()} finally {tried=own=null}
+      try {draw()} finally {tried=null}
       return Promise.all(parts)
     },
   }

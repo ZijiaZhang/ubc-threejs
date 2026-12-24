@@ -85,7 +85,8 @@ function pairedScans(a,b) {
 }
 
 // Coordinates stay in metres across the separate wings of a building.
-// The fourth byte selects glass, metal, roof, masonry, timber or granite.
+// The fourth byte selects glass, metal, roof, masonry, timber, granite or, in
+// 12 and 13, single stones with a rough or a dressed face.
 async function facade(renderer, reflection) {
   const [base, normal, means, wear] = await Promise.all([
     scans('base', renderer), scans('normal', renderer), json(finishes + 'scans.json'), paverWear(renderer)
@@ -261,9 +262,15 @@ async function facade(renderer, reflection) {
         metalnessFactor = .54;
         roughnessFactor = .315;
       } else {
-        int layer = kind==4 ? 1 : (kind==5 ? 2 : (kind==6 ? 3 : 0));
+        bool block = kind==12 || kind==13;
+        int layer = kind==4 || block ? 1 : (kind==5 ? 2 : (kind==6 ? 3 : 0));
         vec2 uv = st / (layer==1 ? 3.55 : layer==2 ? 1.8 : layer==3 ? 2.65 : 4.);
         if(kind==7) uv = st/.91;
+        // A stone that is modelled has its own joints. It takes the one large
+        // face of the masonry scan, folded back at its edges.
+        vec2 fold = mod(uv/vec2(.28,.13),2.);
+        vec2 turn = block ? vec2(fold.x<1. ? 1. : -1.,fold.y<1. ? 1. : -1.) : vec2(1.);
+        if(block) uv = vec2(.385,.488)+vec2(.28,.13)*(1.-abs(1.-fold));
         float proximity = 1.-smoothstep(90.,290.,distanceM);
         vec3 tint = vec3(1.);
         vec3 detail = vec3(.5,.5,.81);
@@ -273,7 +280,9 @@ async function facade(renderer, reflection) {
           tint = texture2D(albedoScans[${i}],uv).rgb/averages[${i}];
           detail = ${i%2 ? `texture(pairedScans,vec3(uv,${i>>1}.))` : `texture2D(detailScans[${i>>1}],uv)`}.rgb;
         }`).join('')}
-        float amount = layer==0 ? .41 : layer==1 ? .81 : .66;
+        detail.rg = .5+(detail.rg-.5)*turn;
+        if(block) tint *= vec3(.994,.983,.975);
+        float amount = layer==0 ? .41 : kind==13 ? .4 : layer==1 ? .81 : .66;
         // Close raking light picks up pores below the scale of the main scan.
         if(distanceM<26. && kind!=3) {
           float fine = 1.-smoothstep(8.,26.,distanceM);
@@ -728,7 +737,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     }
   }
   async function fullBuffer(row,priority) {
-    const version=row.code==='BETY'?'?v=beaty':['IBLC','CLCK'].includes(row.code)?'?v=barber':'';
+    const version={BETY:'?v=beaty',IBLC:'?v=stone',CLCK:'?v=barber'}[row.code] ?? '';
     const [buffer,marks]=await Promise.all([
       unpackMesh(structures+row.uid+'.bin'+version,priority),
       roomCodes[row.code]===row.uid && !row.room

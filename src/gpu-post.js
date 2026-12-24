@@ -12,11 +12,12 @@ import { eyes } from './eyes.js'
 // Share the scene depth between the effects. Only temporal AA needs a
 // velocity attachment; avoid both history and MRT on the direct path.
 //
-// A chain is the scene's pass with the effects and the filter behind it. During
-// a walk a new one is made ready beside the one in use, which stays in the
-// picture until then. `aside` starts a compilation of the scene and `trial`
-// draws once while the browser makes the missing pipelines (WebGPU only).
-export function gpuPost(renderer,scene,camera,sun,{aside,trial,changed}) {
+// A chain is the scene's pass with the effects and the filter behind it. When an
+// effect is switched during a walk, the new one is made ready beside the one in
+// use, which stays in the picture until then. `trial` draws it once while the
+// browser makes the missing pipelines (WebGPU only). Another filter can need the
+// shaders of the whole scene. It comes behind the loading screen.
+export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
   const current=uniform(new Matrix4()), prior=uniform(new Matrix4())
   // Instanced trees already use most of the 16 vertex attributes. The
   // campus is fixed in world space, so reproject the final vertex with
@@ -102,23 +103,11 @@ export function gpuPost(renderer,scene,camera,sun,{aside,trial,changed}) {
   }
   async function prepare(chain) {
     try {
-      if (chain.view!==shown.view) {
-        chain.job=aside(()=>{
-          if (!chain.view) return
-          chain.view.setSize(1,1)
-          renderer.setRenderTarget(chain.view.renderTarget)
-          renderer.setMRT(chain.view.getMRT())
-        })
-        await chain.job
-      }
+      if (trial) await new Promise(resolve=>{chain.audition=resolve})
       if (chain!==next) return
-      if (trial) {
-        await new Promise(resolve=>{chain.audition=resolve})
-        if (chain!==next) return
-      }
     } catch (error) {
       if (chain!==next) return
-      console.warn('Preparing the picture filter',error)
+      console.warn('Preparing the effects',error)
     }
     swap()
     changed()
@@ -154,11 +143,8 @@ export function gpuPost(renderer,scene,camera,sun,{aside,trial,changed}) {
     async compile() {
       // Behind the loading screen nothing has to wait for a frame.
       if (next) {
-        await next.job?.catch(()=>{})
-        if (next) {
-          swap()
-          changed()
-        }
+        swap()
+        changed()
       }
       return shown.view ? shown.view.compileAsync(renderer) : renderer.compileAsync(scene,camera)
     },
@@ -175,8 +161,7 @@ export function gpuPost(renderer,scene,camera,sun,{aside,trial,changed}) {
       if (audition) {
         // The chain in use draws over it before anyone sees this picture.
         next.audition=null
-        // What came to the campus since the compilation is made here.
-        trial(()=>render(next),next.view!==shown.view && next.view?.renderTarget).then(audition)
+        trial(()=>render(next)).then(audition)
       }
       render(shown)
     }

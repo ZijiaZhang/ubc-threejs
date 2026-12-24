@@ -1,10 +1,10 @@
 import * as T from 'three';
 import { mobile, retryAt } from './device.js';
 import { makeRenderer, daylight } from './light.js';
-import { gpuMode } from './gpu-mode.js';
+import { engine, gpuMode } from './gpu-mode.js';
 import { levels, setLod } from './lod.js';
 import { startLoad, loadStage, loadGroup, stopLoad } from './loading.js';
-import { savePreferences } from './display.js';
+import { displayMode, savePreferences } from './display.js';
 import { features, needsFeatureReload, saveFeatures, saveReflection } from './features.js';
 import { createBeaty } from './beaty.js';
 import { createRooms } from './rooms.js';
@@ -64,7 +64,7 @@ async function setup(options,openMenu) {
     get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
   };
   setLod(state);
-  const setQuality=walking=>light.quality(state.high,state.distant,state.aa,state.scale,state.shadow,state.pixels,walking);
+  const setQuality=()=>light.quality(state.high,state.distant,state.aa,state.scale,state.shadow,state.pixels);
   setQuality();
   light.bake(state.baked);
   debug=monitor(renderer,readMemory,state,camera,light.display);
@@ -129,12 +129,22 @@ async function setup(options,openMenu) {
   const map = atlas(data,view,walls,go);
   const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
     display:light.display,changeDisplay,changeEffects:()=>light.configurePost(true),menu:pause});
-  // Returns a promise where the new picture still has to be prepared.
-  function changeDisplay(values) {
+  async function changeDisplay(values) {
     const same=values.shadow===state.shadow;
     Object.assign(state,values);
     scanDirty=true;
-    return same ? light.graphics(state.aa,state.scale,state.pixels,true) : setQuality(true);
+    // Another filter can need new shaders for the whole scene. A walk that went
+    // on meanwhile stuttered for many seconds on a phone.
+    const wait=comparison && displayMode(state.aa,true)!==light.display().aa;
+    if (wait) show('Anti-aliasing','graphics');
+    // Windows takes the graphics device from a WebGL 2 page that makes them at once.
+    if (wait && engine==='webgl2') return comparison.reloadView(state,view);
+    try {
+      if (wait) await pending;
+      if (same) light.graphics(state.aa,state.scale,state.pixels);
+      else setQuality();
+      if (wait) await reveal();
+    } catch(error) { fail(error); }
   }
   let resizeTimer;
   function resize() {

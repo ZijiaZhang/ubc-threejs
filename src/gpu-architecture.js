@@ -171,13 +171,20 @@ function campus(source,u,site,edges,reflections) {
     // that, and a shader built just then would exceed 16 textures.
     const shared=scans=>scans && texture(scans.value,vec2(0)).onRenderUpdate(()=>scans.value)
     const relief=shared(u.pairedScans), albedo=shared(u.pairedColors)
+    // A stone that is modelled has its own joints. It takes the one large face
+    // of the masonry scan, folded back at its edges.
+    const block=is(kind,12).add(is(kind,13)), size=vec2(.28,.13), fold=st.div(3.55).div(size).mod(2).toVar()
+    const face=vec2(.385,.488).add(size.mul(fold.sub(1).abs().oneMinus())), turn=mix(vec2(1),step(fold,vec2(1)).mul(2).sub(1),block)
     for (const [id,layer,scale] of [[4,1,3.55],[6,3,2.65]]) {
-      const mask=is(kind,id), coord=st.div(scale)
+      const mask=layer===1 ? is(kind,id).add(block) : is(kind,id), coord=layer===1 ? mix(st.div(scale),face,block) : st.div(scale)
       const mean=u.averages.value[layer]
       tint=mix(tint,albedo.sample(coord).depth(layer>>1).rgb.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4),mask)
       if (relief) texel=mix(texel,relief.sample(coord).depth(layer>>1).rgb,mask)
       strength=mix(strength,layer===1 ? .81 : .66,mask)
     }
+    tint=tint.mul(mix(vec3(1),vec3(.994,.983,.975),block))
+    texel=vec3(texel.xy.sub(.5).mul(turn).add(.5),texel.z)
+    strength=mix(strength,.4,is(kind,13))
   }
   const surface=glass.add(metal).add(water).add(jet).add(paver).oneMinus()
   const fade=smoothstep(site?32:90,site?134:290,distance).oneMinus()

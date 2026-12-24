@@ -33,6 +33,14 @@ _OVERRIDES = {
     'clck | rain-washed concrete': (.587, .569, .525, 0),
     'garden | dial': (.821, .809, .749, 0),
     'context | roof': (.492, .492, .476, 3),
+    # Single granite stones. By their names two of them were metal and the
+    # others smooth concrete.
+    'iblc west | quartz grey': (0.625, 0.609, 0.579, 12),
+    'iblc west | silver': (0.664, 0.647, 0.615, 12),
+    'iblc west | warm grey': (0.645, 0.624, 0.582, 12),
+    'iblc west | iron rich': (0.469, 0.434, 0.385, 12),
+    'iblc west | weathered': (0.568, 0.559, 0.524, 12),
+    'iblc west | cut edge': (0.694, 0.677, 0.644, 13),
 }
 
 

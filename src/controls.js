@@ -115,7 +115,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   const inputs={aa:$('antialias'),scale:$('resolution'),pixels:$('pixels'),shadow:$('shadow-size')};
   const showDisplay=displayInputs(inputs,$('render-size'),values=>{
     if (!state.busy) {
-      changeDisplay(values)?.then(syncDisplay);
+      changeDisplay(values).then(syncDisplay);
       savePreferences(state);
     }
     syncDisplay();
