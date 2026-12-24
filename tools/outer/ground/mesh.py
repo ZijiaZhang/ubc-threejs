@@ -80,6 +80,27 @@ def normals(p,y,t):
     v=np.stack([p[:,0],y,p[:,1]],1); a,b,c=v[t[:,0]],v[t[:,1]],v[t[:,2]]; f=np.cross(b-a,c-a); f[f[:,1]<0]*=-1; n=np.zeros_like(v)
     for k in range(3): np.add.at(n,t[:,k],f)
     L=np.linalg.norm(n,axis=1,keepdims=True); return v,np.where(L>1e-9,n/np.maximum(L,1e-9),[0,1,0])
+def hems(o):
+    """the edge of a piece of road that ends above the next piece hangs down to it, or the grass below shows through the slit"""
+    from embreex.rtcore_scene import EmbreeScene
+    from embreex.mesh_construction import TriangleMesh
+    base=np.cumsum([0]+[len(v) for v in o.v]); P=[[v,n,q,f,w,t-b,k] for v,n,q,f,w,t,k,b in zip(o.v,o.n,o.q,o.f,o.w,o.t,o.walk,base)]; more=0; deep=[]
+    for i,(v,n,q,f,w,t,k) in enumerate(P):
+        rest=[(p[0],p[5]) for j,p in enumerate(P) if j!=i]
+        if not rest: continue
+        at=np.cumsum([0]+[len(a) for a,_ in rest]); s=EmbreeScene(); TriangleMesh(s,np.concatenate([a for a,_ in rest]).astype('f4'),np.concatenate([b+c for (_,b),c in zip(rest,at)]).astype('i4'))
+        e=np.concatenate([t[:,[0,1,2]],t[:,[1,2,0]],t[:,[2,0,1]]]); key=np.sort(e[:,:2],1); u,first,count=np.unique(key,axis=0,return_index=True,return_counts=True); e=e[first[count==1]]
+        a,b,c=v[e[:,0]],v[e[:,1]],v[e[:,2]]; d=(b-a)[:,[0,2]]; L=np.hypot(*d.T); ok=L>.02; e,a,b,c,d,L=e[ok],a[ok],b[ok],c[ok],d[ok],L[ok]; out=np.stack([-d[:,1],d[:,0]],1)/L[:,None]; out*=np.where(np.einsum('ij,ij->i',out,(c-a)[:,[0,2]])>0,-1,1)[:,None]
+        drop=np.zeros(len(e))
+        for r in(.05,.275,.5,.725,.95):
+            p=a+(b-a)*r; g=p[:,[0,2]]+out*.035; h=300-s.run(np.stack([g[:,0],np.full(len(g),300.),g[:,1]],1).astype('f4'),np.tile(np.float32([[0,-1,0]]),(len(g),1)),query='DISTANCE').astype(float); gap=p[:,1]-h; drop=np.maximum(drop,np.where((h>-1e3)&(gap<1.),gap,0))
+        m=drop>.012
+        if not m.any(): continue
+        e=e[m]; drop=drop[m]+.03; j=len(v)+2*np.arange(len(e)); low=np.stack([e[:,0],e[:,1]],1).ravel(); foot=v[low].copy(); foot[:,1]-=np.repeat(drop,2)
+        P[i]=[np.concatenate([v,foot])]+[np.concatenate([x,x[low]]) for x in(n,q,f,w)]+[np.concatenate([t,np.stack([e[:,1],e[:,0],j],1),np.stack([e[:,1],j,j+1],1)]),np.concatenate([k,k[low]])]; more+=2*len(e); deep.append(drop.max()-.03)
+    new=Out()
+    for v,n,q,f,w,t,k in P: new.add(v,n,int(f[0,0]),f[:,1]/255,w,t,tuple((q/255).T))
+    log('hems',more,'faces, deepest %.3f m'%max(deep+[0])); return new
 def curbline(plan):
     "curb pieces with the road on their left (seen from above, z south)"
     pave=shapely.prepare; g=unary_union([plan['carriage']]+[d['apron'] for d in plan['drives']]).buffer(.006); shapely.prepare(g); out=[]
@@ -141,7 +162,7 @@ def build(plan,F,near=True,area=None):
         surface(parts,bands(l,step*1.34*(1.7 if name in VILLAGE else 1.),S['h']+4) if near else fitted(l,F,step*1.6*(1.7 if name in VILLAGE else 1.),S['h']+4,S['h']),30,F.road,.008,lambda p,l=l: np.stack(l.near(p[:,0],p[:,1]),1),road_edge if near else None,0.,curbed if name in VILLAGE else age)
     old=.9; rest=clip(plan['mine'].difference(done.buffer(-.03)).difference(l_band(F.L[MALL],1.1)))
     def nearest(p): k,q,of,_,_=F.streets(p[:,0],p[:,1]); return np.stack([q,of],1)
-    surface([rest],grid(rest,step if near else 5.5) if not rest.is_empty else [],30,F.road,.008,nearest,(lambda p: 1-ease(.03,.5,shapely.distance(curbset,shapely.points(p)))) if near else None,0.,age); log('road',o.count)
+    surface([rest],grid(rest,step if near else 5.5) if not rest.is_empty else [],30,F.road,.008,nearest,(lambda p: 1-ease(.03,.5,shapely.distance(curbset,shapely.points(p)))) if near else None,0.,age); o=hems(o); log('road',o.count)
     # ---- curbs
     for j,c in enumerate(curbs):
         if not ok(LineString(c)): continue
