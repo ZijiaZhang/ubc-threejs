@@ -5,7 +5,8 @@ import { resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
-import { fields, restoreMeshes, restoreRows } from '../src/plant-codec.js'
+import { restoreMeshes, restoreRows } from '../src/plant-codec.js'
+import { packMeshes } from './plant-meshes.mjs'
 
 const source = resolve(process.argv[2] || 'public/trees')
 const dest = resolve('public/trees/cells')
@@ -13,6 +14,7 @@ mkdirSync(dest, {recursive:true})
 const manifest = JSON.parse(readFileSync(join(source, 'canopy.json')))
 const input = readFileSync(join(source, 'canopy.bin'))
 const src = gunzipSync(input)
+const data = src.buffer.slice(src.byteOffset,src.byteOffset+src.length)
 const {models, species, roots, axes, count, trees} = manifest
 assert.equal(src.length, axes + count * 18)
 const check = new ArrayBuffer(src.length)
@@ -24,28 +26,6 @@ function store(name, buffer) {
   return gunzipSync(compressed)
 }
 
-function meshData(group) {
-  const parts = []
-  for (const [offset, n, components, Type, delta] of fields(group)) {
-    const values = new Type(src.buffer, src.byteOffset + offset, n * components)
-    const width = Type.BYTES_PER_ELEMENT
-    const shift = 32 - 8 * width
-    const encoded = Buffer.alloc(values.byteLength)
-    for (let c = 0; c < components; c++) {
-      let prev = 0
-      for (let i = 0; i < n; i++) {
-        const v = values[i * components + c]
-        const diff = ((v - prev) << shift) >> shift
-        const z = delta ? (diff << 1) ^ (diff >> 31) : v
-        prev = v
-        for (let b = 0; b < width; b++) encoded[(c*width+b)*n+i] = z >>> (8*b)
-      }
-    }
-    parts.push(encoded)
-  }
-  return Buffer.concat(parts)
-}
-
 // Keep variants sharing a texture in the same request. Do not force the
 // garden's stones or understory into views in outlying forest or farmland.
 const groups = new Map()
@@ -55,7 +35,7 @@ for (const model of models) {
   if (!groups.has(model.pack)) groups.set(model.pack, [])
   groups.get(model.pack).push(model)
 }
-for (const [name, group] of groups) restoreMeshes(check, group, store(name, meshData(group)))
+for (const [name, group] of groups) restoreMeshes(check, group, store(name, packMeshes(data, group)))
 console.log('Model packs', groups.size, bytes, 'bytes')
 
 // The published sapling and mature fir share bark. Verify the images match

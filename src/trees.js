@@ -251,11 +251,11 @@ function fadeAtDistance(material, range, span = 0) {
 // All tiers share their vertex buffers. Trees keep their entire crown and
 // simplify only the wood. The broadleaf shrubs have disconnected, untextured
 // leaves so a spatial simplification retains more of their silhouette.
-function simplerGeometry(source, kind, textured) {
+function simplerGeometry(source, kind, textured, full = source.index.count) {
   const index = source.index.array
   const positions = source.attributes.position.array
   const ratio = kind === 'tree' ? 0.17 : kind === 'stone' ? 0.045 : 0.09
-  const target = 3 * Math.floor(index.length / 3 * ratio)
+  const target = 3 * Math.floor(full / 3 * ratio)
   const [simplified] = kind === 'shrub' && !textured
     ? MeshoptSimplifier.simplifySloppy(index, positions, 3, null, target, 0.08)
     : MeshoptSimplifier.simplify(index, positions, 3, target, kind === 'tree' ? 0.005 : 0.05,
@@ -282,7 +282,7 @@ const plantPath = './trees/cells/'
 export async function createTrees(scene, renderer, camera) {
   const textures = new Map()
   const [manifest, trunksData, mall, reseat] = await Promise.all([
-    json(plantPath+'index.json'), unpack(plantPath+'trunks.bin'),
+    json(plantPath+'index.json?v=lean'), unpack(plantPath+'trunks.bin'),
     createMallOaks(scene, renderer, camera), oldPlants(), MeshoptSimplifier.ready,
   ])
   const { models, trees, count } = manifest
@@ -293,7 +293,7 @@ export async function createTrees(scene, renderer, camera) {
   const data = compact ? null : new ArrayBuffer(manifest.axes + count * 18)
   const pendingSurfaces = new Map()
   async function loadPack(pack) {
-    const input = await unpack(plantPath + pack + '.bin')
+    const input = await unpack(plantPath + pack + '.bin?v=lean')
     const members = models.filter(m => m.pack === pack)
     if (!compact) return restoreMeshes(data, members, input)
     // A pack can contain species not yet visible. Give each surface its own
@@ -367,14 +367,16 @@ export async function createTrees(scene, renderer, camera) {
       const material = closeMaterial(s, model, textures, clock)
       if (model.kind === 'herb') fadeAtDistance(material, herbFade)
       const mesh = batch(group, model, g, material, limit, false)
-      model.cost += s.count / 3
+      // Trees with leaner bark switch where the full models did.
+      const full = s.full ?? s.count
+      model.cost += full / 3
       if (split && model.kind === 'tree' && s.cut) {
         model.leaves.push(mesh)
-        model.midCost += s.count / 3
+        model.midCost += full / 3
       } else {
         model.near.push(mesh)
         if (split) {
-          const simple = simplerGeometry(g, model.kind, !!s.map)
+          const simple = simplerGeometry(g, model.kind, !!s.map, full)
           const mid = batch(group, model, simple, material, limit, false)
           mid.name += ' • mid'
           model.mid.push(mid)

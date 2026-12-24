@@ -196,7 +196,7 @@ export async function createMallOaks(scene,renderer,camera) {
   // transmission, without the vein map or close-range anchor corrections.
   const detailed=features.plants
   const [sites,info,data,anchorData,bark,relief,foliage,detail,crown]=await Promise.all([
-    json('./trees/mall.json'),json(source+'oak.json'),unpackOak(),
+    json('./trees/mall.json'),json(source+'oak.json?v=lean'),unpackOak(),
     detailed ? unpack(source+'anchors.bin') : null,
     scan(source+'bark.webp'),detailed ? scan(source+'relief.webp') : null,
     texture(source+'leaf.webp'),detailed ? texture(source+'leaf-detail.webp') : null,

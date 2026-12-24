@@ -1,19 +1,12 @@
 // node tools/pack-oak.mjs [path/to/original/red-oak/oak.bin]
 import assert from 'node:assert/strict'
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
+import {pathToFileURL} from 'node:url'
 import {gzipSync, gunzipSync} from 'node:zlib'
-import {leafCorner, oakParts, restoreOak} from '../src/oak-codec.js'
 
-const root = new URL('../public/trees/red-oak/', import.meta.url)
-const source = readFileSync(process.argv[2] || new URL('oak.bin',root))
-const raw = gunzipSync(source)
-const data = raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength)
-const {branches, foliage} = JSON.parse(readFileSync(new URL('oak.json',root)))
-const meta = {bytes:raw.length, branches, foliage}
-// Match the original exporter. The residuals below make these predictors
-// lossless even where rounding the two meshes gave different coordinates.
-foliage[1].scale = 1.76
-foliage[2].scale = 3.16
+globalThis.matchMedia??=()=>({matches:false})
+globalThis.location??={search:'',href:'http://localhost/'}
+const {leafCorner, oakParts, restoreOak} = await import('../src/oak-codec.js')
 
 function planes(values, stride, delta) {
   const n = values.length/stride
@@ -32,7 +25,7 @@ function planes(values, stride, delta) {
   return out
 }
 
-function views(s) {
+function views(data, s) {
   const Index = s.n<65536 ? Uint16Array : Uint32Array
   return {
     p:new Int16Array(data,s.p,s.n*3),
@@ -45,8 +38,8 @@ function views(s) {
 
 // All coarser tiers are ordered subsets of the same surveyed mesh. Share
 // one membership mask per branch vertex or per four-corner leaf.
-function encode(levels, step) {
-  const base = views(levels[0])
+function encode(data, levels, step) {
+  const base = views(data,levels[0])
   const mask = Buffer.alloc(levels[0].n/step)
   const parts = [
     planes(base.p,3,true), base.norm, planes(base.uv,2,false), base.rgb,
@@ -54,7 +47,7 @@ function encode(levels, step) {
   ]
   for (let level=1; level<levels.length; level++) {
     const s = levels[level]
-    const mesh = views(s)
+    const mesh = views(data,s)
     const errors = s.scale && Buffer.alloc(mesh.p.length)
     let at=0
     for (let i=0; i<mask.length && at<s.n; i++) {
@@ -80,19 +73,36 @@ function encode(levels, step) {
   return parts
 }
 
-const [position,normal,uv,...rest] = encode(branches,1)
-const header = Buffer.from(JSON.stringify(meta)+'\n')
-const chunks = [[header,position],[normal,uv],rest,encode(foliage,4)]
-const packed = chunks.map(group=>gzipSync(Buffer.concat(group),{level:9}))
-assert.equal(packed.length,oakParts.length)
-// Decode the actual gzip streams with the browser implementation before
-// publishing any bytes. This also checks padding and all triangle order.
-const decoded = restoreOak(packed.map(chunk=>gunzipSync(chunk)))
-assert(Buffer.from(decoded).equals(raw),'Oak bytes changed in transit')
-const dir = new URL('model/',root)
-mkdirSync(dir,{recursive:true})
-for (const [i,chunk] of packed.entries()) {
-  writeFileSync(new URL(oakParts[i]+'.bin',dir),chunk)
-  console.log(oakParts[i],chunk.length)
+// The full buffer and its description, with .scale on the smaller leaf meshes.
+export function packOak(raw, {branches, foliage}) {
+  const data = raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength)
+  const meta = {bytes:raw.length, branches, foliage}
+  const [position,normal,uv,...rest] = encode(data,branches,1)
+  const header = Buffer.from(JSON.stringify(meta)+'\n')
+  const chunks = [[header,position],[normal,uv],rest,encode(data,foliage,4)]
+  const packed = chunks.map(group=>gzipSync(Buffer.concat(group),{level:9}))
+  assert.equal(packed.length,oakParts.length)
+  // Decode the actual gzip streams with the browser implementation before
+  // publishing any bytes. This also checks padding and all triangle order.
+  const decoded = restoreOak(packed.map(chunk=>gunzipSync(chunk)))
+  assert(Buffer.from(decoded).equals(raw),'Oak bytes changed in transit')
+  return {packed}
 }
-console.log({original:source.length,packed:packed.reduce((a,p)=>a+p.length,0),verified:raw.length})
+
+if (import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const root = new URL('../public/trees/red-oak/', import.meta.url)
+  const source = readFileSync(process.argv[2] || new URL('oak.bin',root))
+  const raw = gunzipSync(source), info = JSON.parse(readFileSync(new URL('oak.json',root)))
+  // Match the original exporter. The residuals make these predictors
+  // lossless even where rounding the two meshes gave different coordinates.
+  info.foliage[1].scale = 1.76
+  info.foliage[2].scale = 3.16
+  const {packed} = packOak(raw,info)
+  const dir = new URL('model/',root)
+  mkdirSync(dir,{recursive:true})
+  for (const [i,chunk] of packed.entries()) {
+    writeFileSync(new URL(oakParts[i]+'.bin',dir),chunk)
+    console.log(oakParts[i],chunk.length)
+  }
+  console.log({original:source.length,packed:packed.reduce((a,p)=>a+p.length,0),verified:raw.length})
+}

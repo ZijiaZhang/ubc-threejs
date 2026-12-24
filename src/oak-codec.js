@@ -88,7 +88,7 @@ export function restoreOak(parts) {
 }
 
 export async function unpackOak() {
-  const parts = await Promise.all(oakParts.map(name=>unpack('./trees/red-oak/model/'+name+'.bin')))
+  const parts = await Promise.all(oakParts.map(name=>unpack('./trees/red-oak/model/'+name+'.bin?v=lean')))
   const model=restoreOak(parts)
   if (mobile) for (const part of parts) part.transfer?.(0)
   return model
