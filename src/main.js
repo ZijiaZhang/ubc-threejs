@@ -20,7 +20,7 @@ import { json, traffic, streamScans, walkingStream, turningStream } from './asse
 import { atlas } from './map.js';
 import { controls } from './controls.js';
 import { createHorizon } from './horizon.js';
-import { lightingViews } from './lighting-views.js';
+import { lightingViews, roomDoors } from './lighting-views.js';
 import { trackMemory } from './gl-budget.js';
 import { configureASTC } from './astc-textures.js';
 import { monitor } from './debug.js';
@@ -185,13 +185,19 @@ async function setup(options,openMenu) {
     input.reset();
     if (kind) startLoad(kind,text);
   }
-  let insideMuseum=false;
+  let insideMuseum=false, insideRoom=false;
   // The lamps of the Beaty museum are set for the exposure of the street.
   const inRoom=()=>view.indoors && !view.museum;
   function museumLocation() {
     if (insideMuseum!==view.museum) {
       insideMuseum=view.museum;
       if (!state.busy) map.locate(insideMuseum ? lightingViews.beaty : lightingViews['beaty-door']);
+    }
+    if (insideRoom!==inRoom()) {
+      insideRoom=inRoom();
+      // Whoever walks in from next door still has the neighbour's name.
+      const door=insideRoom && !state.busy && roomDoors[rooms.around(view.position)?.code];
+      if (door) map.locate(door);
     }
   }
   async function reveal() {
@@ -276,6 +282,7 @@ async function setup(options,openMenu) {
       }
       setLod(state);
       setQuality();
+      rooms.mirror?.dispose();     // the lower quality would keep its last picture
       await loadAround(view.position.clone());
       trees.update(camera.position,state.distant);
       await reveal();
@@ -357,7 +364,7 @@ async function setup(options,openMenu) {
     museumLocation();
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors);
     light.adapt(inRoom(),state.light,dt,rooms.mood(camera),view.museum);
-    if ($('hud').classList.contains('indoors')!==view.indoors) $('hud').classList.toggle('indoors',view.indoors);
+    if ($('hud').classList.contains('indoors')!==inRoom()) $('hud').classList.toggle('indoors',inRoom());
     if (!pending && (loadedLevels!==levels || Math.hypot(last.x-x,last.z-z)>8))
       loadAround(view.position.clone()).catch(fail);
     if (scanDirty) {

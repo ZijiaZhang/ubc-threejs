@@ -79,3 +79,7 @@ export const lightingViews = {
   southrow: {x:358.228,z:742.6,yaw:.21039,pitch:.18,name:'Main Mall',zh:'南段林荫道'},
   southloop: {x:373.69,z:841.973,yaw:.59935,pitch:.15,name:'Main Mall',zh:'南端环路'},
 }
+
+// Before the open doors of the buildings in rooms.js, by building code
+export const roomDoors=Object.fromEntries(Object.entries({ESB:'esb',ALUM:'alum',KLIB:'klib',CIRS:'cirs',NEST:'nest',IBLC:'barber',
+  CHAN:'chan',AQUA:'aqua',FSC:'fsc',HEBB:'hebb',KAIS:'kaiser',MOA:'moa'}).map(([code,name])=>[code,lightingViews[name+'-door']]))

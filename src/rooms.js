@@ -221,6 +221,7 @@ const shadeMaterial=new T.MeshBasicMaterial({name:'Room shade'})
 export function createRooms(scene,state,reflection,buildings,camera,renderer) {
   const mirror=reflection.floor && floorMirror(scene,camera,reflection.floor)
   const shared={...reflection.uniforms,...mirror?.uniforms,sunset:{value:0},night:{value:0},lamps:{value:1},lens:{value:1},roomKey:{value:0}}
+  const patient=!!renderer.backend?.isWebGPUBackend
   const rooms=Object.entries(codes).map(([code,uid])=>({code,uid,path:code.toLowerCase()+'/',group:null,sky:[]}))
   // What shows, and what loads meanwhile
   let key, coming
@@ -268,6 +269,7 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
 
   function release(room) {
     if (!room.group) return
+    unstage(room)
     buildings.openRoom?.(room.uid,false)
     mirror?.release(room)
     scene.remove(room.group)
@@ -363,6 +365,7 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     room.views=views
     room.uniforms=uniforms
     room.pages=pages
+    if (patient) group.userData.waits={open:false,count:0,made:[]}
     scene.add(group)
   }
 
@@ -394,11 +397,48 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
       }
     }))
   }
+  // With WebGPU a new room stands behind the closed shell for a moment, until
+  // its pipelines are made, see gpu-patience.js. True as long as it does.
+  function stage(room) {
+    const {group}=room, {waits}=group.userData
+    if (!waits || waits.open || state.busy) return false
+    if (!room.stage) {
+      const front=room.stage=new T.Group()
+      front.name=room.code+' behind the shell'
+      front.position.copy(group.position)
+      front.userData.waits=waits
+      // Also what the visitor does not look at now
+      for (const mesh of [...group.children]) {
+        front.add(mesh)
+        mesh.frustumCulled=false
+      }
+      scene.add(front)
+      room.stagedAt=renderer.info.frame
+      return true
+    }
+    return waits.count>0 || renderer.info.frame<room.stagedAt+3
+  }
+  function unstage(room) {
+    if (!room.stage) return
+    for (const mesh of [...room.stage.children]) {
+      room.group.add(mesh)
+      mesh.frustumCulled=true
+    }
+    scene.remove(room.stage)
+    room.stage=null
+  }
   // Show the room only while the detailed shell with its clear panes stands.
   function sync() {
     let changed=false
-    for (const {group,uid,shade} of rooms) {
+    for (const room of rooms) {
+      const {group,uid,shade}=room
       if (!group) continue
+      if (stage(room)) {
+        changed||=renderer.info.frame===room.stagedAt     // its shadows too
+        continue
+      }
+      unstage(room)
+      if (group.userData.waits) group.userData.waits.open=true
       const open=!!buildings.openRoom?.(uid,true,shade)
       if (group.visible===open) continue
       group.visible=open
@@ -434,8 +474,9 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     }
   }
   // The floor under the visitor mirrors the room, see room-mirror.js.
-  function reflect({position:{x,y,z},indoors},display,dt) {
-    return mirror?.reflect(indoors ? rooms.find(room=>room.group?.visible && room.floor(x,z,y,.2)!==undefined) : undefined,y,display,dt)
+  function reflect({position,indoors},display,dt) {
+    return mirror?.reflect(indoors ? around(position) : undefined,position.y,display,dt)
   }
-  return {update,prepare,setSky,sync,floor,mood,reflect,mirror,list:rooms}
+  const around=({x,y,z})=>rooms.find(room=>room.group?.visible && room.floor(x,z,y,.2)!==undefined)
+  return {update,around,prepare,setSky,sync,floor,mood,reflect,mirror,list:rooms}
 }

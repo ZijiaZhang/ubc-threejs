@@ -15,6 +15,7 @@ import { gpuField } from './gpu-field.js'
 import { gpuAtlas } from './gpu-atlas.js'
 import { gpuReflections } from './gpu-reflections.js'
 import { gpuMirrorPass } from './gpu-room-mirror.js'
+import { patientPipelines } from './gpu-patience.js'
 import { gpuStreet } from './gpu-street.js'
 import { gpuHorizon } from './gpu-horizon.js'
 import { gpuGround } from './gpu-ground.js'
@@ -137,6 +138,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
   const atlas=gpuAtlas(scene,renderer,field)
   const prepareMaterial=sceneMaterials(field,street,reflection)
   const post=gpuPost(renderer,scene,camera,sun)
+  // The shadows and mirrors that were drawn without the room come again.
+  const settled=native ? patientPipelines(renderer.backend,camera,()=>invalidate()) : null
   let scale,display,samples,aa='auto',pixels='auto',baked=true,range=175,indoor=false,texels=2048,chosen=false
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
@@ -247,6 +250,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       invalidate(true)
     },
     async compile(reflect,key) {
+      await settled?.()
       horizon.update(camera.position,key)
       reflect(camera,false,key,true,native && features.prewarm)
       scene.traverse(prepareMaterial)

@@ -4,6 +4,8 @@ import {
 } from 'three/tsl'
 import { ROW } from './room-skins.js'
 
+const KINDS=32     // as many as the five bits of a vertex can name
+
 const hash=Fn(([p])=>{
   const q=p.xyx.mul(vec3(.1031,.1030,.0973)).fract().toVar()
   q.addAssign(q.dot(q.yzx.add(33.33)))
@@ -17,7 +19,10 @@ const cover=(d,aa,width)=>d.add(aa).min(vec2(width.mul(.5))).sub(d.sub(aa).max(v
 export function skinNodes(source) {
   const {skinMap,skinFine,skinRows,roomUse,roomPaths,roomLevels}=source.uniforms
   const wide=texture(skinMap.value,vec2(0)), fine=texture(skinFine.value,vec2(0)), paths=texture(roomUse.value,vec2(0))
-  const rows=uniformArray(skinRows.value,'vec4'), plan=uniform(roomPaths.value), levels=uniform(roomLevels.value)
+  // One length for all buildings. Another length is another shader, and the walk
+  // would stand still for a second when a building with more kinds opens.
+  const rows=uniformArray(Array.from({length:KINDS*ROW},(_,i)=>skinRows.value[i] ?? skinRows.value[0]),'vec4')
+  const plan=uniform(roomPaths.value), levels=uniform(roomLevels.value)
   const code=varying(attribute('grain','vec4').mul(255))
   const f0=property('vec3','roomF0'), sheen=property('vec3','roomSheen')
   function skin(p,normal,eye,alloy,color,rise,rough,gloss,relief) {

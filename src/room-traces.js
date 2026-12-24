@@ -221,12 +221,15 @@ export function roomTraces({origin,walk},floor) {
       }
       const busy=last.filter((_,k)=>open[k] && last[k]>.05).sort(), usual=Math.max(.6,busy[Math.floor(busy.length*.7)] ?? 1)
       const hand=doors.map(([u,v])=>[(u-u0)/CELL-.5,(v-v0)/CELL-.5])
-      for (let j=0;j<n;j++) for (let i=0;i<m;i++) {
-        const k=j*m+i, at=2*(layer*size+k)
-        data[at]=255*(1-Math.exp(-last[k]/usual))
-        let d=1e9
-        for (const [x,y] of hand) d=Math.min(d,(x-i)**2+(y-j)**2)
-        data[at+1]=255*Math.exp(-d*CELL*CELL/.5)
+      for (let j=0;j<n;j++) {
+        if (!(j&7)) await rest()
+        for (let i=0;i<m;i++) {
+          const k=j*m+i, at=2*(layer*size+k)
+          data[at]=255*(1-Math.exp(-last[k]/usual))
+          let d=1e9
+          for (const [x,y] of hand) d=Math.min(d,(x-i)**2+(y-j)**2)
+          data[at+1]=255*Math.exp(-d*CELL*CELL/.5)
+        }
       }
       await rest()
     }

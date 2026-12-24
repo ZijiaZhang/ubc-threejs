@@ -1,5 +1,5 @@
 import { inside } from './walk.js';
-import { lightingViews } from './lighting-views.js';
+import { lightingViews, roomDoors } from './lighting-views.js';
 import { suggested } from './destinations.js';
 import { locationCode, locationLabel } from './location-label.js';
 
@@ -173,6 +173,7 @@ export function atlas(data,view,walls,go) {
     // Use the measured public approach when a building has a curated view.
     const approach=approaches.get(p.code);
     if (approach) return go(approach);
+    if (roomDoors[p.code]) return go({...p,...roomDoors[p.code]});
     let best=Infinity, point;
     for (const line of paths) for (const [x,z] of line) {
       const d=Math.hypot(p.x-x,p.z-z);
