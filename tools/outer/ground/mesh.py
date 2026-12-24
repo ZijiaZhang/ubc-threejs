@@ -32,6 +32,20 @@ def bands(line,step,reach,lo=0,hi=None):
     hi=line.length if hi is None else hi; n=max(1,int(np.ceil((hi-lo)/step))); q=np.linspace(lo,hi,n+1); P,t=line.at(q); N=np.stack([-t[:,1],t[:,0]],1); a=P-N*reach; b=P+N*reach
     a[0]-=t[0]*.6; b[0]-=t[0]*.6; a[-1]+=t[-1]*.6; b[-1]+=t[-1]*.6
     return [Polygon([a[i],a[i+1],b[i+1],b[i]]) for i in range(n)]
+def fitted(line,F,step,reach,half,gap=.008,tol=.02,least=3.5):
+    """cells across a road seen from afar, short where the ground is not flat: clear() lifts a long face with all of its
+    corners as soon as one spot of the ground looks through, and the next piece of road is left behind by a step"""
+    n=max(1,int(np.ceil(line.length/step))); cuts=list(np.linspace(0,line.length,n+1)); out=[cuts[0]]; off=np.array([-half,-half/2,0,half/2,half])
+    def lack(a,b):
+        q=np.linspace(a,b,max(3,int((b-a)/1.)+1)); P,t=line.at(q); N=np.stack([-t[:,1],t[:,0]],1); p=(P[:,None]+N[:,None]*off[None,:,None]).reshape(-1,2)
+        T=F.T(p[:,0],p[:,1],True).reshape(-1,5); R=F.road(p[:,0],p[:,1]).reshape(-1,5); k=((q-a)/(b-a))[:,None]; e=R[:1]*(1-k)+R[-1:]*k; e[:,1]=(e[:,0]+e[:,2])/2; e[:,3]=(e[:,2]+e[:,4])/2
+        return max((T+gap-e).max(),np.abs(e-R).max()-.02)
+    def cut(a,b):
+        if b-a>2*least and lack(a,b)>tol: m=(a+b)/2; cut(a,m); cut(m,b)
+        else: out.append(b)
+    for a,b in zip(cuts[:-1],cuts[1:]): cut(a,b)
+    q=np.array(out); P,t=line.at(q); N=np.stack([-t[:,1],t[:,0]],1); a=P-N*reach; b=P+N*reach; a[0]-=t[0]*.6; b[0]-=t[0]*.6; a[-1]+=t[-1]*.6; b[-1]+=t[-1]*.6
+    return [Polygon([a[i],a[i+1],b[i+1],b[i]]) for i in range(len(q)-1)]
 def parted(g,cells):
     "cells round the corners of a path: none over another, and one more for what they leave"
     out=[]; done=None
@@ -121,13 +135,13 @@ def build(plan,F,near=True,area=None):
         if done is not None: mine=mine.difference(done)
         done=l_band(l,S['h']+.6).buffer(-.02) if done is None else done.union(l_band(l,S['h']+.6).buffer(-.02))
         if mine.is_empty: continue
-        rim=[inner if name in VILLAGE else l_band(l,S['h']-.55),l_band(l,1.6)] if near else []; parts=[mine]
+        rim=[inner if name in VILLAGE else l_band(l,S['h']-.55),l_band(l,1.6)] if near else [LineString(l.p).simplify(.06).buffer(40,single_sided=True)]; parts=[mine]      # from afar only the crown
         for r in rim: last=parts.pop(); parts+= [last.difference(r),last.intersection(r)]
         road_edge=lambda p: 1-ease(.03,.5,shapely.distance(curbset,shapely.points(p)))
-        surface(parts,bands(l,step*(1.34 if near else 1.6)*(1.7 if name in VILLAGE else 1.),S['h']+4),30,F.road,.008,lambda p,l=l: np.stack(l.near(p[:,0],p[:,1]),1),road_edge if near else None,0.,curbed if name in VILLAGE else age)
+        surface(parts,bands(l,step*1.34*(1.7 if name in VILLAGE else 1.),S['h']+4) if near else fitted(l,F,step*1.6*(1.7 if name in VILLAGE else 1.),S['h']+4,S['h']),30,F.road,.008,lambda p,l=l: np.stack(l.near(p[:,0],p[:,1]),1),road_edge if near else None,0.,curbed if name in VILLAGE else age)
     old=.9; rest=clip(plan['mine'].difference(done.buffer(-.03)).difference(l_band(F.L[MALL],1.1)))
     def nearest(p): k,q,of,_,_=F.streets(p[:,0],p[:,1]); return np.stack([q,of],1)
-    surface([rest],grid(rest,step) if not rest.is_empty else [],30,F.road,.008,nearest,(lambda p: 1-ease(.03,.5,shapely.distance(curbset,shapely.points(p)))) if near else None,0.,age); log('road',o.count)
+    surface([rest],grid(rest,step if near else 5.5) if not rest.is_empty else [],30,F.road,.008,nearest,(lambda p: 1-ease(.03,.5,shapely.distance(curbset,shapely.points(p)))) if near else None,0.,age); log('road',o.count)
     # ---- curbs
     for j,c in enumerate(curbs):
         if not ok(LineString(c)): continue
