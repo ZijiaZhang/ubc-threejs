@@ -175,7 +175,8 @@ export function gpuPost(renderer,scene,camera,sun,{aside,trial,changed}) {
       if (audition) {
         // The chain in use draws over it before anyone sees this picture.
         next.audition=null
-        trial(()=>render(next)).then(audition)
+        // What came to the campus since the compilation is made here.
+        trial(()=>render(next),next.view!==shown.view && next.view?.renderTarget).then(audition)
       }
       render(shown)
     }

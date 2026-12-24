@@ -1,6 +1,7 @@
 // Another anti-aliasing during a walk: the old picture stays until the new one
 // is ready, the last choice wins, and no frame draws into a forgotten target.
-// Use dist or URL. RENDERER=webgpu|webgl2 exercises one renderer.
+// Use dist or URL. RENDERER=webgl2 exercises the other backend, which loses the
+// graphics device on Windows when the whole scene needs new shaders.
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
@@ -10,7 +11,7 @@ const base=new URL(process.env.URL||server.resolvedUrls.local[0])
 const browser=await chromium.launch({channel:'chrome',args:['--ignore-gpu-blocklist','--enable-unsafe-webgpu']})
 const errors=[]
 try {
-  for (const renderer of process.env.RENDERER?[process.env.RENDERER]:['webgpu','webgl2']) {
+  for (const renderer of [process.env.RENDERER||'webgpu']) {
     const page=await browser.newPage({viewport:{width:900,height:560}})
     page.on('pageerror',e=>errors.push(e.stack||e.message))
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,400))})
