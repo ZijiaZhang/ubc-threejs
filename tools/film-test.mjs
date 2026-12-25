@@ -1,8 +1,9 @@
 // The demo film in a real browser. Build first, or set URL.
 // RENDERER=webgpu, webgl2 or original (default). Pictures go to test-results/.
 //
-// Written on 2026-12-24 and NOT YET RUN: that evening no browser was to be
-// started. Expect to correct this tool itself the first time it is used.
+// Written on 2026-12-24, brought in line with the film of one take on
+// 2026-12-25, and NOT YET RUN: on neither day was a browser to be started.
+// Expect to correct this tool itself the first time it is used.
 // tools/film-rail-test.mjs and tools/film-run-test.mjs need no browser and
 // were run.
 //
@@ -10,7 +11,9 @@
 // - The menu has a Play film button at every size, and it never moves Start
 //   walk or lies over it. Nothing of the film is fetched before it is asked for.
 // - One click plays it to the end without a loading screen and shows a result
-//   with both parts, which can be read as text.
+//   with both parts, which can be read as text. It is one take: the title card
+//   does not come back, and the four places of the centre and the Rose Garden
+//   are named in their order.
 // - Walk from here gives the walk back at the Rose Garden, with the walk's lens.
 // - ?demo=1 plays it without the menu. A key ends it; the result says so.
 import {chromium} from 'playwright-core'
@@ -63,20 +66,25 @@ try {
   assert(await page.locator('#hud').isHidden(),'The walk’s controls show during the film')
   // By the clock of this tool, not of the film: the pictures are for a look.
   const began=Date.now()
-  for (const seconds of [3,12,20,27,36,41,47,58]) {
+  const named=[]
+  for (const seconds of [3,12,16,22,29,37,45,54,61,66]) {
     await page.waitForTimeout(Math.max(0,seconds*1000-(Date.now()-began)))
     if (!await page.evaluate(()=>document.querySelector('#film')?.className.includes('playing'))) break
+    const name=await page.locator('.film-caption.show b').textContent({timeout:200}).catch(()=>'')
+    if (name && named.at(-1)!==name) named.push(name)
     await shot('at-'+String(seconds).padStart(2,'0'))
   }
+  // A slow machine shows fewer pictures of the same film: the names are due at the same seconds.
+  assert.deepEqual(named,['Buck Fountain','Ladner Clock Tower','Koerner Library','Main Mall','To the Rose Garden','Rose Garden'],'The places are named in their order')
   await phase('result')
   assert(await page.locator('#loading').isHidden(),'A loading screen lies over the result')
   await page.waitForTimeout(1500)
   await shot('result')
   const words=await resultText()
   console.log(words)
-  for (const part of ['Result','Picture','Travel','fps on average','Slowest 1 %','Longest frame','Loaded on the way','Loading caught up','Graphics card','Play again','Walk from here','Back to the menu'])
+  for (const part of ['Result','Slow pass','Fast flight','Arrived on the way','first picture','fps on average','Slowest 1 %','Longest frame','Loaded on the way','Loading caught up','Graphics card','Play again','Walk from here','Back to the menu'])
     assert(words.includes(part),'The result lacks “'+part+'”')
-  assert(!/NaN|undefined|incomplete/.test(words),'The result of a whole film')
+  assert(!/NaN|undefined|incomplete|was shown after/.test(words),'The result of a whole film')
 
   // 3. Back to the walk, at the Rose Garden.
   await page.click('.film-actions button:nth-child(2)')
@@ -85,8 +93,8 @@ try {
   const [place,fov,x,z]=await page.evaluate(()=>[campus.state.place,campus.camera.fov,campus.view.position.x,campus.view.position.z])
   assert.equal(place,5,'The walk goes on at the Rose Garden')
   assert(fov>=48 && fov<=72,'The walk has its own lens again: '+fov)
-  // On the lawn under the camera, or at the Rose Garden place 30 m behind it.
-  assert(Math.hypot(x+211,z+314)<35,'The visitor stands where the camera was: '+x+', '+z)
+  // On the lawn under the camera, or at the Rose Garden place 58 m behind it.
+  assert(Math.hypot(x+224.6,z+339.1)<62,'The visitor stands where the camera was: '+x+', '+z)
   await shot('walk')
 
   // 4. The link, a key, and back to the menu.
@@ -99,7 +107,7 @@ try {
   await phase('result')
   assert(!await page.locator('#atlas').evaluate(dialog=>dialog.open).catch(()=>false),'The key that ended the film opened the map as well')
   const partly=await resultText()
-  assert(/incomplete/.test(partly) && /Ended by a key at 0:0\d of 1:02/.test(partly),partly)
+  assert(/incomplete/.test(partly) && /Ended by a key at 0:0\d of 1:08/.test(partly),partly)
   await page.waitForTimeout(600)
   await page.click('.film-actions button:nth-child(3)')
   await page.waitForFunction(()=>!document.querySelector('#menu').hidden && !document.querySelector('#film'))
