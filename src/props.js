@@ -946,6 +946,8 @@ export async function createProps(scene,renderer,reflection,attach) {
       if (tile.mesh && tile.cut!=null) tile.mesh.geometry.setDrawRange(0,whole ? Infinity : tile.cut);
   }
   function fetchKept() {
+    // Every scan, whichever way a tile came in: the court follows what is there.
+    settle();
     if (!at || quality===undefined) return;
     const now=performance.now();
     for (const tile of kept) {
