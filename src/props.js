@@ -454,8 +454,9 @@ function siteMesh(data,tile,material,pane,views) {
     changed:()=>{ if (!mobile) tile.cells=null; }
   };
   const {g,clear,shrubs,movable} = siteGeometry(data,tile,options);
-  // The box of these was measured from their own corners, see siteGeometry.
-  tile.exact=mobile && !movable;
+  // With ?fast=1: the box of these was measured from their own corners, see
+  // siteGeometry, so reflect() can tell when all of a tile is near.
+  if (tilePairs) tile.exact=!movable;
   if (mobile) {
     if (!tile.displayOnly && tile.tier!==2) tile.collision=walkFaces(g);
     tile.cost=g.index.array.byteLength;
