@@ -6,10 +6,12 @@
 // while the clock tower comes into the picture, crosses the garden, turns to
 // the glass front of Koerner Library as it reaches Main Mall, and turns north
 // under the oaks. Only its first picture is made ready behind the title card;
-// everything else arrives as it does for a walker.
+// while the film shows the fountain, what lies further along this part is
+// fetched ahead of the camera (take.street and take.ground below).
 // "flight": the same camera goes on without a cut. It speeds up, lifts out of
 // the oaks, flies down Main Mall to the Rose Garden and settles beyond it.
-// Nothing on that way was loaded ahead, so this part measures loading.
+// Nothing on that way is loaded ahead, only the place where it ends
+// (take.rest), so this part measures loading.
 //
 // The take is one rail (film-rail.js): where the camera goes (keys), how fast
 // by the second (speed), what it looks at by the second (gaze) and for how
@@ -117,7 +119,7 @@ export const take={id:'take',seconds:END,
     {at:11.5,seconds:5.5,name:'Ladner Clock Tower',words:'Library Garden'},
     {at:25.5,seconds:5.5,name:'Koerner Library',words:'Glass at sunset'},
     {at:35,seconds:5.5,name:'Main Mall',words:'Under 214 red oaks'},
-    {at:FLIGHT+.5,seconds:5,name:'To the Rose Garden',words:'Nothing on this way was loaded ahead'},
+    {at:FLIGHT+.5,seconds:5,name:'To the Rose Garden',words:'Only its end is loaded ahead'},
     {at:61.5,seconds:6.5,name:'Rose Garden',words:'The sea and the mountains to the north',arrival:true},
   ],
   // The one reflection map a phone has, by stretch: the pool's own for as long
@@ -130,14 +132,49 @@ export const take={id:'take',seconds:END,
   // (film.js). None while the camera draws back from what it shows and looks
   // across the garden to its right; a second and a half from the moment it
   // looks where it goes, toward Koerner Library and then up the mall; none
-  // again when the flight begins, which is to find its data unprepared.
+  // again when the flight begins, which is to find its way unprepared.
   // At a runner's pace that is 6.4 m: no more than the 4 m by which a phone
   // keeps what lies around the camera wider than what it loads around the
   // point, and the 2.4 m the camera makes good in the 0.6 s before a phone
   // lets go of what it does not see. So nothing is fetched and dropped again.
   lead:[[0,0],[22,0],[26,1.5],[39,1.5],[FLIGHT,0]],
   // Where the fast part ends: from here on the camera is no faster than a visitor who runs (4.25 m/s).
-  arrive:65.5}
+  arrive:65.5,
+  // What the film asks of the walk's loading beyond what a walker gets
+  // (film.js lookAhead(), cues() and depart(); main.js keepStreet, ahead;
+  // terrain-cells.js aim). On a phone on a slow line the court before Koerner
+  // Library was shards over a dark bed and half of it black, and the flight
+  // ended over ground of a few large triangles. So:
+  // - From the first frame the packed files of the street along the pass are
+  //   fetched in the order of the rail by one transfer of the film's own, and
+  //   the ground within `ground` metres of the rail counts as near.
+  // - The court is the one place on the way that is laid in loose pavers. Its
+  //   eight files are named here. The two large ones are fetched with the
+  //   first frame and stay. The six of small pieces are unpacked and stay from
+  //   second `from`, when the fountain has left the picture and its fittings
+  //   their allowance, until `until`, when the court is behind the camera.
+  //   `court` says which corners are the court: metres along and east of Main
+  //   Mall as in M above, and metres above the sea. On a phone its triangles
+  //   are drawn only when all eight files are there (props.js keep()); until
+  //   then the ground shows its own painted paving.
+  // - At take-off the ground within `rest.ground` metres of where the camera
+  //   comes to rest, and of what it looks at up to `rest.far` metres before
+  //   it, counts as near (1.3 MB in 24 files), and the packed files of the
+  //   street up to `rest.before` metres before the resting camera are fetched.
+  //   Nothing between take-off and there is asked for ahead. The last picture
+  //   stays `hold` seconds, and up to `rest.linger` more while that ground is
+  //   missing.
+  ground:44,
+  street:{
+    tiles:['props/0_-1_-1','props/0_-1_0','props/cells/1_-2_-1_4','props/cells/1_-1_-1_4','props/cells/1_-1_0_0',
+      'props/cells/1_-2_0_0','props/cells/1_-1_0_1','props/cells/1_-1_-1_3'],
+    from:14,until:40,
+    court(x,y,z) {
+      const dx=x+87.5, dz=z+70, s=.46947156*dx+.88294759*dz, off=.88294759*dx-.46947156*dz
+      return s>=58.6 && s<=93.9 && off>=-5.45 && off<=13.35 && y>=89.15 && y<=89.75
+    },
+  },
+  rest:{ground:120,far:240,before:60,linger:5}}
 
 // Heights of the keys become heights in the world. `level` gives the ground at a
 // datum, or nothing while that ground is not loaded. The rail is laid out again

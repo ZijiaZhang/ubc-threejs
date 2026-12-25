@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict'
 import {take,settle,measured,length,hold,opening} from '../src/film-shots.js'
 import {pose,travel,track,speedAt,railLength,measure,uprightFov} from '../src/film-rail.js'
-import {recorder,markAt,transfers} from '../src/film-stats.js'
-import {watcher,listed} from '../src/film-ready.js'
+import {recorder,markAt,transfers,FREEZE} from '../src/film-stats.js'
+import {watcher,listed,work,WORK} from '../src/film-ready.js'
 
 const deg=180/Math.PI
 const at=t=>pose(take,t,settle(take),{still:true})
@@ -289,54 +289,116 @@ test('the figures of a part: average, slowest hundredth, longest frame, a point 
   assert.ok(Math.abs(sum.curve[3].worst-1000/120)<1e-9,'the shade reaches down to the long frame')
   assert.equal(sum.refresh,100,'the screen shows 100 a second')
   assert.equal(markAt(sum.marks,0,'part').label,'Through the centre')
-  assert.deepEqual(sum.all,{frames:400,average:400/5.1})
+  assert.deepEqual(sum.longest.did,[],'a frame that only drew')
+  assert.equal(sum.freezes.count,0,'120 ms is a long frame, not a picture that stood still')
+  assert.ok(sum.quiet.frames===400 && Math.abs(sum.quiet.average-sum.average)<1e-9,'nothing arrived: every frame is a quiet one')
   const empty=rec.summary('flight')
   assert.equal(empty.frames,0)
   assert.equal(empty.average,null)
   assert.equal(empty.longest,null)
-  assert.equal(empty.all,null)
   const few=recorder()
   for (let i=0;i<50;i++) few.frame('flight',16.7)
   assert.equal(few.summary('flight').low,null,'no slowest hundredth of fifty frames')
   assert.equal(few.summary('flight').refresh,null)
 })
 
-test('frames in which something arrived are left out of the figures and keep their place in time',()=>{
+test('every frame is counted; a freeze is a frame of a quarter second; quiet frames are those in and after which nothing was done',()=>{
   const rec=recorder()
   rec.mark('pass','One')
-  for (let i=0;i<200;i++) rec.frame('pass',10)                // 2 s at 100 fps
-  rec.skip('pass',300,['light'])                              // a stall while light pages arrive
-  for (let i=0;i<20;i++) rec.skip('pass',10,['light','walls'])
-  for (let i=0;i<150;i++) rec.frame('pass',10)                // 1.5 s more
-  rec.mark('pass','Two')
-  rec.skip('pass',100,['files'])
-  for (let i=0;i<100;i++) rec.frame('pass',10)
-  rec.frame('pass',40)
+  for (let i=0;i<300;i++) rec.frame('pass',10)                       // 3 s at 100 fps, nothing arrives
+  rec.frame('pass',300,['shaders','uploaded'])                        // a freeze with a shader in it
+  rec.frame('pass',40)                                                // the frame after it: not quiet
+  for (let i=0;i<20;i++) rec.frame('pass',20,i%2 ? ['uploaded'] : []) // uploads in every other frame: only the first of these is quiet
+  for (let i=0;i<200;i++) rec.frame('pass',10)                       // the first of these follows an upload
   const sum=rec.summary('pass')
-  assert.equal(sum.frames,451)
-  assert.ok(Math.abs(sum.seconds-5.14)<1e-9,'the part lasted as long as it lasted')
-  assert.ok(Math.abs(sum.counted-4.54)<1e-9)
-  assert.ok(Math.abs(sum.average-451/4.54)<1e-9,'the average is of the counted frames in their own time')
-  assert.equal(sum.longest.ms,40,'the stall of 300 ms is not a frame of drawing')
-  assert.ok(Math.abs(sum.longest.t-5.14)<1e-9)
-  assert.equal(sum.over50,0)
-  assert.ok(Math.abs(sum.left.seconds-.6)<1e-9)
-  assert.equal(sum.left.frames,22)
-  assert.ok(sum.all.frames===473 && Math.abs(sum.all.average-473/5.14)<1e-9,'the rate of all frames has the stall in it')
-  assert.deepEqual(sum.left.spans.map(span=>[+span.from.toFixed(2),+span.to.toFixed(2),span.why.join()]),[[2,2.5,'light,walls'],[4,4.1,'files']])
-  assert.deepEqual(sum.left.why.map(({name,seconds})=>[name,+seconds.toFixed(2)]),[['light',.5],['walls',.2],['files',.1]])
-  assert.equal(markAt(sum.marks,4.05).label,'Two','a mark stands where the film was')
-  // Three lines: a stretch that was left out ends one.
-  assert.deepEqual([...new Set(sum.curve.map(point=>point.run))],[0,1,2])
-  assert.ok(sum.curve.every(point=>Math.abs(point.fps-100)<4),'no point of the curve takes a left-out stretch for a slow second')
-  assert.ok(sum.curve.every(point=>point.t<2 || point.t>2.5 && point.t<4 || point.t>4.1))
-  const none=recorder()
-  none.skip('pass',500,['files'])
-  const all=none.summary('pass')
-  assert.equal(all.frames,0)
-  assert.equal(all.average,null)
-  assert.ok(Math.abs(all.left.seconds-.5)<1e-9 && Math.abs(all.seconds-.5)<1e-9)
-  assert.ok(Math.abs(all.all.average-2)<1e-9,'one frame in half a second')
+  assert.equal(sum.frames,522)
+  assert.ok(Math.abs(sum.seconds-5.74)<1e-9,'the part lasted as long as it lasted')
+  assert.ok(Math.abs(sum.average-522/5.74)<1e-9,'the average is of all frames')
+  assert.deepEqual(sum.longest,{ms:300,t:3.3,did:['shaders','uploaded']})
+  assert.equal(FREEZE,250)
+  assert.equal(sum.freezes.count,1)
+  assert.ok(Math.abs(sum.freezes.seconds-.3)<1e-9)
+  assert.deepEqual(sum.freezes.list,[{t:3.3,ms:300,did:['shaders','uploaded']}])
+  assert.deepEqual(sum.freezes.why.map(({name,frames})=>[name,frames]),[['shaders',1],['uploaded',1]])
+  assert.equal(sum.work.frames,11)
+  assert.deepEqual(sum.work.why.map(({name,frames})=>[name,frames]),[['uploaded',11],['shaders',1]])
+  assert.equal(sum.quiet.frames,300+1+199,'not the frame after work')
+  assert.ok(Math.abs(sum.quiet.seconds-5.01)<1e-9 && Math.abs(sum.quiet.average-500/5.01)<1e-9)
+  assert.ok(sum.curve.length>=5 && sum.curve.some(point=>point.worst<4),'the shade reaches down to the freeze')
+  assert.equal(markAt(sum.marks,3.2).label,'One','a mark stands where the film was')
+  const empty=rec.summary('flight')
+  assert.ok(empty.frames===0 && empty.average===null && empty.longest===null && empty.quiet.average===null && empty.freezes.count===0)
+})
+
+test('what was done in a frame is read from the counters of the walk and of the renderer, once a frame',()=>{
+  const memory={geometries:10,textures:5,attributes:40,indexAttributes:10,programs:8}
+  const stage={renderer:{info:{memory},_pipelines:{caches:new Map()}},traffic:()=>({decoded}),renderStats:()=>stats,walls:()=>walls,pending:null}
+  let decoded=0, stats={steps:0,pages:0}, walls={active:0}
+  const doing=work(stage)
+  assert.deepEqual(doing.read(),[],'the first reading has nothing to compare with')
+  assert.deepEqual(doing.read(),[])
+  memory.attributes+=4; memory.geometries++
+  assert.deepEqual(doing.read(),['uploaded'])
+  assert.deepEqual(doing.read(),[],'once')
+  memory.programs+=2; stage.renderer._pipelines.caches.set('a',1)
+  assert.deepEqual(doing.read(),['shaders'])
+  stage.renderer._pipelines.caches.set('b',1)
+  assert.deepEqual(doing.read(),['shaders'],'a pipeline of shaders that were there')
+  decoded+=1e6
+  assert.deepEqual(doing.read(),['unpacked'])
+  stage.pending=Promise.resolve()
+  assert.deepEqual(doing.read(),[],'an area that is asked for is waited for, not done')
+  stage.pending=null
+  assert.deepEqual(doing.read(),['unpacked'],'an area that came in')
+  stats={steps:1,pages:0}
+  assert.deepEqual(doing.read(),['uploaded'],'a step of the light pages')
+  walls={active:1}
+  assert.deepEqual(doing.read(),['uploaded'],'a glass wall')
+  memory.geometries-=2; memory.attributes-=8
+  assert.deepEqual(doing.read(),['released'])
+  memory.geometries-=2; memory.textures++
+  assert.deepEqual(doing.read(),['uploaded'],'something came and something went')
+  memory.texturesSize=(memory.texturesSize ?? 0)+4e6
+  assert.deepEqual(doing.read(),['uploaded'],'a full texture in the place of its small first version: the same number, more bytes')
+  // The original WebGL renderer, and the stand-in of tools/film-run-test.mjs, which has neither.
+  const old=work({renderer:{info:{memory:{geometries:1,textures:1},programs:[1,2]}},traffic:()=>({decoded:0})})
+  old.read()
+  assert.deepEqual(old.read(),[])
+  const bare=work({renderer:{getContext:()=>null},traffic:()=>({decoded:0})})
+  bare.read()
+  assert.deepEqual(bare.read(),[])
+  assert.deepEqual(Object.keys(WORK),['shaders','uploaded','unpacked'])
+})
+
+test('what the film asks of the loading: the court by name and by place, the ground along the rail, the end of the flight',()=>{
+  const {street,rest,ground}=take
+  assert.equal(street.tiles.length,8)
+  assert.equal(street.tiles.filter(name=>/^props\/0_-?\d+_-?\d+$/.test(name)).length,2,'two large tiles')
+  assert.equal(street.tiles.filter(name=>/^props\/cells\/1_-?\d+_-?\d+_\d+$/.test(name)).length,6,'six packets of small pieces')
+  // The court lies between 58.6 and 93.9 m along Main Mall, from 5.45 m west to 13.35 m east of its middle, at 89.15 to 89.75 m.
+  const along=(s,off)=>[-87.5+.46947156*s+.88294759*off,-70+.88294759*s-.46947156*off]
+  const inside=(s,off,y)=>{ const [x,z]=along(s,off); return street.court(x,y,z) }
+  assert.ok(inside(76,4,89.45) && inside(58.7,-5.4,89.2) && inside(93.8,13.3,89.7))
+  assert.ok(!inside(76,4,89.1) && !inside(76,4,89.8),'not the bed of the garden below, not a bench above')
+  assert.ok(!inside(58.5,4,89.45) && !inside(94,4,89.45) && !inside(76,-5.5,89.45) && !inside(76,13.4,89.45))
+  // The small pieces are asked for when the fountain is behind the camera and the court not yet before it,
+  // and given back when the court is behind: where is the court in the picture at those seconds?
+  const centre=[...along(76,4)], angle=t=>{ const p=at(t); return Math.abs(wrap(Math.atan2(-(centre[0]-p.x),-(centre[1]-p.z))-p.yaw))*deg }
+  assert.ok(street.from<street.until && street.until<=fast.from)
+  assert.ok(angle(street.from)>100,'behind the camera when its pieces are asked for: '+angle(street.from).toFixed(0))
+  assert.ok(angle(street.until)>100,'and behind it again when they are given back: '+angle(street.until).toFixed(0))
+  let first=null, last=null
+  for (let t=0;t<=fast.from;t+=.25) if (angle(t)<45) { first??=t; last=t }
+  assert.ok(first>=street.from+4 && last<=street.until-1,'in the picture from '+first+' to '+last+' s')
+  // The camera is over the court itself for some of that time.
+  const on=[]
+  for (let t=0;t<=fast.from;t+=.5) { const p=at(t); if (street.court(p.x,89.45,p.z)) on.push(t) }
+  assert.ok(on[0]>street.from && on.at(-1)<street.until && on.length>=20,'over the court from '+on[0]+' to '+on.at(-1)+' s')
+  assert.ok(ground>=37 && ground<=60,'the ground along the rail: no less than a walker gets, no more than a phone keeps anyway')
+  assert.ok(rest.ground>=60 && rest.ground<=165 && rest.far>=rest.ground && rest.before>=30 && rest.linger>0 && rest.linger<=5)
+  // The flight says what it does.
+  const flown=take.captions.find(caption=>caption.at>=fast.from)
+  assert.equal(flown.words,'Only its end is loaded ahead')
 })
 
 test('a place is complete when nothing is on its way and nothing changes any more',()=>{
@@ -422,7 +484,12 @@ test('fetched files are counted from the start of the flight, by where they came
     {name:'https://example.org/c.bin',startTime:1300,encodedBodySize:2000,transferSize:0,responseEnd:1400},     // out of the cache
     {name:'https://other.example/d.webp',startTime:1500,encodedBodySize:0,transferSize:0,responseEnd:2600},     // sizes withheld
   ])
-  assert.deepEqual(net.seen,{files:3,bytes:5000,network:3000,cache:2000,hidden:1,last:2600})
+  assert.deepEqual(net.seen,{files:3,bytes:5000,network:3000,cache:2000,hidden:1,unsized:1,last:2600})
+  // A browser that gives no size for a file of the page's own server: counted, its bytes are not.
+  const shy=transfers(1000,'https://example.org')
+  shy.read([{name:'https://example.org/a.bin',startTime:1100,encodedBodySize:0,transferSize:0,responseEnd:1200},
+    {name:'https://example.org/b.bin',startTime:1100,encodedBodySize:3000,transferSize:3300,responseEnd:1300}])
+  assert.deepEqual(shy.seen,{files:2,bytes:3000,network:3000,cache:0,hidden:0,unsized:1,last:1300})
 })
 
 console.log(`${passed} checks passed`)

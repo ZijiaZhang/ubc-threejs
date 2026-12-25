@@ -14,15 +14,18 @@
 //            is visited.
 //   play     the take, without a cut. First the slow pass through the centre,
 //            at a runner's pace at most: what it shows arrives as it does on a
-//            walk, and the walk is told where the camera will be two seconds
-//            on. Then the flight, which is told nothing.
-//   hold     the last picture stays for a moment.
+//            walk, the walk is told where the camera will be a second and a
+//            half on, and from the first frame the street and the ground
+//            further along the rail are fetched ahead (lookAhead). Then the
+//            flight, which is told nothing but the place where it ends.
+//   hold     the last picture stays for a moment, a little longer while its
+//            ground is on its way.
 //   result   the figures (film-result.js). The scene goes on behind them, and
 //            with it the count of what the flight still has to load.
 import {take,settle,measured,opening,hold,length} from './film-shots.js'
 import {pose,track,uprightFov} from './film-rail.js'
 import {recorder,transfers} from './film-stats.js'
-import {watcher,label,LOADING} from './film-ready.js'
+import {watcher,work,label,LOADING} from './film-ready.js'
 import {resultPanel} from './film-result.js'
 import './film.css'
 
@@ -34,8 +37,10 @@ const EYE=1.66                     // the walker's eyes over the ground (walk.js
 const CAP=12000                    // ms behind the title card at most
 const STUCK=4000                   // ms in which nothing that is waited for got anywhere
 const UNSETTLED=3000               // ms the picture kept changing after the last load
-const TAIL=250                     // ms after an arrival that are not frames of drawing yet
-const STALE=1500                   // ms without any progress: nothing is arriving, whatever is still asked for
+// The film's clock. It keeps the time on the wall and does not jump:
+const STEP=250                     // ms of film that one frame moves it at most, however long the frame took
+const CATCH=.25                    // while the film is behind the clock it runs this much faster,
+const EASE=400                     // and comes back to its own pace over the last ms it is behind
 const sum=list=>list.reduce((a,b)=>a+b,0)
 
 function build() {
@@ -121,12 +126,14 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   const levels=new Map()
   const level=datum=>levels.get(datum) ?? stage.ground.sample(datum.x,datum.z)?.y ?? null
   const panel=resultPanel(el('result'),{again,walk,menu:toMenu})
-  const guard=watcher(stage)
+  const guard=watcher(stage), doing=work(stage)
   let phase='prepare', run=1, asked=clicked, ready=performance.now(), first=0
   let last=null, away=false, breaks=0, counted=false, lock=null
-  let began=0, unrest={loading:[],settling:[]}, late=-Infinity, lateWhy=[]
+  let began=0, owed=0, quick=0
   let part=slow, t=0, opened=null, said=0, mapped=0, place='', captionEnd=0, holdUntil=0
   let rec=recorder(), travel=null, ended=null, bar=0, shown=null, liveDue=0, liveFrames=0, refreshDue=0
+  // The court of the pass: 0 nothing asked, 1 its large tiles, 2 its small pieces too, 3 given back.
+  let court=0
 
   // The walk's own map would be redrawn for nobody.
   const mapUpdate=map.update
@@ -214,12 +221,32 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     const {active,waiting}=traffic(), pages=atlasTraffic()
     return sum(active)+sum(waiting)+pages.active+pages.waiting
   }
+  // What the film asks of the walk's loading, see take.street in film-shots.js.
+  // With the first frame: the files of the street along the pass, packed, in
+  // the order of the rail; the ground along it; the large tiles of the court.
+  const spot=({x,z})=>({x,z})
+  function lookAhead() {
+    const rail=[]
+    for (let s=0;s<=fast.from;s+=.5) rail.push(spot(at(s)))
+    stage.keepStreet?.(take.street.tiles,false,take.street.court)
+    court=1
+    stage.ahead?.(rail,take.street.tiles)
+    stage.ground.aim?.(rail,take.ground)
+  }
+  // The walk has its own ways again.
+  function unasked() {
+    stage.keepStreet?.(null)
+    stage.ahead?.(null)
+    stage.ground.aim?.(null)
+    stage.aloft?.(false)
+    court=0
+  }
 
   function step(dt,now) {
     const gap=last==null ? 0 : now-last
     last=now
     // A camera that stands still: the title card.
-    if (phase==='prepare' || phase==='play') unrest=guard.read(now,{still:phase==='prepare',gap})
+    if (phase==='prepare') guard.read(now,{still:true,gap})
     if (away) {
       // Back from the background: that gap was no frame.
       away=false
@@ -233,7 +260,8 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     else if (phase==='hold') {
       apply(shown)
       watch(now)
-      if (now>=holdUntil) finish(true)
+      // A little longer while the ground of the last picture is still on its way.
+      if (now>=holdUntil && (!(stage.ground.awaited?.()>0) || now>=holdUntil+1000*take.rest.linger)) finish(true)
     } else if (phase==='result') {
       apply(shown)
       watch(now)
@@ -294,8 +322,9 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     said=mapped=0
     place=''
     captionEnd=0
-    late=-Infinity
+    owed=quick=0
     counted=false
+    doing.reset()
     rec=recorder()
     travel=ended=null
     walkingStream(true)
@@ -308,6 +337,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     liveLine.textContent=''
     rec.mark(part.id,part.name,'part')
     relevel()
+    lookAhead()
     cues()
     show()
   }
@@ -326,28 +356,36 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     }
     if (t>=captionEnd) captionLine.classList.remove('show')
     for (;mapped<take.maps.length && t>=take.maps[mapped].at;mapped++) stage.holdPanorama?.(take.maps[mapped].hold)
+    const {tiles,from,until,court:inside}=take.street
+    if (court===1 && t>=from) {
+      stage.keepStreet?.(tiles,true,inside)
+      court=2
+    }
+    if (court && court<3 && t>=until) {
+      stage.keepStreet?.(null)
+      court=3
+    }
   }
 
   function advance(now,gap) {
+    // Every frame is counted, with what was done in it besides drawing: a file
+    // unpacked, something new on the graphics card, a shader (film-ready.js).
+    const did=doing.read()
     if (counted) {
-      // The pass measures drawing. A frame in which something was still
-      // arriving, or had just arrived, is not counted there; the result says
-      // how much that was. The area around the camera is asked for every 8 m
-      // and is nothing new by itself, and what has not got anywhere for a
-      // while (a download on a slow line, a request that hangs) costs no frame.
-      const arriving=part===slow ? unrest.loading.filter(reason=>reason!=='area') : []
-      if (arriving.length && guard.sinceProgress(now)<STALE) {
-        late=now
-        lateWhy=arriving
-      }
-      if (part===slow && now-late<TAIL) rec.skip(part.id,gap,lateWhy)
-      else rec.frame(part.id,gap)
+      rec.frame(part.id,gap,did)
       liveFrames++
     }
     counted=true
-    // The film never jumps more than a quarter second, however long a frame took.
-    const before=t
-    t+=Math.min(gap,250)/1000
+    // The film keeps the clock on the wall but does not jump. A frame that took
+    // longer than a quarter second moves it a quarter second, and what that
+    // left behind is made up in the frames after it: the film runs up to a
+    // quarter faster until it is level again, and the result says so.
+    const before=t, real=Math.min(gap,STEP)
+    owed+=gap-real
+    const extra=gap>STEP ? 0 : Math.min(owed,real*CATCH*Math.min(1,owed/EASE))
+    owed=owed-extra<1 ? 0 : owed-extra
+    if (extra>.05*real) quick+=real
+    t+=(real+extra)/1000
     if (t>=take.seconds) {
       t=take.seconds
       show()
@@ -375,14 +413,25 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   function live(now) {
     const seconds=(now-liveDue+1000)/1000
     let words=(part===fast ? 'FLIGHT' : 'PASS')+' · '+Math.round(liveFrames/seconds)+' fps'
-    if (travel) words+=' · '+(travel.net.seen.bytes/1048576).toFixed(1)+' MiB'
+    if (travel) words+=' · '+((traffic().decoded-travel.decoded)/1048576).toFixed(1)+' MiB'
     liveLine.textContent=words
     liveDue=now+1000
     liveFrames=0
   }
 
   // The flight: from here on everything the browser fetches is counted.
+  // Nobody walks under it, so the walk asks for no walker's rings; and the one
+  // thing asked for ahead is the place where the camera comes to rest.
   function depart() {
+    const end=at(take.seconds), {ground,far,before}=take.rest
+    // d metres before the resting camera, where it looks.
+    const seen=d=>({x:end.x-d*Math.sin(end.yaw),z:end.z-d*Math.cos(end.yaw)})
+    const land=[], places=[spot(at(take.arrive))]
+    for (let d=0;d<=far;d+=60) land.push(seen(d))
+    for (let d=0;d<=before;d+=15) places.push(seen(d))
+    stage.aloft?.(true)
+    stage.ground.aim?.(land,ground)
+    stage.ahead?.(places)
     const from=performance.now()
     travel={from,decoded:traffic().decoded,net:transfers(from,location.origin),areas:[],peak:0,busy:from,
       arrived:null,atArrival:null,complete:null,state:null,unpacked:0,request:null,observer:null}
@@ -468,7 +517,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       period:known.period ?? '',
       pass:{...rec.summary(slow.id),rail:measured(slow)},flight:flown,
       start:{total:(first-asked)/1000,scene:(ready-asked)/1000,first:(first-ready)/1000,link:asked===0,replay:run>1,opened},
-      breaks,facts:known,
+      breaks,facts:known,clock:{owed:owed/1000,quick:quick/1000},
     }
   }
   function finish(complete,reason) {
@@ -504,6 +553,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   // way with reflection maps.
   function release() {
     phase='gone'
+    unasked()
     stage.take(null)
     stage.holdPanorama?.(null)
     stage.keepPanorama?.(false)
@@ -531,6 +581,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     last=null
     known=null
     liveDue=0
+    unasked()
     walkingStream(false)
     root.className='card'
     el('track').firstElementChild.style.width='0'

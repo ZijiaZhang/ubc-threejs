@@ -1,24 +1,37 @@
 // What the film measured, as a page of figures and as plain text for the
 // clipboard. Both are made from the same rows (report), so they cannot differ.
 // There is no score: the two parts of the take measure different things and
-// are kept apart.
+// are kept apart. Every frame is counted in both.
 import {markAt} from './film-stats.js'
-import {listed} from './film-ready.js'
+import {listed,WORK} from './film-ready.js'
 
 const rate=v=>v==null ? '–' : v<10 ? v.toFixed(1) : String(Math.round(v))
 const millis=v=>v<10 ? v.toFixed(1) : String(Math.round(v))
 const secs=v=>v<10 ? v.toFixed(1) : String(Math.round(v))
+// A frame of a second and more is not read in thousands.
+const span=ms=>ms>=1000 ? secs(ms/1000)+' s' : millis(ms)+' ms'
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
 const count=n=>n.toLocaleString('en-US').replaceAll(',',' ')
+const times=n=>n===1 ? 'once' : n===2 ? 'twice' : count(n)+' times'
 
 const each=list=>list.length>1 ? list.slice(0,-1).join(', ')+' and '+list.at(-1) : list[0] ?? ''
+// Fewer seconds of frames in which nothing arrived than this, and their rate is not shown.
+const QUIET=5
+// What was done in frames, in the result's words: [{name,frames}] → ' · new shaders 14 · uploads 371'
+const kinds=(why,word='')=>why.filter(({name})=>name in WORK).map(({name,frames})=>' · '+WORK[name]+word+' '+count(frames)).join('')
 
 function frames(part,offset,where) {
+  if (!part.frames) return {rows:[],notes:[]}
+  const {longest,freezes,quiet,work}=part, doing=longest.did.filter(name=>name in WORK).map(name=>WORK[name])
   const rows=[
     ['Slowest 1 %',part.low==null ? '–' : rate(part.low)+' fps'],
-    ['Longest frame',part.longest ? millis(part.longest.ms)+' ms · '+where(part.longest.t)+' at '+clock(offset+part.longest.t) : '–'],
-    ['Frames over 50 ms',count(part.over50)+' of '+count(part.frames)],
+    ['Longest frame',span(longest.ms)+' · '+where(longest.t)+' at '+clock(offset+longest.t)+(doing.length ? ' · with '+each(doing) : '')],
+    ['Freezes',!freezes.count ? 'none: no frame of ¼ s or more' :
+      count(freezes.count)+' of ¼ s or more · '+secs(freezes.seconds)+' s of '+secs(part.seconds)+' s'+kinds(freezes.why,' in')],
+    ['Quiet frames',quiet.seconds>=QUIET ? rate(quiet.average)+' fps · the '+secs(quiet.seconds)+' s in which nothing was unpacked, uploaded or compiled' :
+      'under '+QUIET+' s in which nothing was unpacked, uploaded or compiled'],
+    ['Arrived on the way',!work.frames ? 'nothing: every frame only drew' : 'in '+count(work.frames)+' of '+count(part.frames)+' frames'+kinds(work.why)],
   ]
   const notes=[]
   if (part.refresh && part.average>=part.refresh*.97)
@@ -28,14 +41,15 @@ function frames(part,offset,where) {
 
 function loading(load) {
   if (!load) return []
-  const rows=[]
+  // The walk's own count first: every browser has it.
+  const rows=[['Unpacked on the way',mib(load.unpacked)+' MiB of scene files']]
   const speed=load.seconds>.2 && load.bytes ? ' · '+(load.bytes/1048576/load.seconds).toFixed(1)+' MiB/s over '+secs(load.seconds)+' s' : ''
-  rows.push(['Loaded on the way',mib(load.bytes)+' MiB in '+count(load.files)+(load.files===1 ? ' file' : ' files')+speed])
+  rows.push(['Fetched',!load.files ? 'no file listed by the browser' :
+    count(load.files)+(load.files===1 ? ' file' : ' files')+(load.bytes ? ' · '+mib(load.bytes)+' MiB packed'+speed : '')+
+    (!load.unsized ? '' : load.unsized===load.files ? ' · the browser gave no sizes' : ' · '+count(load.unsized)+' without a size from the browser')])
   if (load.bytes) rows.push(['Of that',mib(load.network)+' MiB from the network, '+mib(load.cache)+' MiB from the browser’s cache'])
-  if (load.hidden) rows.push(['From another server',count(load.hidden)+(load.hidden===1 ? ' file' : ' files')+', sizes not given by the browser'])
-  rows.push(['Unpacked',mib(load.unpacked)+' MiB'])
-  // Caught up: nothing asked for and nothing on its way for a full second.
-  rows.push(['Loading caught up',
+  // Nothing asked for and nothing on its way for a full second. It says nothing about the picture.
+  rows.push(['Queue empty',
     load.state==='done' ? load.after<=.05 ? 'before the camera arrived' : secs(load.after)+' s after arrival' :
     load.state==='waiting' ? 'not yet, '+secs(load.waited)+' s after arrival' :
     load.state==='gaveup' ? 'not within 60 s of arrival' : 'the film ended before the arrival'])
@@ -47,45 +61,30 @@ function loading(load) {
   return rows
 }
 
-// Fewer counted seconds than this and the rate of the pass is not shown as solid.
-const THIN=5
-
 // Sections of [label, value] rows.
 export function report(data) {
   const {pass,flight,start,facts}=data
   // Where the camera was at that second of the pass: the last place it named.
   const place=t=>(markAt(pass.marks,t) ?? pass.marks.find(mark=>mark.kind==='shot'))?.label ?? 'the start'
-  const leg=t=>{
-    const arrival=markAt(flight.marks,t,'arrival')
-    return arrival ? 'after arrival' : 'in flight'
-  }
+  const leg=t=>markAt(flight.marks,t,'arrival') ? 'after arrival' : 'in flight'
   const a=frames(pass,0,place), b=frames(flight,pass.seconds,leg)
-  // What still came in on the way is not in the figures above it.
-  const {left}=pass, thin=pass.frames>0 && pass.counted<THIN
-  if (pass.frames || left.seconds) a.rows.push(['Arrived on the way',!left.seconds ? 'nothing: every frame is counted' :
-    secs(left.seconds)+' s left out · '+left.why.map(({name,seconds})=>listed([name])+' '+secs(seconds)+' s').join(' · ')+
-    ' · near '+each([...new Set(left.spans.map(span=>place(span.from)))])])
-  if (left.seconds && pass.all) a.rows.push(['All frames',rate(pass.all.average)+' fps on average over '+secs(pass.seconds)+' s, arrivals included'])
-  if (left.seconds) a.notes.push('On the way, '+listed(left.why.map(({name})=>name))+' still came in, as on a walk. The figures above leave those '+
-    secs(left.seconds)+' s of '+secs(pass.seconds)+' s out; what came in may have been seen arriving.')
-  if (thin) a.notes.push('Only '+secs(pass.counted)+' s were without an arrival: the rate above rests on '+count(pass.frames)+
-    (pass.frames===1 ? ' frame' : ' frames')+' and is thin. The rate of all frames says more here.')
-  if (start.opened) {
-    const {name,seconds,gave,what}=start.opened
-    a.notes.push('The first picture, '+name+', was shown after '+secs(seconds)+' s '+
-      (gave==='cap' ? 'although '+listed(what)+' had not finished' :
-       gave==='stuck' ? 'because '+listed(what)+' did not get anywhere for 4 s' : 'while the picture was still changing ('+listed(what)+')')+'.')
-  }
+  // Was the first picture complete when the film began (film.js verdict)? If not, the line of the pass says so
+  // in the place of "only the first picture was ready".
+  const {seconds:waited,gave,what=[]}=start.opened ?? {}
+  const first=!start.opened ? 'Only the first picture was ready; the rest arrived on the way, the street and the ground along the rail ahead of the camera.' :
+    'The first picture was shown after '+secs(waited)+' s '+
+    (gave==='cap' ? 'although '+listed(what)+' had not finished' :
+     gave==='stuck' ? 'because '+listed(what)+' did not get anywhere for 4 s' : 'while it was still changing ('+listed(what)+')')+'; that and the rest arrived on the way.'
+  // How far, and in how long on this device when the part was run to its end.
+  const ran=(part,whole)=>Math.round(part.rail.metres)+' m'+(whole ? ' in '+secs(part.seconds)+' s' : '')
   const sections=[
-    {id:'pass',title:'Slow pass',thin,what:'Through the centre, no faster than a visitor who runs: '+Math.round(pass.rail.metres)+' m in '+Math.round(pass.rail.seconds)+
-      ' s, from Buck Fountain past the clock tower to Koerner Library and up Main Mall. Only its first picture was made ready. Frames in which something still arrived are left out: this is how fast the device draws.',
-      big:pass.frames ? [rate(pass.average),thin ? 'fps · thin, '+secs(pass.counted)+' s counted' : 'fps on average'] :
-        left.seconds ? ['–','no frame without an arrival'] : ['–','not reached'],
-      rows:pass.frames ? a.rows : a.rows.slice(3),notes:pass.frames || left.seconds ? a.notes : []},
-    {id:'flight',title:'Fast flight',what:'The same take goes on to the Rose Garden: '+Math.round(flight.rail.metres)+' m at up to '+Math.round(flight.rail.top)+
-      ' m/s. Nothing on the way was loaded ahead: this is how well loading keeps up.',
+    {id:'pass',title:'Slow pass',what:'Through the centre at a runner’s pace: '+ran(pass,flight.frames>0)+
+      ', from Buck Fountain past the clock tower to Koerner Library and up Main Mall. '+first+' Every frame is counted.',
+      big:pass.frames ? [rate(pass.average),'fps on average'] : ['–','not reached'],rows:a.rows,notes:a.notes},
+    {id:'flight',title:'Fast flight',what:'The same take goes on to the Rose Garden: '+ran(flight,data.complete)+', at up to '+Math.round(flight.rail.top)+
+      ' m/s. Only the place where it ends is asked for ahead: this part shows how loading keeps up.',
       big:flight.frames ? [rate(flight.average),'fps on average'] : ['–','not reached'],
-      rows:flight.frames ? [...b.rows,...loading(flight.loading)] : [],notes:flight.frames ? b.notes : []},
+      rows:flight.frames ? [...b.rows,...loading(flight.loading)] : [],notes:b.notes},
   ]
   const begin=start.replay ? 'Play again to first film frame' : start.link ? 'Opening the link to first film frame' : 'Click to first film frame'
   const split=start.replay ? 'the scene was there · first picture '+secs(start.first)+' s' :
@@ -105,14 +104,21 @@ export function report(data) {
   const title=data.complete ? 'Result' : 'Result so far · incomplete'
   const ended=data.complete ? '' : 'Ended by '+(data.reason==='tap' ? 'a tap' : 'a key')+' at '+clock(data.endedAt)+' of '+clock(data.length)+
     (data.endedIn ? ', at “'+data.endedIn+'”' : '')+'. The figures cover the film up to there.'
+  // A picture that stood still, and what the film's clock did about it (film.js advance).
+  const stood=pass.freezes.count+flight.freezes.count, took=pass.seconds+flight.seconds, quick=data.clock?.quick ?? 0
+  const long=data.complete && took-data.length>=1 ? ' took '+clock(took)+' instead of '+clock(data.length) : ''
+  const held=!stood ? '' : 'The picture stood still '+times(stood)+', '+secs(pass.freezes.seconds+flight.freezes.seconds)+' s in all. '+
+    (quick>=1 ? 'The film ran up to a quarter faster for '+secs(quick)+' s to make up for it'+(long ? ' and still'+long : '')+'.' :
+     long ? 'The film does not jump over that and so'+long+'.' : 'The film does not jump over that.')
   const line=[data.period,facts.renderer,facts.size,facts.quality].filter(Boolean).join(' · ')+(data.run>1 ? ' · run '+data.run+' of this visit' : '')
-  return {title,ended,line,sections}
+  return {title,ended,held,line,sections}
 }
 
 export function text(data) {
-  const {title,ended,line,sections}=report(data)
+  const {title,ended,held,line,sections}=report(data)
   const out=['Campus Walk · demo film · '+title.toLowerCase(),line]
   if (ended) out.push(ended)
+  if (held) out.push(held)
   for (const section of sections) {
     out.push('',section.title.toUpperCase()+(section.big ? ' · '+section.big.join(' ') : ''))
     if (section.what) out.push(section.what)
@@ -126,10 +132,13 @@ export function text(data) {
 const GUIDES=[30,60,90,120,144,165,240,360]
 // The rate of every second of the film, the shade reaching down to that
 // second's slowest frame, as in the debug overlay. Lines where the camera
-// reaches a place, where the flight begins and where it arrives.
+// reaches a place, where the flight begins and where it arrives; red where the
+// picture stood still. Returns the places that had room for a number only:
+// [[1,'Buck Fountain'],…], for a line of words under the curve.
 function drawCurve(canvas,data) {
+  const key=[]
   const {width,height}=canvas.getBoundingClientRect()
-  if (!width || !height) return
+  if (!width || !height) return key
   const scale=Math.min(3,devicePixelRatio || 1), w=Math.round(width*scale), h=Math.round(height*scale)
   if (canvas.width!==w || canvas.height!==h) Object.assign(canvas,{width:w,height:h})
   const pen=canvas.getContext('2d'), {pass:picture,flight:travel}=data
@@ -148,9 +157,10 @@ function drawCurve(canvas,data) {
     pen.fillStyle='#ffdc9f14'
     pen.fillRect(x(picture.seconds),upper,right-x(picture.seconds),lower-upper)
   }
-  // Stretches of the pass that are not counted: something was still arriving.
-  pen.fillStyle='#ff9d6b47'
-  for (const span of picture.left.spans) pen.fillRect(x(span.from),upper,Math.max(1.5,x(span.to)-x(span.from)),lower-upper)
+  // Where the picture stood still, as wide as it stood.
+  pen.fillStyle='#ff6f5e80'
+  for (const [part,offset] of [[picture,0],[travel,picture.seconds]])
+    for (const {t,ms} of part.freezes.list) pen.fillRect(x(offset+t-ms/1000),upper,Math.max(1.5,x(offset+t)-x(offset+t-ms/1000)),lower-upper)
   pen.strokeStyle='#d0f6ef2e'
   pen.fillStyle='#a9c9c6'
   pen.lineWidth=1
@@ -180,6 +190,7 @@ function drawCurve(canvas,data) {
     pen.setLineDash([])
     const label=mark.kind==='arrival' ? 'Arrival' : mark.travel ? 'Flight' : mark.label
     const short=pen.measureText(label).width<=room ? label : pen.measureText(String(i+1)).width<=room ? String(i+1) : ''
+    if (short && short!==label) key.push([i+1,label])
     pen.fillStyle=mark.travel ? '#ffdc9f' : '#cfe6e2'
     if (short) pen.fillText(short,at+4,upper-16)
   })
@@ -189,19 +200,13 @@ function drawCurve(canvas,data) {
   pen.textAlign='right'
   pen.fillText(clock(total),right,height)
   pen.textAlign='center'
-  const words='fps each second · shade: slowest frame'+(picture.left.spans.length ? ' · red: left out' : '')
-  if (right-left>=320) pen.fillText(pen.measureText(words).width<=right-left-90 ? words : 'fps each second',(left+right)/2,height)
-  // Each part is its own line: another kind of work begins between them. So
-  // is each stretch between two that were left out.
-  const lines=list=>{
-    const out=[]
-    for (const point of list) {
-      if (out.at(-1)?.[0].run===point.run) out.at(-1).push(point)
-      else out.push([point])
-    }
-    return out
-  }
-  for (const part of [...lines(picture.curve),...lines(later)]) {
+  // As many of the words as there is room for between the two times.
+  const red=picture.freezes.count+travel.freezes.count ? ' · red: the picture stood still' : ''
+  const words=['fps each second · shade: slowest frame'+red,'fps each second'+red,'fps'+red,'fps each second'].find(line=>pen.measureText(line).width<=right-left-90)
+  if (words) pen.fillText(words,(left+right)/2,height)
+  // Each part is its own line: another kind of work begins between them.
+  for (const part of [picture.curve,later]) {
+    if (!part.length) continue
     pen.fillStyle='#1baf7a66'
     pen.beginPath()
     part.forEach((point,i)=>pen[i ? 'lineTo' : 'moveTo'](x(point.t),y(point.fps)))
@@ -216,6 +221,7 @@ function drawCurve(canvas,data) {
     pen.stroke()
     pen.lineWidth=1
   }
+  return key
 }
 
 function make(tag,name,content) {
@@ -227,7 +233,7 @@ function make(tag,name,content) {
 
 // host: an empty element of the film's overlay. actions: {again, walk, menu}.
 export function resultPanel(host,actions) {
-  let data, curve, resize, shown=0
+  let data, curve, key, resize, shown=0
   const copy=make('button','film-copy','Copy as text')
   copy.type='button'
   copy.onclick=async()=>{
@@ -257,20 +263,29 @@ export function resultPanel(host,actions) {
     button.onclick=()=>{if (performance.now()-shown>=400) actions[key]()}
     return button
   })
+  // The curve, and under it the names of the places that had room for a number only.
+  function paint() {
+    if (!curve) return
+    const numbered=drawCurve(curve,data)
+    key.textContent=numbered.map(([n,label])=>n+' '+label).join(' · ')
+    key.hidden=!numbered.length
+  }
   function fill() {
-    const {title,ended,line,sections}=report(data)
+    const {title,ended,held,line,sections}=report(data)
     // Not a <header>: the walk's stylesheet pins every header to the top of the
     // window as one row, and this one then lay under the buttons.
     const head=make('div','film-head')
     head.append(make('p','film-kicker','Campus Walk · demo film'),Object.assign(make('h2','',title),{id:'film-result-title'}),make('p','film-line',line))
     if (ended) head.append(make('p','film-ended',ended))
+    if (held) head.append(make('p','film-ended',held))
     curve=make('canvas','film-curve')
+    key=make('p','film-key')
     curve.setAttribute('role','img')
     curve.setAttribute('aria-label','Frame rate of each second of the film. Slow pass '+rate(data.pass.average)+
       ' fps on average, fast flight '+rate(data.flight.average)+' fps.')
     const parts=make('div','film-parts'), system=make('div','film-system')
     for (const section of sections) {
-      const box=make(section.big ? 'article' : 'section','film-part film-'+section.id+(section.thin ? ' thin' : ''))
+      const box=make(section.big ? 'article' : 'section','film-part film-'+section.id)
       box.append(make('h3','',section.title))
       if (section.big) {
         const big=make('p','film-big')
@@ -290,17 +305,17 @@ export function resultPanel(host,actions) {
     row.append(...buttons,copy)
     // Keep the place in a long list while a number is still coming in.
     const scroll=host.scrollTop, active=document.activeElement
-    host.replaceChildren(head,row,curve,parts,system)
+    host.replaceChildren(head,row,curve,key,parts,system)
     host.scrollTop=scroll
     if (host.contains(active)) active.focus({preventScroll:true})
-    drawCurve(curve,data)
+    paint()
   }
   return {
     show(next) {
       data=next
       host.hidden=false
       fill()
-      resize=()=>curve && drawCurve(curve,data)
+      resize=paint
       addEventListener('resize',resize)
       shown=performance.now()
       // Not on a button: the key that ended the film is still held.

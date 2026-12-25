@@ -1,8 +1,7 @@
 // Is the place in front of the camera complete, in every way that shows?
 //
-// The film's first picture waits behind the title card until this says yes,
-// and the slow pass counts only frames during which nothing was arriving. The answer is
-// read from the walk's own counters once a frame (stage, main.js). It imports
+// The film's first picture waits behind the title card until this says yes.
+// The answer is read from the walk's own counters once a frame (stage, main.js). It imports
 // nothing and needs no page: tools/film-run-test.mjs runs it in node.
 //
 // Two kinds of unrest:
@@ -16,7 +15,7 @@
 //             a live reflection being captured, the sun's shadows drawn again
 //             because something arrived, a long frame (a shader, an upload).
 // A phone keeps only what the current view needs, so all of this happens again
-// wherever the camera comes to: the pass says how much of it arrived on the way.
+// wherever the camera comes to: work() below says in which frames of the film.
 const sum=list=>list.reduce((a,b)=>a+b,0)
 // atlas-light.js: the states in which a light page is being worked on.
 const WORKING=new Set(['Indexing','UVs','Textures','Queued'])
@@ -106,4 +105,46 @@ export const label=reason=>LOADING[reason] ?? SETTLING[reason] ?? reason
 export function listed(reasons) {
   const words=[...new Set(reasons.map(label))]
   return words.length>1 ? words.slice(0,-1).join(', ')+' and '+words.at(-1) : words[0] ?? ''
+}
+// What was DONE since the last frame, as opposed to what is still waited for
+// (watcher above). Read once a frame, before the film moves the camera: the
+// answer belongs to the frame whose time is the gap that just ended, because
+// meshes, textures and shaders go to the graphics card in the draw of the
+// frame before, and a file is unpacked and built between two frames.
+//   unpacked  a packed scene file was unpacked (its mesh is built at once), or the area around the visitor came in
+//   uploaded  a mesh or a texture is new on the graphics card; a light page or a glass wall was written into its sheet
+//   shaders   a shader or a pipeline is new
+//   released  something left the graphics card and nothing came (not named in the result, but not a frame that only drew)
+// The counters are the walk's own (assets.js traffic().decoded, capture-budget.js renderStats(), wall-stream.js stats())
+// and three's (renderer.info.memory: what is on the card; the original WebGL renderer has geometries, textures and a list of programs).
+export const WORK={shaders:'new shaders',uploaded:'uploads',unpacked:'files unpacked'}
+export function work(stage) {
+  let before=null
+  function count() {
+    const renderer=stage.renderer, info=renderer?.info, memory=info?.memory ?? {}
+    const stats=stage.renderStats?.() ?? {}, walls=stage.walls?.()
+    return {
+      unpacked:stage.traffic?.().decoded ?? 0,area:stage.pending ?? null,
+      // Numbers and bytes: a full texture that takes the place of its small first version leaves the number as it was.
+      card:[memory.geometries,memory.textures,memory.attributes,memory.indexAttributes,memory.texturesSize,memory.attributesSize,memory.indexAttributesSize].map(n=>n ?? 0),
+      // steps: every decode, UV write and upload of light pages and glass walls (capture-budget.js, new counter)
+      sheets:[stats.steps ?? 0,stats.pages ?? 0,walls?.active ?? 0],
+      // _pipelines is three's own field (0.187): without it only new shader texts are seen
+      shaders:(memory.programs ?? info?.programs?.length ?? 0)+(renderer?._pipelines?.caches?.size ?? 0),
+    }
+  }
+  return {
+    reset() { before=null },
+    read() {
+      const now=count(), was=before, did=[]
+      before=now
+      if (!was) return did
+      if (now.shaders>was.shaders) did.push('shaders')
+      const more=now.card.some((n,i)=>n>was.card[i]), less=now.card.some((n,i)=>n<was.card[i])
+      if (more || now.sheets.some((n,i)=>n!==was.sheets[i])) did.push('uploaded')
+      if (now.unpacked>was.unpacked || was.area && now.area!==was.area) did.push('unpacked')
+      if (!did.length && (less || now.shaders<was.shaders)) did.push('released')
+      return did
+    },
+  }
 }

@@ -82,7 +82,7 @@ try {
   await shot('result')
   const words=await resultText()
   console.log(words)
-  for (const part of ['Result','Slow pass','Fast flight','Arrived on the way','first picture','fps on average','Slowest 1 %','Longest frame','Loaded on the way','Loading caught up','Graphics card','Play again','Walk from here','Back to the menu'])
+  for (const part of ['Result','Slow pass','Fast flight','Arrived on the way','first picture','fps on average','Slowest 1 %','Longest frame','Freezes','Quiet frames','Unpacked on the way','Queue empty','Graphics card','Play again','Walk from here','Back to the menu'])
     assert(words.includes(part),'The result lacks “'+part+'”')
   assert(!/NaN|undefined|incomplete|was shown after/.test(words),'The result of a whole film')
 

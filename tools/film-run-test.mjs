@@ -67,10 +67,13 @@ const {pose}=await import('../src/film-rail.js')
 // beginning of the take: its light pages then take `pages` ms and spread
 // outward, `walls` glass walls go up one every 95 ms after them and fade in,
 // and the reflection map the film holds takes `map` ms and fades in. `redraw`:
-// shadows that never come to rest.
-function walk({area=120,file=200,files=5,phone=false,pages=0,walls=0,map=0,redraw=false}={}) {
+// shadows that never come to rest. `late`: ms after the first request for it
+// until the ground the film has asked for is there.
+function walk({area=120,file=200,files=5,phone=false,pages=0,walls=0,map=0,redraw=false,late=0}={}) {
   const vector=()=>({x:0,y:0,z:0,set(x,y,z) { Object.assign(this,{x,y,z}) }})
-  const count={invalidate:0,resize:0,lens:0,reset:0,listen:0,stream:[],held:[],kept:[]}
+  // street, ahead, aim, aloft: what the film asked of the loading, each with the time on the clock.
+  const count={invalidate:0,resize:0,lens:0,reset:0,listen:0,stream:[],held:[],kept:[],street:[],ahead:[],aim:[],aloft:[]}
+  let aimed=0
   const camera={position:vector(),rotation:{set(x,y,z) { Object.assign(this,{x,y,z}) }},fov:62,aspect:16/9,updateProjectionMatrix() { count.lens++ }}
   const view={position:vector(),yaw:0,pitch:0,speed:0,indoors:false,museum:false}
   let pending=null, done=null, due=0, at={x:1e9,z:1e9}, loading=0, until=0, decoded=0, before=0
@@ -84,7 +87,15 @@ function walk({area=120,file=200,files=5,phone=false,pages=0,walls=0,map=0,redra
     map:{update() {}},
     // Ground that differs a little from what the take has written down, and
     // only where the walk has loaded it.
-    ground:{sample:(x,z)=>Math.hypot(x-view.position.x,z-view.position.z)<150 ? {y:z<-250 ? 82.63 : 89.54} : null},
+    ground:{sample:(x,z)=>Math.hypot(x-view.position.x,z-view.position.z)<150 ? {y:z<-250 ? 82.63 : 89.54} : null,
+      aim(points,reach) {
+        count.aim.push({points,reach,at:clock})
+        aimed=points ? clock+late : 0
+      },
+      awaited:()=>aimed && clock<aimed ? 3 : 0},
+    keepStreet(names,fittings,inside) { count.street.push({names,fittings,inside,at:clock}) },
+    ahead(points,names) { count.ahead.push({points,names,at:clock}) },
+    aloft(on) { count.aloft.push(on) },
     renderer:{getContext:()=>null},
     traffic:()=>({active:[loading,0,0],waiting:[0,0,0],decoded}),
     atlasTraffic:()=>({active:0,waiting:0}),
@@ -231,7 +242,7 @@ await test('a whole film: its first picture made ready, one take without a cut o
   const bars=(1-16/9/2.2)/2
   assert.ok(Math.abs(stage.camera.fov-360/Math.PI*Math.atan(Math.tan(start.fov*Math.PI/360)/(1-2*bars)))<.01,'lens '+stage.camera.fov)
   let dark=0, ahead=0, flown=0
-  const names=[]
+  const names=[], began=clock
   const played=await run(stage,()=>root().className==='result',{each() {
     if (root().classList.contains('dark')) dark++
     const caption=root().querySelector('.film-caption'), name=caption.firstElementChild.textContent
@@ -256,26 +267,52 @@ await test('a whole film: its first picture made ready, one take without a cut o
   assert.ok(Math.abs(camera.position.y-82.57-end[2])<1e-9)
   const length=played.frames/60
   assert.ok(length>70.5 && length<71.5,'68 s of film and 3 s of the last picture: '+length.toFixed(1))
+  // What the film asked of the loading, and when (film-shots.js street, ground and rest).
+  const {street,rest}=take, asked=stage.count, seconds0=list=>list.map(one=>Math.round((one.at-began)/100)/10)
+  assert.deepEqual(asked.street.map(({names,fittings})=>[names?.length ?? null,fittings]),[[8,false],[8,true],[null,undefined]],
+    'the large tiles of the court, then its small pieces too, then all of it back to the walk')
+  assert.deepEqual(seconds0(asked.street),[0,street.from,street.until])
+  assert.ok(asked.street.slice(0,2).every(({names,inside})=>names===street.tiles && inside===street.court))
+  assert.deepEqual(seconds0(asked.ahead),[0,43],'files ahead: with the first frame along the pass, at take-off before the resting camera')
+  const [rail,resting]=asked.ahead
+  assert.ok(rail.points.length===87 && rail.names===street.tiles,'a point every half second of the pass')
+  assert.ok(Math.hypot(rail.points[0].x-start.x,rail.points[0].z-start.z)<1e-9 && rail.points.every(({x,z})=>Number.isFinite(x+z)))
+  const last=pose(take,take.seconds,0,{still:true}), far=resting.points.map(({x,z})=>Math.hypot(x-last.x,z-last.z))
+  assert.ok(resting.names===undefined && Math.max(...far)<=rest.before+1e-9 && far.filter(d=>d>10).length===4,'up to 60 m before the resting camera: '+far.map(d=>d.toFixed(0)))
+  const land=asked.aim[1].points.map(({x,z})=>Math.hypot(x-last.x,z-last.z))
+  assert.deepEqual(land.map(d=>Math.round(d)),[0,60,120,180,240])
+  const before=resting.points.at(-1), heading=Math.atan2(-(before.x-last.x),-(before.z-last.z))
+  assert.ok(Math.abs(heading-last.yaw)<1e-6,'where it looks')
+  assert.deepEqual(asked.aim.map(({points,reach})=>[points.length,reach]),[[87,take.ground],[5,rest.ground]],'the ground along the pass, then where the flight ends and what is seen from there')
+  assert.deepEqual(seconds0(asked.aim),[0,43])
+  assert.ok(Math.hypot(asked.aim[1].points[0].x-last.x,asked.aim[1].points[0].z-last.z)<1e-9)
+  assert.deepEqual(asked.aloft,[true],'nobody walks under the flight')
   const text=await words()
   for (const line of ['Campus Walk · demo film · result','Sunset · WebGL (original) · 1920 × 1080 · High','SLOW PASS · 60 fps on average','FAST FLIGHT · 60 fps on average',
-    'Frames over 50 ms  0 of','Click to first film frame','(scene 9.0 s · first picture 0.','Held at the 60 Hz of this screen',
-    'Only its first picture was made ready.','130 m in 43 s','349 m at up to 23 m/s',
-    'Loaded on the way','Loading caught up','Areas requested','Chrome 143 · Windows','High · LOD High · long view distance · baked light on'])
+    'Slowest 1 %         60 fps','Click to first film frame','(scene 9.0 s · first picture 0.','Held at the 60 Hz of this screen',
+    'Only the first picture was ready; the rest arrived on the way, the street and the ground along the rail ahead of the camera. Every frame is counted.',
+    '130 m in 43 s','349 m in 25 s, at up to 23 m/s','Only the place where it ends is asked for ahead: this part shows how loading keeps up.',
+    'Unpacked on the way','Queue empty','Areas requested','Chrome 143 · Windows','High · LOD High · long view distance · baked light on'])
     assert.ok(text.includes(line),'the result lacks “'+line+'”:\n'+text)
-  assert.ok(!/incomplete|NaN|undefined|null|\bcuts?\b|\bshots?\b|black|Fast\b/.test(text),text)
-  assert.match(text,/Loading caught up\s+(before the camera arrived|\d[\d.]* s after arrival)/)
+  assert.ok(!/incomplete|NaN|undefined|null|\bcuts?\b|\bshots?\b|black|Fast\b|stood still|left out|\bthin\b/.test(text),text)
+  assert.match(text,/Queue empty\s+(before the camera arrived|\d[\d.]* s after arrival)/)
   assert.match(text,/Longest queue\s+5 files · \d at arrival/)
   assert.match(text,/Areas requested\s+\d+ · slowest 0\.1 s · camera up to \d+ m further on/)
-  // This loader fetches five files for every 8 m of the way: they arrive on the way, as on a walk.
-  assert.match(text,/Arrived on the way\s+\d\.\d s left out · scene files \d\.\d s · near Buck Fountain, Ladner Clock Tower, Koerner Library and Main Mall/)
-  assert.match(text,/All frames\s+60 fps on average over 43 s, arrivals included/)
-  assert.match(text,/On the way, scene files still came in, as on a walk\. The figures above leave those \d\.\d s of 43 s out/)
+  // This loader fetches five files for every 8 m of the way: they arrive on the way, as on a walk, and their frames are counted.
+  assert.match(text,/Longest frame\s+17 ms · [A-Z][A-Za-z ]+ at 0:\d\d$/m)
+  assert.match(text,/Freezes\s+none: no frame of ¼ s or more/)
+  assert.match(text,/Quiet frames\s+60 fps · the 4\d s in which nothing was unpacked, uploaded or compiled/)
+  assert.match(text,/Arrived on the way\s+in \d\d of 2 5\d\d frames · files unpacked \d\d$/m)
+  assert.match(text,/Unpacked on the way\s+\d+\.\d MiB of scene files/)
+  assert.match(text,/Fetched\s+no file listed by the browser/,'node has no list of what a page fetched')
   // The result stays while the scene goes on behind it.
   await run(stage,()=>true)
   assert.equal(key('m').stopped,true,'the walk gets no keys under the result')
   assert.equal(key('Enter').prevented,false,'and the buttons keep theirs')
   button('Walk from here').onclick()
   await film
+  assert.ok(asked.street.at(-1).names===null && asked.ahead.at(-1).points===null && asked.aim.at(-1).points===null && asked.aloft.at(-1)===false,
+    'the walk has its own ways with loading again')
   assert.ok(Math.hypot(stage.landed.x-end[0],stage.landed.z-end[1])<.01 && stage.landed.pitch===0)
   assert.equal(stage.steps,null)
   assert.equal(stage.count.resize,1,'the walk gets its own lens back')
@@ -325,7 +362,9 @@ await test('a tap in the flight, then the film again from its card',async()=>{
   root().send('click')
   const text=await words()
   assert.match(text,/at “To the Rose Garden”/)
-  assert.match(text,/Loading caught up\s+the film ended before the arrival/)
+  assert.match(text,/Queue empty\s+the film ended before the arrival/)
+  assert.deepEqual(stage.count.aloft,[false,true],'the film from its card again: no flight yet, then the flight')
+  assert.equal(stage.count.street.filter(({names})=>!names).length,2,'the court was given back when the first run ended and when the second left it behind')
   assert.match(text,/run 2 of this visit/)
   assert.match(text,/Play again to first film frame\s+\d\.\d s \(the scene was there · first picture \d\.\d s\)/)
   assert.match(text,/camera up to \d+ m further on/)
@@ -358,7 +397,8 @@ await test('a long frame moves the film a quarter second and is counted whole; a
   key(' ')
   const text=await words()
   assert.match(text,/Longest frame\s+400 ms · Buck Fountain at 0:03/)
-  assert.match(text,/Frames over 50 ms\s+1 of/)
+  assert.match(text,/Freezes\s+1 of ¼ s or more · 0\.4 s of \d\.\d s$/m)
+  assert.match(text,/The picture stood still once, 0\.4 s in all\. The film ran up to a quarter faster for [01]\.\d s to make up for it\./)
   assert.match(text,/the page was in the background 1 time/)
   button('Back to the menu').onclick()
   await film
@@ -380,12 +420,12 @@ await test('Esc on the card goes back to the menu; a first picture that does not
   assert.ok(Math.abs(hung.frames/60-4)<.2,'began after '+(hung.frames/60).toFixed(1)+' s')
   await run(never,()=>root().className==='result',{most:120})
   const text=await words()
-  assert.match(text,/The first picture, Buck Fountain, was shown after 4\.0 s because the area did not get anywhere for 4 s\./)
-  assert.match(text,/SLOW PASS · 60 fps on average/,'a request that hangs takes no frame out of the figures')
-  assert.match(text,/Arrived on the way\s+nothing: every frame is counted/)
-  assert.match(text,/Loading caught up\s+not yet, \d/)
+  assert.match(text,/The first picture was shown after 4\.0 s because the area did not get anywhere for 4 s; that and the rest arrived on the way\. Every frame is counted\./)
+  assert.match(text,/SLOW PASS · 60 fps on average/)
+  assert.match(text,/Arrived on the way\s+nothing: every frame only drew/,'an area that is asked for and never comes is waited for, not done')
+  assert.match(text,/Queue empty\s+not yet, \d/)
   await run(never,()=>false,{most:62}).catch(()=>{})
-  assert.match(await words(),/Loading caught up\s+not within 60 s of arrival/)
+  assert.match(await words(),/Queue empty\s+not within 60 s of arrival/)
   button('Back to the menu').onclick()
   await second
 })
@@ -408,8 +448,9 @@ await test('a phone: the film begins when all of its first picture is there, and
   assert.deepEqual(stage.count.held,[pool.hold,pool.hold,koerner.hold,null],'the pool’s map, Koerner’s, then the camera’s own choice')
   assert.ok(pool.at===0 && koerner.at===20 && nearest.at===34 && nearest.hold===null)
   const text=await words()
-  // The second map arrives in the middle of the pass: those frames are not frames of drawing.
-  assert.match(text,/Arrived on the way\s+\d\.\d s left out · scene files \d\.\d s · the reflection map 0\.\d s · near/)
+  // Files arrive on the way and their frames are counted like every other.
+  assert.match(text,/SLOW PASS · 60 fps on average/)
+  assert.match(text,/Arrived on the way\s+in \d\d of 2 5\d\d frames · files unpacked \d\d$/m)
   assert.ok(!/was shown after/.test(text),'the card did not give up:\n'+text)
   assert.ok(text.includes('Custom · LOD Low · long view distance · baked light on · phone or tablet · Fast'),'the settings name the fast switch:\n'+text)
   assert.ok(!text.includes('NaN') && !text.includes('undefined'),text)
@@ -419,15 +460,15 @@ await test('a phone: the film begins when all of its first picture is there, and
   assert.deepEqual(stage.count.kept,[true,false],'and the walk fades its maps as before')
 })
 
-await test('what arrives on the way is left out of the figures of the pass and named',async()=>{
-  // Nothing comes with an area here: whatever is left out was sent by the test.
+await test('what arrives on the way is counted with the rest and named; a picture that stood still is said to have',async()=>{
+  // Nothing comes with an area here: whatever arrives was sent by the test.
   const stage=walk({files:0})
   const film=play(stage,{clicked:clock})
   await run(stage,()=>root().className==='playing')
   await run(stage,()=>false,{most:2}).catch(()=>{})
   stage.fetch(500)
   await run(stage,()=>false,{most:.2}).catch(()=>{})
-  // A long frame while it arrives is the arrival's, not the drawing's.
+  // A long frame while it arrives: the picture stood still, and the frame is counted.
   clock+=300
   stage.steps(.085,clock)
   stage.after(clock)
@@ -435,7 +476,6 @@ await test('what arrives on the way is left out of the figures of the pass and n
   clock+=90
   stage.steps(.085,clock)
   stage.after(clock)
-  // In the flight everything is counted: loading is what it measures.
   await run(stage,()=>/^FLIGHT/.test(root().querySelector('.film-live').textContent))
   stage.fetch(500)
   clock+=120
@@ -443,11 +483,16 @@ await test('what arrives on the way is left out of the figures of the pass and n
   stage.after(clock)
   await run(stage,()=>root().className==='result')
   const text=await words()
-  assert.match(text,/Arrived on the way\s+0\.[78] s left out · scene files 0\.[78] s · near Buck Fountain$/m)
-  assert.match(text,/Longest frame\s+90 ms · Buck Fountain at 0:04/,'the frame of 300 ms is not a frame of drawing:\n'+text)
-  assert.match(text,/Longest frame\s+120 ms · in flight at 0:4\d/)
-  assert.match(text,/SLOW PASS · 60 fps on average/)
-  assert.match(text,/All frames\s+(59|60) fps on average over 43 s, arrivals included/)
+  assert.match(text,/The picture stood still once, 0\.3 s in all\. The film does not jump over that\.$/m)
+  assert.match(text,/Longest frame\s+300 ms · Buck Fountain at 0:02$/m,'the frame of 300 ms is a frame like any other:\n'+text)
+  assert.match(text,/Freezes\s+1 of ¼ s or more · 0\.3 s of 43 s$/m)
+  // The area around the visitor, as it comes in every 8 m, is one arrival; the file sent here is one more in each part.
+  const arrivals=words=>[...words.matchAll(/Arrived on the way\s+in (\d+) of [\d ]+ frames · files unpacked \1$/gm)].map(found=>Number(found[1]))
+  const [slowly,flying]=arrivals(text)
+  assert.match(text,/Quiet frames\s+(59|60) fps · the 4[23] s in which nothing was unpacked, uploaded or compiled/)
+  assert.match(text,/Longest frame\s+120 ms · in flight at 0:4\d$/m)
+  assert.match(text,/SLOW PASS · (59|60) fps on average/)
+  assert.match(text,/Slow pass|SLOW PASS[^]*130 m in 43 s/,'the take kept its length')
   button('Back to the menu').onclick()
   await film
   // And a film in which nothing arrives says so.
@@ -455,27 +500,94 @@ await test('what arrives on the way is left out of the figures of the pass and n
   const second=play(clean,{clicked:clock})
   await run(clean,()=>root().className==='result')
   const plain=await words()
-  assert.match(plain,/Arrived on the way\s+nothing: every frame is counted/)
-  assert.ok(!/All frames|\bthin\b/.test(plain),plain)
+  // In the flight an area is on its way nearly all the time, and a file comes in with the next one.
+  const [areas,more]=arrivals(plain)
+  assert.ok(areas===slowly-1 && more<=flying,'only the areas arrived: '+[areas,more]+' against '+[slowly,flying])
+  assert.ok(!/stood still|\bthin\b|left out/.test(plain),plain)
   button('Back to the menu').onclick()
   await second
 })
 
-await test('a rate that rests on a few seconds is called thin',async()=>{
-  // Files keep coming from the fourth second of the film to the end of the pass.
-  const stage=walk({files:0})
-  const film=play(stage,{clicked:clock})
+await test('the last picture stays three seconds, and up to five more while its ground is on its way',async()=>{
+  const lengths=[]
+  for (const late of [0,29000,1e9]) {
+    const stage=walk({late})
+    const film=play(stage,{clicked:clock})
+    await run(stage,()=>root().className==='playing')
+    const played=await run(stage,()=>root().className==='result',{most:120})
+    lengths.push(played.frames/60)
+    assert.match(await words(),/FAST FLIGHT · 60 fps on average\nThe same take goes on to the Rose Garden: 349 m in 25 s,/,'the take has its length either way')
+    button('Back to the menu').onclick()
+    await film
+  }
+  const [there,soon,never]=lengths
+  assert.ok(Math.abs(there-71)<.2,'the ground was there: '+there.toFixed(1)+' s')
+  assert.ok(Math.abs(soon-72)<.2,'it came a second after the three were over: '+soon.toFixed(1)+' s')
+  assert.ok(Math.abs(never-76)<.2,'it never came: '+never.toFixed(1)+' s, and no longer')
+})
+
+// The freezes of the owner's recording of 2026-12-25: [second of the film at which the picture stood, seconds it stood].
+const FREEZES=[[7.3,2.1],[13.4,2.4],[18.4,1.4],[18.7,2.0],[19.0,1.05],[19.3,1.5],[21.8,2.8],[49.5,1.2],[49.8,.37]]
+// The film second is not lent to a test: read it from the camera, which is a pure function of it.
+function second(stage) {
+  const {x,z}=stage.camera.position
+  let best=0, least=Infinity
+  for (let t=0;t<=take.seconds;t+=.05) {
+    const p=pose(take,t,0), d=Math.hypot(p.x-x,p.z-z)
+    if (d<least) { least=d; best=t }
+  }
+  return best
+}
+// One film at 18 frames a second, with freezes at these film seconds. In each freeze a shader and a mesh are new on the card.
+async function slowFilm(freezes) {
+  const stage=walk({phone:true,pages:200,walls:3,map:100})
+  const memory={geometries:0,textures:0,attributes:0,indexAttributes:0,programs:0,texturesSize:0,attributesSize:0,indexAttributesSize:0}
+  stage.renderer={getContext:()=>null,info:{memory}}
+  play(stage,{clicked:clock})
   await run(stage,()=>root().className==='playing')
-  const from=clock+3000, to=clock+43000
-  await run(stage,()=>root().className==='result',{each() { if (clock>=from && clock<to) stage.fetch(100,1+Math.round(clock/100)%3) }})
+  const began=clock, todo=[...freezes]
+  let jump=0, pass=0, flight=0, last=null
+  while (root().className==='playing' && clock-began<150000) {
+    let step=1000/18
+    const t=second(stage)
+    if (todo.length && t>=todo[0][0]) { step=todo.shift()[1]*1000; memory.programs+=2; memory.attributes+=4; memory.geometries++ }
+    clock+=step
+    stage.steps(step/1000,clock)
+    stage.after(clock)
+    await null
+    const {x,y,z}=stage.camera.position
+    if (last) {
+      const d=Math.hypot(x-last.x,y-last.y,z-last.z)
+      if (step>250) jump=Math.max(jump,d)
+      else if (t<43) pass=Math.max(pass,d/(step/1000))
+      else flight=Math.max(flight,d/(step/1000))
+    }
+    last={x,y,z}
+  }
+  const took=(clock-began)/1000-3                               // the last picture stays 3 s
+  await run(stage,()=>root().className==='result',{most:10})
   const text=await words()
-  assert.match(text,/SLOW PASS · 60 fps · thin, 3\.\d s counted/,text)
-  assert.match(text,/Arrived on the way\s+40 s left out · scene files 40 s/)
-  assert.match(text,/All frames\s+60 fps on average over 43 s, arrivals included/)
-  assert.match(text,/Only 3\.\d s were without an arrival: the rate above rests on 1\d\d frames and is thin\. The rate of all frames says more here\./)
-  assert.match(text,/FAST FLIGHT · 60 fps on average/)
   button('Back to the menu').onclick()
-  await film
+  return {took,jump,pass,flight,text}
+}
+await test('a slow device, 18 frames a second without a freeze: the take takes its 68 s',async()=>{
+  const {took,pass,flight,text}=await slowFilm([])
+  assert.ok(Math.abs(took-68)<.15,'took '+took.toFixed(2)+' s')
+  assert.ok(pass<4.3 && flight<23.6)
+  assert.ok(!/The picture stood still/.test(text))
+  assert.match(text,/Freezes\s+none: no frame of ¼ s or more/)
+  assert.match(text,/SLOW PASS · 18 fps on average/)
+})
+
+await test('the freezes of the recording: no jump, up to a quarter faster after each, and the take ends on time',async()=>{
+  const {took,jump,pass,flight,text}=await slowFilm(FREEZES)
+  assert.ok(took>=68 && took<70,'within two seconds of its length: '+took.toFixed(2)+' s')
+  assert.ok(pass<=4.25*1.25+.05 && flight<=23.3*1.25+.3,'never more than a quarter faster: '+pass.toFixed(2)+' and '+flight.toFixed(1)+' m/s')
+  assert.ok(jump<=23.3*.25+.2,'a freeze moves the film a quarter second: '+jump.toFixed(2)+' m')
+  assert.match(text,/The picture stood still 9 times, 15 s in all\. The film ran up to a quarter faster for \d\d s to make up for it/)
+  assert.match(text,/Freezes\s+7 of ¼ s or more · 13 s of \d\d s · new shaders in 7 · uploads in 7/)
+  assert.match(text,/Longest frame\s+2\.8 s · Ladner Clock Tower at 0:\d\d · with new shaders and uploads/)
+  assert.ok(!/took 1:\d\d instead of/.test(text),'and so the result has no line about a longer film')
 })
 
 await test('a first picture that never gets complete is shown all the same, and the result says why',async()=>{
@@ -486,8 +598,8 @@ await test('a first picture that never gets complete is shown all the same, and 
   await run(stuck,()=>root().className==='result',{most:160})
   let text=await words()
   assert.match(text,/first picture 4\.\d s\)/)
-  assert.match(text,/The first picture, Buck Fountain, was shown after 4\.\d s because glass walls did not get anywhere for 4 s\./)
-  assert.match(text,/SLOW PASS · 60 fps on average/,'and what hangs does not take the frames out of the figures')
+  assert.match(text,/The first picture was shown after 4\.\d s because glass walls did not get anywhere for 4 s; that and the rest arrived on the way\./)
+  assert.match(text,/SLOW PASS · 60 fps on average/)
   button('Back to the menu').onclick()
   await film
   // Shadows that are drawn again in every frame: loaded, never at rest.
@@ -495,10 +607,10 @@ await test('a first picture that never gets complete is shown all the same, and 
   film=play(restless,{clicked:clock})
   await run(restless,()=>root().className==='result',{most:160})
   text=await words()
-  assert.match(text,/The first picture, Buck Fountain, was shown after 3\.\d s while the picture was still changing \(shadows being drawn again\)\./)
+  assert.match(text,/The first picture was shown after 3\.\d s while it was still changing \(shadows being drawn again\); that and the rest arrived on the way\./)
   button('Back to the menu').onclick()
   await film
-  // Files that keep coming: twelve seconds behind the card at most, and no frame of the pass is one of drawing.
+  // Files that keep coming: twelve seconds behind the card at most, and the pass has its rate all the same.
   const endless=walk()
   film=play(endless,{clicked:clock})
   const feed=()=>endless.fetch(100,1+Math.round(clock/100)%3)
@@ -506,12 +618,54 @@ await test('a first picture that never gets complete is shown all the same, and 
   assert.ok(Math.abs(card.frames/60-12)<.2,'began after '+(card.frames/60).toFixed(1)+' s')
   await run(endless,()=>root().className==='result',{most:160,each:feed})
   text=await words()
-  assert.match(text,/The first picture, Buck Fountain, was shown after 12 s although scene files had not finished\./)
-  assert.match(text,/SLOW PASS · – no frame without an arrival/)
-  assert.match(text,/Arrived on the way\s+43 s left out · scene files 43 s/,'none of its frames is a frame of drawing:\n'+text)
-  assert.match(text,/All frames\s+60 fps on average over 43 s, arrivals included/)
+  assert.match(text,/The first picture was shown after 12 s although scene files had not finished; that and the rest arrived on the way\./)
+  assert.match(text,/SLOW PASS · 60 fps on average/,'a number, whatever arrives:\n'+text)
+  assert.match(text,/Queue empty\s+not yet, \d/,'what is always on its way never arrives')
+  assert.match(text,/Quiet frames\s+60 fps · the \d\d s in which nothing was unpacked, uploaded or compiled/)
   button('Back to the menu').onclick()
   await film
+})
+
+await test('files fetched ahead of the camera: one after the other, kept packed, handed to the walk once, and forgotten at the end',async()=>{
+  const asked=[], line=globalThis.fetch
+  globalThis.fetch=url=>{
+    asked.push(url)
+    return new Promise(resolve=>setTimeout(()=>resolve({ok:url!=='missing',arrayBuffer:async()=>new ArrayBuffer(url==='big' ? 11*1024*1024 : 1000)}),20))
+  }
+  try {
+    const {fetchAhead,taken,aheadStats}=await import('../src/ahead.js')
+    const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+    assert.equal(taken('a'),null,'nothing on a walk')
+    fetchAhead(['a','b','missing','c','d'])
+    await wait(5)
+    // The first is on its way: the walk gets that very transfer.
+    const flying=taken('a')
+    assert.ok(flying instanceof Promise)
+    assert.equal((await (await flying).arrayBuffer()).byteLength,1000)
+    await wait(150)
+    assert.deepEqual(asked,['a','b','missing','c','d'],'in the order of the rail, each once')
+    assert.deepEqual(aheadStats(),{waiting:0,files:3,bytes:3000},'a file that is not there is passed over; one that was handed on is not kept')
+    const kept=taken('b')
+    assert.ok(kept instanceof Response && (await kept.arrayBuffer()).byteLength===1000)
+    assert.equal(taken('b'),null,'once')
+    // What the walk asks for before its turn is the walk's.
+    fetchAhead(['e','f','g'])
+    assert.equal(taken('g'),null)
+    await wait(100)
+    assert.ok(!asked.includes('g') && asked.includes('f'))
+    // No more than 10 MiB wait here; when the walk has taken some, it goes on.
+    fetchAhead(['big','h'])
+    await wait(100)
+    assert.ok(asked.includes('big') && !asked.includes('h'))
+    assert.ok(taken('big') instanceof Response)
+    await wait(100)
+    assert.ok(asked.includes('h'))
+    fetchAhead(null)
+    assert.deepEqual(aheadStats(),{waiting:0,files:0,bytes:0})
+    assert.equal(taken('c'),null)
+  } finally {
+    globalThis.fetch=line
+  }
 })
 
 console.log(passed+' checks passed')
