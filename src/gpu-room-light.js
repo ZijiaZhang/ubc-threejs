@@ -1,4 +1,5 @@
-import { If, attribute, cross, int, mix, select, texture, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { If, attribute, cross, int, mix, select, texture, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { uniform } from './gpu-uniform.js'
 import { LAYERS } from './room-light.js'
 
 // A texture node that follows a uniform of the original renderer at once. The

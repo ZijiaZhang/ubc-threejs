@@ -1,7 +1,8 @@
 import {
-  Fn, If, attribute, dFdx, dFdy, float, floor, fract, int, mix, property, select, sign, smoothstep, step, texture, uniform,
-  uniformArray, varying, vec2, vec3, vec4,
+  Fn, If, attribute, dFdx, dFdy, float, floor, fract, int, mix, property, select, sign, smoothstep, step, texture,
+  varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform, uniformArray } from './gpu-uniform.js'
 import { ROW } from './room-skins.js'
 
 const KINDS=32     // as many as the five bits of a vertex can name

@@ -8,10 +8,11 @@ import { darkness } from './street-light.js'
 import { garden as gardenLawn, paleRoad, paving, woodFloor, woodPath } from './gpu-outer-paving.js'
 import {
   Fn, If, Loop, Break, exp, materialEnvIntensity, property, attribute, cameraPosition, cameraViewMatrix,
-  positionWorld, normalGeometry, normalViewGeometry, faceDirection, time, texture, uniform,
+  positionWorld, normalGeometry, normalViewGeometry, faceDirection, time, texture,
   vec2, vec3, ivec2, float, int, mat3, abs, atan, clamp, dot, floor,
   fract, inverseSqrt, length, max, min, mix, output, select, sign, sin, smoothstep, step, varying, vec4,
 } from 'three/tsl'
+import { uniform } from './gpu-uniform.js'
 
 // Use the survey's east/north frame and the same grid origins as ground.js.
 // The derivatives belong to the continuous surface, before any tile lookup.

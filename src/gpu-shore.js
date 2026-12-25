@@ -2,8 +2,9 @@
 import {
   If, abs, clamp, cos, dot, exp, float, floor, fract, length, max, min, mix, normalize,
   distance, select, sign, sin, smoothstep, sqrt, step, vec2, vec3, vec4,
-  Fn, dFdx, dFdy, texture, uniform,
+  Fn, dFdx, dFdy, texture,
 } from 'three/tsl'
+import { uniform } from './gpu-uniform.js'
 import { mobile } from './device.js'
 import { NOISE, noiseMap } from './shore-reliefs.js'
 import { RELIEF, SAND, TIDE } from './shore.js'

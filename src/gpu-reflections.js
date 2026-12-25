@@ -1,9 +1,10 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, Loop, asin, atan, cameraPosition, float, int, max, min, mix, output, positionLocal,
-  positionWorld, reflect, smoothstep, uniform, uniformArray, uniformCubeTexture, uniformTexture,
+  positionWorld, reflect, smoothstep, uniformCubeTexture, uniformTexture,
   vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform, uniformArray } from './gpu-uniform.js'
 import { features, bakedReflections } from './features.js'
 import { mobile } from './device.js'
 import { panoramaBank } from './reflection-maps.js'

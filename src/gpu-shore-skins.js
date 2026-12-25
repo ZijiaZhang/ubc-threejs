@@ -3,8 +3,9 @@ import { MeshStandardNodeMaterial } from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, cameraPosition, clamp, cross, dFdx, dFdy, dot, exp, float, floor, fract,
   cos, length, max, min, mix, mod, normalGeometry, normalViewGeometry, normalWorldGeometry, faceDirection, positionGeometry,
-  positionView, positionWorld, pow, property, referenceAttribute, select, sign, sin, smoothstep, step, texture, uniform, varying, vec2, vec3, vec4,
+  positionView, positionWorld, pow, property, referenceAttribute, select, sign, sin, smoothstep, step, texture, varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform } from './gpu-uniform.js'
 import { mobile } from './device.js'
 import { seaHaze } from './far-sea.js'
 import { shoreNoise as noise } from './gpu-shore.js'

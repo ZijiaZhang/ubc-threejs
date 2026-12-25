@@ -2,9 +2,10 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, Loop, Break, Continue, attribute, cameraPosition, cameraProjectionMatrix,
   cameraViewMatrix, diffuseColor, float, ivec2, materialEmissive, mix, normalWorld,
-  positionGeometry, positionView, positionWorld, select, smoothstep, texture, uniform,
+  positionGeometry, positionView, positionWorld, select, smoothstep, texture,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform } from './gpu-uniform.js'
 import { streetGrid, streetLighting } from './street-light.js'
 import { mobile } from './device.js'
 

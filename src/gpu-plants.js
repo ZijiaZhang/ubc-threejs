@@ -3,9 +3,10 @@ import {
   atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cameraWorldMatrix,
   diffuseColor, float, instanceIndex, interleavedGradientNoise, mix, normalMap, normalView,
   normalViewGeometry, normalWorld, positionGeometry, positionView, positionViewDirection, referenceAttribute,
-  screenCoordinate, select, smoothstep, sRGBTransferEOTF, texture, time, uniform, uv, varying,
+  screenCoordinate, select, smoothstep, sRGBTransferEOTF, texture, time, uv, varying,
   vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform, ofObject } from './gpu-uniform.js'
 import { levels } from './lod.js'
 
 // NodeMaterial evaluates positionNode after applying instanceMatrix. Build from
@@ -233,7 +234,7 @@ function lawn(m) {
   const d=root.xz.sub(cameraPosition.xz).length()
   // All six patch geometries share this material. The first blade's reach
   // is the fixed coverage of the current patch, as in groundTurf.select.
-  const coverage=uniform(1).onObjectUpdate(({object})=>object.geometry.attributes.reach.getX(0))
+  const coverage=ofObject(1).onObjectUpdate(({object})=>object.geometry.attributes.reach.getX(0))
   const scale=uniform(1).onRenderUpdate(()=>levels.grassScale)
   const radius=attribute('reach','float')
   const limit=select(radius.lessThan(coverage),radius.mul(scale).min(coverage),coverage)

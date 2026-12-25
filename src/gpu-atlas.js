@@ -1,8 +1,9 @@
 import { DataArrayTexture, LinearFilter, Vector4 } from 'three/webgpu'
 import {
   Fn, If, attribute, float, int, positionView, select, smoothstep, step,
-  texture, uniform, uniformArray, varying, vec2, vec3, vec4,
+  texture, varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform, uniformArray } from './gpu-uniform.js'
 import { atlasLight, atlasUniforms } from './atlas-light.js'
 import { mobile } from './device.js'
 import { features } from './features.js'

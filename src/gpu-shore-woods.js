@@ -4,9 +4,10 @@ import * as T from 'three/webgpu'
 import {
   Fn, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cameraWorldMatrix, dFdx, dFdy, floor, fract, frameId,
   diffuseColor, float, int, interleavedGradientNoise, mix, normalView, normalWorld, positionGeometry, positionView,
-  positionViewDirection, positionWorld, screenCoordinate, select, smoothstep, texture, time, uniform, uniformArray, uv,
+  positionViewDirection, positionWorld, screenCoordinate, select, smoothstep, texture, time, uv,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform, uniformArray } from './gpu-uniform.js'
 import { lanternOnLeaves } from './gpu-street.js'
 
 const root=attribute('root','vec4'), pose=attribute('pose','vec4'), more=attribute('more','vec4')

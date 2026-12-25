@@ -1,6 +1,7 @@
 import {
-  Break, Continue, If, Loop, float, int, mix, select, smoothstep, step, texture, uniform, uniformArray, vec2, vec3, vec4,
+  Break, Continue, If, Loop, float, int, mix, select, smoothstep, step, texture, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform, uniformArray } from './gpu-uniform.js'
 import { LIMIT } from './room-views.js'
 
 // The TSL twin of room-views.js.

@@ -2,9 +2,10 @@ import { Color, DataArrayTexture, Vector4 } from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, diffuseColor, dot, faceDirection,
   float, floor, int, materialAO, materialEmissive, min, mix, normalWorld,
-  normalWorldGeometry, positionWorld, select, smoothstep, texture, uniform,
-  uniformArray, varying, vec2, vec3, vec4,
+  normalWorldGeometry, positionWorld, select, smoothstep, texture,
+  varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform, uniformArray, ofObject } from './gpu-uniform.js'
 import { fieldStream, FLAGS, receiverLayer } from './field-stream.js'
 import { receiverLight } from './receiver-light.js'
 import {
@@ -130,9 +131,9 @@ export function gpuField(scene,renderer) {
   // are object uniforms, so the first building cannot stamp its chart on
   // every later draw using that material.
   const charts=new WeakMap(), empty=new Vector4()
-  const rects=Array.from({length:4},(_,i)=>uniform(new Vector4())
+  const rects=Array.from({length:4},(_,i)=>ofObject(new Vector4())
     .onObjectUpdate(({object})=>charts.get(object)?.[i]??empty))
-  const chart=uniform(-1).onObjectUpdate(({object})=>{
+  const chart=ofObject(-1).onObjectUpdate(({object})=>{
     const rows=charts.get(object)
     return rows?pages.chart(rows[0]):-1
   })

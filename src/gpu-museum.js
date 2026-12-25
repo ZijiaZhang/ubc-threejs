@@ -1,8 +1,9 @@
 import { NodeMaterial, PhysicalLightingModel } from 'three/webgpu'
 import {
   Fn, If, Loop, attribute, cameraPosition, diffuseColor, faceDirection, float, int, ivec2, mix, positionLocal,
-  positionWorld, reflect, smoothstep, sRGBTransferEOTF, texture, uniform, uniformArray, varying, vec2, vec3, vec4,
+  positionWorld, reflect, smoothstep, sRGBTransferEOTF, texture, varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform, uniformArray } from './gpu-uniform.js'
 import { SKYLIGHT } from './beaty.js'
 
 // The blue whale's fine pores are anchored in the exhibit's local coordinates.

@@ -10,8 +10,9 @@ import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, faceDirection, float, fract, fwidth,
   interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, screenCoordinate,
   sign, sin, smoothstep, step, texture, time,
-  uniform, varying, vec2, vec3, vec4, specularF90,
+  varying, vec2, vec3, vec4, specularF90,
 } from 'three/tsl'
+import { uniform, ofObject } from './gpu-uniform.js'
 
 // The two legacy material factories close over the campus scans and their
 // live lighting controls. Read their bindings once, without compiling GLSL
@@ -138,7 +139,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   if (site) {
     // Every vertex has the same tile radius. Keep it as an object uniform
     // rather than uploading a widened Uint32 per vertex on WebGPU.
-    const reach=uniform(512).onObjectUpdate(({object})=>
+    const reach=ofObject(512).onObjectUpdate(({object})=>
       2*(object.geometry.attributes.siteRange?.array?.[0] || 256))
     const cutoff=smoothstep(reach.mul(.88),reach,positionWorld.xz.sub(cameraPosition.xz).length())
     // The noise is never below zero, so nothing is discarded inside 88 % of the

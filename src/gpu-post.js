@@ -1,5 +1,6 @@
 import { Matrix4, RenderPipeline, WebGPUCoordinateSystem } from 'three/webgpu'
-import { pass, output, positionWorld, vec4, uniform, mrt, renderOutput, convertToTexture } from 'three/tsl'
+import { pass, output, positionWorld, vec4, mrt, renderOutput, convertToTexture } from 'three/tsl'
+import { uniform } from './gpu-uniform.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'

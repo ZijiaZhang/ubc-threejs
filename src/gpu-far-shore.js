@@ -3,8 +3,9 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, cameraProjectionMatrix, cameraViewMatrix, clamp, degrees, dot, exp2,
   float, floor, fract, fwidth, length, max, min, mix, normalize, exp, positionGeometry,
-  select, sin, smoothstep, step, texture, time, uniform, varying, vec2, vec3, vec4,
+  select, sin, smoothstep, step, texture, time, varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { uniform } from './gpu-uniform.js'
 import { seaHaze } from './far-sea.js'
 import { SPAN, START, TALL, TONES, shoreAir, skyline } from './far-shore.js'
 
