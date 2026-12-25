@@ -3,8 +3,8 @@
 import { REVISION } from 'three'
 
 // Some remedies behind ?fast=1 stand in for functions inside three.js that are
-// not part of its public interface. They were written against r187 and read
-// line by line against it. With any other revision, or where a name they need is
+// not part of its public interface. They were written against r187 and checked
+// against its source. With any other revision, or where a name they need is
 // gone, the remedy is left out and three.js works the usual way.
 export const r187=REVISION==='187'
 export const has=(object,...names)=>!!object && names.every(name=>typeof object[name]==='function')
