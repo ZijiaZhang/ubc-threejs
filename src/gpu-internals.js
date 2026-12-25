@@ -9,6 +9,6 @@ import { REVISION } from 'three'
 export const r187=REVISION==='187'
 export const has=(object,...names)=>!!object && names.every(name=>typeof object[name]==='function')
 export function usual(what,error) {
-  console.warn('?fast=1: '+what+' left out, three.js r'+REVISION+' differs from the r187 it was written for',error ?? '')
+  console.warn('?fast=1: '+what+' left out. It was written against the inside of three.js r187 and does not find it in r'+REVISION+'.',error ?? '')
   return false
 }
