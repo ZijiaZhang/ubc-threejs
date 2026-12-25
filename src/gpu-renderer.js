@@ -5,6 +5,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js'
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { gpuBudget } from './gpu-budget.js'
 import { swiftDraws } from './gpu-swift.js'
+import { releaseUploads } from './gpu-release.js'
 import { pipelineSamples } from './gpu-warmup.js'
 import { engine, WebGPUUnavailable } from './gpu-mode.js'
 import { mobile } from './device.js'
@@ -160,6 +161,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
   }
   // With ?fast=1 and WebGPU: fewer questions before each draw call.
   if (fast && native) swiftDraws(renderer)
+  // With ?fast=1 on a phone: meshes leave script memory once they are uploaded.
+  if (fast) releaseUploads(renderer)
   renderer.onDeviceLost=()=>{
     renderer.setAnimationLoop(null)
     lost()

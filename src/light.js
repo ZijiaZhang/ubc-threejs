@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { fast } from './fast.js';
+import { onceUploaded } from './gpu-release.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { postProcessing } from './post.js';
 import { displayMode, shadowSize, sizeFor } from './display.js';
@@ -116,6 +118,8 @@ export async function panorama(name, field) {
   texture.mapping = T.EquirectangularReflectionMapping;
   texture.minFilter = texture.magFilter = T.LinearFilter;
   texture.colorSpace = T.LinearSRGBColorSpace;
+  // With ?fast=1 the sky is kept on the graphics card alone.
+  if (fast) onceUploaded(texture);
   texture.needsUpdate = true;
   return { texture, altitude:elevation, angle:2*Math.PI*(u-.5), bearing:azimuth };
 }

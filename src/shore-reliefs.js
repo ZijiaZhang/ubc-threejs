@@ -3,6 +3,8 @@
 // layers below each other. Until a file is here its texture is flat, so the
 // shaders work from the first frame.
 import * as T from 'three'
+import { fast } from './fast.js'
+import { onceUploaded } from './gpu-release.js'
 import { mobile } from './device.js'
 import { texture } from './assets.js'
 import { shoreUrl } from './shore-files.js'
@@ -76,6 +78,8 @@ export function greySheet(name,flat) {
       uniform.value.dispose()
       uniform.value.image=next.image
       uniform.value.anisotropy=next.anisotropy
+      // With ?fast=1 the pixels go once they are on the graphics card.
+      if (fast) onceUploaded(uniform.value)
       uniform.value.needsUpdate=true
     } else {
       uniform.value.dispose()

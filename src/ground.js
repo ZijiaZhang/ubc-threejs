@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { mobile } from './device.js'
 import { smallTextures } from './detail-size.js'
 import { features } from './features.js'
+import { fast } from './fast.js'
+import { onceUploaded } from './gpu-release.js'
 import { paverWear } from './paver-edges.js'
 import { createTurf } from '../tools/groundTurf.js'
 import { json, texture, gpuTexture, refine, scan as layered } from './assets.js'
@@ -233,7 +235,10 @@ export async function groundMaterial(renderer, oakUniforms) {
     detail.generateMipmaps = true
     // These packed layers are immutable on phones. They never receive the
     // dynamic page updates used by the nearby lighting arrays.
-    if (mobile) detail.onUpdate=()=>{ detail.image.data=null }
+    // With ?fast=1 computers let them go too, and no function made in here
+    // keeps the pixels of all layers beside the texture.
+    if (fast) onceUploaded(detail)
+    else if (mobile) detail.onUpdate=()=>{ detail.image.data=null }
     detail.needsUpdate = true
     return detail
   }

@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { fast } from './fast.js'
+import { onceUploaded } from './gpu-release.js'
 import { unpack } from './assets.js'
 import { features } from './features.js'
 import { holdCapture, setReflectionMaps } from './capture-budget.js'
@@ -111,7 +113,8 @@ export function panoramaBank(camera) {
           tex.minFilter=T.LinearMipmapLinearFilter
           tex.magFilter=T.LinearFilter
           tex.generateMipmaps=true
-          tex.onUpdate=()=>{tex.image.data=null}
+          if (fast) onceUploaded(tex)
+          else tex.onUpdate=()=>{tex.image.data=null}
           tex.needsUpdate=true
           reflectionMap.value=tex
           queued=null

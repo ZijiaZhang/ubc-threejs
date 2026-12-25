@@ -1,4 +1,6 @@
-import { REVISION } from 'three/webgpu'
+// From the core that both builds of three.js share, so that this module can be
+// read by code of either renderer without loading the other build.
+import { REVISION } from 'three'
 
 // Some remedies behind ?fast=1 stand in for functions inside three.js that are
 // not part of its public interface. They were written against r187 and read

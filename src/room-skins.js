@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { fast } from './fast.js'
+import { onceUploaded } from './gpu-release.js'
 import { roomFile } from './assets.js'
 import { mobile } from './device.js'
 import { smallTextures } from './detail-size.js'
@@ -85,7 +87,8 @@ async function tiles(name) {
   map.minFilter=T.LinearMipmapLinearFilter
   map.anisotropy=smallTextures ? 2 : 8
   map.generateMipmaps=true
-  map.onUpdate=()=>{map.image.data=null}
+  if (fast) onceUploaded(map)
+  else map.onUpdate=()=>{map.image.data=null}
   map.needsUpdate=true
   return map
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mobile } from './device.js'
 import { gpuMode } from './gpu-mode.js'
+import { fast } from './fast.js'
 
 // The common renderer reuploads DynamicDrawUsage buffers even when the
 // instance list is unchanged. Both backends honour explicit version bumps.
@@ -38,7 +39,8 @@ export function staticPlant(g) {
   if (!mobile) return
   g.computeBoundingBox()
   g.computeBoundingSphere()
-  if (!gpuMode) for (const attr of [g.index, ...Object.values(g.attributes)]) attr.onUpload(release)
+  // With ?fast=1 the node renderers call these too, see gpu-release.js.
+  if (!gpuMode || fast) for (const attr of [g.index, ...Object.values(g.attributes)]) attr.onUpload(release)
 }
 
 // Packed Y-up meshes shared by the campus planting and Main Mall oaks.
