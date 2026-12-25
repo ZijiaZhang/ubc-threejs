@@ -150,5 +150,6 @@ export function displayInputs({aa,scale,pixels,shadow},size,onChange) {
     hint.textContent=hint.hidden?'':(!rich && settings.aa.startsWith('taa') ?
       'TAA requires Quality mode. Active setting · '+text : settings.features?.post===false && settings.aa.startsWith('taa') ?
       'TAA requires advanced post-processing. Active setting · '+text : 'Active setting · '+text)
+    return {width,height}
   }
 }

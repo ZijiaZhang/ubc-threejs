@@ -1,5 +1,6 @@
 // Run after npm run build. Rebuild afterwards to publish the new menu views.
 // Pass one time key, e.g. node tools/menu-previews.mjs night, to update only that set.
+// Then python tools/menu-small.py makes the small copies for the row of places.
 import { strict as assert } from 'node:assert';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';

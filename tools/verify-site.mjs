@@ -10,6 +10,7 @@ import { atlasCells, atlasVersion } from '../src/ios-atlas-cells.js'
 import { edgeIndex } from '../src/lawn-edge.js'
 import { oakParts } from '../src/oak-codec.js'
 import { GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES } from '../src/field-pages.js'
+import { suggested } from '../src/destinations.js'
 
 const root=process.argv[2] || 'dist'
 const files=new Set()
@@ -74,6 +75,8 @@ const starts=JSON.parse(readFileSync('src/starts.json'))
 assert.deepEqual(starts,read('places.json').places.map(p=>[p.name,p.zh]))
 for(const i of starts.keys()) for(const light of ['sun','gold','night']) {
   check('menu/'+light+'-'+i+'.webp')
+  // The row of places in the menu shows a small copy, see tools/menu-small.py.
+  if (suggested(starts[i][0])) check('menu-small/'+light+'-'+i+'.webp')
   // The beaches have neither glass nor pool, see main.js
   if (i>21) continue
   const path='finishes/reflections/'+i+'-'+light+'.bin'

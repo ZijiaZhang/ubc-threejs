@@ -4,10 +4,24 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#162e34">
-<meta name="description" content="Walk through UBC Vancouver in Three.js, from Main Mall to the Rose Garden. Explore 17 starting locations in daylight, at sunset or at night. Independent project.">
+<meta name="description" content="Walk through UBC Vancouver in Three.js, from Main Mall to the Rose Garden. Explore 21 starting locations in daylight, at sunset or at night. Independent project.">
 <link rel="icon" href="data:,">
 <title>UBC Vancouver · Campus Walk</title>
 <link rel="stylesheet" href="./src/style.css">
+<script>
+// Ask for the first photo of the menu before the code is there. A link that
+// goes straight into the walk (src/entry.js) needs none.
+{
+  const link=new URLSearchParams(location.search), light=link.get('light')
+  if (link.has('menu') || !['inspect','view','place'].some(key=>link.has(key))) {
+    const photo=document.createElement('link')
+    photo.rel='preload'
+    photo.as='image'
+    photo.href='./menu/'+(['gold','night'].includes(light)?light:'sun')+'-'+(link.get('place')??2)+'.webp'
+    document.head.append(photo)
+  }
+}
+</script>
 </head>
 <body>
 <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
@@ -21,84 +35,114 @@
   <symbol id="settings" viewBox="0 0 24 24"><path d="M3 5h4m4 0h10M3 12h10m4 0h4M3 19h4m4 0h10"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="19" r="2"/></symbol>
   <symbol id="pin" viewBox="0 0 24 24"><path d="M12 22S4 15 4 10a8 8 0 0 1 16 0c0 5-8 12-8 12Z"/><circle cx="12" cy="10" r="2.6"/></symbol>
   <symbol id="map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zm6-3v15m6-12v15"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
   <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
   <symbol id="mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></symbol>
 </svg>
 <main id="menu" hidden>
   <div id="vista" aria-hidden="true"></div>
-  <div class="intro">
-    <div class="mast"><strong>UBC</strong><span>VANCOUVER</span></div>
-    <div class="caption">
-      <div class="location-label"><svg><use href="#pin"/></svg><span id="start-zh"></span></div>
-      <div id="start-name" lang="en" aria-live="polite"></div>
-      <div class="browse">
-        <button id="prev-place" aria-label="Previous starting point"><svg><use href="#go"/></svg></button>
-        <span id="place-count"></span>
-        <button id="next-place" aria-label="Next starting point"><svg><use href="#go"/></svg></button>
-      </div>
-    </div>
+  <div class="menu-top">
+    <div class="mast"><strong>UBC</strong><div><span>VANCOUVER</span><h1>Campus Walk</h1></div></div>
+    <button type="button" id="open-graphics" aria-haspopup="dialog" aria-expanded="false" aria-controls="graphics">
+      <svg aria-hidden="true"><use href="#settings"/></svg>
+      <span><b>Graphics</b><span id="graphics-now"></span></span>
+    </button>
   </div>
   <form id="launch">
-    <div class="menu-heading"><h1>Campus Walk</h1><button id="resume" type="button" hidden>Resume <svg><use href="#go"/></svg></button></div>
     <div id="closed-note" role="status" hidden>
       <p>The last walk closed by itself. Its settings may be too much for this device.</p>
       <button type="button" id="use-suggested">Use suggested settings</button>
     </div>
-    <div class="row"><label for="spawn">Start at</label><span class="select-box"><select id="spawn"></select></span></div>
-    <div class="row"><b>Time<span id="start-time" aria-live="polite"></span></b><div class="pills" role="group" aria-label="Time">
-      <button type="button" data-light="sun"><svg><use href="#sun"/></svg>Day</button>
-      <button type="button" data-light="gold" title="Sunset · 20:15"><svg><use href="#evening"/></svg>Sunset</button>
-      <button type="button" data-light="night" title="Night · 22:30"><svg><use href="#night"/></svg>Night</button>
-    </div></div>
-    <div class="menu-graphics">
-      <div class="row"><label for="renderer">Renderer</label><span class="select-box"><select id="renderer" aria-describedby="comparison-note">
-        <option value="webgpu">WebGPU</option>
-        <option value="webgl2">WebGL 2</option>
-        <option value="original">WebGL (original)</option>
-      </select></span></div>
-      <p id="comparison-note" hidden>Pick a preset, then adjust individual settings.</p>
-      <div class="row preset-row" hidden>
-        <b>Preset<small>Custom</small></b>
-        <div class="pills presets" role="group" aria-label="Graphics preset"></div>
+    <div class="caption">
+      <div class="location-label"><svg aria-hidden="true"><use href="#pin"/></svg><span id="start-zh"></span><span id="start-time" aria-live="polite"></span></div>
+      <div id="start-name" lang="en" aria-live="polite"></div>
+    </div>
+    <div class="browse">
+      <button type="button" id="prev-place" aria-label="Previous starting point"><svg><use href="#go"/></svg></button>
+      <span id="place-count"></span>
+      <button type="button" id="next-place" aria-label="Next starting point"><svg><use href="#go"/></svg></button>
+    </div>
+    <div class="strip">
+      <h2>Choose a place</h2>
+      <button type="button" id="all-places" aria-expanded="false" aria-controls="places"><svg aria-hidden="true"><use href="#grid"/></svg><span></span></button>
+      <div id="places" role="radiogroup" aria-label="Start at"></div>
+      <!-- The same choice as a plain list, for the test tools. -->
+      <select id="spawn" tabindex="-1" aria-hidden="true"></select>
+    </div>
+    <div class="pills times" role="group" aria-label="Time">
+      <button type="button" data-light="sun"><svg aria-hidden="true"><use href="#sun"/></svg>Day</button>
+      <button type="button" data-light="gold" title="Sunset · 20:15"><svg aria-hidden="true"><use href="#evening"/></svg>Sunset</button>
+      <button type="button" data-light="night" title="Night · 22:30"><svg aria-hidden="true"><use href="#night"/></svg>Night</button>
+    </div>
+    <div class="go">
+      <button id="resume" type="button" hidden>Resume</button>
+      <button type="submit" id="start-walk"><span>Start walk</span><svg aria-hidden="true"><use href="#go"/></svg></button>
+    </div>
+    <nav class="menu-links"><a href="./compare/" target="_blank" rel="noopener">Compare lighting</a><a href="./credits.html" target="_blank" rel="noopener">Credits</a></nav>
+    <dialog id="graphics" aria-labelledby="graphics-title">
+      <div class="sheet-head">
+        <h2 id="graphics-title">Graphics</h2>
+        <output class="render-size" id="start-render-size" aria-live="polite"></output>
+        <button type="button" id="close-graphics" aria-label="Close graphics settings"><svg><use href="#close"/></svg></button>
       </div>
-      <div class="row lod-control" hidden>
-        <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings" aria-label="Compare LOD distances">LOD<small>Distances ›</small></button>
-        <div class="pills lod-tiers" role="group" aria-label="Level of detail"></div>
+      <div class="sheet-list display">
+        <section aria-label="Preset">
+          <div class="row preset-row" hidden>
+            <b>Preset<small>Custom</small></b>
+            <div class="pills presets" role="group" aria-label="Graphics preset"></div>
+          </div>
+          <div class="row quality-control"><b>Quality</b><div class="pills" role="group" aria-label="Quality">
+            <button type="button" data-quality="low">Performance</button><button type="button" data-quality="high">Quality</button>
+          </div></div>
+          <p id="comparison-note" hidden>Pick a preset, then adjust individual settings.</p>
+        </section>
+        <section aria-labelledby="group-sharpness">
+          <h3 id="group-sharpness">Sharpness</h3>
+          <div class="row"><label for="start-resolution">Render scale</label><span class="select-box"><select id="start-resolution"></select></span></div>
+          <div class="row"><label for="start-pixels">Pixel limit</label><span class="select-box"><select id="start-pixels"></select></span></div>
+          <div class="row"><label for="start-antialias">Anti-aliasing</label><span class="select-box"><select id="start-antialias"></select></span></div>
+          <p class="fallback" hidden></p>
+          <div class="row"><b>Textures</b><div class="pills" role="group" aria-label="Textures">
+            <button type="button" data-textures="auto" title="Small on phones, full on computers">Auto</button><button type="button" data-textures="small">Small</button><button type="button" data-textures="full">Full</button>
+          </div></div>
+        </section>
+        <section aria-labelledby="group-distance">
+          <h3 id="group-distance">Distance</h3>
+          <div class="row"><b>View distance</b><div class="pills" role="group" aria-label="View distance">
+            <button type="button" data-distance="auto">Auto</button><button type="button" data-distance="standard">Standard</button><button type="button" data-distance="long">Long</button>
+          </div></div>
+          <div class="row reach-control" hidden><b>Model distance</b><div class="pills lod-reach" role="group" aria-label="Model distance">
+            <button type="button" data-reach="auto" title="Near on phones, far on computers">Auto</button><button type="button" data-reach="near">Near</button><button type="button" data-reach="far">Far</button>
+          </div></div>
+          <div class="row lod-control" hidden>
+            <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings" aria-label="Compare LOD distances">LOD<small>Distances ›</small></button>
+            <div class="pills lod-tiers" role="group" aria-label="Level of detail"></div>
+          </div>
+        </section>
+        <section aria-labelledby="group-light">
+          <h3 id="group-light">Light</h3>
+          <div class="row"><label for="start-shadow-size">Shadow size</label><span class="select-box"><select id="start-shadow-size"></select></span></div>
+          <div class="row" id="reflection-row"><b>Reflections<small>Quality only</small></b><div class="pills" role="group" aria-label="Reflections (Quality mode only)">
+            <button type="button" data-reflection="baked">Baked</button><button type="button" data-reflection="live">Live</button>
+          </div></div>
+          <button type="button" id="advanced" aria-haspopup="dialog" aria-controls="detail-settings">Details &amp; lighting<span id="detail-count"></span><i></i></button>
+        </section>
+        <section aria-labelledby="group-system">
+          <h3 id="group-system">System</h3>
+          <div class="row"><label for="renderer">Renderer</label><span class="select-box"><select id="renderer" aria-describedby="comparison-note">
+            <option value="webgpu">WebGPU</option>
+            <option value="webgl2">WebGL 2</option>
+            <option value="original">WebGL (original)</option>
+          </select></span></div>
+          <label class="toggle"><span>Debug</span><input id="start-debug" type="checkbox" role="switch"></label>
+          <details id="last-debug" hidden><summary></summary><pre></pre></details>
+        </section>
+        <p class="demanding" role="status" hidden>Above the suggested settings for this device. The walk may run slowly, get warm or close.</p>
       </div>
-      <div class="row reach-control" hidden><b>Model distance</b><div class="pills lod-reach" role="group" aria-label="Model distance">
-        <button type="button" data-reach="auto" title="Near on phones, far on computers">Auto</button><button type="button" data-reach="near">Near</button><button type="button" data-reach="far">Far</button>
-      </div></div>
-      <div class="row quality-control"><b>Quality</b><div class="pills" role="group" aria-label="Quality">
-        <button type="button" data-quality="low">Performance</button><button type="button" data-quality="high">Quality</button>
-      </div></div>
-      <div class="row"><b>View distance</b><div class="pills" role="group" aria-label="View distance">
-        <button type="button" data-distance="auto">Auto</button><button type="button" data-distance="standard">Standard</button><button type="button" data-distance="long">Long</button>
-      </div></div>
-      <div class="row" id="reflection-row"><b>Reflections<small>Quality only</small></b><div class="pills" role="group" aria-label="Reflections (Quality mode only)">
-        <button type="button" data-reflection="baked">Baked</button><button type="button" data-reflection="live">Live</button>
-      </div></div>
-      <div class="row"><b>Textures</b><div class="pills" role="group" aria-label="Textures">
-        <button type="button" data-textures="auto" title="Small on phones, full on computers">Auto</button><button type="button" data-textures="small">Small</button><button type="button" data-textures="full">Full</button>
-      </div></div>
-    <div class="display">
-      <div class="row"><label for="start-antialias">Anti-aliasing</label><span class="select-box"><select id="start-antialias"></select></span></div>
-      <div class="row"><label for="start-resolution">Render scale</label><span class="select-box"><select id="start-resolution"></select></span></div>
-      <div class="row"><label for="start-pixels">Pixel limit</label><span class="select-box"><select id="start-pixels"></select></span></div>
-      <div class="row"><label for="start-shadow-size">Shadow size</label><span class="select-box"><select id="start-shadow-size"></select></span></div>
-      <output class="render-size" id="start-render-size" aria-live="polite"></output>
-      <p class="fallback" hidden></p>
-      <p class="demanding" role="status" hidden>Above the suggested settings for this device. The walk may run slowly, get warm or close.</p>
-    </div>
-    </div>
-    <div class="extra-row">
-      <button type="button" id="advanced" aria-haspopup="dialog" aria-controls="detail-settings"><svg><use href="#settings"/></svg>Details &amp; lighting<span id="detail-count"></span><i></i></button>
-      <label class="toggle"><span>Debug</span><input id="start-debug" type="checkbox" role="switch"></label>
-    </div>
-    <details id="last-debug" hidden><summary></summary><pre></pre></details>
-    <button type="submit" id="start-walk"><span>Start walk</span><svg><use href="#go"/></svg></button>
+      <div class="sheet-foot"><button type="button" id="done-graphics">Done</button></div>
+    </dialog>
   </form>
-  <nav class="menu-links"><a href="./compare/" target="_blank" rel="noopener">Compare lighting</a><span></span><a href="./credits.html" target="_blank" rel="noopener">Credits</a></nav>
 </main>
 <dialog id="detail-settings" aria-labelledby="details-title">
   <div class="detail-head">

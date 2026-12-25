@@ -1,59 +1,158 @@
-/* The view underneath the menu is a single still from the chosen walk. */
+/* The photo of the chosen place fills the screen. Everything else keeps to
+   its edges: name, row of places, time and start below, graphics above. */
 #menu {
-  position:fixed;inset:0;z-index:4;isolation:isolate;overflow:auto;overscroll-behavior:contain;
-  background:#112e32;color:#fff;--gutter:clamp(32px,5.4vw,112px);
-  display:grid;grid-template-columns:minmax(0,1fr) clamp(362px,30vw,418px);
-  grid-template-rows:1fr;gap:clamp(26px,4.5vw,104px);
-  padding:clamp(40px,6.5vh,86px) var(--gutter);align-items:center;
+  --gutter:clamp(16px,4.4vw,88px);--ink:6 30 38;--sheet:min(424px,46vw);
+  --left:max(var(--gutter),env(safe-area-inset-left));--right:max(var(--gutter),env(safe-area-inset-right));
+  position:fixed;inset:0;z-index:4;isolation:isolate;overflow:hidden auto;overscroll-behavior:contain;
+  background:rgb(var(--ink));color:#fff;display:flex;flex-direction:column;gap:14px;touch-action:pan-y;
+  --head:max(clamp(14px,3.4vh,38px),env(safe-area-inset-top));--foot:max(clamp(10px,3.4vh,36px),env(safe-area-inset-bottom));
+  padding:var(--head) var(--right) var(--foot) var(--left);
 }
-#vista,#vista img,#menu:before {position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
-#vista {z-index:-2}
-#vista img {object-fit:cover;animation:arrive .45s ease-out}
+#vista,#vista img {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#vista {position:fixed;z-index:-2;overflow:hidden}
+#vista img {object-fit:cover;animation:arrive .6s ease-out}
+#vista .small {filter:blur(7px);inset:-14px;width:calc(100% + 28px);height:calc(100% + 28px);animation-duration:.22s}
 @keyframes arrive {from {opacity:0}}
-#menu:before {content:"";z-index:-1;background:linear-gradient(90deg,#041f2452,transparent 48%,#081e2633),
-  linear-gradient(180deg,#061e2952,transparent 34%,#0416161f 52%,#021718b8)}
-.intro {align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:5vh}
+/* Only as dark as the letters need it (4.5:1 on every photo). */
+#menu:before {content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(680px 280px at 5% 0,rgb(var(--ink) / .7),rgb(var(--ink) / .61) 42%,rgb(var(--ink) / .26) 74%,transparent)}
 .mast,.location-label,.browse,.menu-links,.menu-heading,#resume,.pills button,#home {display:flex;align-items:center}
-.mast {gap:20px;text-shadow:0 1px 14px #0014186b}
+
+.menu-top {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mast {gap:16px;line-height:1.2;flex:none;white-space:nowrap}
 .mast strong {font:600 44px/1 Georgia,serif;letter-spacing:-2px}
-.mast span {font-size:13px;letter-spacing:4px;font-weight:600;border-left:1px solid #fff9;padding:5px 0 5px 20px}
-.location-label {gap:9px;font-weight:600;font-size:14px;letter-spacing:.13em;text-transform:uppercase}
-.location-label:has(#start-zh:empty) {display:none}
-.location-label svg {width:19px}
-.caption {text-shadow:0 1px 20px #06181a4d}
-#start-name {font:normal clamp(64px,7.6vw,154px)/1.01 Georgia,serif;letter-spacing:-.05em;
-  margin:13px 0 clamp(26px,4.5vh,60px);text-wrap:balance;overflow-wrap:anywhere}
-#start-name.long-name {font-size:clamp(36px,5.3vw,108px)}
-.browse {gap:22px;font:500 13px/1 'Segoe UI',sans-serif;letter-spacing:.16em;font-variant-numeric:tabular-nums}
-.browse button {width:46px;height:46px;border:1px solid #ffffffad;border-radius:50%;background:#0d272b30}
-.browse button:hover {background:#ffffff40}
+.mast div {border-left:1px solid #fff9;padding-left:17px}
+.mast span {display:block;font-size:12px;letter-spacing:.32em;font-weight:600}
+.mast h1 {font-size:16px;font-weight:500;letter-spacing:.01em;margin-top:3px}
+#open-graphics {min-width:0;white-space:nowrap;gap:11px;min-height:46px;padding:5px 17px 5px 14px;border-radius:14px;text-align:left;font-size:14px;line-height:1.3;
+  background:rgb(var(--ink) / .74);border:1px solid #ffffff33;font-variant-numeric:tabular-nums}
+#open-graphics:hover,#menu.beside #open-graphics {background:rgb(var(--ink) / .92)}
+#open-graphics svg {width:19px;flex:none;color:var(--mint)}
+#open-graphics b {font-weight:600;margin-right:9px}
+#open-graphics>span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#graphics-now {color:#d3e4e1}
+#open-graphics.heavy :is(svg,#graphics-now) {color:#ffdc9f}
+
+#launch {margin-top:auto;position:relative;display:grid;align-items:center;
+  grid:"note note note" "caption caption browse" "strip strip strip" "time go links"/auto auto minmax(0,1fr);gap:20px 14px}
+#launch:before {content:"";position:absolute;z-index:-1;inset:-130px calc(-1 * var(--right)) calc(-1 * var(--foot)) calc(-1 * var(--left));pointer-events:none;
+  background:linear-gradient(transparent,rgb(var(--ink) / .56) 124px,rgb(var(--ink) / .58) 55%,rgb(var(--ink) / .74))}
+.caption {grid-area:caption;min-width:0}
+.location-label {gap:9px;font-weight:600;font-size:13px;letter-spacing:.13em;text-transform:uppercase}
+.location-label svg {width:18px}
+#start-time:not(:empty) {border-left:1px solid #fff9;padding-left:10px;letter-spacing:.06em;font-variant-numeric:tabular-nums}
+#start-name {font:normal clamp(40px,min(7vw,11.5vh),132px)/1.04 Georgia,serif;letter-spacing:-.045em;
+  margin:9px 0 0 -.03em;padding-bottom:.04em;text-wrap:balance;overflow-wrap:anywhere}
+#start-name.long-name {font-size:clamp(30px,min(5.2vw,9.4vh),100px)}
+.browse {grid-area:browse;justify-content:end;align-self:end;gap:12px;padding-bottom:6px;
+  font-size:13px;font-weight:600;letter-spacing:.1em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.browse button {width:46px;height:46px;border:1px solid #ffffff8c;border-radius:50%;background:rgb(var(--ink) / .5);transition:background .18s}
+.browse button:hover {background:#ffffff3d}
 #prev-place svg,#home svg {transform:rotate(180deg)}
-.menu-links {position:absolute;top:clamp(37px,5.5vh,78px);right:var(--gutter);gap:16px}
-.menu-links span {height:12px;border-right:1px solid #fffa}
-.menu-links a {color:white;text-decoration:none;letter-spacing:.03em;font-size:13px;text-shadow:0 1px 6px #123b3a}
-.menu-links a:hover {text-decoration:underline;text-underline-offset:4px}
-#launch {
-  --field:64%;border-radius:26px;background:linear-gradient(150deg,#132e34db,#091f26eb);
-  border:1px solid #ffffff3b;box-shadow:0 22px 70px #031d2740;
-  backdrop-filter:blur(26px);padding:clamp(23px,2.2vw,34px);font-size:15px;color:#ecf5f1;
+
+.strip h2 {display:none;font-size:20px;font-weight:600;margin:0}
+.strip {grid-area:strip;position:relative;display:flex;gap:10px;margin-right:calc(-1 * var(--right));--tile:clamp(104px,9.2vw,152px)}
+#places {flex:1;min-width:0;display:flex;gap:10px;overflow:auto hidden;overscroll-behavior-x:contain;touch-action:pan-x;
+  scroll-snap-type:x mandatory;scroll-padding-left:5px;scrollbar-width:none;padding:5px var(--right) 5px 5px;margin:-5px 0 -5px -5px}
+#places::-webkit-scrollbar {display:none}
+#places button {flex:none;scroll-snap-align:start;width:var(--tile);flex-direction:column;align-items:stretch;justify-content:flex-start;text-align:left;border-radius:11px;font-size:12.5px;line-height:1.28;color:#e4efec}
+#places button>span:first-child {display:block;aspect-ratio:16/9;border-radius:11px;overflow:hidden;background:#214047;
+  box-shadow:0 0 0 1px #ffffff4d;transition:box-shadow .18s}
+#places img {display:block;width:100%;height:100%;object-fit:cover;transition:opacity .18s}
+#places button>span:last-child {display:block;padding:8px 1px 0;text-wrap:pretty}
+@media (hover:hover) {
+  #places button:hover {color:#fff}
+  #places [aria-checked=false]:hover>span:first-child {box-shadow:0 0 0 2px #ffffffd9}
 }
-.menu-heading {justify-content:space-between;margin-bottom:24px}
-#launch h1 {font-size:27px;letter-spacing:-.025em;line-height:1.25}
-#resume {gap:6px;color:var(--mint);font-size:13px}
-#resume svg,#home svg {width:16px}
-#launch .row {margin-bottom:13px;gap:6px}
-#launch .row :is(label,b) {font-weight:500}
+#places [aria-checked=true] {color:#fff;font-weight:600}
+#places [aria-checked=true]>span:first-child {box-shadow:0 0 0 3px var(--mint)}
+#places button:focus-visible {outline:0}
+#places button:focus-visible>span:first-child {box-shadow:0 0 0 3px var(--mint),0 0 0 5px #fff}
+#all-places {flex:none;align-self:flex-start;flex-direction:column;gap:6px;width:76px;aspect-ratio:auto;height:calc(var(--tile) * 9 / 16);
+  font-size:13px;font-weight:600;border-radius:11px;background:rgb(var(--ink) / .74);border:1px solid #ffffff40}
+#all-places:hover {background:rgb(var(--ink) / .95)}
+#all-places svg {width:18px;height:18px;color:var(--mint)}
+#spawn {position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+
 #menu .pills,.select-box {background:#ffffff14;border:1px solid #ffffff1a;border-radius:12px}
-#menu .pills {display:flex;gap:2px;width:var(--field);padding:3px;flex:none}
-.pills button {flex:1 0 auto;gap:6px;min-height:33px;white-space:nowrap;border-radius:9px;font-size:13px;color:#dfebe8}
+#menu .pills {display:flex;width:var(--field);flex:none}
+/* The clear border belongs to the target of a finger. */
+.pills button {flex:1 0 auto;gap:6px;min-height:40px;border:3px solid transparent;background-clip:padding-box;white-space:nowrap;border-radius:12px;font-size:13px;color:#dfebe8}
 .pills svg {height:16px;width:16px}
-#start-time:not(:empty),#launch .row b small {display:block;color:#c1d6d5;font-size:12px;font-variant-numeric:tabular-nums}
-.pills button[data-light] {gap:4px;min-height:36px}
-.pills button:hover,.select-box:hover {background:#ffffff21}
-.pills button[aria-pressed=true] {background:var(--mint);color:#103534;font-weight:600}
-.menu-graphics {border-top:1px solid #fff3;margin-top:20px;padding-top:20px}
-#comparison-note {margin:0 0 11px;color:#c1d6d5;font-size:13px;line-height:1.45}
-.preset-row {border-bottom:1px solid #ffffff26;padding-bottom:10px}
+.pills button:hover,.select-box:hover {background-color:#ffffff21}
+.pills button[aria-pressed=true] {background-color:var(--mint);color:#103534;font-weight:600}
+#menu .times {grid-area:time;width:auto;border-radius:16px;height:58px;background:rgb(var(--ink) / .74);border-color:#ffffff40}
+.times button {min-height:44px;padding:0 16px;border-width:4px;border-radius:15px;font-size:15px;gap:8px}
+.times svg {width:18px;height:18px}
+.times button[aria-pressed=true] {background-color:#a8e2cf33;color:#c9f5e7;border-color:transparent;position:relative}
+.times button[aria-pressed=true]:after {content:"";position:absolute;inset:0;border:1.5px solid #a8e2cfb3;border-radius:11px}
+.go {grid-area:go;display:flex;gap:10px}
+#start-walk,#resume {height:58px;border-radius:16px;font-size:17px;font-weight:650;letter-spacing:.01em}
+#start-walk {min-width:246px;padding:0 26px;gap:14px;background:var(--mint);color:#0a322f}
+#start-walk svg {width:23px;transition:transform .18s}
+#start-walk:hover {background:#c5f5e7}
+#start-walk:hover svg {transform:translateX(4px)}
+#resume {padding:0 24px;border:1.5px solid #ffffffb3;background:rgb(var(--ink) / .74)}
+#resume:hover {background:rgb(var(--ink) / .95)}
+.menu-links {grid-area:links;justify-content:end;gap:4px;margin-right:-10px}
+.menu-links a {display:grid;place-items:center;min-height:44px;padding:0 10px;border-radius:10px;color:#fff;text-decoration:none;font-size:13px;white-space:nowrap}
+.menu-links a:hover {text-decoration:underline;text-underline-offset:4px}
+#menu :is(button,input,a,summary):focus-visible,.select-box select:focus-visible {outline:2px solid var(--mint);outline-offset:3px}
+#menu #start-walk:focus-visible {outline-color:#fff}
+#closed-note {grid-area:note;justify-self:start;display:flex;align-items:center;gap:10px 18px;max-width:640px;padding:12px 12px 12px 16px;
+  border:1px solid #ffdc9f8c;border-radius:14px;background:rgb(var(--ink) / .86);font-size:14px;line-height:1.4}
+#closed-note p {margin:0;text-wrap:pretty}
+#use-suggested {flex:none;min-height:44px;padding:0 16px;border-radius:11px;background:#ffdc9f;color:#33270c;font-weight:600}
+
+/* All places with their names: the row unfolds over the darkened photo. */
+#menu.choosing #vista:after {content:"";position:fixed;inset:0;background:rgb(var(--ink) / .86);animation:arrive .2s}
+#menu.choosing #launch {flex:1;min-height:0;align-content:stretch;
+  grid:"strip strip strip" minmax(0,1fr) "time go links" auto/auto auto minmax(0,1fr)}
+#menu.choosing #launch:before,#menu.choosing :is(.caption,.browse,#closed-note) {display:none}
+#menu.choosing .strip {display:grid;grid:auto minmax(0,max-content)/1fr auto;align-content:end;align-items:center;min-height:0;height:100%;margin-right:0;animation:arrive .2s}
+#menu.choosing.beside .strip {margin-right:calc(var(--sheet) + 24px - var(--gutter))}
+#menu.choosing .strip h2 {display:block;order:-1}
+#menu.choosing #all-places {width:44px;height:44px;border-radius:50%}
+#menu.choosing #all-places span {display:none}
+#menu.choosing #all-places svg {width:21px;height:21px;color:#fff}
+#menu.choosing #places {display:grid;grid-column:1/-1;align-self:start;max-height:100%;scroll-snap-type:none;align-content:start;grid-template-columns:repeat(7,1fr);
+  gap:16px 14px;overflow:hidden auto;touch-action:pan-y;padding:5px;margin:0 -5px;scrollbar-width:thin;scrollbar-color:#a8e2cf66 transparent}
+#menu.choosing #places button {width:auto}
+#menu.choosing #places button>span:last-child {display:block;font-size:13px}
+
+/* Graphics: a sheet at the side of a wide window, from below on an upright one */
+#graphics {position:fixed;color:#ecf5f1;background:#0e2b32;font-size:14px;--field:62%;--inset:22px;overflow:hidden;box-shadow:0 0 60px #03181f73}
+#graphics[open] {display:flex;flex-direction:column}
+#graphics:not(:modal) {inset:0 0 0 auto;margin:0;z-index:2;width:calc(var(--sheet) + env(safe-area-inset-right));height:auto;max-height:none;border-radius:0;
+  border-left:1px solid #ffffff2e;padding-right:env(safe-area-inset-right);animation:aside .24s cubic-bezier(.2,.8,.3,1)}
+#graphics:modal {inset:auto 0 0;margin:0;width:100%;max-width:none;height:auto;max-height:calc(100dvh - 92px);border-radius:22px 22px 0 0;
+  border-top:1px solid #ffffff40;animation:rise .26s cubic-bezier(.2,.8,.3,1)}
+#graphics::backdrop {background:rgb(6 30 38 / .4);backdrop-filter:none}
+@keyframes aside {from {transform:translateX(100%)}}
+@keyframes rise {from {transform:translateY(60%);opacity:.4}}
+.sheet-head {display:flex;align-items:center;gap:12px;padding:12px calc(var(--inset) - 10px) 10px var(--inset);border-bottom:1px solid #ffffff20}
+.sheet-head h2 {font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0}
+.sheet-head .render-size {flex:1;margin:0}
+#close-graphics {width:44px;height:44px;border-radius:50%;flex:none}
+#close-graphics:hover {background:#ffffff1f}
+.sheet-list {flex:1;overflow-y:auto;min-height:0;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#a8e2cf66 transparent;padding:14px var(--inset) 12px}
+.sheet-list section+section {margin-top:14px}
+.sheet-list h3 {margin:0 0 7px;color:var(--mint);font-size:13px;font-weight:600;letter-spacing:.045em}
+#launch .row {margin-bottom:7px;gap:6px;min-height:42px}
+#launch .row :is(label,b) {font-weight:500}
+#launch .row b small {display:block;color:#c1d6d5;font-size:12px}
+#comparison-note {margin:0;color:#c1d6d5;font-size:12.5px;line-height:1.45}
+.sheet-list .fallback {margin:-2px 0 8px}
+#advanced,.sheet-list .toggle {width:100%;min-height:44px;gap:8px;justify-content:flex-start;font-weight:500}
+.sheet-list .toggle {justify-content:space-between}
+.sheet-foot {display:none;padding:10px var(--inset) max(12px,env(safe-area-inset-bottom));border-top:1px solid #ffffff20}
+#graphics:modal .sheet-foot {display:block}
+#done-graphics {width:100%;height:48px;border-radius:14px;background:#ffffff1c;font-size:16px;font-weight:600}
+#done-graphics:hover {background:#ffffff2e}
+#menu .demanding {position:sticky;bottom:-12px;margin:10px calc(-1 * var(--inset)) -12px;padding:10px var(--inset) 12px;background:#33331f;color:#ffe2ae;font-size:13px;line-height:1.4;text-wrap:pretty}
+
+/* Shared with the settings during the walk */
+#home svg {width:16px}
 #preferences .preset-row small {display:block;color:#c1d6d5;font-size:12px;font-weight:400}
 #preferences .switch.presets {width:var(--field)}
 #preferences .switch.presets button {min-height:34px}
@@ -71,20 +170,15 @@
   appearance:none;cursor:pointer;border:0;font:inherit;font-size:14px;border-radius:inherit;
   color:inherit;color-scheme:dark;text-overflow:ellipsis}
 .select-box option {color:#fff;background:#183238}
-.select-box select:focus-visible,.menu-links a:focus-visible {outline:2px solid var(--mint);outline-offset:2px}
+.select-box select:focus-visible {outline:2px solid var(--mint);outline-offset:2px}
 .display label {white-space:nowrap;font-weight:600}
 .render-size,.fallback {display:block;color:#c1d6d5;font-size:12px;line-height:1.55;text-align:right;font-variant-numeric:tabular-nums}
 .render-size {margin-top:-6px}
 .fallback {margin:4px 0 0}
-#menu .demanding,#preferences .demanding {margin:7px 0 0;color:#ffdc9f;font-size:12px;line-height:1.45;text-wrap:pretty}
-#closed-note {margin-bottom:14px;padding:11px 13px;border:1px solid #ffdc9f66;border-radius:12px;background:#ffdc9f14;font-size:13px;line-height:1.45}
-#closed-note p {margin:0 0 9px}
-#use-suggested {width:100%;min-height:38px;border-radius:10px;background:#ffdc9f;color:#33270c;font-weight:600}
-.extra-row,.toggle,.detail-actions {display:flex;align-items:center;justify-content:space-between;gap:8px}
-.extra-row {margin-top:12px;border-top:1px solid #fff3;padding-top:7px;font-size:14px}
-#advanced,.extra-row .toggle {min-height:40px;gap:7px}
-#detail-count,.extra-row .toggle {flex:none;white-space:nowrap}
-#advanced svg {width:17px}
+#preferences .demanding {margin:7px 0 0;color:#ffdc9f;font-size:12px;line-height:1.45;text-wrap:pretty}
+.menu-heading {justify-content:space-between;margin-bottom:24px}
+.toggle,.detail-actions {display:flex;align-items:center;justify-content:space-between;gap:8px}
+#detail-count {flex:none;white-space:nowrap}
 #advanced i {width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
 #detail-count:not(:empty),.toggle em {font-weight:500;line-height:1.4;color:var(--mint);background:#a8e2cf1a;
   border-radius:5px;padding:2px 5px;font-size:11px;font-style:normal}
@@ -137,11 +231,6 @@
   #lod-settings .detail-head {padding-block:10px}
   #lod-list table {font-size:12px}
 }
-#start-walk {margin-top:12px;height:50px;border-radius:14px;width:100%;gap:14px;
-  font-size:16px;letter-spacing:.015em;background:var(--mint);color:#0a322f;font-weight:650}
-#start-walk svg {width:23px;transition:transform .18s}
-#start-walk:hover {background:#c0f2e3}
-#start-walk:hover svg {transform:translateX(4px)}
 #preferences {--field:64%;width:min(356px,100% - 2 * var(--edge));overscroll-behavior:contain;scrollbar-width:thin}
 #preferences .row {gap:6px}
 #preferences .display {border-block:1px solid #ffffff26;padding:14px 0;margin-bottom:14px}
@@ -158,111 +247,128 @@
 #preferences .switch {gap:3px;width:var(--field);flex:none}
 #preferences .switch button {flex:1 0 auto;padding-inline:5px;white-space:nowrap}
 #preferences .links {justify-content:center}
-@media (min-width:761px) and (max-height:1080px) {
-  #menu {padding-block:36px 30px}
-  .menu-links {top:auto;bottom:22px;right:auto;left:var(--gutter)}
-  .intro {padding-bottom:53px}
-  #launch {padding-block:22px}
-  .menu-heading {margin-bottom:16px}
-  #launch .row {margin-bottom:9px}
-  .menu-graphics {padding-top:15px;margin-top:15px}
-  #start-walk {margin-top:10px}
-}
-@media (min-width:761px) and (max-height:940px) {
-  #menu {padding-block:18px}
-  #launch {padding-block:12px}
-  .extra-row {margin-top:6px}
-  #launch .menu-heading {margin-bottom:12px}
-  #launch .row {margin-bottom:7px}
-  #launch select {height:35px}
-  #launch .pills button {min-height:30px}
-  .menu-graphics {margin-top:10px;padding-top:10px}
-  #comparison-note {margin-bottom:8px}
-  #start-walk {height:44px;margin-top:6px}
-}
-@media (max-width:760px) {
-  #menu {display:flex;flex-direction:column;justify-content:flex-start;gap:14px;
-    padding:22px 16px max(18px,env(safe-area-inset-bottom));--gutter:22px}
-  #vista {position:absolute;height:clamp(310px,100svh - 360px,68svh)}
-  #vista img {position:absolute}
-  #vista:after {content:"";position:absolute;inset:0;background:linear-gradient(#05242e22,transparent 38%,#061e2966 55%,#112e32 97%)}
-  #menu:before {background:linear-gradient(155deg,#041f2466,transparent 40%)}
-  .intro {padding:0 8px 6px;min-height:clamp(130px,100svh - 730px,50svh);flex:1}
-  .mast {gap:12px}
-  .mast strong {font-size:30px}
-  .mast span {font-size:10px;letter-spacing:2.7px;padding-left:12px}
-  .caption {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:5px 8px}
-  .location-label {grid-column:1/-1;font-size:11px;gap:5px}
-  .location-label svg {width:15px}
-  #start-name,#start-name.long-name {font-size:clamp(30px,10vw,58px);margin:0}
-  #start-name.long-name {font-size:clamp(26px,7vw,43px)}
-  .browse {gap:9px;align-self:center}
-  .browse button {width:36px;height:36px}
+
+/* A phone held upright: name, places, time and start above each other */
+@media (max-width:640px) {
+  #menu {gap:10px}
+  /* The ground of the photo would lie behind the controls: show more of it. */
+  #vista {bottom:15%;height:auto;mask-image:linear-gradient(#000 72%,transparent)}
+  .mast {gap:9px}
+  .mast strong {font-size:30px;letter-spacing:-1.4px}
+  .mast div {padding-left:10px}
+  .mast span {font-size:10px;letter-spacing:.22em}
+  .mast h1 {font-size:14px;margin-top:2px}
+  #open-graphics {font-size:13px;gap:9px;padding:4px 12px 4px 11px;line-height:1.25}
+  #open-graphics :is(b,#graphics-now) {display:block;margin:0;overflow:hidden;text-overflow:ellipsis}
+  #graphics-now {font-size:12px}
+  #launch {grid:"note note" "caption browse" "strip strip" "time time" "go go" "links links"/minmax(0,1fr) auto;gap:14px 10px}
+  #menu:before {background:linear-gradient(rgb(var(--ink) / .7),rgb(var(--ink) / .64) 72px,rgb(var(--ink) / .3) 122px,transparent 196px)}
+  #launch:before {background:linear-gradient(transparent,rgb(var(--ink) / .57) 108px,rgb(var(--ink) / .62) 60%,rgb(var(--ink) / .74))}
+  .location-label {font-size:12px;gap:7px;letter-spacing:.11em}
+  .location-label svg {width:16px}
+  #start-name {font-size:clamp(34px,9.9vw,58px);margin-top:5px}
+  #start-name.long-name {font-size:clamp(25px,7.2vw,42px);line-height:1.1}
+  .browse {gap:8px;padding:0}
   .browse span {display:none}
-  #launch {width:min(100%,480px);padding:18px 21px;border-radius:20px;font-size:14px}
-  #launch h1 {font-size:21px}
-  .menu-heading {margin-bottom:14px}
-  #launch .row {margin-bottom:9px}
-  #comparison-note {font-size:12px;margin-bottom:8px}
-  #launch select {height:36px}
-  .pills button {min-height:30px}
-  .menu-graphics {margin-top:13px;padding-top:13px}
-  .extra-row {margin-top:8px;padding-top:3px;font-size:13px}
-  #start-walk {height:45px;margin-top:7px}
-  .menu-links {position:static}
-  .menu-links a {font-size:12px}
+  .browse button {width:44px;height:44px}
+  .strip,#places {gap:8px}
+  .strip {--tile:112px}
+  #all-places {width:62px}
+  #places button {font-size:12px}
+  #menu .times {width:100%;height:52px}
+  .times button {flex:1 1 0;padding:0 6px;font-size:14.5px;gap:7px}
+  .go {width:100%}
+  #start-walk {flex:1.7;min-width:0;padding:0 18px}
+  #resume {flex:1;padding:0 12px}
+  .menu-links {justify-content:center;gap:14px;margin:-8px 0 -4px}
+  #closed-note {justify-self:stretch;display:block;padding:12px 14px 14px;font-size:13.5px}
+  #use-suggested {width:100%;margin-top:10px}
+  #menu.choosing #launch {grid:"strip strip" minmax(0,1fr) "time time" "go go" "links links"/minmax(0,1fr) auto}
+  #menu.choosing #places {grid-template-columns:repeat(3,1fr);gap:12px 10px}
+  #menu.choosing #places button>span:last-child {font-size:12.5px;padding-top:6px}
 }
-@media (max-width:760px) and (max-height:879px) {
-  #menu {padding-block:12px max(12px,env(safe-area-inset-bottom));gap:8px}
-  .intro {min-height:min-content;flex:1 0 auto;gap:10px}
-  #launch {padding-block:14px}
-  .menu-heading {margin-bottom:10px}
-  #launch .row {margin-bottom:7px}
-  .menu-graphics {margin-top:10px;padding-top:10px}
+/* Little height: the names of the places wait in the list of all places. */
+@media (max-height:759px) {
+  #menu:not(.choosing) #places button>span:last-child {display:none}
 }
-@media (max-width:760px) and (max-height:820px) {
-  #launch .row {margin-bottom:5px}
-  #launch select {height:33px}
-  .pills button[data-light] {min-height:31px}
-  .preset-row {padding-bottom:6px}
-  .menu-graphics {margin-top:7px;padding-top:7px}
-  .extra-row {padding-top:1px;margin-top:6px}
-  #start-walk {height:42px;margin-top:3px}
+@media (max-width:640px) and (max-height:759px) {
+  #launch {row-gap:12px}
+  .strip {--tile:100px}
+  .menu-links {margin-block:-10px -6px}
 }
-@media (max-width:760px) and (max-height:639px) {
-  .mast {display:none}
-  #launch .row {margin-bottom:5px}
-  #launch select {height:33px}
-  #start-walk {margin-top:9px;height:40px}
-  #menu {gap:6px}
+@media (max-width:640px) and (max-height:700px) {
+  #start-walk,#resume {height:54px}
+  #menu .times {height:50px}
 }
-@media (max-width:360px) {
-  #advanced,.extra-row .toggle {gap:5px}
-  #advanced svg {display:none}
-  #launch {padding-inline:15px}
-  .pills button[data-light] svg {display:none}
-  #launch .row :is(b,label) {font-size:13px}
+/* A phone held sideways */
+@media (min-width:641px) and (max-height:520px) {
+  #menu {--gutter:clamp(16px,2.8vw,40px);gap:6px;--head:max(10px,env(safe-area-inset-top));--foot:max(12px,env(safe-area-inset-bottom))}
+  #menu:before {background:radial-gradient(480px 170px at 5% 0,rgb(var(--ink) / .68),rgb(var(--ink) / .6) 42%,rgb(var(--ink) / .26) 74%,transparent)}
+  .mast strong {font-size:32px;letter-spacing:-1.4px}
+  .mast {gap:12px}
+  .mast div {padding-left:13px}
+  .mast span {font-size:10px}
+  .mast h1 {font-size:14px;margin-top:1px}
+  #open-graphics {min-height:44px;font-size:13px}
+  #launch {row-gap:11px}
+  #launch:before {top:-90px;background:linear-gradient(transparent,rgb(var(--ink) / .6) 84px,rgb(var(--ink) / .62) 60%,rgb(var(--ink) / .74))}
+  .location-label {font-size:11.5px;gap:7px}
+  .location-label svg {width:15px}
+  #start-name,#start-name.long-name {font-size:clamp(26px,9vh,40px);margin-top:2px;white-space:nowrap}
+  .browse {padding-bottom:0}
+  .browse button {width:44px;height:44px}
+  .strip,#places {gap:8px}
+  .strip {--tile:104px}
+  #all-places {width:66px}
+  #menu .times {height:50px}
+  .times button {font-size:14px;padding:0 10px}
+  #start-walk,#resume {height:50px;font-size:16px;border-radius:14px}
+  #start-walk {min-width:172px;padding:0 18px}
+  #resume {padding:0 18px}
+  #closed-note {padding:8px 8px 8px 14px;font-size:13px}
+  #menu.choosing #launch {row-gap:8px}
+  /* The third row shows its upper edge, so that one sees there is more. */
+  #menu.choosing #places {gap:8px 12px}
+  #menu.choosing #places button>span:last-child {font-size:12px;padding-top:5px}
+  .sheet-head {padding-block:4px}
+}
+@media (orientation:landscape) and (max-width:959px) {
+  #menu {--sheet:max(350px,42vw)}
+  #graphics {--inset:16px}
+  #menu.beside .times svg {display:none}
+  #menu.beside #start-walk {min-width:0}
+}
+/* The sheet from below on a tablet: two groups beside each other */
+@media (min-width:700px) and (orientation:portrait) {
+  #graphics {--inset:32px;font-size:15px;--field:58%}
+  .sheet-list {display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;align-content:start}
+  .sheet-list section+section {margin-top:0}
+  .sheet-list section:first-child,.sheet-list .demanding {grid-column:1/-1}
+  #menu.choosing #places {grid-template-columns:repeat(4,1fr)}
+}
+@media (pointer:coarse) {
+  .sheet-list .pills button {min-height:44px;min-width:44px}
+  #start-lod {min-height:46px}
+  .sheet-list .select-box select {height:44px;font-size:15px}
+  #launch .row {min-height:46px;margin-bottom:6px}
+}
+@media (max-width:640px) {
+  #graphics {--inset:18px;--field:63%}
+  #menu .lod-tiers {width:73%}
+}
+@media (max-width:389px) {
+  #open-graphics svg {display:none}
+  #graphics-now {font-size:11.5px}
+  .mast strong {font-size:28px}
+  .mast span {font-size:9px}
+  .mast h1 {font-size:13px}
+}
+@media (max-width:374px) {
+  #graphics {--inset:15px}
   #preferences {padding:16px}
   #preferences .switch button {padding-inline:2px;font-size:12px}
   #preferences .row> :is(label,b) {font-size:13px}
-  #menu .pills button {font-size:12px}
-  #menu .pills.lod-tiers {width:70%}
 }
-@media (min-width:761px) and (max-height:620px) {
-  #menu {padding-block:15px}
+@media (prefers-reduced-motion:reduce) {
+  #menu *,#menu ::after {animation:none!important;transition:none!important}
 }
-@media (min-width:761px) and (max-height:560px) {
-  #menu {grid-template-rows:auto auto;row-gap:20px}
-  .menu-links {position:static;grid-column:1}
-  .intro {padding-bottom:0}
-}
-@media (min-width:761px) and (min-height:561px) and (max-height:940px) {
-  /* In a low window the options scroll above the start button. */
-  #launch {max-height:calc(100dvh - 36px);overflow:auto;scrollbar-width:thin}
-  #start-walk {position:sticky;bottom:0;box-shadow:0 6px 0 8px #0a2128}
-}
-@media (min-width:761px) and (min-height:561px) {
-  #menu:has(#last-debug[open]) .menu-links {top:calc(58px + clamp(40px,6.5vh,86px));bottom:auto;left:var(--gutter);right:auto}
-  #menu:has(#last-debug[open]) #launch {max-height:calc(100dvh - 2 * clamp(40px,6.5vh,86px));overflow:auto;scrollbar-width:thin}
-}
-@media (prefers-reduced-motion:reduce) {#vista img {animation:none}}

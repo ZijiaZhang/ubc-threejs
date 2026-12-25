@@ -13,24 +13,33 @@ import { features, featureSettings, featureVisible, originalFeatures, needsFeatu
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
 import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
+import { menuPhotos } from './menu-photos.js'
+import { menuPlaces, menuSwipe } from './menu-places.js'
+import { menuGraphics, suggestedGraphics } from './menu-graphics.js'
 import './menu.css'
 
 const $=id=>document.getElementById(id)
-const menu=$('menu'), spawn=$('spawn'), vista=$('vista'), renderer=$('renderer')
+const menu=$('menu'), spawn=$('spawn'), renderer=$('renderer')
 const params=new URLSearchParams(location.search)
+const calm=matchMedia('(prefers-reduced-motion:reduce)')
 const initial={...preferences(params),features:featureSettings(params),reflection:reflectionSetting(params),
   baked:params.get('bake')!=='off',debug:(!autoRenderer && gpuMode && !params.has('debug')) || debugEnabled(params)}
 const choices=menu.querySelectorAll('.pills:not(.lod-tiers,.lod-reach,.presets) button')
-let draft, defaultDebug, session, picture, resume, starting=false
+let draft, defaultDebug, session, resume, starting=false
 
 // Only UI, location names and the selected still are needed before launch.
 const stops=places.flatMap(([name],i)=>suggested(name) ? [i] : [])
 for (const i of stops) spawn.add(new Option(places[i][0],String(i)))
+const photos=menuPhotos($('vista')), graphics=menuGraphics()
+const row=menuPlaces(places,stops,place=>{
+  draft.place=place
+  update()
+})
 const syncDisplay=displayInputs({aa:$('start-antialias'),scale:$('start-resolution'),pixels:$('start-pixels'),shadow:$('start-shadow-size')},
   $('start-render-size'),values=>{
     Object.assign(draft,values)
-    syncDisplay(draft)
     syncPreset(draft)
+    graphics.sync(draft,syncDisplay(draft))
   })
 const syncPreset=presetMenu(menu.querySelector('.preset-row'),values=>{Object.assign(draft,values);update()})
 const syncLod=lodMenu($('start-lod'),value=>{Object.assign(draft,value);update()})
@@ -61,7 +70,10 @@ function update() {
   syncPreset(draft)
   syncLod(draft)
   spawn.value=String(place)
-  $('start-name').textContent=name
+  if ($('start-name').textContent!==name) {
+    $('start-name').textContent=name
+    if (!calm.matches) $('start-name').animate([{opacity:.2},{opacity:1}],320)
+  }
   $('start-name').classList.toggle('long-name',name.length>20)
   $('start-zh').textContent=locationLabel(name)
   $('place-count').textContent=String(stops.indexOf(place)+1).padStart(2,'0')+' / '+stops.length
@@ -77,18 +89,10 @@ function update() {
       textures===draft.textures
     button.setAttribute('aria-pressed',String(selected))
   }
-  syncDisplay(draft)
-  const file='./menu/'+light+'-'+place+'.webp'
-  if (picture?.getAttribute('src')===file) return
-  const img=picture=new Image()
-  img.alt=''
-  img.onload=()=>{
-    if (picture!==img) return
-    const previous=vista.lastElementChild
-    vista.append(img)
-    if (previous) setTimeout(()=>previous.remove(),500)
-  }
-  img.src=file
+  graphics.sync(draft,syncDisplay(draft))
+  row.sync(draft)
+  const at=stops.indexOf(place), beside=[1,-1].map(n=>light+'-'+stops[(at+n+stops.length)%stops.length])
+  photos.show(light+'-'+place,beside)
 }
 function changePlace(n) {
   draft.place=stops[(n+stops.length)%stops.length]
@@ -97,6 +101,7 @@ function changePlace(n) {
 $('next-place').onclick=()=>changePlace(stops.indexOf(draft.place)+1)
 $('prev-place').onclick=()=>changePlace(stops.indexOf(draft.place)-1)
 spawn.onchange=()=>changePlace(spawn.selectedIndex)
+menuSwipe(menu,n=>changePlace(stops.indexOf(draft.place)+n))
 for (const button of choices) button.onclick=()=>{
   const {light,quality,distance,reflection,textures}=button.dataset
   if (light) draft.light=light
@@ -125,14 +130,17 @@ function openMenu(options,back) {
   menu.hidden=false
   showLastSample()
   update()
+  photos.afterFirst(row.fill)
   if (back) $('resume').focus({preventScroll:true})
 }
 function closeMenu() {
+  graphics.close()
+  row.close()
   menu.hidden=true
-  // Drop the decoded menu panorama before loading the first scene on iOS.
+  // Drop the decoded menu pictures before loading the first scene on iOS.
   if (mobile) {
-    picture=null
-    vista.replaceChildren()
+    photos.clear()
+    row.clear()
   }
   $('world').inert=false
 }
@@ -142,12 +150,20 @@ $('resume').onclick=()=>{
   resume()
 }
 window.addEventListener('keydown',e=>{
-  if (menu.hidden || $('detail-settings').open || e.target.tagName==='SELECT') return
-  if (e.key==='Escape' && resume) $('resume').click()
+  if (menu.hidden || $('detail-settings').open || $('lod-settings').open || e.target.tagName==='SELECT') return
+  if (e.key==='Escape') {
+    if (graphics.isOpen()) graphics.close()
+    else if (row.open()) row.close()
+    else if (resume) $('resume').click()
+  }
   if (e.target.type==='range') return
   if (e.key==='ArrowLeft' || e.key==='ArrowRight') changePlace(stops.indexOf(draft.place)+(e.key==='ArrowLeft'?-1:1))
 })
-window.addEventListener('resize',()=>{if (!menu.hidden) syncDisplay(draft)})
+window.addEventListener('resize',()=>{
+  if (menu.hidden) return
+  graphics.sync(draft,syncDisplay(draft))
+  row.resized()
+})
 async function launch(options) {
   if (starting) return
   starting=true
@@ -204,13 +220,8 @@ function save() {
   saveReflection(draft.reflection)
   saveDebug(draft.debug)
 }
-// Everything as on a first visit. Neither the link nor the browser may bring
-// the settings back that were too much.
 $('use-suggested').onclick=()=>{
-  const {high,range,aa,scale,pixels,shadow,lod,reach,textures}=preferences(new URLSearchParams(),{})
-  Object.assign(draft,{high,range,aa,scale,pixels,shadow,lod,reach,textures,reflection:'baked',
-    features:adaptFeatures(featureSettings(new URLSearchParams('off=&on=')),engine,draft.renderer)})
-  if (draft.renderer!=='original') resolveRange(draft)
+  Object.assign(draft,suggestedGraphics(draft.renderer))
   for (const key of ['quality','range','aa','scale','pixels','shadow','lod','triangles','reach','textures','reflection','off','on'])
     params.delete(key)
   history.replaceState(history.state,'','?'+params)
@@ -259,5 +270,8 @@ if (retry) launch({...initial,...retry})
 else if (direct && !repeated && !closed) launch(initial)
 else {
   openMenu(initial)
-  if (gpuMode && params.get('panel')==='lod') $('start-lod').click()
+  if (gpuMode && params.get('panel')==='lod') {
+    graphics.open()
+    $('start-lod').click()
+  }
 }

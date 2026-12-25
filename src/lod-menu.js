@@ -53,7 +53,7 @@ function compare(settings) {
 }
 
 export function lodMenu(button,commit) {
-  const row=button.closest('.lod-control'), container=row.parentElement
+  const row=button.closest('.lod-control'), container=row.closest('#launch,#preferences')
   const group=row.querySelector('.lod-tiers')
   const quality=container.querySelector('.quality-control')
   const auto=container.querySelector('[data-range="auto"],[data-distance="auto"]')
