@@ -9,6 +9,7 @@ import { outerIndex, outerLoad, outerUrl } from './outer-files.js'
 import { clearings } from './outer-clear.js'
 import { shoreIndex, shoreOn } from './shore-files.js'
 import { gpuMode } from './gpu-mode.js'
+import { fast } from './fast.js'
 import { levels as detail } from './lod.js'
 import { plantUsage } from './plant-geometry.js'
 
@@ -311,7 +312,7 @@ function createForest(scene,ctx) {
     }
     const names=new Map(sorts.map((s,i)=>[s.name.replace(PARK,''),i])), many=mobile ? .45 : 1
     for (let j=0;j<grid.h;j++) for (let i=0;i<grid.w;i++) {
-      const what=edge[grid.kind[j*grid.w+i]]
+      const what=edge[grid.kind[j*grid.w+i]&127]
       if (!what) continue
       const next=seed(i*3+7,j*3+1)
       for (const [name,often,small,big,wide,wider] of what) for (let c=Math.floor(often*many+next());c>0;c--) {
@@ -321,7 +322,8 @@ function createForest(scene,ctx) {
     }
     for (let j=0;j<grid.h-2;j+=3) for (let i=0;i<grid.w-2;i+=3) {
       const next=seed(i*5+3,j*7+11), a=i+3*next(), b=j+3*next()
-      if (!grid.deep[Math.floor(b)*grid.w+Math.floor(a)] || next()>(mobile ? .4 : .78)) continue
+      const at=Math.floor(b)*grid.w+Math.floor(a)
+      if ((fast ? grid.kind[at]<128 : !grid.deep[at]) || next()>(mobile ? .4 : .78)) continue
       const u=grid.x0+a*grid.step, q=grid.z0+b*grid.step, over=tall[Math.round((q-grid.z0)/step)*w+Math.round((u-grid.x0)/step)]*.5
       if (over<5) continue
       const high=over*(.60+.45*next()), kinds=deep.find(d=>high<d[0])[1], sort=names.get(kinds[Math.floor(next()*kinds.length)]), f=forms[sorts[sort].form]
@@ -396,8 +398,11 @@ function createForest(scene,ctx) {
   function readGrid(buffer,lightBuffer,kinds,ways,taken=null) {
     const v=check(buffer,FLORA), l=check(lightBuffer,LIGHT)
     // Bit 7: the deep wood. The page itself mixes thickets and fallen trunks into the floor.
-    const kind=new Uint8Array(buffer,32), deep=kind.map(k=>k>>7)
-    for (let i=0;i<kind.length;i++) kind[i]&=127
+    // With ?fast=1 the bit stays where it is and every reader masks it, so no
+    // second grid of the same size is made. Without it the bit moves into `deep`
+    // as before, and the masks at the readers change nothing.
+    const kind=new Uint8Array(buffer,32), deep=fast ? null : kind.map(k=>k>>7)
+    if (!fast) for (let i=0;i<kind.length;i++) kind[i]&=127
     const grid={kinds,deep,taken,ways:ways && readWays(ways),w:v.getUint32(4,true),h:v.getUint32(8,true),x0:v.getFloat32(16,true),z0:v.getFloat32(20,true),step:v.getFloat32(24,true),
       kind,lw:l.getUint32(4,true),lh:l.getUint32(8,true),lstep:l.getFloat32(24,true),light:new Uint8Array(lightBuffer,32)}
     grids.push(grid)
@@ -572,7 +577,7 @@ function createForest(scene,ctx) {
     for (const g of grids) {
       const i0=Math.round((px-g.x0)/g.step), j0=Math.round((pz-g.z0)/g.step), m=PATCH/g.step
       for (let j=Math.max(0,j0);j<Math.min(g.h,j0+m);j++) for (let i=Math.max(0,i0);i<Math.min(g.w,i0+m);i++) {
-        const what=g.kinds.get(g.kinds.mix ? g.kinds.mix(g.kind[j*g.w+i],g.x0+i*g.step,g.z0+j*g.step) : g.kind[j*g.w+i])
+        const what=g.kinds.get(g.kinds.mix ? g.kinds.mix(g.kind[j*g.w+i]&127,g.x0+i*g.step,g.z0+j*g.step) : g.kind[j*g.w+i]&127)
         if (!what) continue
         const next=seed(i+Math.round(g.x0),j+Math.round(g.z0))
         // A steep square metre of the map is more than one of the bank.
