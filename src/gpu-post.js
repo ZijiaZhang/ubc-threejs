@@ -9,6 +9,8 @@ import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuEffects } from './gpu-effects.js'
 import { eyes } from './eyes.js'
+import { fast } from './fast.js'
+import { has, r187, usual } from './gpu-internals.js'
 
 // Share the scene depth between the effects. Only temporal AA needs a
 // velocity attachment; avoid both history and MRT on the direct path.
@@ -42,7 +44,8 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
     const owned=new Set(), chain={key,aa,active}
     function retain(node) {owned.add(node);return node}
     function image(node) {
-      const result=convertToTexture(node)
+      // With ?fast=1: a flat picture needs no depth buffer of the size of the screen.
+      const result=fast ? convertToTexture(node,null,null,{depthBuffer:false}) : convertToTexture(node)
       if (result!==node && result.isRTTNode) retain(result)
       return result
     }
@@ -135,9 +138,38 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
       effectsSupported:true,changing:next?.aa})
     return next?.done
   }
+  // With ?fast=1 and WebGPU. The scene's pass has a depth buffer of its own.
+  // With effects the last step draws one flat rectangle on the canvas, which
+  // needs no second one. Three r187 keeps the description of the canvas, so it
+  // has to go when this changes. Where three is another one, the canvas keeps
+  // its depth buffer.
+  let flat=false, lean
+  function canvasDepth(on) {
+    const {backend}=renderer
+    if (!backend.isWebGPUBackend) return
+    lean??=r187 && has(renderer,'getCanvasTarget') && has(backend,'get','_getDefaultRenderPassDescriptor') &&
+      renderer.depth===true || usual('the canvas without a depth buffer')
+    if (!lean) return
+    const kept=backend.get(renderer.getCanvasTarget())
+    if (!kept) return
+    renderer.depth=on
+    if (flat===!on) return
+    flat=!on
+    kept.descriptor=undefined
+  }
   function render({pipeline}) {
-    if (pipeline) pipeline.render()
-    else renderer.render(scene,camera)
+    if (!fast) {
+      if (pipeline) pipeline.render()
+      else renderer.render(scene,camera)
+      return
+    }
+    canvasDepth(!pipeline)
+    try {
+      if (pipeline) pipeline.render()
+      else renderer.render(scene,camera)
+    } finally {
+      if (lean) renderer.depth=true
+    }
   }
   return {
     configure,
