@@ -6,19 +6,24 @@ import { fast } from './fast.js'
 // Precompile upcoming LODs and lightmap layouts in the same pass as the
 // visible scene. Using real (hidden) batches would upload every tree and
 // allocate full instance buffers before the walk starts.
-// twin: with ?fast=1, the other material of a street tile's pair, see gpu-renderer.js.
-export function pipelineSamples(scene,twin) {
-  const samples=new Group(), seen=new Set()
-  function sample(mesh,material,atlas) {
+// What a sample stands for: a material with a vertex layout. Nothing for a mesh
+// that cannot be sampled.
+export function sampleKey(mesh,material,atlas) {
+  const layout=[]
+  for (const [name,a] of Object.entries(mesh.geometry.attributes)) {
+    if (!a.array) return
+    layout.push(name,a.array.constructor.name,a.itemSize,a.normalized)
+  }
+  return [material.id,mesh.receiveShadow,!!mesh.instanceColor,atlas,...layout].join('/')
+}
+
+// seen: the samples made so far by their keys. Returns the new sample, or
+// nothing if there is one for this material and layout or none can be made.
+export function sampler(samples,seen) {
+  return function sample(mesh,material,atlas) {
     const {attributes,index}=mesh.geometry
-    const layout=[]
-    for (const [name,a] of Object.entries(attributes)) {
-      if (!a.array) return
-      layout.push(name,a.array.constructor.name,a.itemSize,a.normalized)
-    }
-    const key=[material.id,mesh.receiveShadow,!!mesh.instanceColor,atlas,...layout].join('/')
-    if (seen.has(key)) return
-    seen.add(key)
+    const key=sampleKey(mesh,material,atlas)
+    if (key===undefined || seen.has(key)) return
     const g=new BufferGeometry()
     for (const [name,a] of Object.entries(attributes)) {
       const data=new a.array.constructor(3*a.itemSize)
@@ -34,8 +39,16 @@ export function pipelineSamples(scene,twin) {
     proxy.name='Warm '+mesh.name
     proxy.receiveShadow=mesh.receiveShadow
     proxy.frustumCulled=false
+    seen.set(key,proxy)
     samples.add(proxy)
+    return proxy
   }
+}
+
+// twin: with ?fast=1, the other material of a street tile's pair, see gpu-renderer.js.
+// seen: with ?fast=1 the gate goes on from these samples, see gpu-gate.js.
+export function pipelineSamples(scene,twin,seen=new Map()) {
+  const samples=new Group(), sample=sampler(samples,seen)
   scene.traverse(mesh=>{
     if (!mesh.isMesh || !mesh.layers.isEnabled(0)) return
     if (mesh.userData.oak || mesh.parent?.name==='Campus planting') {

@@ -10,6 +10,8 @@ import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
 import { levels } from './lod.js';
 import { fast, tilePairs, solidTiles } from './fast.js';
+import { note, notes } from './frame-notes.js';
+import { pace, gate } from './arrival.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
 import { tagEntrances, entranceLight } from './entrances.js';
@@ -401,7 +403,16 @@ function configure(tile,high) {
   range.needsUpdate = true;
 }
 
-function siteGeometry(data,tile,options) {
+// A build that is written in steps, run to its end in one go.
+function whole(steps) {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+// The passes over a tile's corners, with a place to rest between them. Only
+// arrive() below rests there (?fast=1); everyone else runs them in one go.
+function* siteSteps(data,tile,options) {
   const g = geometry(data);
   if (options) options.count = g.attributes.position.count;
   // Paving intervals refer to original exported vertices. Apply them before
@@ -415,6 +426,7 @@ function siteGeometry(data,tile,options) {
       for (;v<end;v++) ink.array[4*v+3]=11;
     }
   }
+  yield;
   const sprayRemoved=removeFountainSpray(g,tile);
   const flagRemoved=removeStaticFlag(g,tile);
   if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
@@ -423,10 +435,14 @@ function siteGeometry(data,tile,options) {
     const removed = options.removed = new Uint8Array(Math.ceil(options.count/8));
     for (let i=0; i<options.count; i++) if (map[i]<0) removed[i>>3] |= 1<<(i&7);
   }),flagRemoved || sprayRemoved);
+  yield;
   const shrubs=plantSurfaces(g);
+  yield;
   paverEdges(g);
+  yield;
   mapReceivers(g,tile);
   const clear = tagEntrances(g) ? separatePanels(g) : 0;
+  yield;
   const movable=tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48;
   if (movable) settleSedgewick(g);
   const p = g.attributes.position;
@@ -446,17 +462,19 @@ function siteGeometry(data,tile,options) {
   if (!movable) staticUpload(g);
   return {g,clear,shrubs,movable};
 }
+const siteGeometry=(data,tile,options)=>whole(siteSteps(data,tile,options));
 
-function siteMesh(data,tile,material,pane,views) {
+function* siteParts(data,tile,material,pane,views) {
   tile.displayOnly=mobile && tile.tier!==2 && tile.d>walkRadius;
   const options = {
     restore:async()=>siteGeometry(await unpackMesh(tile.url,2),tile).g,
     changed:()=>{ if (!mobile) tile.cells=null; }
   };
-  const {g,clear,shrubs,movable} = siteGeometry(data,tile,options);
+  const {g,clear,shrubs,movable} = yield* siteSteps(data,tile,options);
   // With ?fast=1: the box of these was measured from their own corners, see
-  // siteGeometry, so reflect() can tell when all of a tile is near.
+  // siteSteps, so reflect() can tell when all of a tile is near.
   if (tilePairs) tile.exact=!movable;
+  yield;
   if (mobile) {
     if (!tile.displayOnly && tile.tier!==2) tile.collision=walkFaces(g);
     tile.cost=g.index.array.byteLength;
@@ -475,6 +493,7 @@ function siteMesh(data,tile,material,pane,views) {
   }
   mesh.name = tile.url;
   mesh.userData.shrubs=shrubs;
+  yield;
   if (views && !movable) views.attach(mesh,tile,g.index.count-clear);
   registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
   if (mobile && !movable) packPositions(mesh);
@@ -482,6 +501,7 @@ function siteMesh(data,tile,material,pane,views) {
   mesh.matrixAutoUpdate = false;
   return mesh;
 }
+const siteMesh=(data,tile,material,pane,views)=>whole(siteParts(data,tile,material,pane,views));
 
 // iOS discards display-only arrays on upload. Preserve the exact XYZs and
 // finish tag of each collision face in source order, independent of later
@@ -693,9 +713,10 @@ export async function createProps(scene,renderer,reflection,attach) {
       return tile.pending;
     }
     tile.rank=priority;
-    tile.pending = unpackMesh(tile.url,priority).then(data=>{
+    tile.pending = unpackMesh(tile.url,priority).then(fast ? data=>arrive(tile,data) : data=>{
       // Another update may have teleported or changed quality during I/O.
       if (!tile.parent.wanted) return false;
+      const since=performance.now();
       tile.mesh=siteMesh(data,tile,material,pane,views);
       configure(tile,quality);
       scene.add(tile.mesh);
@@ -703,9 +724,42 @@ export async function createProps(scene,renderer,reflection,attach) {
       if (mobile) tile.lastSeen=performance.now();
       if (tile.tier!==2 && !tile.displayOnly && tile.d<=32) nearby.add(tile);
       tile.retryAt=0;
+      note('tile',since);
       return true;
     }).finally(()=>{tile.pending=null;});
     return tile.pending;
+  }
+
+  // With ?fast=1: the same tile by the same steps. During a walk they are spread
+  // over the gaps between pictures, and the mesh joins the scene once a shader
+  // for it exists, see arrival.js. Until then the tile counts as on its way.
+  async function arrive(tile,data) {
+    if (!tile.parent.wanted) return false;
+    const work=pace('tile'), parts=siteParts(data,tile,material,pane,views);
+    try {
+      let step;
+      do {
+        await work.turn();
+        step=parts.next();
+      } while (!step.done);
+      const mesh=step.value, shaders=gate(mesh,casts(tile.parent,quality));
+      if (shaders) await work.hold(shaders);
+      await work.join();
+      // A jump or another quality since the first test above.
+      if (!tile.parent.wanted) {
+        mesh.geometry.dispose();
+        tile.collision=null;
+        return false;
+      }
+      tile.mesh=mesh;
+      configure(tile,quality);
+      scene.add(tile.mesh);
+      resident.add(tile);
+      if (mobile) tile.lastSeen=performance.now();
+      if (tile.tier!==2 && !tile.displayOnly && tile.d<=32) nearby.add(tile);
+      tile.retryAt=0;
+      return true;
+    } finally {work.end();}
   }
 
   async function update({x,z},high) {
@@ -775,6 +829,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       },error=>{
         if (!tile.retryAt) console.warn('Could not load the prop tile. Retrying later.',tile.url,error);
         tile.retryAt=performance.now()+15000;
+        notes.again++;
       }).finally(()=>{
         running--;
         // Re-evaluate the mobile budget after uploads instead of draining

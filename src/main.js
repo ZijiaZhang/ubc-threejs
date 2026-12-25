@@ -251,7 +251,7 @@ async function setup(options,openMenu) {
     walkingStream(true);
     lastYaw=view.yaw;
     lastPitch=view.pitch;
-    turnUntil=scanDue=nextStream=streamPhase=0;
+    turnUntil=scanDue=nextStream=streamPhase=shadowDue=0;
     vegetationDirty=false;
     draw();
     debug.done();
@@ -418,7 +418,7 @@ async function setup(options,openMenu) {
     },
   });
   let time=0, frames=0, start=0;
-  let lastYaw,lastPitch,turnUntil=0,scanDue=0,streamPhase=0,vegetationDirty=false;
+  let lastYaw,lastPitch,turnUntil=0,scanDue=0,streamPhase=0,vegetationDirty=false,shadowDue=0;
   function draw(dt=0) {
     light.draw(props.reflect,state.light,display=>rooms.reflect(view,display,dt));
   }
@@ -477,7 +477,11 @@ async function setup(options,openMenu) {
         light.bind();
         // Ground and grass receive shadows. Only new casters change the map.
         // With ?fast=1 a street tile counts only if the map holds some of it.
-        if (exterior || (fast ? street && props.shaded() : street) || rootsChanged) light.invalidate();
+        // And the map is drawn once for all that arrives within a fifth of a second.
+        if (exterior || (fast ? street && props.shaded() : street) || rootsChanged) {
+          if (fast) shadowDue ||= now+200;
+          else light.invalidate();
+        }
         if (!probeDue) probeDue=now+1200;
       }
     }
@@ -493,6 +497,10 @@ async function setup(options,openMenu) {
     if (vegetationDirty && !turning) {
       light.invalidate();
       vegetationDirty=false;
+    }
+    if (shadowDue && now>=shadowDue) {
+      light.invalidate();
+      shadowDue=0;
     }
     horizon?.update(camera.position,state.light);
     map.update();

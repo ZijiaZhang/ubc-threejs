@@ -5,6 +5,8 @@ import { BufferAttribute, BufferGeometry, Mesh, Sphere, Vector3 } from 'three'
 import { staticUpload } from './assets.js'
 import { decodeTile, tileLight } from './outer-codec.js'
 import { outerWarm } from './outer-warm.js'
+import { note } from './frame-notes.js'
+import { gate } from './arrival.js'
 
 // Metres to a near tile, play before it goes, and triangles of all near tiles.
 // Phones end the far tiles before the fog does: from 430 m on it leaves less
@@ -78,7 +80,7 @@ export function createOuterTiles(scene,ctx) {
     return row.mesh=mesh
   }
   function show(row) {
-    if (row.shown) return
+    if (row.shown || row.held===row.mesh) return
     row.shown=true
     scene.add(row.mesh)
     dirty=true
@@ -106,7 +108,18 @@ export function createOuterTiles(scene,ctx) {
     row.priority=priority
     running++
     return row.wait=load(row.file,priority).then(buffer=>{
-      if (row.wanted) build(row,decodeTile(buffer))
+      if (!row.wanted) return
+      const since=performance.now(), mesh=build(row,decodeTile(buffer))
+      note('house',since)
+      // With ?fast=1 it is shown once its shaders are there, see arrival.js.
+      // Until then the far block keeps its place.
+      const shaders=gate(mesh)
+      row.held=shaders ? mesh : null
+      shaders?.then(()=>{
+        if (row.held!==mesh) return
+        row.held=null
+        dirty=true
+      })
     }).catch(error=>{
       row.retryAt=performance.now()+10000
       throw error

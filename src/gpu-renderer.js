@@ -8,6 +8,11 @@ import { swiftDraws } from './gpu-swift.js'
 import { releaseUploads } from './gpu-release.js'
 import { campusSun } from './gpu-sun.js'
 import { pipelineSamples } from './gpu-warmup.js'
+import { gpuGate } from './gpu-gate.js'
+import { quickPadding } from './gpu-pad.js'
+import { plainShadows } from './gpu-shadow-plain.js'
+import { countPipelines } from './gpu-made.js'
+import { pictured, setGate } from './arrival.js'
 import { engine, WebGPUUnavailable } from './gpu-mode.js'
 import { mobile } from './device.js'
 import { shadowSize, sizeFor } from './display.js'
@@ -160,8 +165,14 @@ export async function comparisonView(canvas,scene,camera,lost) {
     if (native) throw new WebGPUUnavailable('Could not start WebGPU')
     throw new Error('Could not start WebGL 2')
   }
+  // For the debug overlay: the pipelines that are asked for, see frame-notes.js.
+  countPipelines(renderer.backend)
   // With ?fast=1 and WebGPU: fewer questions before each draw call.
   if (fast && native) swiftDraws(renderer)
+  // With ?fast=1 and WebGPU: vertex data is widened for the card in less time.
+  if (fast && native) quickPadding(renderer)
+  // With ?fast=1: the shadow shader of an opaque wall or paving without its colour.
+  if (fast) plainShadows(renderer)
   // With ?fast=1 on a phone: meshes leave script memory once they are uploaded.
   if (fast) releaseUploads(renderer)
   renderer.onDeviceLost=()=>{
@@ -215,6 +226,11 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // The shadows and mirrors that were drawn without the room come again.
   const patience=native ? patientPipelines(renderer.backend,scene,camera,()=>invalidate()) : null
   const post=gpuPost(renderer,scene,camera,sun,{trial:patience?.trial,changed(){configurePost();invalidate()}})
+  // With ?fast=1 and WebGPU: what arrives in the walk waits for its shaders,
+  // which are made beside it, see arrival.js. sampled: what has a sample.
+  const sampled=new Map()
+  const gate=fast && patience ? gpuGate(scene,prepareMaterial,sampled,()=>invalidate()) : null
+  if (gate) setGate(gate.open,gate.release)
   let scale,display,samples,aa='auto',pixels='auto',range=175,indoor=false,texels=2048,chosen=false
   // Only ever true with ?fast=1: the picture that nobody sees is being drawn, see compile().
   let rehearsal=false
@@ -349,7 +365,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       // Reuse the same small set across teleports. Three keeps render
       // objects for these alive, even after their last real tile leaves.
       if (native && features.prewarm) {
-        samples??=pipelineSamples(scene,solidTiles() ? prepareMaterial.twin : null)
+        samples??=pipelineSamples(scene,solidTiles() ? prepareMaterial.twin : null,sampled)
         display.prewarmed=samples.children.length
         scene.add(samples)
         try {await post.compile()} finally {scene.remove(samples)}
@@ -378,6 +394,11 @@ export async function comparisonView(canvas,scene,camera,lost) {
       // that it was called with, here a face of the cube. Each of its steps
       // sets its own target again, so this takes nothing from them.
       if (fast && renderer.getRenderTarget()) renderer.setRenderTarget(null)
+      // With ?fast=1: a new picture, so arriving content may go on, see arrival.js.
+      if (fast) {
+        pictured()
+        gate?.frame()
+      }
       if (sun.castShadow && (shadowEye.distanceToSquared(camera.position)>2.25 ||
           shadowRotation.angleTo(camera.quaternion)>.072)) invalidate()
       renderer.shadowMap.needsUpdate=shadow.needsUpdate

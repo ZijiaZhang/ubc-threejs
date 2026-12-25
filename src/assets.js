@@ -8,6 +8,8 @@ import { mobileMaps, mobileParts } from './mobile-maps.js';
 import { loadPacked } from './astc-textures.js';
 import { engine } from './gpu-mode.js';
 import { fast } from './fast.js';
+import { notes, stay } from './frame-notes.js';
+import { stroll } from './arrival.js';
 
 // Keep bandwidth available for the next footstep even while distant layers
 // are streaming. The queue covers transfers, decompression and image decoding.
@@ -27,6 +29,9 @@ export function turningStream(active) {
   turning=active
 }
 export function walkingStream(active) {
+  // For the debug overlay, and with ?fast=1 for the pace of what arrives.
+  stay.walking=active
+  stroll(active)
   if (!mobile) return
   walking=active
   if (!active) {
@@ -110,6 +115,7 @@ function gzip(id,url,priority) {
     const {body}=await load(url,priority,attempt)
     const buffer=await new Response(body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
     decoded+=buffer.byteLength
+    notes.bytes+=buffer.byteLength
     if (walking) {
       const now=performance.now()
       // Aim for 16 MiB/s with a bounded delay after large or urgent loads.

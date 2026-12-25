@@ -16,6 +16,22 @@ export function patientPipelines(backend,scene,camera,ready) {
       tried.push(Promise.all(parts).then(()=>{made.error=!made.pipeline}))
       return
     }
+    // With ?fast=1: a sample of the gate (gpu-gate.js) draws nothing, so nothing
+    // is missed while its pipeline is made beside the walk. three.js leaves a
+    // mesh out as long as its pipeline is not there.
+    const spare=object.object.userData.spare
+    if (spare && !promises) {
+      const parts=[]
+      make.call(this,object,parts)
+      spare.pending++
+      const over=()=>{
+        jobs.delete(job)
+        spare.pending--
+      }
+      const job=Promise.all(parts).then(over,over)
+      jobs.add(job)
+      return
+    }
     const waits=object.object.parent?.userData.waits
     // A room that is open never vanishes from the visitor's own view.
     if (promises || !waits || waits.open && object.camera===camera) return make.call(this,object,promises)

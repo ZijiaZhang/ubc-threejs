@@ -8,6 +8,8 @@ import { json, roomFile, unpack, unpackMesh, geometry as decode, finishMap, inVi
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
+import { note } from './frame-notes.js';
+import { gate } from './arrival.js';
 import { projects, sunSlices } from './props.js';
 import { levels } from './lod.js';
 import { behindCrest, shadesNobody } from './shore-crest.js';
@@ -791,8 +793,22 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       console.warn('Could not load the building shadow proxy',row.code,error);
     }) : null;
     row.pending=Promise.all([task,extra]).then(([buffer,shadowBuffer])=>{
-      if (!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget) return;
+      const stale=()=>!row.wanted || full&&!row.fullTarget || !full&&row.mesh&&row.fullTarget;
+      if (stale()) return;
+      const since=performance.now();
       const mesh=meshFor(row,buffer,full && row.lit ? row.lit : material,full,reflection.siteMaterial);
+      note('house',since);
+      // With ?fast=1 the building changes once the shaders of the new mesh are
+      // there, see arrival.js. Until then it stands as it stood.
+      const shaders=gate(mesh);
+      if (shaders) return shaders.then(()=>{
+        if (stale()) mesh.geometry.dispose();
+        else place(mesh,shadowBuffer);
+      });
+      place(mesh,shadowBuffer);
+    }).finally(()=>{row.pending=null;});
+    function place(mesh,shadowBuffer) {
+      const since=performance.now();
       let proxy=useProxy ? row.mesh : null;
       if (proxy) row.mesh=null; // Keep the existing silhouette on the GPU.
       else if (shadowBuffer) {
@@ -822,7 +838,8 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       scene.add(mesh);
       stairs=null;
       dirty=true;
-    }).finally(()=>{row.pending=null;});
+      note('house',since);
+    }
     return row.pending;
   }
   const lens = {position:null, rotation:{y:0}, projectionMatrix:camera.projectionMatrix};

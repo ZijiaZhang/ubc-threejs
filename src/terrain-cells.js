@@ -10,6 +10,8 @@ import { mobile } from './device.js'
 import { features } from './features.js'
 import { closeFaces } from './shore-ground.js'
 import { fast } from './fast.js'
+import { note, notes } from './frame-notes.js'
+import { pace, gate } from './arrival.js'
 
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
@@ -258,12 +260,12 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   // the lawns round its houses: tell(box, positions) gives four bytes a corner.
   let over = null, tell = null
   const layer = sample => { over = sample }
-  function dress(cell) {
-    const g = cell.mesh.geometry, state = tell?.(cell, g.attributes.position.array)
+  function dress(cell, mesh = cell.mesh) {
+    const g = mesh.geometry, state = tell?.(cell, g.attributes.position.array)
     if (!state) return
     g.setAttribute('state', new THREE.BufferAttribute(state, 4, true))
     // The node renderer keeps the vertex layout of an object it has drawn.
-    cell.mesh.dispose?.()
+    mesh.dispose?.()
   }
   function states(fill) {
     tell = fill
@@ -332,9 +334,10 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       edges = null
       throw error
     })
-    cell.request = Promise.all([unpack(path, priority), edges, strip?.ready(cell.name)]).then(([bytes, margins, cut]) => {
+    cell.request = Promise.all([unpack(path, priority), edges, strip?.ready(cell.name)]).then(fast ? parts => arrive(cell, parts) : ([bytes, margins, cut]) => {
       const d = distance(cell, eye.x, eye.z)
       if (d > radius + 48) return // Completed after a jump.
+      const since = performance.now()
       const data = decodeTerrain(bytes)
       if (mobile) bytes.transfer?.(0)
       if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
@@ -348,8 +351,44 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       cell.sector.loaded++
       if (d <= (high ? 144 : 100)) changedLawn = true
       dirty = true
+      note('ground', since)
     }).finally(() => { cell.request = null })
     return cell.request
+  }
+
+  // With ?fast=1: the same cell by the same steps as in load(). During a walk
+  // they are spread over the gaps between pictures, and the mesh joins the scene
+  // once a shader for it exists, see arrival.js. Until then the cell counts as
+  // on its way and the coarse ground stays.
+  async function arrive(cell, [bytes, margins, cut]) {
+    const gone = () => distance(cell, eye.x, eye.z) > radius + 48
+    if (gone()) return // Completed after a jump.
+    const work = pace('ground')
+    try {
+      await work.turn()
+      const data = decodeTerrain(bytes)
+      if (mobile) bytes.transfer?.(0)
+      if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
+      await work.turn()
+      const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut)
+      await work.turn()
+      const mesh = meshFor(cell, data, material, options), told = tell
+      if (tell) dress(cell, mesh)
+      const shaders = gate(mesh)
+      if (shaders) await work.hold(shaders)
+      await work.join()
+      if (gone()) return void mesh.geometry.dispose()
+      // The lawns of the outer map became known meanwhile.
+      if (tell && tell !== told) dress(cell, mesh)
+      cell.mesh = mesh
+      if (mobile) cell.lastSeen=performance.now()
+      cell.sample = sampler(cell.sector.x, cell.sector.z, data)
+      if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = sampler(extra.x, extra.z, data)
+      scene.add(cell.mesh)
+      cell.sector.loaded++
+      if (distance(cell, eye.x, eye.z) <= (high ? 144 : 100)) changedLawn = true
+      dirty = true
+    } finally { work.end() }
   }
 
   function release(cell) {
@@ -407,6 +446,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       pending++
       load(cell, priority).catch(error => {
         cell.retry = performance.now() + 5000
+        notes.again++
         console.warn('Terrain cell will retry', cell.name, error)
       }).finally(() => {
         pending--
