@@ -85,7 +85,8 @@ try {
   const [place,fov,x,z]=await page.evaluate(()=>[campus.state.place,campus.camera.fov,campus.view.position.x,campus.view.position.z])
   assert.equal(place,5,'The walk goes on at the Rose Garden')
   assert(fov>=48 && fov<=72,'The walk has its own lens again: '+fov)
-  assert(Math.hypot(x+202,z+297)<20,'The visitor stands where the camera was: '+x+', '+z)
+  // On the lawn under the camera, or at the Rose Garden place 30 m behind it.
+  assert(Math.hypot(x+211,z+314)<35,'The visitor stands where the camera was: '+x+', '+z)
   await shot('walk')
 
   // 4. The link, a key, and back to the menu.

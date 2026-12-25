@@ -1,6 +1,9 @@
 // The frames of the film, kept whole (a minute is a few thousand numbers) and
 // summed up when it is over. No page: tools/film-rail-test.mjs runs this in node.
 //
+// A frame in which something was still arriving is not a frame of drawing: the
+// prepared part leaves it out (skip) and says how much it left out.
+//
 // The words mean what they mean in the debug overlay (frame-history.js): a
 // frame's time is the gap to the frame before it, the average is frames by
 // elapsed time, and "slowest 1 %" is the average rate of the slowest hundredth
@@ -9,13 +12,31 @@ const RATES=[24,30,48,50,60,72,75,90,100,120,144,165,240,360]
 
 export function recorder() {
   const parts=new Map()
-  const part=id=>parts.get(id) ?? parts.set(id,{gaps:[],marks:[],elapsed:0}).get(id)
+  const part=id=>parts.get(id) ?? parts.set(id,{gaps:[],marks:[],left:[],elapsed:0}).get(id)
   return {
     // One frame of that part took ms.
     frame(id,ms) {
       if (!(ms>0)) return
       const p=part(id)
       p.gaps.push(ms)
+      p.elapsed+=ms
+    },
+    // A frame of that part that is not counted, because something (why: a list
+    // of names) was still arriving in it. The part's clock goes on, so marks
+    // and the curve keep their places in the film.
+    skip(id,ms,why=[]) {
+      if (!(ms>0)) return
+      const p=part(id), span=p.gaps.at(-1)<0 ? p.left.at(-1) : null
+      if (span) {
+        span.ms+=ms
+        span.frames++
+        p.gaps[p.gaps.length-1]-=ms
+      } else {
+        p.left.push({from:p.elapsed,ms,frames:1,why:new Map()})
+        p.gaps.push(-ms)
+      }
+      const {why:seen}=p.left.at(-1)
+      for (const name of why) seen.set(name,(seen.get(name) ?? 0)+ms)
       p.elapsed+=ms
     },
     // Something begins at this moment of the part: a shot, the arrival.
@@ -28,12 +49,21 @@ export function recorder() {
   }
 }
 
-function summary({gaps,marks,elapsed}) {
-  const frames=gaps.length
-  const out={frames,seconds:elapsed/1000,average:null,low:null,longest:null,over50:0,curve:[],marks,refresh:null}
+// gaps: the time of each counted frame, and as a negative number each stretch
+// that was left out.
+function summary({gaps,marks,left,elapsed}) {
+  const counted=gaps.filter(ms=>ms>0), frames=counted.length
+  const spans=left.map(({from,ms,frames,why})=>({from:from/1000,to:(from+ms)/1000,frames,why:[...why.keys()]}))
+  const why=new Map()
+  for (const span of left) for (const [name,ms] of span.why) why.set(name,(why.get(name) ?? 0)+ms)
+  const out={frames,seconds:elapsed/1000,counted:0,average:null,low:null,longest:null,over50:0,curve:[],marks,refresh:null,
+    left:{seconds:left.reduce((total,span)=>total+span.ms,0)/1000,frames:left.reduce((total,span)=>total+span.frames,0),spans,
+      why:[...why].map(([name,ms])=>({name,seconds:ms/1000})).sort((a,b)=>b.seconds-a.seconds)}}
   if (!frames) return out
-  out.average=1000*frames/elapsed
-  const sorted=Float64Array.from(gaps).sort()
+  const time=counted.reduce((total,ms)=>total+ms,0)
+  out.counted=time/1000
+  out.average=1000*frames/time
+  const sorted=Float64Array.from(counted).sort()
   const wanted=Math.floor(frames*.01+1e-6)
   if (wanted) {
     let ms=0
@@ -41,10 +71,22 @@ function summary({gaps,marks,elapsed}) {
     out.low=1000*wanted/ms
   }
   // One point for each second, as the curve of the debug overlay has them: its
-  // average rate, and the rate of its slowest frame.
-  let at=0, open=null, worst=0, when=0
+  // average rate, and the rate of its slowest frame. A stretch that was left
+  // out ends the line (run): the next point begins another.
+  let at=0, open=null, worst=0, when=0, run=0
+  const close=last=>{
+    // The rest of a second counts when it is long enough to say something.
+    if (open && (open.ms>=250 || last && !out.curve.length)) out.curve.push(open)
+    open=null
+  }
   for (const ms of gaps) {
-    open??={from:at,frames:0,ms:0,worst:0}
+    if (ms<0) {
+      close()
+      at-=ms
+      run++
+      continue
+    }
+    open??={from:at,frames:0,ms:0,worst:0,run}
     open.frames++
     open.ms+=ms
     open.worst=Math.max(open.worst,ms)
@@ -53,9 +95,8 @@ function summary({gaps,marks,elapsed}) {
     if (ms>50) out.over50++
     if (open.ms>=1000) { out.curve.push(open); open=null }
   }
-  // The rest of a second at the end counts when it is long enough to say something.
-  if (open && (open.ms>=250 || !out.curve.length)) out.curve.push(open)
-  out.curve=out.curve.map(({from,frames,ms,worst})=>({t:(from+ms/2)/1000,fps:1000*frames/ms,worst:1000/worst}))
+  close(true)
+  out.curve=out.curve.map(({from,frames,ms,worst,run})=>({t:(from+ms/2)/1000,fps:1000*frames/ms,worst:1000/worst,run}))
   out.longest={ms:worst,t:when/1000}
   // What the screen can show: the usual gap of the fast frames. A film that
   // runs at this rate was held back by the screen, not by the device.

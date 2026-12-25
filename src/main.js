@@ -30,6 +30,8 @@ import { configureASTC } from './astc-textures.js';
 import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
 import { fast } from './fast.js';
+import { atlasUniforms } from './atlas-light.js';
+import { holdPanorama, panoramaState } from './reflection-maps.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -368,6 +370,10 @@ async function setup(options,openMenu) {
   let film=null;
   const playFilm=play=>failed ? null : play({
     camera,view,state,light,input,map,ground,renderer,traffic,atlasTraffic,walkingStream,
+    // What a cut waits for behind black: see film-ready.js.
+    phone:mobile,renderStats,holdPanorama,panorama:panoramaState,
+    lightRange:()=>atlasUniforms.atlasRange.value.y,
+    walls:()=>light.reflection.walls?.stats() ?? null,
     get pending() { return pending; },
     take(step) { film=step; },
     // Back to the walk where the film's camera is, or at the listed place

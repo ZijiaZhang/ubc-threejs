@@ -10,16 +10,20 @@
 // the film needs of it comes with stage (main.js) and the request (entry.js).
 //
 //   prepare  behind the title card: visit every slow shot until nothing more
-//            arrives for it. Its shaders, textures and surroundings are there
-//            when the film begins.
-//   play     the shots. A cut waits behind black until the next place is ready,
-//            the flight at the end is not prepared at all.
+//            arrives for it. Its files are in the browser's cache and its
+//            shaders are built when the film begins.
+//   play     the shots. A cut stays black, with the name of the next place on
+//            it, until that place is complete (film-ready.js): a phone keeps
+//            only what the current view needs, so for a phone every cut is a
+//            new place that has to be loaded again, at full speed while nobody
+//            sees a frame. The flight at the end is not prepared at all.
 //   hold     the last picture stays for a moment.
 //   result   the figures (film-result.js). The scene goes on behind them, and
 //            with it the count of what the flight still has to load.
 import {shots,settle,opening,hold,length} from './film-shots.js'
 import {pose,speedAt,railLength,uprightFov} from './film-rail.js'
 import {recorder,transfers} from './film-stats.js'
+import {watcher,label,LOADING} from './film-ready.js'
 import {resultPanel} from './film-result.js'
 import './film.css'
 
@@ -28,6 +32,12 @@ export const title='Demo film'
 
 const EYE=1.66                     // the walker's eyes over the ground (walk.js)
 const FADE=.3                      // seconds a shot dims before a cut
+// A cut that cannot become complete is shown all the same, and the result says so:
+const CAP=12000                    // ms of black at most
+const STUCK=4000                   // ms in which nothing that is waited for got anywhere
+const UNSETTLED=3000               // ms the picture kept changing after the last load
+const TAIL=250                     // ms after an arrival that are not frames of drawing yet
+const STALE=1500                   // ms without any progress: nothing is arriving, whatever is still asked for
 const sum=list=>list.reduce((a,b)=>a+b,0)
 
 function build() {
@@ -112,13 +122,17 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   // began with, and the flight begins with the level of the shot it continues.
   const levels=new Map()
   const level=datum=>levels.get(datum) ?? stage.ground.sample(datum.x,datum.z)?.y ?? null
-  // Each slow shot is visited where it begins and where it ends, and the first once more.
-  const stops=[...picture.flatMap(shot=>[[shot,0],[shot,shot.seconds]]),[picture[0],0]]
+  // Each slow shot is visited where it begins and where it ends, and the first
+  // once more: the film starts there. A phone forgets a place as soon as it
+  // looks at another, so it visits the beginnings only, to have their files in
+  // the browser's cache.
+  const stops=[...picture.flatMap(shot=>stage.phone ? [[shot,0]] : [[shot,0],[shot,shot.seconds]]),[picture[0],0]]
   const panel=resultPanel(el('result'),{again,walk,menu:toMenu})
+  const guard=watcher(stage)
   let phase='prepare', run=1, asked=clicked, ready=performance.now(), first=0, cutShort=false
   let last=null, away=false, breaks=0, counted=false, lock=null
-  let stop=-1, since=0, seen=0, began=0, busy=0
-  let index=0, shot=picture[0], base=0, t=0, cut=null, cuts=0, waited=0, captionEnd=0, holdUntil=0
+  let stop=-1, since=0, began=0, unrest={loading:[],settling:[]}, late=-Infinity, lateWhy=[]
+  let index=0, shot=picture[0], base=0, t=0, cut=null, cuts=[], opened=null, captionEnd=0, holdUntil=0
   let rec=recorder(), travel=null, ended=null, bar=0, shown=null, liveDue=0, liveFrames=0, refreshDue=0
 
   // The walk's own map would be redrawn for nobody.
@@ -186,7 +200,8 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   function step(dt,now) {
     const gap=last==null ? 0 : now-last
     last=now
-    if (stage.pending || backlog()) busy=now
+    // A camera that stands still: the title card, the black of a cut.
+    if (phase==='prepare' || phase==='play') unrest=guard.read(now,{still:phase==='prepare' || !!cut,gap})
     if (away) {
       // Back from the background: that gap was no frame.
       away=false
@@ -215,10 +230,11 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     stop++
     if (stop>=stops.length) return begin(now)
     put(...stops[stop])
-    light.invalidate(true)
-    since=busy=now
-    seen=0
     const [which]=stops[stop], number=picture.indexOf(which)+1
+    stage.holdPanorama?.(which.datum)
+    light.invalidate(true)
+    guard.reset(now)
+    since=now
     el('status').textContent=stop===stops.length-1 ? 'Ready in a moment' : 'Preparing shot '+number+' of '+picture.length+' · '+which.name
     el('track').firstElementChild.style.width=Math.round(100*stop/stops.length)+'%'
   }
@@ -228,15 +244,31 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       return nextStop(now)
     }
     put(...stops[stop])
-    seen++
     const here=now-since
     if (now-began>=40000) {
       cutShort=true
       return begin(now)
     }
-    // Two rounds of the walk's own search for what is in view (170 ms each)
-    // without a request mean that this view has everything.
-    if (seen>=3 && here>=350 && now-busy>=350 || here>=6000) nextStop(now)
+    // A stop on the way has done its work when its files are there; it has
+    // more patience than a cut with a file that takes long on a slow line. The
+    // last stop is the first picture of the film and has to be complete, as
+    // after a cut.
+    if (stop===stops.length-1) {
+      const end=verdict(now,here)
+      if (!end) return
+      opened=end.gave ? {name:picture[0].name,seconds:here/1000,...end} : null
+      return begin(now)
+    }
+    if (guard.loaded(now) || guard.sinceProgress(now)>=6000 || here>=8000) nextStop(now)
+  }
+  // May the place behind the title card or the black be shown? Nothing: not
+  // yet. {}: it is complete. {gave,what}: it is shown although `what` was not done.
+  function verdict(now,here) {
+    if (guard.complete(now)) return {}
+    const open=guard.open(now), loading=open.filter(reason=>reason in LOADING)
+    if (here>=CAP) return {gave:'cap',what:open}
+    if (guard.sinceLoad(now)>=guard.quiet+UNSETTLED) return {gave:'unsettled',what:open}
+    if (here>=STUCK && guard.sinceProgress(now)>=STUCK) return {gave:'stuck',what:loading.length ? loading : open}
   }
 
   function begin(now) {
@@ -244,7 +276,8 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     index=0
     t=0
     cut=null
-    cuts=waited=0
+    cuts=[]
+    late=-Infinity
     counted=false
     rec=recorder()
     travel=ended=null
@@ -266,6 +299,9 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     if (!shot.datum.fixed) levels.set(shot.datum,shot.levels?.[0] ?? base)
     rec.mark(shot.part,shot.name)
     caption(shot.name,shot.caption,5)
+    // One reflection map for the whole of a slow shot. The flight takes them
+    // as a walk does, the nearest as it goes.
+    stage.holdPanorama?.(shot===flight ? null : shot.datum)
     if (shot===flight) depart()
   }
   function caption(name,words,seconds) {
@@ -276,9 +312,20 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   }
 
   function advance(now,gap) {
-    if (cut) return wait(now,gap)
+    if (cut) return wait(now)
     if (counted) {
-      rec.frame(shot.part,gap)
+      // The prepared part measures drawing. A frame in which something was
+      // still arriving, or had just arrived, is not counted there; the result
+      // says how much that was. The area around the camera is asked for every
+      // 8 m and is nothing new by itself, and what has not got anywhere for a
+      // while (a download on a slow line, a request that hangs) costs no frame.
+      const arriving=shot.part==='picture' ? unrest.loading.filter(reason=>reason!=='area') : []
+      if (arriving.length && guard.sinceProgress(now)<STALE) {
+        late=now
+        lateWhy=arriving
+      }
+      if (shot.part==='picture' && now-late<TAIL) rec.skip(shot.part,gap,lateWhy)
+      else rec.frame(shot.part,gap)
       liveFrames++
     }
     counted=true
@@ -328,22 +375,42 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     apply(pose(shot,0,base,{still:calm.matches}))
     // The sun's shadows and the smoothing of edges begin anew at another place.
     light.invalidate(true)
-    cut={since:now,frames:0}
-    busy=now
+    // Nobody sees a frame now: load as a jump to another place does.
+    walkingStream(false)
+    guard.reset(now)
+    cut={since:now}
+    late=-Infinity
+    liveDue=0
   }
-  function wait(now,gap) {
-    cut.frames++
-    waited+=gap
-    apply(pose(shot,0,base,{still:calm.matches}))
-    const here=now-cut.since
-    if (cut.frames>=4 && here>=150 && now-busy>=200 || here>=1500) {
-      cut=null
-      cuts++
-      counted=false
-      liveDue=now+1000
-      liveFrames=0
-      root.classList.remove('dark')
+  function wait(now) {
+    // The ground of a place a phone had forgotten may only just have come
+    // back: read its level again for as long as nobody sees the picture.
+    if (!shot.datum.fixed) {
+      levels.delete(shot.datum)
+      base=settle(shot,level)
+      levels.set(shot.datum,shot.levels?.[0] ?? base)
     }
+    apply(pose(shot,0,base,{still:calm.matches}))
+    const here=now-cut.since, end=verdict(now,here)
+    if (!end) {
+      // The corner says what the black is waiting for.
+      if (now>=liveDue) {
+        const open=guard.open(now)
+        liveLine.textContent=open.length ? (open[0] in LOADING ? 'LOADING · ' : 'SETTLING · ')+label(open[0]).toUpperCase() : ''
+        liveDue=now+250
+      }
+      return
+    }
+    cuts.push({name:shot.name,seconds:here/1000,...end})
+    cut=null
+    counted=false
+    walkingStream(true)
+    liveDue=now+1000
+    liveFrames=0
+    liveLine.textContent=''
+    // The name stood on the black already.
+    captionEnd=Math.max(3.5,5-here/1000)
+    root.classList.remove('dark')
   }
 
   // The flight: from here on everything the browser fetches is counted.
@@ -434,14 +501,19 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       run,complete:ended.complete,reason:ended.reason,endedAt:ended.at,endedIn:ended.name,length,
       period:known.period ?? '',
       picture:rec.summary('picture'),travel:flown,
-      start:{total:(first-asked)/1000,scene:(ready-asked)/1000,prepare:(first-ready)/1000,link:asked===0,replay:run>1,cutShort},
-      cuts:{count:cuts,waited:waited/1000},breaks,facts:known,
+      start:{total:(first-asked)/1000,scene:(ready-asked)/1000,prepare:(first-ready)/1000,link:asked===0,replay:run>1,cutShort,opened},
+      cuts,breaks,facts:known,
     }
   }
   function finish(complete,reason) {
     if (phase!=='play' && phase!=='hold') return
     const at=shots.slice(0,index).reduce((seconds,one)=>seconds+one.seconds,0)+t
     ended={complete,reason,at,name:shot.name}
+    if (cut) {
+      // Ended in the black of a cut: the walk goes on at its own pace.
+      cut=null
+      walkingStream(true)
+    }
     // Without an arrival there is nothing to wait for.
     if (travel && travel.arrived==null) closeTravel('stopped',null)
     phase='result'
@@ -472,6 +544,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   function release() {
     phase='gone'
     stage.take(null)
+    stage.holdPanorama?.(null)
     closeTravel('stopped',null)
     asleep()
     map.update=mapUpdate
@@ -491,6 +564,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     run++
     asked=ready=performance.now()
     cutShort=false
+    opened=null
     breaks=0
     stop=-1
     last=null

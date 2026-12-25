@@ -21,8 +21,8 @@
   opacity:0;transform:translateY(6px);transition:opacity .8s,transform .8s;text-shadow:0 1px 4px #000a,0 2px 24px #0008;pointer-events:none}
 .film-caption b {font:normal clamp(24px,3.4vw,46px)/1.05 Georgia,serif;letter-spacing:-.02em}
 .film-caption span {font-size:clamp(11px,1.2vw,14px);font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:#e6f3f0}
+/* Also on the black of a cut: the name of the place that is being made ready. */
 #film.playing .film-caption.show {opacity:1;transform:none}
-#film.dark .film-caption {opacity:0;transition-duration:.2s}
 .film-live,.film-skip {position:absolute;top:calc(var(--bar) + clamp(10px,2.4vh,22px));opacity:0;pointer-events:none;text-shadow:0 1px 3px #000c}
 .film-live {right:var(--side);font:11px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:#d6ebe7;white-space:nowrap}
 #film.playing .film-live {opacity:.85}
@@ -52,6 +52,8 @@
   animation:film-in .5s both}
 @keyframes film-in {from {opacity:0}}
 .film-result:focus {outline:0}
+/* One block in the column, whatever the walk's page says about its own head. */
+.film-head {position:static;display:block;min-width:0}
 .film-kicker {font-size:12px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:var(--mint)}
 .film-result h2 {margin:6px 0 5px;font:normal clamp(28px,4vw,44px)/1.05 Georgia,serif;letter-spacing:-.02em}
 .film-line {font-size:14px;color:#cfe3df;line-height:1.4}

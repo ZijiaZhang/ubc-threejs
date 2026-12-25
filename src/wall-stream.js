@@ -229,5 +229,16 @@ export function wallStream(renderer,camera,uniforms) {
     wallCount.value=i/4
   }
 
-  return {reset,update,stats:()=>({active:wallCount.value,loading:Number(loading),pages:pages.size})}
+  // For the demo film, which shows a place only when its glass is complete:
+  // walls chosen for this view that are not on the glass yet (a sheet that
+  // failed is not waited for), and walls still fading in or out.
+  function waiting() {
+    const now=performance.now()
+    let missing=0, fading=0
+    for (const wall of wanted.keys()) if (!resident.has(wall) && !(retry.get(wall[9])>now)) missing++
+    for (const [wall,entry] of resident) if (entry.fade!==(wanted.has(wall) ? 1 : 0)) fading++
+    return {missing,fading}
+  }
+
+  return {reset,update,stats:()=>({active:wallCount.value,loading:Number(loading),pages:pages.size,...waiting()})}
 }
