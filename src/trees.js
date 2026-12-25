@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js'
-import { json, unpack, texture } from './assets.js'
+import { json, unpack, texture, letGo } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { gpuMode } from './gpu-mode.js'
@@ -336,6 +336,7 @@ export async function createTrees(scene, renderer, camera) {
     map.flipY = false // the original UVs are in Godot's top-left space
     map.wrapS = map.wrapT = THREE.RepeatWrapping
     map.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy())
+    letGo(map)
     textures.set(file, map)
   }
 

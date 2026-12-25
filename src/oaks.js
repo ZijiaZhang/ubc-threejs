@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { json, unpack, texture, scan } from './assets.js'
+import { json, unpack, texture, scan, letGo } from './assets.js'
 import { unpackOak } from './oak-codec.js'
 import { geometry, plantUsage, sameInstances, staticPlant } from './plant-geometry.js'
 import { createLitter } from './oak-floor.js'
@@ -208,6 +208,7 @@ export async function createMallOaks(scene,renderer,camera) {
     const blade=tex===foliage||tex===detail
     tex.wrapS=tex.wrapT=blade?T.ClampToEdgeWrapping:T.RepeatWrapping
     tex.anisotropy=Math.min(blade?8:16,renderer.capabilities.getMaxAnisotropy())
+    if (blade) letGo(tex)
   }
   bark.colorSpace=T.SRGBColorSpace
   foliage.premultiplyAlpha=true

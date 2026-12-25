@@ -6,6 +6,8 @@ import { restoreTile, restoreOwnedTile } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
 import { mobileMaps, mobileParts } from './mobile-maps.js';
 import { loadPacked } from './astc-textures.js';
+import { engine } from './gpu-mode.js';
+import { fast } from './fast.js';
 
 // Keep bandwidth available for the next footstep even while distant layers
 // are streaming. The queue covers transfers, decompression and image decoding.
@@ -136,6 +138,31 @@ export function promoteMesh(url,priority) {
   if (tasks.has(id)) request(id,priority)
 }
 export const gpuTexture=(key,priority=0)=>loadPacked(key,priority,unpackMesh)
+// With ?fast=1, WebGPU and a computer. The upload of a picture element decodes it
+// on the spot, in the middle of the compilation. A bitmap is decoded beside the
+// page. Phones keep the elements: the browser can drop their pixels, those of a
+// bitmap stay.
+const bitmaps=fast && engine==='webgpu' && !mobile
+async function bitmap(blob) {
+  const map=new T.Texture(await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'}))
+  map.needsUpdate=true
+  return map
+}
+// For pictures that are sent to the card once and never read again. The bitmap
+// would keep its pixels in memory for the whole walk, the size alone stays.
+// Whoever draws such a picture into a canvas later finds it closed.
+export function letGo(map) {
+  const {image}=map
+  if (!bitmaps || !(image instanceof ImageBitmap)) return
+  map.onUpdate=()=>{
+    map.onUpdate=null
+    // three still asks for the size right after the upload.
+    queueMicrotask(()=>{
+      map.source.data={width:image.width,height:image.height}
+      image.close()
+    })
+  }
+}
 export async function texture(url,priority=0,raw=false) {
   // Select the encoded asset before fetching or decoding any full parts.
   if (smallTextures) url=mobileMaps[url] ?? url
@@ -145,11 +172,14 @@ export async function texture(url,priority=0,raw=false) {
   }
   const pieces=mobileParts[url] ?? scanParts[url]
   const loader=new T.TextureLoader()
-  if (!pieces) return request(url,priority,()=>retry(url,()=>loader.loadAsync(url)))
+  const asBitmap=bitmaps && !url.includes('/walls/')     // wall-stream.js takes its pictures apart
+  if (!pieces) return request(url,priority,()=>retry(url,asBitmap ? async attempt=>bitmap(await (await load(url,priority,attempt)).blob()) : ()=>loader.loadAsync(url)))
   // Don't hold a network slot while waiting on the child requests.
   const parts=await Promise.all(pieces.map(path=>request(path,priority,
     ()=>retry(path,async attempt=>(await load(path,priority,attempt)).arrayBuffer()))))
-  const blob=URL.createObjectURL(new Blob(parts,{type:url.endsWith('.jpg')?'image/jpeg':'image/webp'}))
+  const joined=new Blob(parts,{type:url.endsWith('.jpg')?'image/jpeg':'image/webp'})
+  if (asBitmap) return bitmap(joined)
+  const blob=URL.createObjectURL(joined)
   try { return await loader.loadAsync(blob) }
   finally { URL.revokeObjectURL(blob) }
 }
@@ -180,6 +210,7 @@ export async function scan(url) {
       map.onUpdate=full.onUpdate
     }
     map.needsUpdate=true
+    letGo(map)
   })
   return map
 }
