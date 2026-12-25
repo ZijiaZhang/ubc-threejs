@@ -23,7 +23,9 @@ export function wallStream(renderer,camera,uniforms) {
   const slots=Array(layers).fill(null)
   const frustum=new T.Frustum(), matrix=new T.Matrix4(), sphere=new T.Sphere()
   const orientation=new T.Quaternion(), target=new T.Vector3()
-  const copy=lightUpload(renderer,width,height)
+  // Phones only, as before: on a computer lightUpload() gave nothing here
+  // until ?fast=1 let it serve the light field and the surface atlas.
+  const copy=mobile ? lightUpload(renderer,width,height) : null
   let key,index,loading=false,generation=0,context,source,crop
   let nextPlan=0,nextUpload=0,stillAt=0,last=0
 

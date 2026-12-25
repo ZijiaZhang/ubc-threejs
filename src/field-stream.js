@@ -2,6 +2,7 @@ import * as T from 'three';
 import { json,unpack,inView } from './assets.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
+import { fast } from './fast.js';
 import { lightUpload } from './light-upload.js';
 import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
   GROUND_COLS,GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES,BAND_PAGES,
@@ -126,14 +127,16 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
   // Fine ground tiles occupy only the tail of the texture. Omitting it
   // leaves all 16 cm, facade and sky fallback addresses unchanged.
   const extra=(features.groundLight ? detailLayers : 0)+Number(local);
-  const depth=MOBILE_LAYERS+extra;
+  // On a computer the BASE+2 layers that allocate() makes.
+  const depth=(mobile ? MOBILE_LAYERS : BASE+2)+extra;
   const data=copy ? null : reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*depth) : allocate(extra));
-  const tex=reuse ?? new T.DataArrayTexture(data,W+2,H+2,mobile?depth:data.length/PAGE);
+  const tex=reuse ?? new T.DataArrayTexture(data,W+2,H+2,depth);
   tex.minFilter=tex.magFilter=T.LinearFilter;
   const pages=entries(meta);
   const fine=features.groundLight ? groundDetail(key,tex,meta.ground.origin,copy,scratch) : null;
   const pool=mobile ? mobilePool(pages,data) : null;
-  const walls=copy ? wallCache(scratch,(id,pixels)=>copy(tex,pool.slot(id),pixels)) : null;
+  // A computer has no pool: its layers stay where the bake put them.
+  const walls=copy ? wallCache(scratch,(id,pixels)=>copy(tex,pool ? pool.slot(id) : id,pixels)) : null;
   const dirty=copy ? (layer,pixels)=>copy(tex,layer,pixels) : layer=>tex.addLayerUpdate(layer);
   const coverage=new Float32Array(FLAGS*4);
   const fades=new Map();
@@ -255,10 +258,12 @@ export function fieldStream(uniforms,renderer) {
   // path which accepts a temporary CPU view. Keep the node binding stable
   // and recycle its array on sky changes, including on desktop.
   const nodes=!!renderer?.isWebGPURenderer;
-  const copy=nodes ? null : lightUpload(renderer,W+2,H+2);
+  // With ?fast=1 they keep no array either: each layer goes through a small
+  // staging texture, as the surface atlas of a phone already does.
+  const copy=nodes && !fast ? null : lightUpload(renderer,W+2,H+2);
   // Decoding and layer uploads are synchronous. GI and fine ground can
   // share one two-page workspace even across changes of sky.
-  const scratch=mobile ? new Uint8Array(2*PAGE) : undefined;
+  const scratch=mobile || copy ? new Uint8Array(2*PAGE) : undefined;
   let current,pending,revision=0;
   // A page number can refer to a different position after a grid change.
   // Keep the metadata and all tile requests on the same cache revision.

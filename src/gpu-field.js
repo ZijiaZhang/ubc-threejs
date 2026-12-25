@@ -8,6 +8,8 @@ import {
 import { uniform, uniformArray, ofObject } from './gpu-uniform.js'
 import { fieldStream, FLAGS, receiverLayer } from './field-stream.js'
 import { receiverLight } from './receiver-light.js'
+import { lightUpload } from './light-upload.js'
+import { fast } from './fast.js'
 import {
   W,H,WIDTH,HEIGHT,COLS,CELLS,BASE,GROUND,WALL,DEPTH,
   GROUND_WIDTH,GROUND_COLS,BAND_PAGES,
@@ -38,10 +40,19 @@ export function gpuField(scene,renderer) {
   const receivers=receiverLight({receiverMap,receiverActive})
   // Share the field sampler even when a tile also binds the mirror, both
   // fading cube probes, the surface atlas and the sun's shadow texture.
-  const receiverScale=uniform(new Vector4())
+  const receiverScale=uniform(new Vector4()), copy=fast ? lightUpload(renderer,W+2,H+2) : null
   function uploadReceivers() {
     if (!receiverMap.value) return
     const {data,width,height}=receiverMap.value.image
+    // With ?fast=1 the field has no array beside its copy on the graphics card,
+    // see field-stream.js. The layer is put together here and sent by itself.
+    if (copy && !map.value.image.data) {
+      const stride=4*(W+2), layer=new Uint8Array(stride*(H+2))
+      for (let y=0;y<height;y++) layer.set(data.subarray(y*width*4,(y+1)*width*4),y*stride)
+      receiverScale.value.set(width/(W+2),height/(H+2),0,0)
+      copy(map.value,receiverLayer,layer)
+      return
+    }
     const target=map.value, stride=4*(W+2), start=stride*(H+2)*receiverLayer
     for (let y=0;y<height;y++)
       target.image.data.set(data.subarray(y*width*4,(y+1)*width*4),start+y*stride)
