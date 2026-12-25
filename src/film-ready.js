@@ -1,7 +1,7 @@
 // Is the place in front of the camera complete, in every way that shows?
 //
-// A cut of the film waits behind black until this says yes, and a prepared
-// shot counts only frames during which nothing was arriving. The answer is
+// The film's first picture waits behind the title card until this says yes,
+// and the slow pass counts only frames during which nothing was arriving. The answer is
 // read from the walk's own counters once a frame (stage, main.js). It imports
 // nothing and needs no page: tools/film-run-test.mjs runs it in node.
 //
@@ -15,8 +15,8 @@
 //             phone lights a place from the camera outward as pages come in),
 //             a live reflection being captured, the sun's shadows drawn again
 //             because something arrived, a long frame (a shader, an upload).
-// A phone keeps only what the current view needs, so for a phone every cut is
-// a new place: all of this happens at each of them.
+// A phone keeps only what the current view needs, so all of this happens again
+// wherever the camera comes to: the pass says how much of it arrived on the way.
 const sum=list=>list.reduce((a,b)=>a+b,0)
 // atlas-light.js: the states in which a light page is being worked on.
 const WORKING=new Set(['Indexing','UVs','Textures','Queued'])
@@ -28,7 +28,7 @@ export const SETTLING={fade:'the reflection map fading in',wallfade:'glass walls
 // the walk's search for what is in view (170 ms each, and a phone asks for a
 // facade only when it has been in view for 240 ms); a fade its own length.
 const REST={fade:100,wallfade:100,pages:300,range:100,glass:450,shadow:100,stall:150}
-export const STALL=120             // ms: a frame this long behind black means work was done in it
+export const STALL=120             // ms: a frame this long behind the card means work was done in it
 
 export function watcher(stage) {
   const quiet=stage.phone ? 600 : 350

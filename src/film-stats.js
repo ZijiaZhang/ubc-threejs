@@ -2,7 +2,8 @@
 // summed up when it is over. No page: tools/film-rail-test.mjs runs this in node.
 //
 // A frame in which something was still arriving is not a frame of drawing: the
-// prepared part leaves it out (skip) and says how much it left out.
+// slow pass leaves it out (skip) and says how much it left out. `all` is the
+// rate of that part with those frames in it.
 //
 // The words mean what they mean in the debug overlay (frame-history.js): a
 // frame's time is the gap to the frame before it, the average is frames by
@@ -39,7 +40,8 @@ export function recorder() {
       for (const name of why) seen.set(name,(seen.get(name) ?? 0)+ms)
       p.elapsed+=ms
     },
-    // Something begins at this moment of the part: a shot, the arrival.
+    // Something begins at this moment of the part: the part itself ('part'), a
+    // place that is named ('shot'), the arrival.
     mark(id,label,kind='shot') {
       const p=part(id)
       p.marks.push({t:p.elapsed/1000,label,kind})
@@ -56,9 +58,11 @@ function summary({gaps,marks,left,elapsed}) {
   const spans=left.map(({from,ms,frames,why})=>({from:from/1000,to:(from+ms)/1000,frames,why:[...why.keys()]}))
   const why=new Map()
   for (const span of left) for (const [name,ms] of span.why) why.set(name,(why.get(name) ?? 0)+ms)
-  const out={frames,seconds:elapsed/1000,counted:0,average:null,low:null,longest:null,over50:0,curve:[],marks,refresh:null,
+  const out={frames,seconds:elapsed/1000,counted:0,average:null,low:null,longest:null,over50:0,curve:[],marks,refresh:null,all:null,
     left:{seconds:left.reduce((total,span)=>total+span.ms,0)/1000,frames:left.reduce((total,span)=>total+span.frames,0),spans,
       why:[...why].map(([name,ms])=>({name,seconds:ms/1000})).sort((a,b)=>b.seconds-a.seconds)}}
+  const drawn=frames+out.left.frames
+  if (drawn && elapsed>0) out.all={frames:drawn,average:1000*drawn/elapsed}
   if (!frames) return out
   const time=counted.reduce((total,ms)=>total+ms,0)
   out.counted=time/1000

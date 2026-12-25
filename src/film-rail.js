@@ -1,7 +1,8 @@
 // Camera rails for the film. No three.js and no page: tools/film-rail-test.mjs
-// runs this file in node. A shot is plain data (film-shots.js) and pose(shot,t)
-// is a pure function of the film time in seconds, so every device shows the
-// same picture at the same time and a slow one only shows fewer of them.
+// runs this file in node. A shot is plain data (the film's one take is such a
+// shot, film-shots.js) and pose(shot,t) is a pure function of the film time in
+// seconds, so every device shows the same picture at the same time and a slow
+// one only shows fewer of them.
 //
 // Frame: web metres, x east, z south, y up. Yaw and pitch are the walk's own
 // (camera.rotation.set(pitch,yaw,roll,'YXZ')): yaw 0 looks north (−z).
@@ -33,7 +34,7 @@ function catmull(points) {
 // alone and not by where the keys happen to lie.
 function byLength(points,steps=64) {
   const curve=catmull(points), n=points.length
-  if (n===1) return {length:0,at:()=>points[0]}
+  if (n===1) return {length:0,at:()=>points[0],beyond:()=>points[0],mark:()=>0}
   const total=(n-1)*steps, table=new Float64Array(total+1)
   let last=curve(0)
   for (let i=1;i<=total;i++) {
@@ -52,7 +53,8 @@ function byLength(points,steps=64) {
   // Past the end the line goes straight on, for a camera that looks ahead of itself.
   const end=at(length), before=at(Math.max(0,length-.5)), run=Math.hypot(...end.map((v,k)=>v-before[k])) || 1
   const beyond=s=>s<=length ? at(s) : end.map((v,k)=>v+(v-before[k])/run*(s-length))
-  return {length,at,beyond}
+  // mark(i): the way from the first key to key i.
+  return {length,at,beyond,mark:i=>table[clamp(i,0,n-1)*steps]}
 }
 
 // Share of the way after the share u of the time. The camera speeds up over the
@@ -79,6 +81,28 @@ export function track(keys,t) {
     return lerp(v0,v1,smoother((t-t0)/(t1-t0)))
   }
   return keys.at(-1)[1]
+}
+// A target by the second: [[second,[x,y,z]],...], y in the world. It moves on
+// one smooth line through all of them, rests where two keys name the same
+// point (and before the first and after the last) and passes the others
+// without stopping. The way along that line is a cubic that never runs back
+// (Fritsch and Carlson), so a look that follows it turns one way only.
+function bySecond(keys) {
+  const line=byLength(keys.map(key=>key[1])), n=keys.length
+  const t=keys.map(key=>key[0]), s=keys.map((_,i)=>line.mark(i)), d=[], m=new Array(n).fill(0)
+  for (let i=0;i<n-1;i++) d.push((s[i+1]-s[i])/(t[i+1]-t[i]))
+  for (let i=1;i<n-1;i++) if (d[i-1]>0 && d[i]>0) {
+    const a=2*(t[i+1]-t[i])+(t[i]-t[i-1]), b=(t[i+1]-t[i])+2*(t[i]-t[i-1])
+    m[i]=(a+b)/(a/d[i-1]+b/d[i])
+  }
+  return second=>{
+    if (second<=t[0]) return line.at(0)
+    if (second>=t[n-1]) return line.at(line.length)
+    let i=0
+    while (second>t[i+1]) i++
+    const h=t[i+1]-t[i], u=(second-t[i])/h, u2=u*u, u3=u2*u
+    return line.at((2*u3-3*u2+1)*s[i]+(u3-2*u2+u)*h*m[i]+(3*u2-2*u3)*s[i+1]+(u3-u2)*h*m[i+1])
+  }
 }
 // A number, [from, to] over the whole shot, or keys by the second.
 function value(spec,t,u,otherwise) {
@@ -110,7 +134,7 @@ function prepare(shot) {
   const path=byLength(shot.path), aim=shot.aim ? byLength(shot.aim) : null
   const pace=shot.speed ? bySpeed(shot.speed,shot.seconds,path.length) : null
   const way=pace ? pace.way : t=>travel(t/shot.seconds,a,b)*path.length
-  return shot.rail={path,aim,pace,way}
+  return shot.rail={path,aim,pace,way,gaze:shot.gaze ? bySecond(shot.gaze) : null}
 }
 
 // Small slow drift of a camera on a crane arm. Off unless the shot asks for it.
@@ -119,18 +143,23 @@ function drift(t,amount,seed=0) {
   return [amount*(.6*w(.13,0)+.4*w(.31,1.7)), amount*(.6*w(.17,2.1)+.4*w(.29,.4))]
 }
 
-// t in seconds from the first picture of the shot. base = height of the ground
-// at shot.datum, read from the page when the film is loaded (the terrain may be
-// corrected later; heights of the keys are metres above that one level).
+// t in seconds from the first picture of the shot. base is added to the heights
+// of the path: the ground level of a shot whose path is in metres above one
+// level, 0 for a path that is in heights of the world already (the take:
+// film-shots.js lays it on the ground levels the page reads).
 //
 // Where the camera looks, in this order:
 // - aim: at a target that moves on its own line.
 // - ahead: level, toward the point that many metres further along its own way.
 //   The climb of the path does not tilt it: a camera that rises looks on.
 // - neither: along its own way, climb included.
+// - gaze: at targets that are named by the second, in place of the above for
+//   the share gazeShare of the way from one direction to the other (1 where
+//   it is not given). A long take looks at one thing after another with it and
+//   then lets go: the share falls to 0 and the camera looks where it flies.
 // turn and tilt (degrees) are added to that.
 export function pose(shot,t,base=shot.datum?.y ?? 0,{still=false}={}) {
-  const {path,aim,way}=prepare(shot)
+  const {path,aim,way,gaze}=prepare(shot)
   t=clamp(t,0,shot.seconds)
   const u=shot.seconds ? t/shot.seconds : 1, s=way(t)
   const [x,h,z]=path.at(s)
@@ -148,6 +177,12 @@ export function pose(shot,t,base=shot.datum?.y ?? 0,{still=false}={}) {
     const e=.25, [nx,nh,nz]=path.at(Math.min(path.length,s+e)), [px,ph,pz]=path.at(Math.max(0,s-e))
     yaw=Math.atan2(-(nx-px),-(nz-pz))
     pitch=Math.atan2(nh-ph,Math.hypot(nx-px,nz-pz))
+  }
+  const share=gaze ? value(shot.gazeShare,t,u,1) : 0
+  if (share>0) {
+    const [gx,gy,gz]=gaze(t), dx=gx-x, dz=gz-z, toYaw=Math.atan2(-dx,-dz)
+    yaw+=Math.atan2(Math.sin(toYaw-yaw),Math.cos(toYaw-yaw))*share
+    pitch+=(Math.atan2(gy-base-h,Math.hypot(dx,dz))-pitch)*share
   }
   yaw+=value(shot.turn,t,u,0)*RAD
   pitch+=value(shot.tilt,t,u,0)*RAD

@@ -2,9 +2,9 @@
 // a page and a walk that are only as real as the director needs: elements that
 // remember what was written to them, a clock that the test turns, and a loader
 // that answers after a set time. It shows that the phases follow each other,
-// that the camera never jumps except at the three cuts, that a cut stays black
-// until the place behind it is complete, what is counted, and what the result
-// says. It cannot show a single picture.
+// that the film begins when its first picture is complete and visits no other
+// place before, that the camera never jumps and nothing is black, what is
+// counted, and what the result says. It cannot show a single picture.
 //   node tools/film-run-test.mjs
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
@@ -58,18 +58,19 @@ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{
 }})
 
 const {play,opening,title}=await import('../src/film.js')
-const {shots}=await import('../src/film-shots.js')
+const {take}=await import('../src/film-shots.js')
 const {pose}=await import('../src/film-rail.js')
 
 // A walk as the film sees it. The loader: whenever the visitor is 8 m from the
 // last request, the area takes `area` ms, and then `files` files take `file` ms.
-// A phone forgets a place when the camera jumps to another: its light pages
-// then take `pages` ms and spread outward, `walls` glass walls go up one every
-// 95 ms after them and fade in, and the reflection map of the place the film
-// holds takes `map` ms and fades in. `redraw`: shadows that never come to rest.
+// A phone forgets a place when the camera jumps to another, as it does to the
+// beginning of the take: its light pages then take `pages` ms and spread
+// outward, `walls` glass walls go up one every 95 ms after them and fade in,
+// and the reflection map the film holds takes `map` ms and fades in. `redraw`:
+// shadows that never come to rest.
 function walk({area=120,file=200,files=5,phone=false,pages=0,walls=0,map=0,redraw=false}={}) {
   const vector=()=>({x:0,y:0,z:0,set(x,y,z) { Object.assign(this,{x,y,z}) }})
-  const count={invalidate:0,resize:0,lens:0,reset:0,listen:0,stream:[],held:[]}
+  const count={invalidate:0,resize:0,lens:0,reset:0,listen:0,stream:[],held:[],kept:[]}
   const camera={position:vector(),rotation:{set(x,y,z) { Object.assign(this,{x,y,z}) }},fov:62,aspect:16/9,updateProjectionMatrix() { count.lens++ }}
   const view={position:vector(),yaw:0,pitch:0,speed:0,indoors:false,museum:false}
   let pending=null, done=null, due=0, at={x:1e9,z:1e9}, loading=0, until=0, decoded=0, before=0
@@ -81,7 +82,7 @@ function walk({area=120,file=200,files=5,phone=false,pages=0,walls=0,map=0,redra
     light:{display:()=>({width:1920,height:1080,aa:'taa',shadow:2048,shadowUpdated:redraw}),invalidate() { count.invalidate++ },resize() { count.resize++; camera.fov=62 }},
     input:{reset() { count.reset++ },listen:async()=>{ count.listen++ }},
     map:{update() {}},
-    // Ground that differs a little from what the shots have written down, and
+    // Ground that differs a little from what the take has written down, and
     // only where the walk has loaded it.
     ground:{sample:(x,z)=>Math.hypot(x-view.position.x,z-view.position.z)<150 ? {y:z<-250 ? 82.63 : 89.54} : null},
     renderer:{getContext:()=>null},
@@ -92,7 +93,7 @@ function walk({area=120,file=200,files=5,phone=false,pages=0,walls=0,map=0,redra
     take(step) { stage.steps=step },
     land(spot) { stage.landed=spot },
     menu(choice) { stage.menued=choice },
-    // Something that arrives on its own, in the middle of a shot.
+    // Something that arrives on its own, in the middle of the film.
     fetch(ms,n=1) {
       loading=n
       until=clock+ms
@@ -142,9 +143,10 @@ function walk({area=120,file=200,files=5,phone=false,pages=0,walls=0,map=0,redra
     lightRange:()=>light.range,
     walls:()=>({active:glass.active,loading:0,pages:1,missing:glass.missing,fading:Number(clock<glass.fadeEnd)}),
     panorama:()=>({...bank}),
+    keepPanorama(on) { count.kept.push(on) },
     holdPanorama(point) {
       count.held.push(point)
-      // The camera chooses again in the flight; here it then keeps what it has.
+      // The camera chooses again on the mall; here it then keeps what it has.
       if (!point) return
       let id=points.findIndex(one=>one.x===point.x && one.z===point.z)
       if (id<0) id=points.push(point)-1
@@ -198,63 +200,76 @@ async function test(name,body) {
 }
 
 await test('the film asks for its own place and time, with a camera no link can change',()=>{
-  assert.equal(opening.place,0)
+  assert.equal(opening.place,1)
   assert.equal(opening.light,'gold')
-  assert.ok(Math.abs(opening.pose.yaw+.9438)<.01 && opening.pose.pitch===0)
+  assert.ok(Math.abs(opening.pose.yaw+.8769)<.01 && opening.pose.pitch===0)
   assert.equal(title,'Demo film')
 })
 
-await test('a whole film: prepared, played without a jump, held, and summed up',async()=>{
+await test('a whole film: its first picture made ready, one take without a cut or a jump, held, and summed up',async()=>{
   const stage=walk(), choice={place:7,light:'sun'}
-  const film=play(stage,{clicked:clock-9000,choice,describe:()=>({period:'Sunset',quality:'High',lod:'High',phone:false})})
+  const film=play(stage,{clicked:clock-9000,choice,describe:()=>({period:'Sunset',quality:'High',lod:'High',phone:false,fast:false})})
   assert.equal(play(stage),film,'one film at a time')
   assert.equal(root().className,'card')
   assert.equal(ids.hud.hidden,true)
   assert.equal(typeof stage.steps,'function')
-  const prepared=await run(stage,()=>root().className==='playing')
+  // Behind the card the camera stands where the take begins and goes nowhere else.
+  const start=pose(take,0,0,{still:true})
+  let strayed=0
+  const prepared=await run(stage,()=>root().className==='playing',{each() {
+    if (root().className!=='card') return
+    const {x,y,z}=stage.camera.position
+    strayed=Math.max(strayed,Math.hypot(x-start.x,y-start.y,z-start.z))
+  }})
   const seconds=prepared.frames/60
-  assert.ok(seconds>3 && seconds<12,'prepared in '+seconds.toFixed(1)+' s')
-  assert.equal(stage.count.invalidate,9,'both ends of the four shots and the first once more, each with new shadows')
+  assert.ok(seconds>.3 && seconds<2,'the first picture was ready in '+seconds.toFixed(1)+' s')
+  assert.ok(strayed<1e-9,'no other place is visited behind the card')
+  assert.equal(stage.count.invalidate,1,'new shadows for the first picture')
   assert.deepEqual(stage.count.stream,[false,true],'full speed behind the card, the walk’s pace in the film')
   assert.equal(stage.count.listen,1)
   // 16:9 gets bars, and the lens is wider by what they cover.
-  const bars=(1-16/9/2.2)/2, first=pose(shots[0],0,89.54,{still:true})
-  assert.ok(Math.abs(stage.camera.fov-360/Math.PI*Math.atan(Math.tan(first.fov*Math.PI/360)/(1-2*bars)))<.01,'lens '+stage.camera.fov)
-  let dark=0, wasDark=false
-  const lifted=[], names=[]
+  const bars=(1-16/9/2.2)/2
+  assert.ok(Math.abs(stage.camera.fov-360/Math.PI*Math.atan(Math.tan(start.fov*Math.PI/360)/(1-2*bars)))<.01,'lens '+stage.camera.fov)
+  let dark=0, ahead=0, flown=0
+  const names=[]
   const played=await run(stage,()=>root().className==='result',{each() {
-    const now=root().classList.contains('dark')
-    if (now && !wasDark) dark++
-    if (!now && wasDark) {
-      lifted.push(stage.complete())
-      names.push(root().querySelector('.film-caption').classList.contains('show'))
-    }
-    wasDark=now
+    if (root().classList.contains('dark')) dark++
+    const caption=root().querySelector('.film-caption'), name=caption.firstElementChild.textContent
+    if (caption.classList.contains('show') && names.at(-1)!==name) names.push(name)
+    const d=Math.hypot(stage.view.position.x-stage.camera.position.x,stage.view.position.z-stage.camera.position.z)
+    ahead=Math.max(ahead,d)
+    if (/^FLIGHT/.test(root().querySelector('.film-live').textContent)) flown=Math.max(flown,d)
   }})
-  const jumps=played.jumps.filter(d=>d>.75)
-  assert.equal(jumps.length,3,'the camera jumps at the three cuts only: '+jumps.map(d=>d.toFixed(1)))
-  assert.equal(dark,3,'and each of them dips to black')
-  assert.deepEqual(lifted,[true,true,true],'the black lifts when the area and its files are there')
-  assert.deepEqual(names,[true,true,true],'with the name of the place on it')
-  assert.deepEqual(stage.count.stream,[false,true,false,true,false,true,false,true],'and the place behind it is loaded at full speed')
-  assert.ok(played.eye<1e-9,'the walk’s visitor stands under the camera')
+  assert.ok(Math.max(...played.jumps)<.45,'the camera never jumps: '+Math.max(...played.jumps).toFixed(2)+' m in a frame at most')
+  assert.equal(dark,0,'and nothing is black')
+  assert.deepEqual(names,['Buck Fountain','Ladner Clock Tower','Koerner Library','Main Mall','To the Rose Garden','Rose Garden'],'each place is named as the camera reaches it')
+  assert.deepEqual(stage.count.stream,[false,true],'the walk loads at its own pace from the first frame to the last')
+  // In the pass the walk is told a point on the rail ahead; in the flight the camera's own.
+  assert.ok(ahead>4.5 && ahead<=6.4,'the walk loads around a point up to '+ahead.toFixed(1)+' m ahead')
+  assert.ok(flown<1e-9,'and around the camera itself in the flight')
+  const end=take.keys.at(-1), {camera,view}=stage
+  assert.ok(Math.hypot(camera.position.x-end[0],camera.position.z-end[1])<.01,'the last picture is the end of the rail')
+  assert.ok(Math.abs(camera.position.y-1.66-view.position.y)<1e-9 && Math.hypot(view.position.x-camera.position.x,view.position.z-camera.position.z)<1e-9,
+    'the walk’s visitor stands under the camera')
+  // The mall's level is read from the page; ground far from the visitor is not asked for and stays as written.
+  assert.deepEqual(take.levels,[86.637,89.54,82.57])
+  assert.ok(Math.abs(camera.position.y-82.57-end[2])<1e-9)
   const length=played.frames/60
-  assert.ok(length>65 && length<69,'62 s of film, three short waits and 3 s of the last picture: '+length.toFixed(1))
+  assert.ok(length>70.5 && length<71.5,'68 s of film and 3 s of the last picture: '+length.toFixed(1))
   const text=await words()
-  for (const line of ['Campus Walk · demo film · result','Sunset · WebGL (original) · 1920 × 1080 · High','PICTURE · 60 fps on average','TRAVEL · 60 fps on average',
-    'Frames over 50 ms  0 of','Click to first film frame','scene 9.0 s','Held at the 60 Hz of this screen',
-    'The cuts stayed black for 0.7 s, 0.7 s and 0.7 s, each until its place was complete. That time is not in these figures.',
+  for (const line of ['Campus Walk · demo film · result','Sunset · WebGL (original) · 1920 × 1080 · High','SLOW PASS · 60 fps on average','FAST FLIGHT · 60 fps on average',
+    'Frames over 50 ms  0 of','Click to first film frame','(scene 9.0 s · first picture 0.','Held at the 60 Hz of this screen',
+    'Only its first picture was made ready.','130 m in 43 s','349 m at up to 23 m/s',
     'Loaded on the way','Loading caught up','Areas requested','Chrome 143 · Windows','High · LOD High · long view distance · baked light on'])
     assert.ok(text.includes(line),'the result lacks “'+line+'”:\n'+text)
-  assert.ok(!text.includes('incomplete') && !text.includes('NaN') && !text.includes('undefined'),text)
+  assert.ok(!/incomplete|NaN|undefined|null|\bcuts?\b|\bshots?\b|black|Fast\b/.test(text),text)
   assert.match(text,/Loading caught up\s+(before the camera arrived|\d[\d.]* s after arrival)/)
   assert.match(text,/Longest queue\s+5 files · \d at arrival/)
   assert.match(text,/Areas requested\s+\d+ · slowest 0\.1 s · camera up to \d+ m further on/)
-  // This loader fetches five files for every 8 m of the way, also in the middle of a shot.
-  assert.match(text,/Arrived during a shot\s+1\.\d s left out · scene files 1\.\d s · in Ladner Clock Tower, Koerner Library and Main Mall/)
-  assert.match(text,/While a shot was on screen, scene files still came in\. The figures above leave those 1\.\d s of 31 s out/)
-  const end=shots.at(-1).keys.at(-1)
-  assert.ok(Math.hypot(stage.camera.position.x-end[0],stage.camera.position.z-end[1])<.01,'the last picture is the end of the rail')
+  // This loader fetches five files for every 8 m of the way: they arrive on the way, as on a walk.
+  assert.match(text,/Arrived on the way\s+\d\.\d s left out · scene files \d\.\d s · near Buck Fountain, Ladner Clock Tower, Koerner Library and Main Mall/)
+  assert.match(text,/All frames\s+60 fps on average over 43 s, arrivals included/)
+  assert.match(text,/On the way, scene files still came in, as on a walk\. The figures above leave those \d\.\d s of 43 s out/)
   // The result stays while the scene goes on behind it.
   await run(stage,()=>true)
   assert.equal(key('m').stopped,true,'the walk gets no keys under the result')
@@ -282,8 +297,8 @@ await test('a key ends it: the result so far, marked incomplete; then back to th
   assert.equal(root().className,'result')
   const text=await words()
   assert.match(text,/result so far · incomplete/)
-  assert.match(text,/Ended by a key at 0:(09|10) of 1:02, in “Buck Fountain”/)
-  assert.match(text,/TRAVEL · – not reached/)
+  assert.match(text,/Ended by a key at 0:(09|10) of 1:08, at “Buck Fountain”/)
+  assert.match(text,/FAST FLIGHT · – not reached/)
   assert.match(text,/Opening the link to first film frame/)
   assert.ok(!text.includes('NaN') && !text.includes('undefined'),text)
   button('Back to the menu').onclick()
@@ -304,14 +319,15 @@ await test('a tap in the flight, then the film again from its card',async()=>{
   button('Play again').onclick()
   assert.equal(root().className,'card')
   await run(stage,()=>root().className==='playing')
+  assert.deepEqual(stage.count.stream,[false,true,false,true])
   // Into the flight, before the arrival.
-  await run(stage,()=>false,{most:45}).catch(()=>{})
+  await run(stage,()=>false,{most:52}).catch(()=>{})
   root().send('click')
   const text=await words()
-  assert.match(text,/in “Main Mall to the Rose Garden”/)
+  assert.match(text,/at “To the Rose Garden”/)
   assert.match(text,/Loading caught up\s+the film ended before the arrival/)
   assert.match(text,/run 2 of this visit/)
-  assert.match(text,/Play again to first film frame/)
+  assert.match(text,/Play again to first film frame\s+\d\.\d s \(the scene was there · first picture \d\.\d s\)/)
   assert.match(text,/camera up to \d+ m further on/)
   const ahead=Number(/camera up to (\d+) m further on/.exec(text)[1])
   assert.ok(ahead>15,'an area that takes 0.9 s lags a fast camera by many metres: '+ahead)
@@ -328,7 +344,7 @@ await test('a long frame moves the film a quarter second and is counted whole; a
   clock+=400
   stage.steps(.085,clock)
   const moved=Math.hypot(stage.camera.position.x-before.x,stage.camera.position.y-before.y,stage.camera.position.z-before.z)
-  assert.ok(moved<.26*2.1,'moved '+moved.toFixed(2)+' m in a frame of 400 ms')
+  assert.ok(moved>.2 && moved<.26*1.5,'moved '+moved.toFixed(2)+' m in a frame of 400 ms')
   await run(stage,()=>false,{most:1}).catch(()=>{})
   document.hidden=true
   for (const one of pageHeard.visibilitychange) one()
@@ -341,88 +357,69 @@ await test('a long frame moves the film a quarter second and is counted whole; a
   await run(stage,()=>false,{most:1}).catch(()=>{})
   key(' ')
   const text=await words()
-  assert.match(text,/Longest frame\s+400 ms · Ladner Clock Tower at 0:03/)
+  assert.match(text,/Longest frame\s+400 ms · Buck Fountain at 0:03/)
   assert.match(text,/Frames over 50 ms\s+1 of/)
   assert.match(text,/the page was in the background 1 time/)
   button('Back to the menu').onclick()
   await film
 })
 
-await test('Esc on the card goes back to the menu, a slow loader is not waited for for ever',async()=>{
+await test('Esc on the card goes back to the menu; a first picture that does not get ready is not waited for for ever',async()=>{
   const stage=walk()
   const film=play(stage,{clicked:clock,choice:{place:3,light:'night'}})
-  await run(stage,()=>false,{most:1}).catch(()=>{})
+  await run(stage,()=>false,{most:.1}).catch(()=>{})
   root().send('click')
   assert.equal(root().className,'card','a tap on the card does nothing')
   key('Escape')
   await film
   assert.deepEqual(stage.menued,{place:3,light:'night'})
-  // An area that takes five seconds every time: the card gives up after 40 s.
-  const slow=walk({area:5000})
-  const second=play(slow,{clicked:clock})
-  const prepared=await run(slow,()=>root().className==='playing')
-  assert.ok(Math.abs(prepared.frames/60-40)<1,'began after '+(prepared.frames/60).toFixed(1)+' s')
-  await run(slow,()=>false,{most:2}).catch(()=>{})
-  key(' ')
-  assert.match(await words(),/Preparing was stopped after 40 s/)
-  button('Back to the menu').onclick()
-  await second
-  // An area that never finishes: a stop gives up when nothing has got anywhere
-  // for 6 s, a cut after 4 s.
+  // An area that never finishes: the card gives up when nothing has got anywhere for 4 s.
   const never=walk({area:1e9})
-  const third=play(never,{clicked:clock})
+  const second=play(never,{clicked:clock})
   const hung=await run(never,()=>root().className==='playing')
-  assert.ok(Math.abs(hung.frames/60-40)<1,'began after '+(hung.frames/60).toFixed(1)+' s')
+  assert.ok(Math.abs(hung.frames/60-4)<.2,'began after '+(hung.frames/60).toFixed(1)+' s')
   await run(never,()=>root().className==='result',{most:120})
   const text=await words()
-  assert.match(text,/Preparing was stopped after 40 s/)
-  assert.match(text,/The cuts stayed black for 4\.0 s, 4\.0 s and 4\.0 s\. That time/)
-  assert.match(text,/The cut to Buck Fountain was shown after 4\.0 s because the area did not get anywhere for 4 s\./)
+  assert.match(text,/The first picture, Buck Fountain, was shown after 4\.0 s because the area did not get anywhere for 4 s\./)
+  assert.match(text,/SLOW PASS · 60 fps on average/,'a request that hangs takes no frame out of the figures')
+  assert.match(text,/Arrived on the way\s+nothing: every frame is counted/)
   assert.match(text,/Loading caught up\s+not yet, \d/)
   await run(never,()=>false,{most:62}).catch(()=>{})
   assert.match(await words(),/Loading caught up\s+not within 60 s of arrival/)
   button('Back to the menu').onclick()
-  await third
+  await second
 })
 
-await test('a phone: every cut is a new place, and stays black until all of it is there',async()=>{
+await test('a phone: the film begins when all of its first picture is there, and changes reflection maps by stretch',async()=>{
   const stage=walk({phone:true,files:3,pages:900,walls:12,map:300})
-  const film=play(stage,{clicked:clock,describe:()=>({period:'Sunset',quality:'Custom',phone:true})})
-  await run(stage,()=>root().className==='playing')
-  assert.equal(stage.count.invalidate,5,'a phone visits the four beginnings and the first once more')
-  assert.ok(stage.complete(),'the film begins on a complete first picture')
-  const picture=shots.filter(shot=>shot.part==='picture')
-  assert.deepEqual(stage.count.held,[...picture,picture[0],picture[0]].map(shot=>shot.datum),'each stop holds the reflection map of its own place')
-  let wasDark=false, since=0, waiting=''
-  const lifted=[], blacks=[], said=new Set()
-  await run(stage,()=>root().className==='result',{each() {
-    const now=root().classList.contains('dark'), live=root().querySelector('.film-live').textContent
-    // The dip begins 0.3 s before the cut: the wait is counted from the jump.
-    if (now && /^(LOADING|SETTLING)/.test(live)) {
-      since||=clock
-      said.add(live)
-    }
-    if (!now && wasDark) {
-      lifted.push(stage.complete())
-      blacks.push((clock-since)/1000)
-      since=0
-    }
-    wasDark=now
-  }})
-  assert.deepEqual(lifted,[true,true,true],'light pages in and spread, glass walls up and faded in, the reflection map on the glass')
-  for (const seconds of blacks) assert.ok(seconds>2.2 && seconds<3.6,'black for '+seconds.toFixed(2)+' s')
-  assert.ok(said.has('LOADING · LIGHT PAGES') && said.has('LOADING · GLASS WALLS'),'the corner says what is waited for: '+[...said])
-  assert.deepEqual(stage.count.held.slice(6),[picture[1].datum,picture[2].datum,picture[3].datum,null],'one map for each shot, the camera’s own choice in the flight')
+  const film=play(stage,{clicked:clock,describe:()=>({period:'Sunset',quality:'Custom',lod:'Low',phone:true,fast:true})})
+  const said=new Set()
+  const prepared=await run(stage,()=>root().className==='playing',{each() { said.add(root().querySelector('.film-status').textContent) }})
+  assert.ok(stage.complete(),'light pages in and spread, glass walls up and faded in, the reflection map on the glass')
+  const seconds=prepared.frames/60
+  assert.ok(seconds>2 && seconds<5,'which took this phone '+seconds.toFixed(1)+' s')
+  assert.ok(said.has('Making the first picture ready · light pages') && said.has('Making the first picture ready · glass walls'),'the card says what it waits for: '+[...said])
+  assert.equal(stage.count.invalidate,1)
+  assert.deepEqual(stage.count.kept,[true],'a change of map keeps the old one until the next is there')
+  const live=new Set()
+  await run(stage,()=>root().className==='result',{each() { live.add(root().querySelector('.film-live').textContent.replace(/\d+ fps.*/,'')) }})
+  assert.deepEqual([...live].filter(Boolean),['PASS · ','FLIGHT · '])
+  const [pool,koerner,nearest]=take.maps
+  assert.deepEqual(stage.count.held,[pool.hold,pool.hold,koerner.hold,null],'the pool’s map, Koerner’s, then the camera’s own choice')
+  assert.ok(pool.at===0 && koerner.at===20 && nearest.at===34 && nearest.hold===null)
   const text=await words()
-  assert.match(text,/The cuts stayed black for [23]\.\d s, [23]\.\d s and [23]\.\d s, each until its place was complete\. That time is not in these figures\./)
-  assert.ok(!/was shown after|began after/.test(text),'no cut gave up:\n'+text)
+  // The second map arrives in the middle of the pass: those frames are not frames of drawing.
+  assert.match(text,/Arrived on the way\s+\d\.\d s left out · scene files \d\.\d s · the reflection map 0\.\d s · near/)
+  assert.ok(!/was shown after/.test(text),'the card did not give up:\n'+text)
+  assert.ok(text.includes('Custom · LOD Low · long view distance · baked light on · phone or tablet · Fast'),'the settings name the fast switch:\n'+text)
   assert.ok(!text.includes('NaN') && !text.includes('undefined'),text)
   button('Back to the menu').onclick()
   await film
   assert.equal(stage.count.held.at(-1),null,'the camera chooses its reflection map again')
+  assert.deepEqual(stage.count.kept,[true,false],'and the walk fades its maps as before')
 })
 
-await test('what arrives in the middle of a shot is left out of the picture figures and named',async()=>{
+await test('what arrives on the way is left out of the figures of the pass and named',async()=>{
   // Nothing comes with an area here: whatever is left out was sent by the test.
   const stage=walk({files:0})
   const film=play(stage,{clicked:clock})
@@ -438,34 +435,59 @@ await test('what arrives in the middle of a shot is left out of the picture figu
   clock+=90
   stage.steps(.085,clock)
   stage.after(clock)
+  // In the flight everything is counted: loading is what it measures.
+  await run(stage,()=>/^FLIGHT/.test(root().querySelector('.film-live').textContent))
+  stage.fetch(500)
+  clock+=120
+  stage.steps(.085,clock)
+  stage.after(clock)
   await run(stage,()=>root().className==='result')
   const text=await words()
-  assert.match(text,/Arrived during a shot\s+0\.[78] s left out · scene files 0\.[78] s · in Ladner Clock Tower$/m)
-  assert.match(text,/Longest frame\s+90 ms · Ladner Clock Tower at 0:04/,'the frame of 300 ms is not a frame of drawing:\n'+text)
-  assert.match(text,/Frames over 50 ms\s+1 of/)
-  assert.match(text,/PICTURE · 60 fps on average/)
+  assert.match(text,/Arrived on the way\s+0\.[78] s left out · scene files 0\.[78] s · near Buck Fountain$/m)
+  assert.match(text,/Longest frame\s+90 ms · Buck Fountain at 0:04/,'the frame of 300 ms is not a frame of drawing:\n'+text)
+  assert.match(text,/Longest frame\s+120 ms · in flight at 0:4\d/)
+  assert.match(text,/SLOW PASS · 60 fps on average/)
+  assert.match(text,/All frames\s+(59|60) fps on average over 43 s, arrivals included/)
   button('Back to the menu').onclick()
   await film
   // And a film in which nothing arrives says so.
   const clean=walk({files:0})
   const second=play(clean,{clicked:clock})
   await run(clean,()=>root().className==='result')
-  assert.match(await words(),/Arrived during a shot\s+nothing: every frame is counted/)
+  const plain=await words()
+  assert.match(plain,/Arrived on the way\s+nothing: every frame is counted/)
+  assert.ok(!/All frames|\bthin\b/.test(plain),plain)
   button('Back to the menu').onclick()
   await second
 })
 
-await test('a place that never gets complete is shown all the same, and the result says why',async()=>{
+await test('a rate that rests on a few seconds is called thin',async()=>{
+  // Files keep coming from the fourth second of the film to the end of the pass.
+  const stage=walk({files:0})
+  const film=play(stage,{clicked:clock})
+  await run(stage,()=>root().className==='playing')
+  const from=clock+3000, to=clock+43000
+  await run(stage,()=>root().className==='result',{each() { if (clock>=from && clock<to) stage.fetch(100,1+Math.round(clock/100)%3) }})
+  const text=await words()
+  assert.match(text,/SLOW PASS · 60 fps · thin, 3\.\d s counted/,text)
+  assert.match(text,/Arrived on the way\s+40 s left out · scene files 40 s/)
+  assert.match(text,/All frames\s+60 fps on average over 43 s, arrivals included/)
+  assert.match(text,/Only 3\.\d s were without an arrival: the rate above rests on 1\d\d frames and is thin\. The rate of all frames says more here\./)
+  assert.match(text,/FAST FLIGHT · 60 fps on average/)
+  button('Back to the menu').onclick()
+  await film
+})
+
+await test('a first picture that never gets complete is shown all the same, and the result says why',async()=>{
   // Glass walls that never go up: nothing gets anywhere.
   const stuck=walk({phone:true,pages:200,walls:Infinity})
   stuck.walls=()=>({active:0,loading:0,pages:0,missing:5,fading:0})
   let film=play(stuck,{clicked:clock})
   await run(stuck,()=>root().className==='result',{most:160})
   let text=await words()
-  assert.match(text,/preparing the shots (2[6-9]|30) s/,'a stop on the way gives what hangs six seconds:\n'+text)
-  assert.match(text,/The first picture, Ladner Clock Tower, began after 4\.\d s because glass walls did not get anywhere for 4 s\./)
-  assert.match(text,/The cut to Koerner Library was shown after 4\.\d s because glass walls did not get anywhere for 4 s\./)
-  assert.match(text,/PICTURE · 60 fps on average/,'and what hangs does not take the frames out of the figures')
+  assert.match(text,/first picture 4\.\d s\)/)
+  assert.match(text,/The first picture, Buck Fountain, was shown after 4\.\d s because glass walls did not get anywhere for 4 s\./)
+  assert.match(text,/SLOW PASS · 60 fps on average/,'and what hangs does not take the frames out of the figures')
   button('Back to the menu').onclick()
   await film
   // Shadows that are drawn again in every frame: loaded, never at rest.
@@ -473,21 +495,21 @@ await test('a place that never gets complete is shown all the same, and the resu
   film=play(restless,{clicked:clock})
   await run(restless,()=>root().className==='result',{most:160})
   text=await words()
-  assert.match(text,/The first picture, Ladner Clock Tower, began after 3\.\d s while the picture was still changing \(shadows being drawn again\)\./)
-  assert.match(text,/The cut to Main Mall was shown after 3\.\d s while the picture was still changing \(shadows being drawn again\)\./)
+  assert.match(text,/The first picture, Buck Fountain, was shown after 3\.\d s while the picture was still changing \(shadows being drawn again\)\./)
   button('Back to the menu').onclick()
   await film
-  // Files that keep coming: twelve seconds of black at most.
+  // Files that keep coming: twelve seconds behind the card at most, and no frame of the pass is one of drawing.
   const endless=walk()
   film=play(endless,{clicked:clock})
-  await run(endless,()=>root().className==='playing')
   const feed=()=>endless.fetch(100,1+Math.round(clock/100)%3)
+  const card=await run(endless,()=>root().className==='playing',{each:feed})
+  assert.ok(Math.abs(card.frames/60-12)<.2,'began after '+(card.frames/60).toFixed(1)+' s')
   await run(endless,()=>root().className==='result',{most:160,each:feed})
   text=await words()
-  assert.match(text,/The cuts stayed black for 12 s, 12 s and 12 s\. That time/)
-  assert.match(text,/The cut to Buck Fountain was shown after 12 s although scene files had not finished\./)
-  assert.match(text,/PICTURE · – no frame without an arrival/)
-  assert.match(text,/Arrived during a shot\s+31 s left out · scene files 31 s/,'none of its frames is a frame of drawing:\n'+text)
+  assert.match(text,/The first picture, Buck Fountain, was shown after 12 s although scene files had not finished\./)
+  assert.match(text,/SLOW PASS · – no frame without an arrival/)
+  assert.match(text,/Arrived on the way\s+43 s left out · scene files 43 s/,'none of its frames is a frame of drawing:\n'+text)
+  assert.match(text,/All frames\s+60 fps on average over 43 s, arrivals included/)
   button('Back to the menu').onclick()
   await film
 })

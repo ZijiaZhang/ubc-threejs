@@ -1,6 +1,7 @@
 // What the film measured, as a page of figures and as plain text for the
 // clipboard. Both are made from the same rows (report), so they cannot differ.
-// There is no score: two parts that measure different things are kept apart.
+// There is no score: the two parts of the take measure different things and
+// are kept apart.
 import {markAt} from './film-stats.js'
 import {listed} from './film-ready.js'
 
@@ -46,43 +47,49 @@ function loading(load) {
   return rows
 }
 
+// Fewer counted seconds than this and the rate of the pass is not shown as solid.
+const THIN=5
+
 // Sections of [label, value] rows.
 export function report(data) {
-  const {picture,travel,start,cuts,facts}=data
-  const shot=t=>markAt(picture.marks,t)?.label ?? 'Picture'
+  const {pass,flight,start,facts}=data
+  // Where the camera was at that second of the pass: the last place it named.
+  const place=t=>(markAt(pass.marks,t) ?? pass.marks.find(mark=>mark.kind==='shot'))?.label ?? 'the start'
   const leg=t=>{
-    const arrival=markAt(travel.marks,t,'arrival')
+    const arrival=markAt(flight.marks,t,'arrival')
     return arrival ? 'after arrival' : 'in flight'
   }
-  const a=frames(picture,0,shot), b=frames(travel,picture.seconds,leg)
-  // What still came in while a shot was on screen is not in the figures above it.
-  const {left}=picture
-  if (picture.frames || left.seconds) a.rows.push(['Arrived during a shot',!left.seconds ? 'nothing: every frame is counted' :
+  const a=frames(pass,0,place), b=frames(flight,pass.seconds,leg)
+  // What still came in on the way is not in the figures above it.
+  const {left}=pass, thin=pass.frames>0 && pass.counted<THIN
+  if (pass.frames || left.seconds) a.rows.push(['Arrived on the way',!left.seconds ? 'nothing: every frame is counted' :
     secs(left.seconds)+' s left out · '+left.why.map(({name,seconds})=>listed([name])+' '+secs(seconds)+' s').join(' · ')+
-    ' · in '+each([...new Set(left.spans.map(span=>shot(span.from)))])])
-  if (left.seconds) a.notes.push('While a shot was on screen, '+listed(left.why.map(({name})=>name))+' still came in. The figures above leave those '+
-    secs(left.seconds)+' s of '+secs(picture.seconds)+' s out; what came in may have been seen arriving.')
-  if (start.cutShort) a.notes.push('Preparing was stopped after 40 s: the files of some shots were fetched during their cuts.')
-  const gave=({name,seconds,gave,what},first)=>(first ? 'The first picture, '+name+', began after ' : 'The cut to '+name+' was shown after ')+secs(seconds)+' s '+
-    (gave==='cap' ? 'although '+listed(what)+' had not finished' :
-     gave==='stuck' ? 'because '+listed(what)+' did not get anywhere for 4 s' : 'while the picture was still changing ('+listed(what)+')')+'.'
-  if (start.opened) a.notes.push(gave(start.opened,true))
-  if (cuts.length) a.notes.push((cuts.length===1 ? 'The cut' : 'The cuts')+' stayed black for '+each(cuts.map(cut=>secs(cut.seconds)+' s'))+
-    (cuts.some(cut=>cut.gave) ? '' : cuts.length===1 ? ', until its place was complete' : ', each until its place was complete')+
-    '. That time is not in these figures.')
-  for (const cut of cuts) if (cut.gave) a.notes.push(gave(cut))
+    ' · near '+each([...new Set(left.spans.map(span=>place(span.from)))])])
+  if (left.seconds && pass.all) a.rows.push(['All frames',rate(pass.all.average)+' fps on average over '+secs(pass.seconds)+' s, arrivals included'])
+  if (left.seconds) a.notes.push('On the way, '+listed(left.why.map(({name})=>name))+' still came in, as on a walk. The figures above leave those '+
+    secs(left.seconds)+' s of '+secs(pass.seconds)+' s out; what came in may have been seen arriving.')
+  if (thin) a.notes.push('Only '+secs(pass.counted)+' s were without an arrival: the rate above rests on '+count(pass.frames)+
+    (pass.frames===1 ? ' frame' : ' frames')+' and is thin. The rate of all frames says more here.')
+  if (start.opened) {
+    const {name,seconds,gave,what}=start.opened
+    a.notes.push('The first picture, '+name+', was shown after '+secs(seconds)+' s '+
+      (gave==='cap' ? 'although '+listed(what)+' had not finished' :
+       gave==='stuck' ? 'because '+listed(what)+' did not get anywhere for 4 s' : 'while the picture was still changing ('+listed(what)+')')+'.')
+  }
   const sections=[
-    {id:'picture',title:'Picture',what:'Four prepared shots. Each begins when its place is complete, and frames in which something still arrived are left out: this is how fast the device draws.',
-      big:picture.frames ? [rate(picture.average),'fps on average'] : left.seconds ? ['–','no frame without an arrival'] : ['–','not reached'],
-      rows:picture.frames ? a.rows : a.rows.slice(-1),notes:picture.frames || left.seconds ? a.notes : []},
-    {id:'travel',title:'Travel',what:'One take from Main Mall to the Rose Garden: '+Math.round(travel.metres)+' m at up to '+Math.round(travel.top)+
+    {id:'pass',title:'Slow pass',thin,what:'Through the centre, no faster than a visitor who runs: '+Math.round(pass.rail.metres)+' m in '+Math.round(pass.rail.seconds)+
+      ' s, from Buck Fountain past the clock tower to Koerner Library and up Main Mall. Only its first picture was made ready. Frames in which something still arrived are left out: this is how fast the device draws.',
+      big:pass.frames ? [rate(pass.average),thin ? 'fps · thin, '+secs(pass.counted)+' s counted' : 'fps on average'] :
+        left.seconds ? ['–','no frame without an arrival'] : ['–','not reached'],
+      rows:pass.frames ? a.rows : a.rows.slice(3),notes:pass.frames || left.seconds ? a.notes : []},
+    {id:'flight',title:'Fast flight',what:'The same take goes on to the Rose Garden: '+Math.round(flight.rail.metres)+' m at up to '+Math.round(flight.rail.top)+
       ' m/s. Nothing on the way was loaded ahead: this is how well loading keeps up.',
-      big:travel.frames ? [rate(travel.average),'fps on average'] : ['–','not reached'],
-      rows:travel.frames ? [...b.rows,...loading(travel.loading)] : [],notes:travel.frames ? b.notes : []},
+      big:flight.frames ? [rate(flight.average),'fps on average'] : ['–','not reached'],
+      rows:flight.frames ? [...b.rows,...loading(flight.loading)] : [],notes:flight.frames ? b.notes : []},
   ]
   const begin=start.replay ? 'Play again to first film frame' : start.link ? 'Opening the link to first film frame' : 'Click to first film frame'
-  const split=start.replay ? 'the scene was there · preparing the shots '+secs(start.prepare)+' s' :
-    'scene '+secs(start.scene)+' s · preparing the shots '+secs(start.prepare)+' s'
+  const split=start.replay ? 'the scene was there · first picture '+secs(start.first)+' s' :
+    'scene '+secs(start.scene)+' s · first picture '+secs(start.first)+' s'
   const system=[
     [begin,secs(start.total)+' s ('+split+')'],
     ['Renderer',facts.renderer],
@@ -97,7 +104,7 @@ export function report(data) {
   sections.push({id:'system',title:'Start and system',rows:system,notes:[]})
   const title=data.complete ? 'Result' : 'Result so far · incomplete'
   const ended=data.complete ? '' : 'Ended by '+(data.reason==='tap' ? 'a tap' : 'a key')+' at '+clock(data.endedAt)+' of '+clock(data.length)+
-    (data.endedIn ? ', in “'+data.endedIn+'”' : '')+'. The figures cover the film up to there.'
+    (data.endedIn ? ', at “'+data.endedIn+'”' : '')+'. The figures cover the film up to there.'
   const line=[data.period,facts.renderer,facts.size,facts.quality].filter(Boolean).join(' · ')+(data.run>1 ? ' · run '+data.run+' of this visit' : '')
   return {title,ended,line,sections}
 }
@@ -118,13 +125,14 @@ export function text(data) {
 
 const GUIDES=[30,60,90,120,144,165,240,360]
 // The rate of every second of the film, the shade reaching down to that
-// second's slowest frame, as in the debug overlay. Lines where a shot begins.
+// second's slowest frame, as in the debug overlay. Lines where the camera
+// reaches a place, where the flight begins and where it arrives.
 function drawCurve(canvas,data) {
   const {width,height}=canvas.getBoundingClientRect()
   if (!width || !height) return
   const scale=Math.min(3,devicePixelRatio || 1), w=Math.round(width*scale), h=Math.round(height*scale)
   if (canvas.width!==w || canvas.height!==h) Object.assign(canvas,{width:w,height:h})
-  const pen=canvas.getContext('2d'), {picture,travel}=data
+  const pen=canvas.getContext('2d'), {pass:picture,flight:travel}=data
   pen.setTransform(scale,0,0,scale,0,0)
   pen.clearRect(0,0,width,height)
   pen.font='11px ui-monospace,Menlo,monospace'
@@ -135,12 +143,12 @@ function drawCurve(canvas,data) {
   const top=GUIDES.find(guide=>best<=guide*1.04) ?? Math.ceil(best/60)*60
   const left=30, right=width-6, upper=20, lower=height-18
   const x=t=>left+(right-left)*t/total, y=fps=>lower-(lower-upper)*Math.min(1,fps/top)
-  // The travel part stands on its own ground.
+  // The flight stands on its own ground.
   if (travel.seconds) {
     pen.fillStyle='#ffdc9f14'
     pen.fillRect(x(picture.seconds),upper,right-x(picture.seconds),lower-upper)
   }
-  // Stretches of a shot that are not counted: something was still arriving.
+  // Stretches of the pass that are not counted: something was still arriving.
   pen.fillStyle='#ff9d6b47'
   for (const span of picture.left.spans) pen.fillRect(x(span.from),upper,Math.max(1.5,x(span.to)-x(span.from)),lower-upper)
   pen.strokeStyle='#d0f6ef2e'
@@ -156,8 +164,9 @@ function drawCurve(canvas,data) {
     pen.stroke()
     pen.fillText(String(Math.round(guide)),left-6,line)
   }
-  // Where each shot begins, with its name when there is room for it.
-  const marks=[...picture.marks.map(mark=>({...mark})),...travel.marks.map(mark=>({...mark,t:mark.t+picture.seconds,travel:true}))]
+  // Where each place is reached, with its name when there is room for it.
+  const marks=[...picture.marks.filter(mark=>mark.kind==='shot').map(mark=>({...mark})),
+    ...travel.marks.filter(mark=>mark.kind!=='shot').map(mark=>({...mark,t:mark.t+picture.seconds,travel:true}))]
   pen.textBaseline='top'
   pen.textAlign='left'
   marks.forEach((mark,i)=>{
@@ -169,7 +178,7 @@ function drawCurve(canvas,data) {
     pen.lineTo(at,lower)
     pen.stroke()
     pen.setLineDash([])
-    const label=mark.kind==='arrival' ? 'Arrival' : mark.travel ? 'Travel' : mark.label
+    const label=mark.kind==='arrival' ? 'Arrival' : mark.travel ? 'Flight' : mark.label
     const short=pen.measureText(label).width<=room ? label : pen.measureText(String(i+1)).width<=room ? String(i+1) : ''
     pen.fillStyle=mark.travel ? '#ffdc9f' : '#cfe6e2'
     if (short) pen.fillText(short,at+4,upper-16)
@@ -182,8 +191,8 @@ function drawCurve(canvas,data) {
   pen.textAlign='center'
   const words='fps each second · shade: slowest frame'+(picture.left.spans.length ? ' · red: left out' : '')
   if (right-left>=320) pen.fillText(pen.measureText(words).width<=right-left-90 ? words : 'fps each second',(left+right)/2,height)
-  // Each part is its own line: a cut to another kind of work lies between
-  // them. So is each stretch between two that were left out.
+  // Each part is its own line: another kind of work begins between them. So
+  // is each stretch between two that were left out.
   const lines=list=>{
     const out=[]
     for (const point of list) {
@@ -257,11 +266,11 @@ export function resultPanel(host,actions) {
     if (ended) head.append(make('p','film-ended',ended))
     curve=make('canvas','film-curve')
     curve.setAttribute('role','img')
-    curve.setAttribute('aria-label','Frame rate of each second of the film. Picture part '+rate(data.picture.average)+
-      ' fps on average, travel part '+rate(data.travel.average)+' fps.')
+    curve.setAttribute('aria-label','Frame rate of each second of the film. Slow pass '+rate(data.pass.average)+
+      ' fps on average, fast flight '+rate(data.flight.average)+' fps.')
     const parts=make('div','film-parts'), system=make('div','film-system')
     for (const section of sections) {
-      const box=make(section.big ? 'article' : 'section','film-part film-'+section.id)
+      const box=make(section.big ? 'article' : 'section','film-part film-'+section.id+(section.thin ? ' thin' : ''))
       box.append(make('h3','',section.title))
       if (section.big) {
         const big=make('p','film-big')

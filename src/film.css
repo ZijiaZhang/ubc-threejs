@@ -12,16 +12,14 @@
 .film-bar:first-child {top:0;transform:translateY(-101%)}
 .film-bar:nth-child(2) {bottom:0;transform:translateY(101%)}
 #film.playing .film-bar {transform:none}
-/* A cut dips to black, and the result lies on a darkened picture. */
-.film-black {position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .3s linear}
-#film.dark .film-black {opacity:1;transition-duration:.28s}
-#film.result .film-black {opacity:.5;transition-duration:.6s}
+/* The result lies on a darkened picture. */
+.film-black {position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .6s linear}
+#film.result .film-black {opacity:.5}
 
 .film-caption {position:absolute;left:var(--side);right:var(--side);bottom:calc(var(--bar) + clamp(18px,5vh,54px));display:grid;gap:6px;justify-items:start;
   opacity:0;transform:translateY(6px);transition:opacity .8s,transform .8s;text-shadow:0 1px 4px #000a,0 2px 24px #0008;pointer-events:none}
 .film-caption b {font:normal clamp(24px,3.4vw,46px)/1.05 Georgia,serif;letter-spacing:-.02em}
 .film-caption span {font-size:clamp(11px,1.2vw,14px);font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:#e6f3f0}
-/* Also on the black of a cut: the name of the place that is being made ready. */
 #film.playing .film-caption.show {opacity:1;transform:none}
 .film-live,.film-skip {position:absolute;top:calc(var(--bar) + clamp(10px,2.4vh,22px));opacity:0;pointer-events:none;text-shadow:0 1px 3px #000c}
 .film-live {right:var(--side);font:11px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:#d6ebe7;white-space:nowrap}
@@ -68,10 +66,13 @@
 .film-parts {display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
 .film-part {min-width:0;padding:16px 18px 17px;border-radius:14px;background:#061d24d9;border:1px solid #d0f6ef2e}
 .film-part h3 {font-size:12px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--mint)}
-.film-travel h3 {color:#ffdc9f}
+.film-flight h3 {color:#ffdc9f}
 .film-big {display:flex;align-items:baseline;gap:10px;margin:8px 0 2px}
 .film-big b {font:600 clamp(44px,6vw,64px)/1 system-ui,sans-serif;letter-spacing:-.03em}
 .film-big span {font-size:14px;color:#cfe3df}
+/* A rate that rests on a few seconds only does not stand there like the other. */
+.film-part.thin .film-big b {color:#ffffff8c;font-weight:400}
+.film-part.thin .film-big span {color:#ffe2ae}
 .film-what {margin:6px 0 12px;font-size:13px;line-height:1.45;color:#b9d2ce;text-wrap:pretty}
 .film-part dl {margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;font-size:13.5px;line-height:1.4}
 .film-part dt {color:#a9c9c6}
