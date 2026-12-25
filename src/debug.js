@@ -7,6 +7,7 @@ import { onAtlasStep, renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
 import { materialCompression } from './astc-textures.js'
 import { frameTiming } from './frame-timing.js'
+import { drawHistory } from './frame-history.js'
 import { gpuTime } from './gpu-time.js'
 import { lodLabel } from './lod.js'
 import { currentPreset } from './graphics-presets.js'
@@ -16,12 +17,18 @@ const sum=values=>values.reduce((a,b)=>a+b,0)
 const $=id=>document.getElementById(id)
 
 export function monitor(renderer,readMemory,state,camera,display) {
-  const stats=$('stats'), button=$('debug')
+  const stats=$('stats'), button=$('debug'), [text,curve]=stats.children
   // The comparison renderer owns its context. Reuse the CPU timers without
   // probing WebGL fences, even when Three falls back to its WebGL 2 backend.
   const comparison=!!renderer.backend
   const timing=frameTiming(comparison ? {} : renderer.getContext(),gpuTime(renderer))
   document.addEventListener('visibilitychange',timing.reset)
+  const {history}=timing
+  function write(lines) {
+    text.textContent=lines.filter(Boolean).join('\n')
+    curve.hidden=!history.elapsed
+    if (history.elapsed) drawHistory(curve,history)
+  }
   let lastWrite=0, fps='–', timer
   let previousBytes=0, previousTime=performance.now(), speed=0
   const label=name=>$('feature-'+name).getAttribute('aria-label')
@@ -41,7 +48,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     const calls=comparison ? render.drawCalls : render.calls
     let frame=fps+' fps · '+(render.triangles/1e6).toFixed(2)+' M △ · '+calls+' calls'
     if (!state.debug) {
-      if (rate!=null) stats.textContent=frame
+      if (rate!=null) text.textContent=frame
       return
     }
     if (rate!=null) timing.report()
@@ -74,7 +81,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       const backend=renderer.backend
       const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'Starting'
       const warm=backend.isWebGPUBackend ? (display().prewarmed?' · Preloaded':' · Not preloaded') : ''
-      const lines=[api+' · LOD '+lodLabel(lod??state.lod)+warm,view,frame]
+      const lines=[api+' · LOD '+lodLabel(lod??state.lod)+warm,view,frame,history.line]
       if (passes) lines.push(passes)
       if (timing.lines.length) lines.push(timing.lines[0],timing.lines[1])
       if (timing.slow) lines.push(timing.slow)
@@ -82,7 +89,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       const extra=['fog','bloom','ao','exposure'].filter(name=>effects?.[name])
         .map(name=>name==='fog'?volume?'Volumetric · 24 steps':'Screen-space shafts':label(name)).join(', ')
       const shading=[position,bake,farShadows?'2 cascades':state.features.shadows?'Near shadows':'Shadows off']
-      stats.textContent=[...lines,resources,network,lighting,shading.join(' · '),extra].filter(Boolean).join('\n')
+      write([...lines,resources,network,lighting,shading.join(' · '),extra])
       record(now,rate,effects,lastFrame)
       return
     }
@@ -90,6 +97,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     const lines=[
       view,
       frame,
+      history.line,
       ...timing.lines,
       ...(passes ? [passes] : []),
       ...(value ? [
@@ -102,11 +110,12 @@ export function monitor(renderer,readMemory,state,camera,display) {
       position+' · '+bake,
     ]
     if (mobile) lines.push('Effects · '+(enabledEffects(effects??{}).map(label).join(', ') || 'off'))
-    stats.textContent=lines.join('\n')
+    write(lines)
     record(now,rate,effects,lastFrame)
   }
   function sync() {
     timing.reset()
+    history.reset()
     stats.hidden=!state.debug
     button.textContent=state.debug?'On':'Off'
     button.classList.toggle('chosen',state.debug)
@@ -121,6 +130,8 @@ export function monitor(renderer,readMemory,state,camera,display) {
   }
   function loading(stage) {
     timing.reset()
+    // Average and curve belong to one stay: they begin again after each loading screen.
+    history.reset(2000)
     clearInterval(timer)
     if (!state.debug) return
     fps='–'

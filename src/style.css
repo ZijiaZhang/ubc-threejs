@@ -57,7 +57,10 @@ kbd{display:inline-grid;place-items:center;font:600 12px/1 "Segoe UI",sans-serif
  font-variant-numeric:tabular-nums;color:#ebfff9;background:#061d24dc;border:1px solid #d0f6ef47;padding:9px 12px;border-radius:11px}
 #menu:not([hidden])~#stats,#hud:has(#preferences:not([hidden]))~#stats,
 #hud[hidden]~#stats:has(~#loading[hidden]),body:has(#stats:not([hidden])) #guide{display:none}
-@media(max-height:500px){#stats{font-size:11px;line-height:1.35;padding:6px 9px}}
+/* The curve takes the width of the text and never widens the box. */
+#stats canvas{display:block;width:0;min-width:100%;height:64px;margin-top:6px}
+#stats canvas[hidden]{display:none}
+@media(max-height:500px){#stats{font-size:11px;line-height:1.35;padding:6px 9px}#stats canvas{height:40px;margin-top:4px}}
 #stick{position:fixed;border:1px solid #fff8;width:106px;height:106px;border-radius:50%;background:#20384055;transform:translate(-50%,-50%);pointer-events:none}
 #stick i{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;background:#ffffffe3}
 #loading{display:grid;place-items:center;background:radial-gradient(ellipse at 45% 80%,#24515a,#0c2029);transition:opacity .38s}
