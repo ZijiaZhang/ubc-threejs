@@ -109,7 +109,9 @@ export function frameTiming(gl,gpu) {
     if (gpu.supported) return 'GPU –'
     return 'GPU ≈ '+Math.max(0,rest).toFixed(1)+' ms (Frame − CPU, rough guess)'
   }
-  function report() {
+  // scene: what the caller wants kept beside the first reading, to tell later whether
+  // the picture became heavier or the device slower.
+  function report(scene='') {
     while (stalls.length && start-stalls[0].time>5000) stalls.shift()
     peak=0
     for (const event of stalls) peak=Math.max(peak,event.interval)
@@ -120,15 +122,19 @@ export function frameTiming(gl,gpu) {
       const costs=' · Update '+(update/frames).toFixed(1)+' · Submit '+(draw/frames).toFixed(1)+' ms'
       // Compare with one full early window from this visit, never with a
       // partial window after enabling the overlay or returning from a menu.
-      if (!initial && elapsed>=600) initial={interval, costs}
+      if (!initial && elapsed>=600) initial={interval, costs, scene, gpu:null, age:0}
+      const card=gpuLine(interval-cpu)
+      // The card's first answer can come a few windows late
+      if (initial && initial.gpu==null && gpu.supported && measured && initial.age++<8) initial.gpu=measured.mean
       lines=[
         'Frame '+interval.toFixed(1)+costs,
-        gpuLine(interval-cpu),
+        card,
         supported||checks?'GPU pending '+pending+(retries?' · '+late+'/'+retries+' @'+Math.round(retryDelay/retries)+' ms':''):'GPU timing unavailable',
         'Pending at next frame '+(checks?crossed+'/'+checks:'–')+' · Shadow updates '+shadows,
       ]
       if (initial && interval>initial.interval*1.35)
-        lines.push('Start '+Math.round(1000/initial.interval)+' fps'+initial.costs)
+        lines.push('Start '+Math.round(1000/initial.interval)+' fps'+
+          (initial.gpu==null ? '' : ' · GPU '+initial.gpu.toFixed(1)+' ms')+initial.scene+initial.costs)
     }
     clear()
   }
