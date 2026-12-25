@@ -30,6 +30,9 @@ import { configureASTC } from './astc-textures.js';
 import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
 import { fast } from './fast.js';
+import { mended, filmCamera } from './film-mode.js';
+import { fetchAhead } from './ahead.js';
+import { aimGround, groundAwaited } from './terrain-cells.js';
 import { atlasUniforms } from './atlas-light.js';
 import { holdPanorama, keepPanorama, panoramaState } from './reflection-maps.js';
 
@@ -168,7 +171,7 @@ async function setup(options,openMenu) {
     resizeTimer=setTimeout(resize,140);
   });
   const last = new T.Vector3(Infinity,0,0);
-  let pending = null, loadedLevels;
+  let pending = null, loadedLevels, pendingSince = 0;
   let nextStream=0, probeDue=0, scanDirty=true;
   function warmMaterials() {
     scanDirty=false;
@@ -190,6 +193,7 @@ async function setup(options,openMenu) {
     const dx=point.x-last.x,dz=point.z-last.z,d=Math.hypot(dx,dz);
     point.travelYaw=d>1 && d<24 && !state.busy ? Math.atan2(-dx,-dz) : yaw;
     last.copy(point);
+    pendingSince=performance.now();
     pending = loadGroup('nearby',[
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
@@ -381,7 +385,17 @@ async function setup(options,openMenu) {
     lightRange:()=>atlasUniforms.atlasRange.value.y,
     walls:()=>light.reflection.walls?.stats() ?? null,
     get pending() { return pending; },
-    take(step) { film=step; },
+    take(step) { film=step; filmCamera(!!step); },
+    // The film's ways with loading. Tiles of the street that it names stay
+    // (props.js keep()); the packed files of what lies along its rail are
+    // fetched while its camera is elsewhere (props.js along(), ahead.js);
+    // ground around points it names counts as near (terrain-cells.js aim());
+    // its flight asks for no walker's rings (film-mode.js flying()).
+    keepStreet:(names,fittings,inside)=>props.keep(names,fittings,inside),
+    ahead:(points,names)=>fetchAhead(points && props.along(points,names)),
+    aimGround:(points,reach)=>aimGround(points,reach),
+    groundAwaited:()=>groundAwaited(),
+    aloft(on) { filmCamera(!!film,on); },
     // Back to the walk where the film's camera is, or at the listed place
     // nearest to it when nobody can stand there.
     async land(spot) {
@@ -456,12 +470,19 @@ async function setup(options,openMenu) {
     }
     const fieldChanged=light.stream(camera,state.distant);
     if (fieldChanged && !probeDue) probeDue=now+1800;
-    if (now>=nextStream && !pending) {
+    // The search for what is in view waits for the area around the visitor.
+    // With a film or ?fast=1 it waits a third of a second and then goes on: a
+    // request that takes longer than the next eight metres (a ground floor, far
+    // shrubs, a slow line) would follow the next at once, and the view would
+    // never be searched. Each search already rests while its own part of the
+    // request is on its way.
+    if (now>=nextStream && (!pending || mended() && now-pendingSince>300)) {
       // Spread the three visibility scans over separate mobile frames.
       // loadAround above still handles immediate path and collision data.
       nextStream=now+(mobile ? 170/3 : 170);
       const facades=(!mobile || streamPhase===0) && buildings.stream(camera,state.distant,turning);
-      const interior=rooms.sync();
+      // Not while its own request is open: the ground floors come in with the area.
+      const interior=!pending && rooms.sync();
       if (interior) view.settle();
       const exterior=interior || facades;
       const street=(!mobile || streamPhase===1) && props.stream(camera,state.distant,turning);

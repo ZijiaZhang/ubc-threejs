@@ -10,6 +10,7 @@ import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
   allocate,layersFor,install,decode,wallCache } from './field-pages.js';
 
 import { groundDetail,detailLayers } from './ground-detail.js';
+import { flying } from './film-mode.js';
 
 const root='./finishes/field/';
 const home={x:-87.5,z:-70,yaw:-2.6529};
@@ -198,6 +199,10 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
       }
     }
     queue.sort((a,b)=>a.d-b.d);
+    // The flight of the demo film asks for no walker's ring of pages;
+    // stream() brings what its camera sees.
+    const aloft=flying();
+    if (aloft) queue.length=0;
     const worker=async()=>{
       while (queue.length) {
         const {e}=queue.shift();
@@ -209,7 +214,7 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
     };
     preparing++;
     try {
-      await Promise.all([request(base,0),fine?.near(point),worker(),worker(),pool?null:worker()]);
+      await Promise.all([request(base,0),aloft ? null : fine?.near(point),worker(),worker(),pool?null:worker()]);
     } finally {preparing--;}
   }
 

@@ -13,6 +13,9 @@ import { fast } from './fast.js'
 import { note, notes } from './frame-notes.js'
 import { pace, gate } from './arrival.js'
 
+// Film only: aim() and awaited() of the one terrain there is, see terrainCells().
+export let aimGround = () => {}, groundAwaited = () => 0
+
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
   'grass', 'gravel', 'grass', 'grass', 'grass', 'grass', 'gravel', 'grass', 'grass',
@@ -318,6 +321,32 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     dirty = false
   }
 
+  // Film only (film.js): the ground around these points counts as near although
+  // the camera is elsewhere, so it is fetched early and kept. The rail of the
+  // slow pass while the camera is still at the fountain; from take-off the
+  // place where the flight comes to rest.
+  let aims = null
+  function aim(points, reach = 44) {
+    aims = null
+    if (!points?.length) return
+    aims = new Map()
+    for (const cell of cells) {
+      let best = Infinity
+      for (const { x, z } of points) best = Math.min(best, distance(cell, x, z))
+      if (best <= reach) aims.set(cell, best)
+    }
+  }
+  // Metres from a cell to the nearest of those points, Infinity beyond their reach and without a film.
+  const aimed = cell => aims?.get(cell) ?? Infinity
+  // How many of those cells are not there yet.
+  function awaited() {
+    let missing = 0
+    if (aims) for (const cell of aims.keys()) if (!cell.mesh) missing++
+    return missing
+  }
+  aimGround = aim
+  groundAwaited = awaited
+
   function load(cell, priority) {
     const version = cell.name.startsWith('SEC_005_011.') ? '?v=beaty' : cell.name.startsWith('SEC_005_010.') ? '?v=cairn' : ''
     const path = './ground/cells/' + cell.name + '.bin' + version
@@ -471,7 +500,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
         // Keep terrain around every possible grass root and footstep.
         // Revert only distant sectors behind the walker to the base grid.
         if (mobile) {
-          if (distance(cell,x,z)<=165 || inView(camera,cell.x0,cell.z0,cell.x1,cell.z1,22))
+          if (distance(cell,x,z)<=165 || inView(camera,cell.x0,cell.z0,cell.x1,cell.z1,22) || aimed(cell)<Infinity)
             cell.lastSeen=now
           else if (now-cell.lastSeen>1200) release(cell)
         }
@@ -481,13 +510,15 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       const d = distance(cell, x, z)
       if (d > (distant ? 790 : 585)) continue
       const visible = inView(camera, cell.x0, cell.z0, cell.x1, cell.z1, 10)
-      if ((!visible || turning) && d>145) continue
-      const priority = visible || d < 68 ? 1 : 2
+      // Infinity without a film, and then all three lines are as they were.
+      const near = aimed(cell)
+      if ((!visible || turning) && d>145 && near===Infinity) continue
+      const priority = visible || d < 68 || near<Infinity ? 1 : 2
       if (cell.request) {
         if (priority < cell.priority) load(cell, priority)
         continue
       }
-      queued.push({ cell, priority, cost: d + (visible ? 0 : d < 68 ? 62 : 850) })
+      queued.push({ cell, priority, cost: Math.min(d + (visible ? 0 : d < 68 ? 62 : 850), near + 48) })
     }
     queued.sort((a, b) => b.cost - a.cost)
     const shore = strip?.stream(camera, distant, turning)

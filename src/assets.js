@@ -2,6 +2,9 @@ import * as T from 'three';
 import { mobile } from './device.js';
 import { smallTextures } from './detail-size.js';
 import { features } from './features.js';
+import { taken } from './ahead.js';
+import { mended } from './film-mode.js';
+import { patient } from './patient.js';
 import { restoreTile, restoreOwnedTile } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
 import { mobileMaps, mobileParts } from './mobile-maps.js';
@@ -99,7 +102,15 @@ async function retry(url,read) {
   }
 }
 async function load(url,priority,attempt) {
-  const response = await fetch(url, {priority:priority?'low':'high',cache:attempt?'reload':'default'})
+  // What the demo film fetched ahead of its camera (ahead.js). Nothing on a walk.
+  const kept=!attempt && taken(url)
+  if (kept) {
+    const ready=await kept
+    if (ready) return ready
+  }
+  const options={priority:priority?'low':'high',cache:attempt?'reload':'default'}
+  // With a film or ?fast=1 a transfer that hangs is given up and asked again, see patient.js.
+  const response = await (mended() ? patient(url,options) : fetch(url,options))
   if (!response.ok) {
     const e=new Error('HTTP '+response.status)
     e.permanent=response.status<500 && ![408,429].includes(response.status)

@@ -9,6 +9,9 @@ const waiting=[]
 // Leave several frames between steps. WebGPU spends less of them on uploads.
 const rest=engine==='webgpu'?25:85
 let busy=false, reserved=false, phase='', pages=0, lastFrame='', water=0, glass=0, overlap=0
+// For the demo film (film-ready.js work): steps of light pages and glass walls that were run. On a phone
+// every unpack, decode, UV write and upload; elsewhere, where the others are not paced, the uploads.
+let steps=0
 let next=0, checkpoint
 let glassMap=false, waterMap=false
 
@@ -29,6 +32,7 @@ export function atlasStep(label,run) {
   return new Promise((resolve,reject)=>waiting.push({label,run,resolve,reject}))
 }
 export function reserveAtlas(label) {
+  steps++
   if (!mobile) return
   reserved=true
   lastFrame=label
@@ -72,5 +76,5 @@ export function captured(kind) {
   lastFrame=kind==='glass'?'Glass reflection':'Water reflection'
 }
 export function renderStats() {
-  return {water,glass,glassMap,waterMap,overlap,pages,phase,lastFrame}
+  return {water,glass,glassMap,waterMap,overlap,pages,phase,lastFrame,steps}
 }
