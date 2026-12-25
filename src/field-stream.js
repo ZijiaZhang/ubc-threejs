@@ -2,13 +2,13 @@ import * as T from 'three';
 import { json,unpack,inView } from './assets.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
-import { flying } from './film-mode.js';
 import { lightUpload } from './light-upload.js';
 import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
   GROUND_COLS,GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES,BAND_PAGES,
   allocate,layersFor,install,decode,wallCache } from './field-pages.js';
 
 import { groundDetail,detailLayers } from './ground-detail.js';
+import { flying } from './film-mode.js';
 
 const root='./finishes/field/';
 const home={x:-87.5,z:-70,yaw:-2.6529};

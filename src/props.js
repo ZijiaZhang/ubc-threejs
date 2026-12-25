@@ -324,10 +324,13 @@ function mobilePropViews(sun) {
     slices.fit(camera);
   }
 
-  // behind: film only, the triangles of a court behind the clear panes, see courtLast().
-  function attach(mesh,tile,opaque,behind=0) {
+  function attach(mesh,tile,opaque) {
     const g=mesh.geometry, box=g.boundingBox;
     mesh.intersectsFrustum=frustum=>frustum.intersectsBox(box);
+    // Film only: the triangles of a court that lie behind the clear panes, see
+    // courtLast(), are not among the first `opaque` and cast all the same.
+    const behind=tile.court && tile.cut!=null && opaque<g.index.count ? g.index.count-tile.cut : 0;
+    opaque-=behind;
     if (!sun?.castShadow || tile.tier===2 || !opaque) return;
     // A street tile can span 96 m. Keep the existing index order, UVs
     // and geometry. Only its opaque runs participate in the depth pass.
@@ -460,16 +463,16 @@ function siteMesh(data,tile,material,pane,views) {
   // With ?fast=1: the box of these was measured from their own corners, see
   // siteGeometry, so reflect() can tell when all of a tile is near.
   if (tilePairs) tile.exact=!movable;
-  // Film only, see keep(): where the court begins in a tile that is kept back
-  // until the court is whole, and how much of it lies behind clear panes.
-  let cut=null;
   if (mobile) {
     if (!tile.displayOnly && tile.tier!==2) tile.collision=walkFaces(g);
     tile.cost=g.index.array.byteLength;
     for (const a of Object.values(g.attributes)) tile.cost+=a.array.byteLength;
-    if (tile.court) cut=tile.cut=movable ? null : courtLast(g,tile.court,clear);
+    // Film only, see keep(): where the court begins in a tile that is kept
+    // back until the court is whole,
+    if (tile.court) tile.cut=movable ? null : courtLast(g,tile.court,clear);
   }
-  const behind=clear && cut!=null ? g.index.count-cut : 0;
+  // and how much of it lies behind the clear panes.
+  const cut=tile.court ? tile.cut : null, behind=clear && cut!=null ? g.index.count-cut : 0;
   const mesh = new THREE.Mesh(g,clear ? [material,pane] : material);
   if (clear) {
     const opaque = g.index.count-clear-behind;
@@ -484,7 +487,7 @@ function siteMesh(data,tile,material,pane,views) {
   }
   mesh.name = tile.url;
   mesh.userData.shrubs=shrubs;
-  if (views && !movable) views.attach(mesh,tile,g.index.count-clear-behind,behind);
+  if (views && !movable) views.attach(mesh,tile,g.index.count-clear);
   registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
   if (mobile && !movable) packPositions(mesh);
   mesh.receiveShadow = true;

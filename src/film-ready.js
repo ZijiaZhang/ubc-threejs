@@ -127,7 +127,7 @@ export function work(stage) {
       unpacked:stage.traffic?.().decoded ?? 0,area:stage.pending ?? null,
       // Numbers and bytes: a full texture that takes the place of its small first version leaves the number as it was.
       card:[memory.geometries,memory.textures,memory.attributes,memory.indexAttributes,memory.texturesSize,memory.attributesSize,memory.indexAttributesSize].map(n=>n ?? 0),
-      // steps: every decode, UV write and upload of light pages and glass walls (capture-budget.js, new counter)
+      // steps: on a phone every decode, UV write and upload of light pages and glass walls, elsewhere the uploads (capture-budget.js)
       sheets:[stats.steps ?? 0,stats.pages ?? 0,walls?.active ?? 0],
       // _pipelines is three's own field (0.187): without it only new shader texts are seen
       shaders:(memory.programs ?? info?.programs?.length ?? 0)+(renderer?._pipelines?.caches?.size ?? 0),
