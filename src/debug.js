@@ -11,6 +11,7 @@ import { drawHistory } from './frame-history.js'
 import { gpuTime } from './gpu-time.js'
 import { lodLabel } from './lod.js'
 import { currentPreset } from './graphics-presets.js'
+import { fast } from './fast.js'
 
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const sum=values=>values.reduce((a,b)=>a+b,0)
@@ -86,7 +87,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       const backend=renderer.backend
       const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'Starting'
       const warm=backend.isWebGPUBackend ? (display().prewarmed?' · Preloaded':' · Not preloaded') : ''
-      const lines=[api+' · LOD '+lodLabel(lod??state.lod)+warm,view,frame,history.line]
+      const lines=[api+' · LOD '+lodLabel(lod??state.lod)+warm+(fast?' · Fast':''),view,frame,history.line]
       if (passes) lines.push(passes)
       if (timing.lines.length) lines.push(timing.lines[0],timing.lines[1])
       if (timing.slow) lines.push(timing.slow)

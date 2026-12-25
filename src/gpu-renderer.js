@@ -27,6 +27,7 @@ import { openEye } from './gpu-effects.js'
 import { sunFilter } from './gpu-penumbra.js'
 import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
 import { adaptEyes, eyes, SHORT } from './eyes.js'
+import { keepFast } from './fast.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -51,7 +52,7 @@ export function reloadView(state,view,renderer=engine) {
       off,on
     })
     for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
-    location.replace('?'+query)
+    location.replace('?'+keepFast(query))
 }
 
 function sceneMaterials(field,street,reflection) {

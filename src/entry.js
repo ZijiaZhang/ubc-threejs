@@ -16,6 +16,7 @@ import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
 import { menuPhotos } from './menu-photos.js'
 import { menuPlaces, menuSwipe } from './menu-places.js'
 import { menuGraphics, suggestedGraphics } from './menu-graphics.js'
+import { keepFast } from './fast.js'
 import './menu.css'
 
 const $=id=>document.getElementById(id)
@@ -238,7 +239,7 @@ function reload(film) {
   query.set('restart','1')
   if (film) query.set('demo','1')
   for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
-  location.replace('?'+query)
+  location.replace('?'+keepFast(query))
 }
 $('launch').onsubmit=e=>{
   e.preventDefault()
@@ -295,7 +296,7 @@ if (params.has('restart')) {
   const clean=new URLSearchParams({renderer:engine,menu:1,place:initial.place,light:initial.light})
   if (gpuMode && !initial.debug) clean.set('debug','0')
   for (const key of ['inspect','bake','v']) if (params.has(key)) clean.set(key,params.get(key))
-  history.replaceState(null,'','?'+clean)
+  history.replaceState(null,'','?'+keepFast(clean))
 } else if (mobile && (direct || demo) && !repeated) {
   history.replaceState({...history.state,campusDirect:true},'')
 }
