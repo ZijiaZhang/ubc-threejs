@@ -242,7 +242,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   });
   const held=(a,b)=>Number(keys.has(a)||keys.has(b));
   return {
-    reset,hint,refresh(){quality();skyIcon();bakeLabel();},
+    reset,hint,listen,refresh(){quality();skyIcon();bakeLabel();},
     step(dt) {
       const pad=pointers.step(dt);
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown')-(pad?.dy||0);

@@ -13,7 +13,7 @@
 // goes straight into the walk (src/entry.js) needs none.
 {
   const link=new URLSearchParams(location.search), light=link.get('light')
-  if (link.has('menu') || !['inspect','view','place'].some(key=>link.has(key))) {
+  if (link.has('menu') || !['inspect','view','place','demo'].some(key=>link.has(key))) {
     const photo=document.createElement('link')
     photo.rel='preload'
     photo.as='image'
@@ -38,6 +38,7 @@
   <symbol id="grid" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
   <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5Z"/></symbol>
   <symbol id="mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></symbol>
 </svg>
 <main id="menu" hidden>
@@ -78,6 +79,7 @@
     <div class="go">
       <button id="resume" type="button" hidden>Resume</button>
       <button type="submit" id="start-walk"><span>Start walk</span><svg aria-hidden="true"><use href="#go"/></svg></button>
+      <button type="button" id="play-film" aria-label="Play film" title="A minute of camera moves at sunset, then the frame rates and loading times of this device"><svg aria-hidden="true"><use href="#play"/></svg><span>Play film</span></button>
     </div>
     <nav class="menu-links"><a href="./compare/" target="_blank" rel="noopener">Compare lighting</a><a href="./credits.html" target="_blank" rel="noopener">Credits</a></nav>
     <dialog id="graphics" aria-labelledby="graphics-title">

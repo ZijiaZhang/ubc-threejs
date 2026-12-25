@@ -20,6 +20,7 @@ import { Soundscape } from './sound.js';
 import { walker, footprints } from './walk.js';
 import { coveredGround } from './covered.js';
 import { json, traffic, streamScans, walkingStream, turningStream } from './assets.js';
+import { atlasTraffic } from './atlas-source.js';
 import { atlas } from './map.js';
 import { controls } from './controls.js';
 import { createHorizon } from './horizon.js';
@@ -361,6 +362,48 @@ async function setup(options,openMenu) {
     input.refresh();
     await go(destination,true);
   }
+  // The demo film (film.js, loaded only when it is asked for) moves the camera
+  // in place of the visitor: its step runs where the walk reads its input.
+  let film=null;
+  const playFilm=play=>failed ? null : play({
+    camera,view,state,light,input,map,ground,renderer,traffic,atlasTraffic,walkingStream,
+    get pending() { return pending; },
+    take(step) { film=step; },
+    // Back to the walk where the film's camera is, or at the listed place
+    // nearest to it when nobody can stand there.
+    async land(spot) {
+      const near=[...places].sort((a,b)=>Math.hypot(a.x-spot.x,a.z-spot.z)-Math.hypot(b.x-spot.x,b.z-spot.z))[0];
+      let place={...spot,name:Math.hypot(near.x-spot.x,near.z-spot.z)<75 ? near.name : 'Point Grey'};
+      map.close();
+      show(place.name,'move');
+      try {
+        await pending;
+        await loadAround(new T.Vector3(place.x,0,place.z),place.yaw);
+        loadStage('view');
+        if (!view.enter(place)) {
+          place=near;
+          await loadAround(new T.Vector3(place.x,0,place.z),place.yaw);
+          if (!view.enter(place)) throw new Error('No walkable surface at this location');
+        }
+        const index=places.findIndex(p=>p.name===place.name);
+        if (index>=0) state.place=index;
+        map.locate(place);
+        trees.update(camera.position,state.distant);
+        await reveal();
+        canvas.focus();
+      } catch(error) { fail(error); }
+    },
+    // To the main menu without a walk to resume: the next one begins where the menu says.
+    menu(choice) {
+      debug.sample();
+      debug.timing.reset();
+      input.reset();
+      state.busy=true;
+      restoreAudio=sound.enabled;
+      sound.setEnabled(false);
+      openMenu({...state,...choice});
+    },
+  });
   let time=0, frames=0, start=0;
   let lastYaw,lastPitch,turnUntil=0,scanDue=0,streamPhase=0,vegetationDirty=false;
   function draw(dt=0) {
@@ -372,7 +415,8 @@ async function setup(options,openMenu) {
     if (state.debug) debug.timing.begin();
     const dt = Math.min(.085,(now-time)/1000);
     time=now;
-    input.step(dt);
+    if (film) film(dt,now);
+    else input.step(dt);
     // Detect even a short swipe between two tile scans, including a vertical
     // look. The small tail prevents a trickle of loads between touch events.
     if (mobile) {
@@ -455,5 +499,5 @@ async function setup(options,openMenu) {
 
   await go(first,true);
   if (!failed) await renderer.setAnimationLoop(tick);
-  return restart;
+  return Object.assign(restart,{film:playFilm});
 }

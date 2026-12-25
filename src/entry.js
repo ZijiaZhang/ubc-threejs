@@ -4,9 +4,9 @@ import { mobile, recovery, watchWalk, markWalk, closedWalk } from './device.js'
 import { engine, gpuMode, autoRenderer, WebGPUUnavailable } from './gpu-mode.js'
 import { demanding, displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
 import { loadedTextures } from './detail-size.js'
-import { lodParam } from './lod.js'
+import { lodParam, lodLabel } from './lod.js'
 import { lodMenu } from './lod-menu.js'
-import { presetMenu } from './graphics-presets.js'
+import { presetMenu, currentPreset } from './graphics-presets.js'
 import { locationLabel } from './location-label.js'
 import { startLoad, stopLoad } from './loading.js'
 import { features, featureSettings, featureVisible, originalFeatures, needsFeatureReload, disabled, optedIn, featureLists, adaptFeatures, saveFeatures,
@@ -164,13 +164,13 @@ window.addEventListener('resize',()=>{
   graphics.sync(draft,syncDisplay(draft))
   row.resized()
 })
-async function launch(options) {
+async function launch(options,title) {
   if (starting) return
   starting=true
   if (!gpuMode) options={...options,features:originalFeatures(options.features)}
   closeMenu()
   markWalk(demanding(options))
-  startLoad(session?'restart':'start',places[options.place]?.[0]??'UBC Vancouver')
+  startLoad(session?'restart':'start',title??places[options.place]?.[0]??'UBC Vancouver')
   try {
     Object.assign(features,options.features)
     if (!session) {
@@ -179,6 +179,7 @@ async function launch(options) {
       const {init}=await import('./main.js')
       session=await init(options,openMenu)
     } else await session(options)
+    return true
   } catch(error) {
     if (autoRenderer && error instanceof WebGPUUnavailable) {
       console.warn('WebGPU unavailable, starting WebGL (original).',error)
@@ -229,6 +230,14 @@ $('use-suggested').onclick=()=>{
   $('closed-note').hidden=true
   update()
 }
+// Release the old GL context and module caches before changing asset sets.
+function reload(film) {
+  const query=startParams(draft,draft.renderer)
+  query.set('restart','1')
+  if (film) query.set('demo','1')
+  for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
+  location.replace('?'+query)
+}
 $('launch').onsubmit=e=>{
   e.preventDefault()
   save()
@@ -237,15 +246,35 @@ $('launch').onsubmit=e=>{
     params.set('menu','1')
     history.replaceState(history.state,'','?'+params)
   }
-  // Release the old GL context and module caches before changing asset sets.
-  if (needsReload()) {
-    const query=startParams(draft,draft.renderer)
-    query.set('restart','1')
-    for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
-    location.replace('?'+query)
-    return
-  }
+  if (needsReload()) return reload()
   launch(draft)
+}
+// The demo film is the walk itself with these settings, at the film's own place
+// and time of day and with its camera on rails. Its code is fetched only here.
+// clicked: when it was asked for, 0 when the link itself asked.
+let filming=false
+async function playFilm(options,clicked) {
+  if (starting || filming) return
+  filming=true
+  try {
+    const film=await import('./film.js')
+    // The settings in the words of the menu, for the film's result.
+    const describe=state=>({period:periods[state.light]?.label,phone:mobile,lod:gpuMode ? lodLabel(state.lod) : '',
+      quality:gpuMode ? ({low:'Low',medium:'Medium',high:'High'}[currentPreset(state)] ?? 'Custom') : state.high ? 'Quality' : 'Performance'})
+    if (await launch({...options,...film.opening},film.title))
+      await session.film(stage=>film.play(stage,{clicked,choice:{place:options.place,light:options.light},describe}))
+  } catch(error) {
+    console.error(error)
+    if (menu.hidden && !session) openMenu(options)
+  } finally {
+    filming=false
+  }
+}
+$('play-film').onclick=()=>{
+  const clicked=performance.now()
+  save()
+  if (needsReload()) return reload(true)
+  playFilm(draft,clicked)
 }
 // Existing deep links from the lighting gallery and benchmark tools still
 // enter their exact camera. A normal visit always starts with the menu.
@@ -258,15 +287,18 @@ watchWalk()
 // must leave a lightweight menu where the previous sample is readable.
 const repeated=mobile && history.state?.campusDirect
 const direct=!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))
+// ?demo=1 plays the film without the menu.
+const demo=!params.has('menu') && params.has('demo') && params.get('demo')!=='0'
 if (params.has('restart')) {
   const clean=new URLSearchParams({renderer:engine,menu:1,place:initial.place,light:initial.light})
   if (gpuMode && !initial.debug) clean.set('debug','0')
   for (const key of ['inspect','bake','v']) if (params.has(key)) clean.set(key,params.get(key))
   history.replaceState(null,'','?'+clean)
-} else if (mobile && direct && !repeated) {
+} else if (mobile && (direct || demo) && !repeated) {
   history.replaceState({...history.state,campusDirect:true},'')
 }
 if (retry) launch({...initial,...retry})
+else if (demo && !repeated && !closed) playFilm(initial,0)
 else if (direct && !repeated && !closed) launch(initial)
 else {
   openMenu(initial)
