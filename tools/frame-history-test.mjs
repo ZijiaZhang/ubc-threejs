@@ -49,6 +49,25 @@ const near=(value,wanted,tolerance,what)=>assert(Math.abs(value-wanted)<=toleran
   long.add(0)
   long.add(NaN)
   assert.equal(long.line,'')
+  // The average of the slowest hundredth, not the frame at the 99th hundredth
+  const tail=frameHistory()
+  for (let i=0;i<1000;i++) tail.add(i===0 ? 200 : i<10 ? 20 : 10)
+  near(tail.low(.01),1000*10/380,1e-9,'Slowest hundredth of an uneven tail')
+  // Part of a step is taken at that step's average
+  const step=frameHistory()
+  for (const ms of [50.0,50.1,50.2,50.24]) step.add(ms)
+  for (let i=0;i<396;i++) step.add(10)
+  near(step.low(.005),1000/50.135,1e-9,'Half of a step')
+  // Never more than five minutes, with frames that do not fill whole seconds
+  const steady=frameHistory()
+  for (let i=0;i<54000;i++) steady.add(1000/60)
+  assert.match(steady.line,/ · (4:59|5:00)$/)
+  // One frame of several minutes is gone with the next full second
+  const asleep=frameHistory()
+  for (let i=0;i<600;i++) asleep.add(1000/60)
+  asleep.add(400000)
+  for (let i=0;i<120;i++) asleep.add(1000/60)
+  near(asleep.average,60,1e-6,'Average after a frame of minutes')
   // After a loading screen the first two seconds of frames are left out, however few they are
   const settled=frameHistory()
   settled.reset(2000)
@@ -130,7 +149,7 @@ try {
     await ready()
     await page.waitForFunction(()=>campus.debug.timing.history.elapsed>300,null,{timeout:60000})
     const fresh=await read()
-    assert(fresh.elapsed<first.elapsed,'The stay before was kept: '+fresh.now)
+    assert(fresh.frames<first.frames,'The stay before was kept: '+fresh.now)
     // The menu's time is no frame
     await page.keyboard.press('Escape')
     const paused=await page.evaluate(()=>campus.state.busy && campus.debug.timing.history.elapsed)

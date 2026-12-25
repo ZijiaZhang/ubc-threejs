@@ -24,10 +24,15 @@ export function monitor(renderer,readMemory,state,camera,display) {
   const timing=frameTiming(comparison ? {} : renderer.getContext(),gpuTime(renderer))
   document.addEventListener('visibilitychange',timing.reset)
   const {history}=timing
-  function write(lines) {
+  // The text can be written in the middle of a frame. The curve is drawn only with
+  // the timed refresh, and shown only once it has been drawn for this stay.
+  function write(lines,draw) {
     text.textContent=lines.filter(Boolean).join('\n')
-    curve.hidden=!history.elapsed
-    if (history.elapsed) drawHistory(curve,history)
+    if (!history.elapsed) curve.hidden=true
+    else if (draw) {
+      curve.hidden=false
+      drawHistory(curve,history)
+    }
   }
   let lastWrite=0, fps='–', timer
   let previousBytes=0, previousTime=performance.now(), speed=0
@@ -89,7 +94,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       const extra=['fog','bloom','ao','exposure'].filter(name=>effects?.[name])
         .map(name=>name==='fog'?volume?'Volumetric · 24 steps':'Screen-space shafts':label(name)).join(', ')
       const shading=[position,bake,farShadows?'2 cascades':state.features.shadows?'Near shadows':'Shadows off']
-      write([...lines,resources,network,lighting,shading.join(' · '),extra])
+      write([...lines,resources,network,lighting,shading.join(' · '),extra],rate!=null)
       record(now,rate,effects,lastFrame)
       return
     }
@@ -110,7 +115,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       position+' · '+bake,
     ]
     if (mobile) lines.push('Effects · '+(enabledEffects(effects??{}).map(label).join(', ') || 'off'))
-    write(lines)
+    write(lines,rate!=null)
     record(now,rate,effects,lastFrame)
   }
   function sync() {

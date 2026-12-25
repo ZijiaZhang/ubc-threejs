@@ -38,7 +38,8 @@ export function frameHistory() {
     if (open.ms<SECOND) return
     seconds.push(open)
     open=null
-    while (elapsed-seconds[0].ms>=SPAN) {
+    // Never more than five minutes, also when the oldest second is one very long frame
+    while (seconds.length>1 && elapsed>SPAN) {
       const old=seconds.shift()
       for (const ms of old.frames) {
         const i=bin(ms)
@@ -87,7 +88,8 @@ export function frameHistory() {
 }
 
 export function drawHistory(canvas,history) {
-  const width=canvas.clientWidth, height=canvas.clientHeight, points=history.points()
+  // The box can be a fraction of a pixel wide
+  const {width,height}=canvas.getBoundingClientRect(), points=history.points()
   if (!width || !height) return
   const scale=Math.min(3,devicePixelRatio || 1), w=Math.round(width*scale), h=Math.round(height*scale)
   if (canvas.width!==w || canvas.height!==h) Object.assign(canvas,{width:w,height:h})
@@ -121,7 +123,7 @@ export function drawHistory(canvas,history) {
   const s=Math.round(span/1000)
   pen.fillText('−'+(s%60 ? Math.floor(s/60)+':'+String(s%60).padStart(2,'0') : s/60)+' min',left,height)
   pen.textAlign='center'
-  pen.fillText('shade: slowest frame',(left+right)/2,height)
+  if (right-left>=250) pen.fillText('shade: slowest frame',(left+right)/2,height)
   if (!points.length) return
   pen.fillStyle='#1baf7a66'
   pen.beginPath()

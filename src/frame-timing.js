@@ -5,8 +5,9 @@
 import { frameHistory } from './frame-history.js'
 
 export function frameTiming(gl,gpu) {
-  // Kept over a pause, a hidden tab and a change of settings. The time in between
-  // is no frame and is left out.
+  // Kept over a pause, a hidden tab and settings changed during the walk without a
+  // loading screen; the time in between is no frame and is left out. It begins again
+  // with every loading screen and when the overlay is switched on.
   const history=frameHistory()
   let supported=!!(gl.fenceSync && gl.clientWaitSync && gl.deleteSync)
   let fence=null, next=0, last=0, start=0, drawing=0
