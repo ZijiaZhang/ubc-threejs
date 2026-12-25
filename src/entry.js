@@ -16,7 +16,7 @@ import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
 import { menuPhotos } from './menu-photos.js'
 import { menuPlaces, menuSwipe } from './menu-places.js'
 import { menuGraphics, suggestedGraphics } from './menu-graphics.js'
-import { keepFast } from './fast.js'
+import { fast, keepFast } from './fast.js'
 import './menu.css'
 
 const $=id=>document.getElementById(id)
@@ -262,7 +262,7 @@ async function playFilm(options,clicked) {
   try {
     const film=await import('./film.js')
     // The settings in the words of the menu, for the film's result.
-    const describe=state=>({period:periods[state.light]?.label,phone:mobile,lod:gpuMode ? lodLabel(state.lod) : '',
+    const describe=state=>({period:periods[state.light]?.label,phone:mobile,fast,lod:gpuMode ? lodLabel(state.lod) : '',
       quality:gpuMode ? ({low:'Low',medium:'Medium',high:'High'}[currentPreset(state)] ?? 'Custom') : state.high ? 'Quality' : 'Performance'})
     if (await launch({...options,...film.opening},film.title))
       await session.film(stage=>film.play(stage,{clicked,choice:{place:options.place,light:options.light},describe}))
