@@ -329,6 +329,9 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   m.roughnessNode=mix(mix(mix(rough,.32,metal),.34,coat),gloss,glass).clamp(.065,1)
   m.metalnessNode=metallic
   if (!outer) reflections?.apply(m,normal,glass,site?water:null,!site)
+  // With ?fast=1 the shadow shader of such a material leaves its colour out,
+  // see gpu-shadow-plain.js.
+  m.userData.plainShadow=!source.transparent && !(source.alphaTest>0)
   return m
 }
 
