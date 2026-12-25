@@ -742,7 +742,7 @@ export async function createProps(scene,renderer,reflection,attach) {
         await work.turn();
         step=parts.next();
       } while (!step.done);
-      const mesh=step.value, shaders=gate(mesh,casts(tile.parent,quality));
+      const mesh=step.value, shaders=gate(mesh,{casts:casts(tile.parent,quality),lit:true});
       if (shaders) await work.hold(shaders);
       await work.join();
       // A jump or another quality since the first test above.

@@ -800,7 +800,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       note('house',since);
       // With ?fast=1 the building changes once the shaders of the new mesh are
       // there, see arrival.js. Until then it stands as it stood.
-      const shaders=gate(mesh);
+      const shaders=gate(mesh,{lit:full});
       if (shaders) return shaders.then(()=>{
         if (stale()) mesh.geometry.dispose();
         else place(mesh,shadowBuffer);

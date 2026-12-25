@@ -229,7 +229,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // With ?fast=1 and WebGPU: what arrives in the walk waits for its shaders,
   // which are made beside it, see arrival.js. sampled: what has a sample.
   const sampled=new Map()
-  const gate=fast && patience ? gpuGate(scene,prepareMaterial,sampled,()=>invalidate()) : null
+  const gate=fast && patience ? gpuGate(scene,prepareMaterial,sampled,camera) : null
   if (gate) setGate(gate.open,gate.release)
   let scale,display,samples,aa='auto',pixels='auto',range=175,indoor=false,texels=2048,chosen=false
   // Only ever true with ?fast=1: the picture that nobody sees is being drawn, see compile().

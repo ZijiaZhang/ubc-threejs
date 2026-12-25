@@ -123,10 +123,11 @@ export function pace(kind) {
 // promise that ends when it is. Until then the mesh stays out, and what it
 // replaces stays in. Without ?fast=1, or with a renderer that has no gate, it
 // always returns nothing.
-// casts: whether the mesh will cast a shadow, if it does not say so yet.
+// about: {casts, lit}, whether the mesh will cast a shadow, if it does not say
+// so yet, and whether it is on the list for a light map.
 let ask=null, leave=null
 export function setGate(open,release) {
   ask=open
   leave=release
 }
-export const gate=(mesh,casts)=>ask && strolling ? ask(mesh,casts) : null
+export const gate=(mesh,about)=>ask && strolling ? ask(mesh,about) : null

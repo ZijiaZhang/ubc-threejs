@@ -374,7 +374,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       await work.turn()
       const mesh = meshFor(cell, data, material, options), told = tell
       if (tell) dress(cell, mesh)
-      const shaders = gate(mesh)
+      const shaders = gate(mesh, { lit: true })
       if (shaders) await work.hold(shaders)
       await work.join()
       if (gone()) return void mesh.geometry.dispose()
