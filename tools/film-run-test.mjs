@@ -668,4 +668,27 @@ await test('files fetched ahead of the camera: one after the other, kept packed,
   }
 })
 
+await test('every name the film and its hooks in the walk use is declared or imported where it is used',async()=>{
+  // Nothing here runs main.js, entry.js or props.js, and a build passes a name
+  // that nobody declared. So the files are read: all of the film's own and of
+  // those that take something from it, and in every other file the film's names.
+  const fs=await import('node:fs'), {freeNames}=await import('./free-names.mjs')
+  const dir=new URL('../src/',import.meta.url), own=/^(film(-[a-z]+)?|ahead)\.js$/
+  const files=fs.readdirSync(dir).filter(name=>name.endsWith('.js')), text=name=>fs.readFileSync(new URL(name,dir),'utf8')
+  const lent=new Set()
+  for (const name of files.filter(name=>own.test(name)))
+    for (const [,one,list] of text(name).matchAll(/^export (?:async )?(?:function\*?|const|let|class) (\w+)|^export \{([^}]*)\}/gm))
+      for (const word of one ? [one] : list.split(',')) lent.add(word.trim().split(/\s+as\s+/).pop())
+  assert.ok(lent.has('filmMode') && lent.has('mended') && lent.has('taken') && lent.has('fetchAhead'))
+  const wrong=[]
+  let read=0
+  for (const name of files) {
+    const source=text(name), close=own.test(name) || /from '\.\/(film(-[a-z]+)?|ahead)\.js'/.test(source)
+    if (close) read++
+    for (const word of freeNames(source)) if (close || lent.has(word)) wrong.push(name+': '+word)
+  }
+  assert.deepEqual(wrong,[])
+  assert.ok(read>=12,'the film\'s files and those of the walk that take from them: '+read)
+})
+
 console.log(passed+' checks passed')

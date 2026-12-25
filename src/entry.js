@@ -17,6 +17,7 @@ import { menuPhotos } from './menu-photos.js'
 import { menuPlaces, menuSwipe } from './menu-places.js'
 import { menuGraphics, suggestedGraphics } from './menu-graphics.js'
 import { fast, keepFast } from './fast.js'
+import { filmMode } from './film-mode.js'
 import './menu.css'
 
 const $=id=>document.getElementById(id)
