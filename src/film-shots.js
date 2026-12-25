@@ -55,17 +55,21 @@ const oaks={id:'mall',part:'picture',name:'Main Mall',caption:'Under 214 red oak
 //   apart, and is above the tallest of them (27.8 m) from s = 20 on.
 // - The flagpole (21 m, at s = −182, 1.8 m east of the middle) passes 6.8 m to
 //   the right, its flag on the far side.
-// - The last three keys are the line of the Rose Garden terrace, and the last
-//   picture is the one the research took there: 4 m up, looking down the axis
-//   at the sea.
+// - The last four keys are the line of the Rose Garden terrace. The terrace
+//   ends 9 m beyond the place of that name in a wall whose top is 1.4 m above
+//   the paving, with the roof of the parkade behind it (7 m deep). A camera
+//   that stops over the paving has that wall across its picture, on an upright
+//   phone across the lower third. So the camera stays 7 m up, goes on over the
+//   wall and comes to rest 30 m beyond the place, 12 m above the lawn below:
+//   nothing but the lawn, the roofs, the sea and the mountains is ahead of it.
 const terrace={x:P5[0],z:P5[1],y:82.57}
 const over=s=>{const t=Math.min(1,Math.max(0,(-150-s)/65));return t*t*(3-2*t)}     // share of the terrace level in the ground level at s
 const key=(s,off,h)=>[...M(s,off),h,over(s)]
-const garden=(d,h)=>[P5[0]+P5[2]*d,P5[1]+P5[3]*d,h,1]
+const garden=(d,h)=>[P5[0]+P5[2]*d,P5[1]+P5[3]*d,h,1]              // d metres down the garden's axis from the place of that name
 const keys=[
   key(131,4,2.4),key(120.2,4.6,3.36),key(108,3.2,5.2),key(94,1.2,8.6),key(78,0,14.5),key(58,0,22.5),key(34,-.5,29.5),key(5,-1.5,34),
   key(-30,-3,35),key(-70,-4.5,31),key(-110,-5.5,24.5),key(-150,-5.5,17.5),key(-182,-5,14.6),key(-206,-1.8,12.5),key(-226,2.6,8),
-  garden(-4,5.4),garden(4,4.4),garden(10,4),
+  garden(-4,7.6),garden(10,7.1),garden(22,7),garden(30,7),
 ]
 const last=pose(oaks,oaks.seconds,0,{still:true}), deg=180/Math.PI
 const flight={id:'flight',part:'travel',name:'Main Mall to the Rose Garden',caption:'One take · nothing on the way was loaded ahead',seconds:31,
@@ -95,7 +99,7 @@ settle(flight)
 // the way made good in 31 s is the length of the path, and comes to 33 m/s.
 {
   const first=speedAt(oaks,oaks.seconds), length=railLength(flight)
-  const paces=cruise=>[[0,first],[4,6],[9.5,cruise],[13.5,cruise],[18,9.5],[flight.arrive,4.25],[25,3.3],[31,0]]
+  const paces=cruise=>[[0,first],[4,6],[9.5,cruise],[13.5,cruise],[18,9.5],[flight.arrive,4.25],[26.5,4.25],[31,0]]
   const made=cruise=>{
     const list=paces(cruise)
     return list.slice(1).reduce((sum,[t,v],i)=>sum+(t-list[i][0])*(v+list[i][1])/2,0)
