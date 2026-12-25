@@ -29,6 +29,7 @@ import { trackMemory } from './gl-budget.js';
 import { configureASTC } from './astc-textures.js';
 import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
+import { fast } from './fast.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -463,7 +464,8 @@ async function setup(options,openMenu) {
       if (exterior || street || terrain) {
         light.bind();
         // Ground and grass receive shadows. Only new casters change the map.
-        if (exterior || street || rootsChanged) light.invalidate();
+        // With ?fast=1 a street tile counts only if the map holds some of it.
+        if (exterior || (fast ? street && props.shaded() : street) || rootsChanged) light.invalidate();
         if (!probeDue) probeDue=now+1200;
       }
     }

@@ -9,6 +9,7 @@ import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
 import { levels } from './lod.js';
+import { fast } from './fast.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
 import { tagEntrances, entranceLight } from './entrances.js';
@@ -375,7 +376,17 @@ function mobilePropViews(sun) {
       if (group===groups[groups.length-1]) geometry.groups=main;
     };
   }
-  return {fit,attach};
+  // Whether the sun's map, as it was last drawn, holds any part of this tile:
+  // the very test of the two shadow passes, asked outside of them.
+  function casting(mesh) {
+    if (!sun?.castShadow || !mesh.castShadow) return false;
+    const {shadow}=sun, g=mesh.geometry, kept=g.groups;
+    try {
+      return mesh.intersectsFrustum(shadow.getFrustum(0)) ||
+        (shadow.getCamera(1).layers.mask!==0 && mesh.intersectsFrustum(shadow.getFrustum(1)));
+    } finally {g.groups=kept;}
+  }
+  return {fit,attach,casting};
 }
 
 function configure(tile,high) {
@@ -643,6 +654,10 @@ export async function createProps(scene,renderer,reflection,attach) {
   }
 
   let generation=0, quality, updating=false, dirty=false;
+  // With ?fast=1: did a tile that came or went since the last scan change the
+  // sun's map? Computers have no test for it and answer yes, as before.
+  let cast=false, shaded=false;
+  const casting=tile=>!views || views.casting(tile.mesh);
   const targets=[], queue=[];
   function unload(tile) {
     nearby.delete(tile);
@@ -741,6 +756,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       running++;
       load(tile,tile.priority).then(added=>{
         if (added) dirty=true;
+        if (fast && added && tile.mesh && casting(tile)) cast=true;
       },error=>{
         if (!tile.retryAt) console.warn('Could not load the prop tile. Retrying later.',tile.url,error);
         tile.retryAt=performance.now()+15000;
@@ -756,6 +772,8 @@ export async function createProps(scene,renderer,reflection,attach) {
   function stream(camera,high,turning) {
     let changed=dirty;
     dirty=false;
+    shaded=cast;
+    cast=false;
     if (updating || quality!==high) return changed;
     const {x,z}=camera.position;
     const sun=scene.children.find(o=>o.isSunLight && o.castShadow)?.position;
@@ -800,7 +818,11 @@ export async function createProps(scene,renderer,reflection,attach) {
       }
       if (mobile && tile.mesh) {
         if (wanted) tile.lastSeen=now;
-        else if (now-tile.lastSeen>600) {unload(tile); changed=true;}
+        else if (now-tile.lastSeen>600) {
+          if (fast && casting(tile)) shaded=true;
+          unload(tile);
+          changed=true;
+        }
         else if (tier>0) remaining-=tile.cost;
         continue;
       }
@@ -816,7 +838,11 @@ export async function createProps(scene,renderer,reflection,attach) {
       fittings.sort((a,b)=>a.score-b.score);
       for (const tile of fittings) {
         if (remaining<tile.cost) {
-          if (tile.mesh) {unload(tile); changed=true;}
+          if (tile.mesh) {
+            if (fast && casting(tile)) shaded=true;
+            unload(tile);
+            changed=true;
+          }
           continue;
         }
         remaining-=tile.cost;
@@ -828,5 +854,5 @@ export async function createProps(scene,renderer,reflection,attach) {
     pump();
     return changed;
   }
-  return {update, stream, reflect, ...collisions(nearby)};
+  return {update, stream, reflect, shaded:()=>shaded, ...collisions(nearby)};
 }
