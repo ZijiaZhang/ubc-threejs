@@ -19,6 +19,17 @@ export const panoramaShader = /* glsl */ `
   }
 `
 
+// For the demo film only (main.js hands both on); a walk calls neither.
+// holdPanorama({x,z}) chooses the map as for a visitor at that point for as
+// long as it is held, so a camera move of a few metres cannot change maps in
+// the middle of a shot. holdPanorama(null) gives the choice back to the camera.
+// panoramaState() says whether the chosen map is on the glass in full.
+let held=null, report=null
+export function holdPanorama(point) {
+  held=point ? {x:point.x,z:point.z} : null
+}
+export const panoramaState=()=>report?.() ?? null
+
 // Select on position only. A turn or new geometry arriving at the same
 // location must not invalidate the map or start a new scene capture.
 export function panoramaBank(camera) {
@@ -26,6 +37,7 @@ export function panoramaBank(camera) {
   const uniforms={reflectionMap,hasReflection,basinWeight}
   let current=-1, wanted=-1, queued, loading=false, generation=0
   let last=0, fade=0, retry=0
+  report=()=>({wanted,current,fade,loading:loading || !!queued,failed:retry>performance.now()})
   function reset() {
     generation++
     current=wanted=-1
@@ -54,16 +66,20 @@ export function panoramaBank(camera) {
   function updateMaps(key,places) {
     const {x,z}=camera.position, now=performance.now()
     const pool=Math.hypot(x-29.683,z+45.451)
+    // Chosen from the camera, or from the point the film holds.
+    const sx=held ? held.x : x, sz=held ? held.z : z
     let nearest=-1, distance=240
     if (features.glass) for (let i=0;i<places.length;i++) {
-      const p=places[i], d=Math.hypot(x-p.x,z-p.z)
+      const p=places[i], d=Math.hypot(sx-p.x,sz-p.z)
       if (d-(i===wanted?10:0)<distance) {
         nearest=i
         distance=d-(i===wanted?10:0)
       }
     }
     // Stay on the exact pool probe throughout the visible water footprint.
-    if (features.water && pool<78) nearest=1
+    if (features.water && (held ? Math.hypot(sx-29.683,sz+45.451) : pool)<78) nearest=1
+    // The strength of a held map still follows the camera.
+    if (held && nearest>=0) distance=Math.hypot(x-places[nearest].x,z-places[nearest].z)
     if (nearest!==wanted) {
       wanted=nearest
       queued=null
