@@ -46,7 +46,8 @@ export function pipelineSamples(scene,twin) {
     }
     // A street tile changes to the other material of its pair as the walker
     // comes near or leaves. Both are made here, with and without a light map.
-    if (twin && mesh.geometry.attributes.siteRange) {
+    // Only the tiles that props.js has measured can change.
+    if (twin && mesh.userData.solidSite!==undefined) {
       for (const m of [mesh.material].flat()) {
         const other=twin(m)
         if (!other) continue
