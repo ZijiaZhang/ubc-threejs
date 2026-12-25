@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {existsSync} from 'node:fs'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
+import {openGraphics,closeGraphics} from './menu-controls.mjs'
 
 const presets={
   low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75', pixels:'auto',shadow:'auto',reach:'auto'},
@@ -127,10 +128,13 @@ try{
   if(version)url.searchParams.set('v',version)
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   assert.equal(await page.inputValue('#renderer'),'webgpu')
+  // The presets and all they set are in the graphics sheet.
+  await openGraphics(page)
   assert.equal(await page.locator('#launch [data-preset]:visible').count(),3)
   assert.equal(await page.isChecked('#start-debug'),false)
   await menu('webgl2')
   await menu('webgpu')
+  await closeGraphics(page)
   await tap('start-walk')
   await scene('high')
   await page.selectOption('#resolution','100')

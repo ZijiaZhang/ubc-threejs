@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
 import {chromium,webkit} from 'playwright-core'
 import {preview} from 'vite'
+import {openGraphics,closeGraphics} from './menu-controls.mjs'
 
 const apple=process.env.ENGINE==='webkit'
 const phone=apple||process.env.PHONE==='1'
@@ -34,7 +35,9 @@ try {
   await page.addInitScript(()=>document.addEventListener('webglcontextlost',()=>{window.lost=true},true))
   const click=selector=>phone?page.tap(selector):page.click(selector)
   const button=mode=>'#menu [data-reflection="'+mode+'"]'
+  // The choice is in the graphics sheet of the start menu.
   async function selected(mode) {
+    await openGraphics(page)
     for (const choice of ['live','baked']) {
       await page.locator(button(choice)).waitFor()
       assert.equal(await page.getAttribute(button(choice),'aria-pressed'),String(choice===mode))
@@ -103,6 +106,8 @@ try {
   for(const key of ['glass','water']) await click('label[for="feature-'+key+'"]')
   await click('#apply-details')
   await layout(first)
+  // On a phone the sheet lies over Start walk.
+  await closeGraphics(page)
   await click('#start-walk')
   await check(first)
   assert.equal(loads,1)
@@ -115,6 +120,7 @@ try {
   await click(button(second))
   await selected(second)
   await layout(second)
+  await closeGraphics(page)
   await Promise.all([page.waitForEvent('domcontentloaded'),click('#start-walk')])
   await check(second)
   assert.equal(loads,2)

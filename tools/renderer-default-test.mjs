@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
+import { openGraphics, closeGraphics } from './menu-controls.mjs'
 
 const server=process.env.URL ? null : await preview({preview:{host:'127.0.0.1',port:0}})
 const home=new URL(process.env.URL||server.resolvedUrls.local[0])
@@ -26,6 +27,8 @@ try {
     await page.waitForFunction(()=>document.querySelector('#spawn').options.length>0)
     assert.equal(await page.inputValue('#renderer'),mode==='missing'?'original':'webgpu')
     assert.equal(await page.isChecked('#start-debug'),false)
+    // Details, renderer and debug are in the graphics sheet of the start menu.
+    await openGraphics(page)
     await page.click('#advanced')
     assert(await page.isVisible('#feature-exposure'))
     if (mode==='missing') {
@@ -37,6 +40,7 @@ try {
       continue
     }
     await page.click('#apply-details')
+    await closeGraphics(page)
     await page.click('#start-walk')
     await page.waitForURL(u=>u.searchParams.get('renderer')==='original',{timeout:30000})
     await page.waitForFunction(()=>window.campus&&!campus.state.busy&&document.querySelector('#loading').hidden,null,{timeout:120000})
@@ -67,6 +71,7 @@ try {
   const open=async query=>{
     await page.goto(new URL(query,home).href,{waitUntil:'domcontentloaded'})
     await page.waitForFunction(()=>document.querySelector('#spawn').options.length>0)
+    await openGraphics(page)
   }
   const details=async change=>{
     await page.click('#advanced')
@@ -94,6 +99,8 @@ try {
   assert.equal(await page.textContent('#detail-count'),'1')
   // Starting saves both, whichever renderer runs.
   const started=page.waitForRequest(r=>r.isNavigationRequest() && r.url().includes('restart=1'))
+  // On a phone the sheet lies over Start walk.
+  await closeGraphics(page)
   await page.click('#start-walk')
   const query=new URL((await started).url()).searchParams
   assert.deepEqual([query.get('off'),query.get('on')],['exposure','exposure'])

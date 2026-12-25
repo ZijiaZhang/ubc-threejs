@@ -8,6 +8,7 @@ import {mkdir} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
 import {lightingViews} from '../src/lighting-views.js'
+import {openGraphics,closeGraphics} from './menu-controls.mjs'
 
 const modes=process.env.RENDERER?[process.env.RENDERER]:['webgpu','original']
 const chrome='AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0'
@@ -41,6 +42,14 @@ const sizes=page=>page.locator('#start-shadow-size option').allTextContents()
 const offers=page=>page.evaluate(()=>[...document.querySelectorAll('#launch select:not(#spawn),#launch .row .pills')].map(o=>
   [...o.children].filter(c=>getComputedStyle(c).display!=='none').map(c=>c.textContent.trim().replace(/^Auto .*/,'Auto')).join(', ')))
 const mark=page=>page.evaluate(()=>localStorage.getItem('ubc-walk.demanding.v1'))
+// The hint of the start menu: the line that opens the graphics turns amber,
+// and the sentence waits in the sheet.
+const hinted=async page=>{
+  const [line,sentence]=await page.evaluate(()=>[document.querySelector('#open-graphics').classList.contains('heavy'),
+    !document.querySelector('#launch .demanding').hidden])
+  assert.equal(line,sentence,'The line and the sentence of the hint differ')
+  return line
+}
 try {
   // Who is a phone? Its automatic shadows are smaller. The choices are the same.
   let choices
@@ -61,7 +70,7 @@ try {
     choices??=await offers(page)
     assert(choices.length>9 && choices.some(o=>/^Auto, Off, FXAA, SMAA, TAA, TAA/.test(o)),choices.join('\n'))
     assert.deepEqual(await offers(page),choices,name)
-    assert.equal(await page.locator('.demanding:visible').count(),0,name)
+    assert(!await hinted(page),name)
     await page.context().close()
   }
   for (const renderer of modes) {
@@ -120,6 +129,7 @@ try {
     await open(page,{renderer,menu:1})
     assert.equal(await page.inputValue('#start-shadow-size'),'512')
     assert.equal(await page.inputValue('#start-resolution'),'33')
+    await openGraphics(page)
     if (rich) for (const [preset,scale] of [['low','75'],['medium','100'],['high','125']]) {
       await page.tap('#launch [data-preset="'+preset+'"]')
       assert.equal(await page.inputValue('#start-resolution'),scale)
@@ -128,7 +138,8 @@ try {
       assert.equal((await sizes(page))[0],'Auto · '+(preset==='high'?1536:768)+' px')
     }
     if (rich) await page.tap('#launch [data-preset="low"]')
-    assert(await page.locator('.demanding:visible').count()===0)
+    assert(!await hinted(page))
+    assert.equal(await page.locator('.demanding:visible').count(),0)
 
     // The settings of a computer
     const most={aa:'taa-smaa',scale:'100',pixels:'4',shadow:'4096',reach:'far',textures:'full',reflection:'live',quality:'high',range:'long'}
@@ -168,8 +179,11 @@ try {
     assert.equal(await mark(page),'1')
     await page.tap('#home')
     assert.equal(await mark(page),null)
-    assert(await page.locator('#launch .demanding').isVisible())
+    assert(await hinted(page))
     assert(await page.locator('#closed-note').isHidden())
+    await openGraphics(page)
+    assert(await page.locator('#launch .demanding').isVisible())
+    await closeGraphics(page)
     await page.tap('#resume')
     assert.equal(await mark(page),'1')
     // Modest choices take the hint and the mark away. Full textures stay.
@@ -210,11 +224,11 @@ try {
     await next.locator('#closed-note').waitFor()
     assert(await next.evaluate(()=>!window.campus))
     assert.equal(await mark(next),null)
-    assert(await next.locator('#launch .demanding').isVisible())
+    assert(await hinted(next))
     await next.screenshot({path:out+'/'+renderer+'-closed.jpg',quality:92})
     await next.tap('#use-suggested')
     assert(await next.locator('#closed-note').isHidden())
-    assert(await next.locator('#launch .demanding').isHidden())
+    assert(!await hinted(next))
     for (const id of ['antialias','resolution','pixels','shadow-size']) assert.equal(await next.inputValue('#start-'+id),'auto',id)
     assert.equal(await next.getAttribute('#launch [data-textures="auto"]','aria-pressed'),'true')
     assert.equal(await next.getAttribute('#launch [data-reflection="baked"]','aria-pressed'),'true')
@@ -223,7 +237,7 @@ try {
     await next.reload({waitUntil:'domcontentloaded'})
     if (await next.locator('#menu').isVisible()) {
       assert(await next.locator('#closed-note').isHidden())
-      assert(await next.locator('#launch .demanding').isHidden())
+      assert(!await hinted(next))
     }
     assert.deepEqual(await next.evaluate(()=>{
       const {aa,scale,pixels,shadow,reach,textures}=JSON.parse(localStorage.getItem('ubc-walk.display.v1'))

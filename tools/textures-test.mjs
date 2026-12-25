@@ -10,6 +10,7 @@ import {preview} from 'vite'
 import {lightingViews} from '../src/lighting-views.js'
 import {mobileMaps,mobileParts} from '../src/mobile-maps.js'
 import {scanParts} from '../src/scan-parts.js'
+import {openGraphics,closeGraphics} from './menu-controls.mjs'
 
 const modes=process.env.RENDERER?[process.env.RENDERER]:['webgpu','original'], before=process.env.BEFORE
 const serve=outDir=>preview({configFile:false,build:{outDir},preview:{host:'127.0.0.1',port:0}})
@@ -107,8 +108,11 @@ async function choose(renderer,device,other) {
   await page.goto(base+'?'+new URLSearchParams({renderer,menu:1,inspect:1}),{waitUntil:'domcontentloaded'})
   for (const [button,size] of [[other,other],['auto',own]]) {
     if (button==='auto') await page.evaluate(()=>document.querySelector('#home').click())
+    // The row is in the graphics sheet, which lies over Start walk on a phone.
+    await openGraphics(page)
     await page.click('#launch [data-textures="'+button+'"]')
     assert.equal(await page.textContent('#start-walk span'),'Reload & walk')
+    await closeGraphics(page)
     await Promise.all([page.waitForEvent('domcontentloaded'),page.click('#start-walk')])
     await page.waitForFunction(()=>window.campus&&!campus.state.busy&&document.querySelector('#loading').hidden
       ||document.querySelector('#retry')?.hidden===false,null,{timeout:120000})

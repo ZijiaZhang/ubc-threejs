@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { chromium, webkit } from 'playwright-core'
 import { preview } from 'vite'
+import { openGraphics, closeGraphics } from './menu-controls.mjs'
 
 function trackGL(){
   const gl=WebGL2RenderingContext.prototype
@@ -187,9 +188,12 @@ try{
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   if(process.env.MENU) {
     await page.selectOption('#spawn','1')
+    // The quality is in the graphics sheet, which lies over Start walk.
+    await openGraphics(page)
     await page.tap('[data-quality="high"]')
     await page.waitForFunction(()=>document.querySelector('#vista img:last-child')?.src.endsWith('/menu/sun-1.webp'))
     assert.deepEqual(await page.locator('#start-antialias option').evaluateAll(list=>list.map(o=>o.value)),['auto','off','fxaa','smaa','taa','taa-smaa'])
+    await closeGraphics(page)
     await page.tap('#start-walk')
   }
   await ready()

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
 import {chromium,webkit} from 'playwright-core'
 import {preview} from 'vite'
+import {openGraphics,closeGraphics} from './menu-controls.mjs'
 
 const apple=process.env.ENGINE==='webkit'
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})
@@ -30,7 +31,9 @@ try {
   }
   const choices=()=>page.locator('#detail-settings input[type=checkbox]').evaluateAll(list=>
     Object.fromEntries(list.filter(input=>!input.closest('[hidden]')).map(input=>[input.id.slice(8),input.checked])))
+  // The settings of the start menu are in its graphics sheet.
   async function openSettings(){
+    await openGraphics(page)
     await click('#advanced')
     await page.locator('#detail-settings[open]').waitFor()
     assert(await page.locator('#detail-settings').evaluate(d=>d.scrollWidth<=d.clientWidth))
@@ -42,6 +45,7 @@ try {
     await openSettings()
   }
   async function lastSample(){
+    await openGraphics(page)
     await page.locator('#last-debug').waitFor({state:'visible'})
     assert.match(await page.textContent('#last-debug pre'),/WebGL.*MiB/s)
     assert(await page.isChecked('#start-debug'))
@@ -94,6 +98,7 @@ try {
   }
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
   await page.selectOption('#spawn','1')
+  await openGraphics(page)
   await click('[data-quality="high"]')
   assert(await page.locator('#last-debug').isHidden())
   assert(!await page.isChecked('#start-debug'))
@@ -114,6 +119,8 @@ try {
   assert(Object.values(off).every(v=>!v))
   await click('#apply-details')
   assert(!requests.some(p=>p.endsWith('.bin')||p.includes('/assets/main-')))
+  // On an upright screen the sheet lies over Start walk.
+  await closeGraphics(page)
   await click('#start-walk')
   await check(off)
   await checkHud()
@@ -132,6 +139,7 @@ try {
   await click('#reset-details')
   assert.deepEqual(await choices(),defaults)
   await click('#apply-details')
+  await closeGraphics(page)
   await click('#resume')
   await check(off)
 
@@ -145,6 +153,7 @@ try {
   }
   assert.deepEqual(await choices(),shadows)
   await click('#apply-details')
+  await closeGraphics(page)
   await Promise.all([page.waitForEvent('domcontentloaded'),click('#start-walk')])
   await check(shadows)
   await checkHud()

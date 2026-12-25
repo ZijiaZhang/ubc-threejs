@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import {existsSync} from 'node:fs'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
+import {openGraphics,closeGraphics} from './menu-controls.mjs'
 
 const modes=process.env.RENDERER?[process.env.RENDERER]:['webgpu','webgl2']
 const names={webgpu:'WebGPU',webgl2:'WebGL 2'}
@@ -127,6 +128,13 @@ function sameView(before,after){
 }
 
 async function menu(mode,initial){
+  // Place and time are on the menu itself, the rest in its graphics sheet. On
+  // an upright screen the sheet lies over the menu.
+  if(initial){
+    await select('spawn',String(wanted.place))
+    await page.tap('[data-light="'+wanted.light+'"]')
+  }
+  await openGraphics(page)
   if(initial){
     assert.equal(await page.inputValue('#renderer'),'original')
     assert.equal(await page.locator('#launch [data-lod]:visible').count(),0)
@@ -136,8 +144,7 @@ async function menu(mode,initial){
     await select('renderer',mode)
     assert(await page.isHidden('[data-quality="high"]'))
     await checkTier('launch','low')
-    await select('spawn',String(wanted.place))
-    for(const key of ['light','distance','reflection']){
+    for(const key of ['distance','reflection']){
       const value=key==='distance'?wanted.range:wanted[key]
       await page.tap('[data-'+key+'="'+value+'"]')
     }
@@ -182,6 +189,7 @@ async function menu(mode,initial){
     assert.equal(await input.isChecked(),on,key)
   }
   await tap(initial?'apply-details':'cancel-details')
+  await closeGraphics(page)
   await tap(initial?'start-walk':'resume')
   await ready()
 }
@@ -290,6 +298,7 @@ try{
   // A clean menu URL must restore the last live adjustment from preferences.
   url.searchParams.set('renderer',modes.at(-1))
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
+  await openGraphics(page)
   await distances('start-lod')
   await checkTier('launch',wanted.lod)
   assert.deepEqual(errors,[])
@@ -297,6 +306,7 @@ try{
   await page.close()
   page=await browser.newPage({viewport:{width:1280,height:800}})
   await page.goto(url.href,{waitUntil:'domcontentloaded'})
+  await openGraphics(page)
   await checkTier('launch','high')
   await page.click('[data-distance="long"]')
   await page.click('#launch [data-lod="ultra"]')
