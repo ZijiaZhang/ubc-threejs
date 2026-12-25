@@ -79,7 +79,7 @@ export function panoramaBank(camera) {
     // Stay on the exact pool probe throughout the visible water footprint.
     if (features.water && (held ? Math.hypot(sx-29.683,sz+45.451) : pool)<78) nearest=1
     // The strength of a held map still follows the camera.
-    if (held && nearest>=0) distance=Math.hypot(x-places[nearest].x,z-places[nearest].z)
+    if (held && places[nearest]) distance=Math.hypot(x-places[nearest].x,z-places[nearest].z)
     if (nearest!==wanted) {
       wanted=nearest
       queued=null
