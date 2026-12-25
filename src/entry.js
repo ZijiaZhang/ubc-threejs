@@ -204,6 +204,8 @@ function retryRenderer(options,backend) {
   if (query.has('menu')) for (const key of ['menu','view','yaw','pitch','pose']) query.delete(key)
   const features=adaptFeatures(options.features,engine,backend)
   for (const [key,value] of startParams({...options,features},backend)) query.set(key,value)
+  // A film that was asked for is still wanted with the other renderer.
+  if (filming) query.set('demo','1')
   location.replace('?'+query)
 }
 // A backend switch and a WebGPU fallback must replay the same selection,
