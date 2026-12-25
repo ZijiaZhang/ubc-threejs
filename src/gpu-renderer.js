@@ -216,6 +216,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
   const patience=native ? patientPipelines(renderer.backend,scene,camera,()=>invalidate()) : null
   const post=gpuPost(renderer,scene,camera,sun,{trial:patience?.trial,changed(){configurePost();invalidate()}})
   let scale,display,samples,aa='auto',pixels='auto',range=175,indoor=false,texels=2048,chosen=false
+  // Only ever true with ?fast=1: the picture that nobody sees is being drawn, see compile().
+  let rehearsal=false
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
@@ -359,7 +361,14 @@ export async function comparisonView(canvas,scene,camera,lost) {
       // is drawn again.
       if (fast && patience) {
         // If it fails, the first picture makes them as it always did.
-        try {await patience.rehearse(()=>this.draw(reflect,key))} catch (error) {console.warn('?fast=1: the picture before the first one',error)}
+        // No face of the live cube is captured in it: its gaps would stay in the
+        // reflections until the next round of six. Without shadows nothing else
+        // would have put the capture off.
+        const picture=()=>{
+          rehearsal=true
+          try {this.draw(reflect,key)} finally {rehearsal=false}
+        }
+        try {await patience.rehearse(picture)} catch (error) {console.warn('?fast=1: the picture before the first one',error)}
         invalidate(true)
       }
     },
@@ -382,7 +391,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       }
       // Fit the depth atlas to the walker, never to a cube face or mirror.
       shadow.needsUpdate=false
-      reflection.draw(key,display.shadowUpdated)
+      reflection.draw(key,rehearsal || display.shadowUpdated)
       // With ?fast=1: no face of the cube is captured while its pipelines are
       // being made beside the walk. The film waits for that too, see film-ready.js.
       if (fast) display.reflectionsPending=reflection.preparing()
