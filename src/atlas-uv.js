@@ -5,6 +5,7 @@ import { paverEdges } from './paver-edges.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { engine, gpuMode } from './gpu-mode.js'
+import { notes } from './frame-notes.js'
 
 // A registration belongs to one lifetime of a full-detail stream. A late
 // response must never patch the next copy of a tile after a teleport.
@@ -78,6 +79,7 @@ export async function ensureUV(id,mesh) {
     if (live.get(id) === r) {
       console.warn('Will retry lightmap UVs', id, error)
       r.retry = performance.now() + 15000
+      notes.again++
     }
     return false
   }).finally(() => { r.pending = null })

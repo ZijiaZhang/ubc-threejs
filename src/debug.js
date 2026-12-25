@@ -22,7 +22,12 @@ export function monitor(renderer,readMemory,state,camera,display) {
   // The comparison renderer owns its context. Reuse the CPU timers without
   // probing WebGL fences, even when Three falls back to its WebGL 2 backend.
   const comparison=!!renderer.backend
-  const timing=frameTiming(comparison ? {} : renderer.getContext(),gpuTime(renderer))
+  // For the lines about the slowest pictures: what three.js counts on the card,
+  // and with WebGPU the moment the card is done with what a picture sent.
+  const timing=frameTiming(comparison ? {} : renderer.getContext(),gpuTime(renderer),{
+    memory:()=>renderer.info.memory,
+    done:()=>renderer.backend?.device?.queue?.onSubmittedWorkDone?.(),
+  })
   document.addEventListener('visibilitychange',timing.reset)
   const {history}=timing
   // The text can be written in the middle of a frame. The curve is drawn only with
@@ -91,6 +96,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       if (passes) lines.push(passes)
       if (timing.lines.length) lines.push(timing.lines[0],timing.lines[1])
       if (timing.slow) lines.push(timing.slow)
+      lines.push(...timing.slowest)
       if (timing.lines[4]) lines.push(timing.lines[4])
       const extra=['fog','bloom','ao','exposure'].filter(name=>effects?.[name])
         .map(name=>name==='fog'?volume?'Volumetric · 24 steps':'Screen-space shafts':label(name)).join(', ')
@@ -105,6 +111,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       frame,
       history.line,
       ...timing.lines,
+      ...timing.slowest,
       ...(passes ? [passes] : []),
       ...(value ? [
         'WebGL estimate '+mib(value.total)+' MiB · Peak '+mib(value.peak),
@@ -121,6 +128,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
   }
   function sync() {
     timing.reset()
+    timing.fresh()
     history.reset()
     stats.hidden=!state.debug
     button.textContent=state.debug?'On':'Off'
@@ -137,6 +145,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
   function loading(stage) {
     timing.reset()
     // Average and curve belong to one stay: they begin again after each loading screen.
+    timing.fresh()
     history.reset(2000)
     clearInterval(timer)
     if (!state.debug) return

@@ -1,6 +1,7 @@
 import {mobile} from './device.js'
 import {fast} from './fast.js'
 import {atlasStep} from './capture-budget.js'
+import {note} from './frame-notes.js'
 import {atlasCells,atlasVersion} from './ios-atlas-cells.js'
 import landingRows from './sedgewick-atlas.json' with {type:'json'}
 
@@ -306,8 +307,10 @@ async function pixels(parts) {
       canvas.width=canvas.height=side
       context=canvas.getContext('2d',{willReadFrequently:true,alpha:false})
     }
+    const since=performance.now()
     context.drawImage(image,0,0)
     const {data}=context.getImageData(0,0,side,side)
+    note('light',since)
     return new Uint8Array(data.buffer,data.byteOffset,data.byteLength)
   } finally {
     if (url) {

@@ -7,6 +7,7 @@ import { mobile } from './device.js'
 import { features } from './features.js'
 import { engine } from './gpu-mode.js'
 import { lightUpload } from './light-upload.js'
+import { notes } from './frame-notes.js'
 
 // A page takes 1.6 MiB. Both WebGL renderers on iOS keep the small budget that
 // fits beside their reflections and shadow maps.
@@ -290,6 +291,7 @@ export function atlasLight(renderer) {
     }).catch(error=>{
       if (pending.get(page)!==task) return
       retry.set(page,performance.now()+15000)
+      notes.again++
       failed.add(page)
       nextPlan=0
       console.warn('Using fallback lighting',page,error)

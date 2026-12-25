@@ -4,6 +4,7 @@ import { mobile } from './device.js';
 import { features } from './features.js';
 import { fast } from './fast.js';
 import { lightUpload } from './light-upload.js';
+import { note,notes } from './frame-notes.js';
 import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
   GROUND_COLS,GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES,BAND_PAGES,
   allocate,layersFor,install,decode,wallCache } from './field-pages.js';
@@ -166,8 +167,10 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
         if (retired || (pool && e!==base && !e.wanted)) return;
         // Walls retain their own compact source, so only transient pages
         // may decode into the shared upload workspace.
+        const since=performance.now();
         if (walls && e.rects) walls.add(e,decode(buffer));
         else install(data,e,decode(buffer,scratch),dirty,pool?.slot);
+        note('light',since);
         if (!copy) tex.needsUpdate=true;
         e.loaded=true;
         redraw=true;
@@ -238,6 +241,7 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
         active++;
         request(target,1).catch(error=>{
           target.retry=performance.now()+15000;
+          notes.again++;
           console.warn('Continuing to use the base lighting for this area',error);
         }).finally(()=>active--);
       }

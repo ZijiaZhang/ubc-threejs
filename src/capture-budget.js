@@ -1,5 +1,6 @@
 import { mobile } from './device.js'
 import { engine } from './gpu-mode.js'
+import { note } from './frame-notes.js'
 
 // The iOS tick calls advanceAtlas once per frame. Pace atlas work separately.
 // On WebGL, decode and UV writes wait for a steady view. Network transfers
@@ -21,7 +22,10 @@ export function onAtlasStep(callback) {
 }
 
 export function atlasStep(label,run) {
-  if (!mobile) return run()
+  if (!mobile) {
+    const since=performance.now()
+    try {return run()} finally {note('light',since)}
+  }
   return new Promise((resolve,reject)=>waiting.push({label,run,resolve,reject}))
 }
 export function reserveAtlas(label) {
@@ -38,7 +42,13 @@ export function advanceAtlas(turning) {
   reserveAtlas(label)
   busy=true
   async function execute() {
-    try {resolve(await run())}
+    // For the debug overlay: the part of the step that runs at once.
+    const since=performance.now()
+    try {
+      const result=run()
+      note('light',since)
+      resolve(await result)
+    }
     catch (error) {reject(error)}
     finally {
       busy=false

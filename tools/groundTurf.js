@@ -5,6 +5,7 @@ import { mobile } from '../src/device.js'
 import { gpuMode } from '../src/gpu-mode.js'
 import { levels } from '../src/lod.js'
 import { dryGrass } from '../src/shore-reliefs.js'
+import { note } from '../src/frame-notes.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -315,13 +316,14 @@ export async function createTurf(scene) {
     // the outer reserve needs replenishing, spread over short idle slices.
     queue.sort((a, b) => b.d - a.d)
     function grow() {
-      const deadline = performance.now() + 1.5
+      const since = performance.now(), deadline = since + 1.5
       while (queue.length) {
         const { i, j, key, d, patch } = queue.pop()
         cells.set(key, plant(i, j, patch, sample, growth))
         if ((sliced || d > 0) && performance.now() > deadline) break
       }
       if (queue.length) pending = setTimeout(grow, 0)
+      note('lawn', since)
     }
     grow()
   }
