@@ -325,7 +325,10 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       // assets.js promotes a queued prefetch when it becomes a footstep.
       if (priority < cell.priority) {
         cell.priority = priority
-        unpack(path, priority).catch(() => {})
+        // With ?fast=1 the file may be here already while the cell waits for
+        // its turn in arrive(): asked for again it would be fetched and
+        // unpacked a second time for nothing.
+        if (!cell.arrived) unpack(path, priority).catch(() => {})
       }
       return cell.request
     }
@@ -365,6 +368,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     if (gone()) return // Completed after a jump.
     const work = pace('ground')
     try {
+      cell.arrived = true
       await work.turn()
       const data = decodeTerrain(bytes)
       if (mobile) bytes.transfer?.(0)
@@ -388,7 +392,10 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       cell.sector.loaded++
       if (distance(cell, eye.x, eye.z) <= (high ? 144 : 100)) changedLawn = true
       dirty = true
-    } finally { work.end() }
+    } finally {
+      work.end()
+      cell.arrived = false
+    }
   }
 
   function release(cell) {
