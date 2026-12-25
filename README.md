@@ -4,9 +4,11 @@
 
 ![Main Mall 橡树与光影](public/compare/after22.jpg)
 
-用 Three.js 和 WebGL 2 在第一人称视角下探索 UBC 温哥华校区。可在地图上选择 17 个推荐起点，沿 Main Mall 穿过 214 棵红橡树，在日间、傍晚和夜晚之间切换，听脚步声和周围的环境声。这是独立制作的非官方项目。
+用 Three.js 和 WebGL 2 在第一人称视角下探索 UBC 温哥华校区。可在地图上选择 21 个推荐起点，沿 Main Mall 穿过 214 棵红橡树，在日间、傍晚和夜晚之间切换，听脚步声和周围的环境声。这是独立制作的非官方项目。
 
-主菜单只读取当前起点和时段的预览。选好地点、时段与画面参数，点击「开始漫步」后才会下载 Three.js 和场景数据。进入时优先加载出生点附近的路面、树木、街具和光照。远处细节会在画面出现后继续加载。建议使用宽带和开启硬件加速的桌面浏览器。性能有限时可选择[流畅画质](https://zijiazhang.github.io/ubc-threejs/?quality=low)。
+主菜单用所选起点的实景照片铺满屏幕，下方依次是起点名称、一排 21 个起点的小图、日间 / 傍晚 / 夜晚（Day / Sunset / Night）和「开始漫步」（Start walk）。小图可以点、左右滑或用滚轮翻，名称旁的箭头和键盘左右键换到相邻的起点，手机上在照片上左右滑也可以。「All 21」把小图展开成带名称的列表，选中一个后收起。画面设置收在右上角的「Graphics」一行里，见[画面设置](#画面设置)。在量过的六种屏幕上（1440 × 900 和 1920 × 1080 的窗口，竖放的 412 × 892 和 360 × 640，横放的 892 × 412，820 × 1180 的平板），「开始漫步」不用滚动就在屏幕内。
+
+打开主菜单时先读取所选起点和时段的照片，照片到了才读取那一排小图（每张约 6 KB）和左右相邻两个起点的照片，这样换到旁边的起点不用等。浏览器开启了省流量时不预读相邻的照片。选好地点、时段与画面参数，点击「开始漫步」后才会下载 Three.js 和场景数据。进入时优先加载出生点附近的路面、树木、街具和光照。远处细节会在画面出现后继续加载。建议使用宽带和开启硬件加速的桌面浏览器。性能有限时可选择[流畅画质](https://zijiazhang.github.io/ubc-threejs/?quality=low)。
 
 主菜单和地图不再列出 Acadia Commonsblock、Thunderbird Stadium、UBC Botanical Garden、Wesbrook Village 和 UBC Farm 的快捷起点。仍可步行前往、在地图上选点或使用原来的地点链接。这些区域与校园其他区域使用相同的全校烘焙网格。
 
@@ -14,7 +16,7 @@
 
 ## WebGPU 性能对照
 
-主菜单默认使用 WebGPU。浏览器没有 WebGPU 接口或初始化失败时，自动改用原版 WebGL。可在 Renderer 菜单手动选择，也可通过 `?renderer=webgpu`、`?renderer=webgl2` 或 `?renderer=original` 指定。原版桌面端可在 Quality 画质和 Advanced post-processing 开启时单独切换 Auto exposure。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射，关闭抗锯齿和移动端可选后期，保留自动曝光。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
+主菜单默认使用 WebGPU。浏览器没有 WebGPU 接口或初始化失败时，自动改用原版 WebGL。可在主菜单「Graphics」面板 System 一组的 Renderer 手动选择，也可通过 `?renderer=webgpu`、`?renderer=webgl2` 或 `?renderer=original` 指定。原版桌面端可在 Quality 画质和 Advanced post-processing 开启时单独切换 Auto exposure。[WebGPU 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgpu&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 和 [WebGL 2 对照](https://zijiazhang.github.io/ubc-threejs/?renderer=webgl2&view=mall-crossing&place=2&light=sun&quality=high&range=long&lod=high&scale=100&debug=1&aa=off&reflection=baked&bake=on&off=&on=) 使用 Three.js WebGPURenderer 的两个后端。链接固定为 Main Mall 日间同一机位、精细远景、100% 分辨率、预制反射，关闭抗锯齿和移动端可选后期，保留自动曝光。左上角显示实际后端。若设备无法启动 WebGPU，可手动改用 WebGL 2。
 
 两种对照模式共用 TSL 材质和光照，使用原版的间接光探针、5 cm 地面细节、WebP 表面光照、逐墙反射、喷泉倒影、路灯和博物馆室内灯光数据。WebGL 原版保留流畅和精细两种综合画质。
 
@@ -176,7 +178,7 @@ Blender 里的模型是 `UBC_Campus/Blender/Modules/Outer*.blend`，由 `tools/o
 
 [查看路沿](https://zijiazhang.github.io/ubc-threejs/?view=verge&quality=high)时，可以沿草坪边缘走动，观察路侧高差、窄带露土和不规则的草簇。网页和 Blender 共用铺砖磨损贴图，按位置调节边角破损、粗糙度、污渍和细裂纹。石材的缺损由材质表现，不影响通行。
 
-精细画质可在主菜单「倒影方式」中选「预制」或「实时」。玻璃和喷泉水面共用这一选择，两者都可在「细节与光影」中分别开关。开始漫步时保存设置。手机和平板默认预制，电脑默认实时，都可以改选。可通过 [巴克喷泉预制倒影](https://zijiazhang.github.io/ubc-threejs/?menu=1&place=1&quality=high&reflection=baked) 或 [实时倒影](https://zijiazhang.github.io/ubc-threejs/?menu=1&place=1&quality=high&reflection=live) 进入菜单。
+精细画质可在主菜单「Graphics」面板的「倒影方式」（Reflections）中选「预制」或「实时」。玻璃和喷泉水面共用这一选择，两者都可在「细节与光影」中分别开关。开始漫步时保存设置。手机和平板默认预制，电脑默认实时，都可以改选。可通过 [巴克喷泉预制倒影](https://zijiazhang.github.io/ubc-threejs/?menu=1&place=1&quality=high&reflection=baked) 或 [实时倒影](https://zijiazhang.github.io/ubc-threejs/?menu=1&place=1&quality=high&reflection=live) 进入菜单。
 
 预制玻璃反射按实际墙面采样。[在 Beaty 博物馆窗外查看](https://zijiazhang.github.io/ubc-threejs/?view=beaty-window&quality=high&reflection=baked&debug=1)。408 栋含玻璃的建筑共分成 15,125 段。共面的相邻窗户共用一次采样，连续长墙每段最多 26 米，边缘混合相邻倒影。日间、傍晚和夜晚各有一套 WebP 小图。每段从固定位置采样，转向时实时计算反射方向，沿墙走动的近景视差为近似值。室外树木使用简化模型。
 
@@ -229,7 +231,17 @@ iOS 上，光照坐标使用每顶点 6 字节，保留原模型索引。需要�
 
 ## 画面设置
 
-右上角「漫步设置」可以实时调整画面，也可以返回主菜单更换地点或时段。选择「继续漫步」会回到暂停的位置。浏览器会记住这些选择。
+主菜单右上角的「Graphics」一行写着当前的画质和渲染尺寸，例如「Suggested · 1800 × 1125」，点一下打开全部画面设置。窗口够宽时面板从右侧滑出，旁边的地点、时段和「开始漫步」照常可用。竖屏时面板从下方升起，点「Done」、点面板以外或按 Esc 收起。原有的选项都在，分成五组：
+
+- 预设（Preset）：Low、Medium、High。原版 WebGL 在这里选流畅或精细画质。
+- 清晰度（Sharpness）：渲染分辨率、像素上限、抗锯齿、纹理。
+- 距离（Distance）：视距、模型距离、LOD 及其距离表。
+- 光影（Light）：阴影精度、倒影方式、「细节与光影」。
+- 系统（System）：渲染器、调试信息、上次调试记录。
+
+什么都没改时那一行写「Suggested」，选了预设写它的名字，改过别的写「Custom」，原版 WebGL 写 Quality 或 Performance。面板顶部显示实际的渲染尺寸和抗锯齿模式。手机和平板上，设置高于本机建议值时那一行变成琥珀色，完整的提示在面板底部。
+
+漫步中，右上角「漫步设置」可以实时调整画面，也可以返回主菜单更换地点或时段。选择「继续漫步」会回到暂停的位置。浏览器会记住这些选择。
 
 手机、平板和电脑的画质选项完全相同，只有「自动」的取值因设备而异，没有手机版或电脑版的总开关。
 
@@ -238,7 +250,7 @@ iOS 上，光照坐标使用每顶点 6 字节，保留原模型索引。需要�
 - **像素上限**（Pixel limit）是最多绘制多少像素，可选自动或 70 万到 830 万。自动时通常为 829 万，iPhone 和 iPad 约 66 万。安卓的自动分辨率和上限与桌面相同，需要更流畅时可手选较低的比例或上限。
 - **阴影精度**（Shadow size）是每级阴影贴图的边长，可选自动或 512 到 4096 像素。它与分辨率互不影响，可以分别调低后对比。打开调试信息，开头几行会显示实际分辨率、抗锯齿、帧率和阴影精度。
 - **模型距离**（Model distance）可选自动、近或远，决定建筑和树木在多远处换成简化模型，用于 WebGPU 和 WebGL 2。
-- **纹理**（Textures）可选自动、小或全，只在主菜单里，更改后重新载入。「小」是手机默认下载的图片和室内光照页，「全」是电脑默认的一套。
+- **纹理**（Textures）可选自动、小或全，只在主菜单的「Graphics」面板里，更改后重新载入。「小」是手机默认下载的图片和室内光照页，「全」是电脑默认的一套。
 - 带 `?place=` 或 `?view=` 的直达链接会跳过菜单。可以用 `?aa=taa-smaa&scale=150` 预选参数。
 
 ### 手机和平板
@@ -293,7 +305,7 @@ npm run dev
 - `npm run test:taa` 固定相机和风，检查八个采样位置与连续 16 帧的明暗变化，同时检测画面细节。
 - `npm run test:ios` 使用桌面 Chrome 模拟 iPhone，检查连续触控转向、横竖屏切换、切换时段和强制中断后的恢复。另在 Main Mall、巴克喷泉、IKB 和 Beaty 停留并检查补载后的几何数据量，步行靠近喷泉复测铺装。设置 `ENGINE=webkit` 并安装 Playwright WebKit 后可用桌面 WebKit 复查转向、时段和地点切换。设备模拟无法复现系统内存限制。
 - `node tools/ios-budget-test.mjs` 统计巴克喷泉精细档首次进入、停留、旋转和切换两档时的 WebGL 分配量。设置 `MENU=1` 从菜单选择喷泉和精细画质，设置 `MAX_GL_MIB` 可对所有阶段的峰值设上限。统计包含纹理、顶点和索引缓冲、渲染缓冲，另列场景几何的 CPU 数组。默认帧缓冲、驱动开销、图片解码和浏览器进程内存不在统计范围内。
-- `npm run test:menu` 检查菜单首屏请求、时段选择、移动端布局、暂停和换地点。
+- `npm run test:menu` 检查主菜单：九种窗口和手机尺寸下「开始漫步」不用滚动就在屏幕内；先请求所选起点的照片，再请求小图和相邻两张；「Graphics」面板在宽窗口靠右、竖屏从下方打开，选项齐全；小图、箭头、方向键和全部列表选的是同一个起点。然后进入漫步，检查时段选择、暂停和换地点。
 - `npm run test:display` 检查分辨率、像素上限、抗锯齿、全屏、设置持久化，以及电脑使用手机的设置。
 - `npm run test:android` 用桌面 Chrome 模拟安卓手机，检查设备识别、渲染像素数、阴影精度和三档预设，再检查两种设备的选项一致、手机使用电脑的设置和室内地面的实时倒影、手机上的提示和意外关闭后的主菜单，用 `RENDERER=webgpu` 或 `original` 可只测一种。
 - `npm run test:textures` 分别在手机和电脑上选「小」「全」和自动纹理，检查下载的文件和画面，再从主菜单切换一次。用 `RENDERER=webgpu` 或 `original`、`DEVICE=phone` 或 `computer` 可只测一种。把 `BEFORE` 设为旧版构建的文件夹时，只核对自动纹理下载的文件是否与旧版相同。
@@ -312,7 +324,7 @@ npm run dev
 
 ## 资源及发布
 
-主菜单的 78 张分时段预览来自真实场景。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄，完成后再次构建。
+主菜单的 78 张分时段照片来自真实场景。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄。那一排起点用的 63 张小图（320 × 180，共约 370 KB）由 `python tools/menu-small.py` 从照片缩出，需要 Pillow，照片更新后重跑一次。两步都完成后再次构建。`tools/verify-site.mjs` 会核对照片和小图是否齐全。
 
 网页从模块化 Blender 主场景读取 434 栋建筑、266 个地块、街具、树位以及 96 处花坛。Main Mall 沿用 UE5 红橡网格，位置、树高和朝向来自新版测绘数据。网页复用原有扫描贴图和天空全景。建筑与街具分区后，浏览器使用 `src/tile-codec.js` 无损还原网格。
 
