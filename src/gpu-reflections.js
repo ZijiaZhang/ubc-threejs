@@ -267,7 +267,10 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
     coverage.assign(smoothstep(0,.055,min(edge.x,edge.y)).mul(basin))
     color.assign(mirror.sample(uv).level(1.11).rgb)
   }
-  return {draw,reset,environment,planar,request(){wanted=true}}
+  // preparing, settled: only ?fast=1 has the cube's pipelines made beside the
+  // walk. Is that going on, and the promise that ends with it (never rejects).
+  // Without the switch: false and null.
+  return {draw,reset,environment,planar,request(){wanted=true},preparing:()=>!!making,settled:()=>making}
 }
 
 // beside: have the pipelines of the live cube made beside the walk, see liveProbes().
@@ -366,6 +369,8 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
     environment(ray,lod,fallback) {
       return glass ? mix(fallback,baked ? pano(ray,lod) : live.environment(ray,lod),weight) : fallback
     },
-    update(){},invalidate(){live?.request()}}
+    update(){},invalidate(){live?.request()},
+    // See liveProbes(). Baked reflections have nothing to prepare.
+    preparing:()=>live?.preparing() ?? false,settled:()=>live?.settled() ?? null}
   return state
 }

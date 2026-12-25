@@ -332,6 +332,13 @@ export async function comparisonView(canvas,scene,camera,lost) {
     },
     async compile(reflect,key) {
       await patience?.settled()
+      // With ?fast=1 the live cube's pipelines may still be on their way, made
+      // beside the walk (gpu-reflections.js). three.js keeps one state for all
+      // runs of compileAsync(), and one run can end another's step when both go
+      // on in the same turn. So this one starts when that one is over. No
+      // picture is drawn from here to the end of post.compile(), so no other
+      // can begin meanwhile.
+      if (fast) await reflection.settled()
       horizon.update(camera.position,key)
       reflect(camera,false,key,true,native && features.prewarm)
       scene.traverse(prepareMaterial)
