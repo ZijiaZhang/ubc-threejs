@@ -19,14 +19,20 @@ export const panoramaShader = /* glsl */ `
   }
 `
 
-// For the demo film only (main.js hands both on); a walk calls neither.
+// For the demo film only (main.js hands all three on); a walk calls none.
 // holdPanorama({x,z}) chooses the map as for a visitor at that point for as
 // long as it is held, so a camera move of a few metres cannot change maps in
-// the middle of a shot. holdPanorama(null) gives the choice back to the camera.
+// the middle of a stretch. holdPanorama(null) gives the choice back to the camera.
+// keepPanorama(true): a change from one map to another keeps the old one on
+// the glass until the next is read, and then puts the next in its place at
+// once. A walk fades the old one out first, and has neither while it reads.
 // panoramaState() says whether the chosen map is on the glass in full.
-let held=null, report=null
+let held=null, keep=false, report=null
 export function holdPanorama(point) {
   held=point ? {x:point.x,z:point.z} : null
+}
+export function keepPanorama(on) {
+  keep=!!on
 }
 export const panoramaState=()=>report?.() ?? null
 
@@ -90,8 +96,10 @@ export function panoramaBank(camera) {
     if (current!==wanted) {
       if (wanted>=0 && !queued && !loading && now>=retry) read(wanted,key)
       // Fade through the base environment before freeing the old GPU image.
-      fade=Math.max(0,fade-step)
-      if (!fade && (queued || wanted<0) && !holdCapture()) {
+      // For the film the old image stays, in full, until the next one is here.
+      const direct=keep && current>=0 && wanted>=0
+      fade=direct ? Math.min(1,fade+step) : Math.max(0,fade-step)
+      if ((direct ? queued : !fade && (queued || wanted<0)) && !holdCapture()) {
         reflectionMap.value?.dispose()
         reflectionMap.value=null
         current=wanted
