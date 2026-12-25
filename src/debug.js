@@ -56,7 +56,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
       if (rate!=null) text.textContent=frame
       return
     }
-    if (rate!=null) timing.report()
+    if (rate!=null) timing.report(' · '+(render.triangles/1e6).toFixed(2)+' M △ · Geometries '+memory.geometries+' · Textures '+memory.textures)
     const {width,height,aa,shadow,effects,triangles,glassWalls,lod,farShadows,volume}=display()
     if (state.features.shadows) frame+=' · Shadow map '+shadow
     const {active,waiting,decoded}=traffic(), {x,z}=camera.position
