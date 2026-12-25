@@ -2,6 +2,7 @@
 // clipboard. Both are made from the same rows (report), so they cannot differ.
 // There is no score: two parts that measure different things are kept apart.
 import {markAt} from './film-stats.js'
+import {listed} from './film-ready.js'
 
 const rate=v=>v==null ? '–' : v<10 ? v.toFixed(1) : String(Math.round(v))
 const millis=v=>v<10 ? v.toFixed(1) : String(Math.round(v))
@@ -9,6 +10,8 @@ const secs=v=>v<10 ? v.toFixed(1) : String(Math.round(v))
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
 const count=n=>n.toLocaleString('en-US').replaceAll(',',' ')
+
+const each=list=>list.length>1 ? list.slice(0,-1).join(', ')+' and '+list.at(-1) : list[0] ?? ''
 
 function frames(part,offset,where) {
   const rows=[
@@ -52,12 +55,26 @@ export function report(data) {
     return arrival ? 'after arrival' : 'in flight'
   }
   const a=frames(picture,0,shot), b=frames(travel,picture.seconds,leg)
-  if (start.cutShort) a.notes.push('Preparing was stopped after 40 s: this part may still show loading.')
-  if (cuts.count) a.notes.push('Each cut waited behind black until its place was ready: '+secs(cuts.waited)+' s in '+cuts.count+
-    (cuts.count===1 ? ' cut' : ' cuts')+', not in these figures.')
+  // What still came in while a shot was on screen is not in the figures above it.
+  const {left}=picture
+  if (picture.frames || left.seconds) a.rows.push(['Arrived during a shot',!left.seconds ? 'nothing: every frame is counted' :
+    secs(left.seconds)+' s left out · '+left.why.map(({name,seconds})=>listed([name])+' '+secs(seconds)+' s').join(' · ')+
+    ' · in '+each([...new Set(left.spans.map(span=>shot(span.from)))])])
+  if (left.seconds) a.notes.push('While a shot was on screen, '+listed(left.why.map(({name})=>name))+' still came in. The figures above leave those '+
+    secs(left.seconds)+' s of '+secs(picture.seconds)+' s out; what came in may have been seen arriving.')
+  if (start.cutShort) a.notes.push('Preparing was stopped after 40 s: the files of some shots were fetched during their cuts.')
+  const gave=({name,seconds,gave,what},first)=>(first ? 'The first picture, '+name+', began after ' : 'The cut to '+name+' was shown after ')+secs(seconds)+' s '+
+    (gave==='cap' ? 'although '+listed(what)+' had not finished' :
+     gave==='stuck' ? 'because '+listed(what)+' did not get anywhere for 4 s' : 'while the picture was still changing ('+listed(what)+')')+'.'
+  if (start.opened) a.notes.push(gave(start.opened,true))
+  if (cuts.length) a.notes.push((cuts.length===1 ? 'The cut' : 'The cuts')+' stayed black for '+each(cuts.map(cut=>secs(cut.seconds)+' s'))+
+    (cuts.some(cut=>cut.gave) ? '' : cuts.length===1 ? ', until its place was complete' : ', each until its place was complete')+
+    '. That time is not in these figures.')
+  for (const cut of cuts) if (cut.gave) a.notes.push(gave(cut))
   const sections=[
-    {id:'picture',title:'Picture',what:'Four prepared shots. Everything they show was loaded before the first: this is how fast the device draws.',
-      big:picture.frames ? [rate(picture.average),'fps on average'] : ['–','not reached'],rows:picture.frames ? a.rows : [],notes:picture.frames ? a.notes : []},
+    {id:'picture',title:'Picture',what:'Four prepared shots. Each begins when its place is complete, and frames in which something still arrived are left out: this is how fast the device draws.',
+      big:picture.frames ? [rate(picture.average),'fps on average'] : left.seconds ? ['–','no frame without an arrival'] : ['–','not reached'],
+      rows:picture.frames ? a.rows : a.rows.slice(-1),notes:picture.frames || left.seconds ? a.notes : []},
     {id:'travel',title:'Travel',what:'One take from Main Mall to the Rose Garden: '+Math.round(travel.metres)+' m at up to '+Math.round(travel.top)+
       ' m/s. Nothing on the way was loaded ahead: this is how well loading keeps up.',
       big:travel.frames ? [rate(travel.average),'fps on average'] : ['–','not reached'],
@@ -112,7 +129,8 @@ function drawCurve(canvas,data) {
   pen.clearRect(0,0,width,height)
   pen.font='11px ui-monospace,Menlo,monospace'
   const total=Math.max(1,picture.seconds+travel.seconds)
-  const points=[...picture.curve,...travel.curve.map(p=>({...p,t:p.t+picture.seconds}))]
+  const later=travel.curve.map(p=>({...p,t:p.t+picture.seconds}))
+  const points=[...picture.curve,...later]
   const best=points.reduce((top,point)=>Math.max(top,point.fps),0)
   const top=GUIDES.find(guide=>best<=guide*1.04) ?? Math.ceil(best/60)*60
   const left=30, right=width-6, upper=20, lower=height-18
@@ -122,6 +140,9 @@ function drawCurve(canvas,data) {
     pen.fillStyle='#ffdc9f14'
     pen.fillRect(x(picture.seconds),upper,right-x(picture.seconds),lower-upper)
   }
+  // Stretches of a shot that are not counted: something was still arriving.
+  pen.fillStyle='#ff9d6b47'
+  for (const span of picture.left.spans) pen.fillRect(x(span.from),upper,Math.max(1.5,x(span.to)-x(span.from)),lower-upper)
   pen.strokeStyle='#d0f6ef2e'
   pen.fillStyle='#a9c9c6'
   pen.lineWidth=1
@@ -159,10 +180,19 @@ function drawCurve(canvas,data) {
   pen.textAlign='right'
   pen.fillText(clock(total),right,height)
   pen.textAlign='center'
-  if (right-left>=320) pen.fillText('fps each second · shade: slowest frame',(left+right)/2,height)
-  // Each part is its own line: a cut to another kind of work lies between them.
-  for (const part of [picture.curve,travel.curve.map(p=>({...p,t:p.t+picture.seconds}))]) {
-    if (!part.length) continue
+  const words='fps each second · shade: slowest frame'+(picture.left.spans.length ? ' · red: left out' : '')
+  if (right-left>=320) pen.fillText(pen.measureText(words).width<=right-left-90 ? words : 'fps each second',(left+right)/2,height)
+  // Each part is its own line: a cut to another kind of work lies between
+  // them. So is each stretch between two that were left out.
+  const lines=list=>{
+    const out=[]
+    for (const point of list) {
+      if (out.at(-1)?.[0].run===point.run) out.at(-1).push(point)
+      else out.push([point])
+    }
+    return out
+  }
+  for (const part of [...lines(picture.curve),...lines(later)]) {
     pen.fillStyle='#1baf7a66'
     pen.beginPath()
     part.forEach((point,i)=>pen[i ? 'lineTo' : 'moveTo'](x(point.t),y(point.fps)))

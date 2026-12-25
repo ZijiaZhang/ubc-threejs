@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import {shots,settle,length,hold} from '../src/film-shots.js'
 import {pose,travel,track,speedAt,railLength,measure,uprightFov} from '../src/film-rail.js'
 import {recorder,markAt,transfers} from '../src/film-stats.js'
+import {watcher,listed} from '../src/film-ready.js'
 
 const deg=180/Math.PI
 const base=shot=>settle(shot)
@@ -162,6 +163,117 @@ test('the figures of a part: average, slowest hundredth, longest frame, a point 
   for (let i=0;i<50;i++) few.frame('travel',16.7)
   assert.equal(few.summary('travel').low,null,'no slowest hundredth of fifty frames')
   assert.equal(few.summary('travel').refresh,null)
+})
+
+test('frames in which something arrived are left out of the figures and keep their place in time',()=>{
+  const rec=recorder()
+  rec.mark('picture','One')
+  for (let i=0;i<200;i++) rec.frame('picture',10)             // 2 s at 100 fps
+  rec.skip('picture',300,['light'])                           // a stall while light pages arrive
+  for (let i=0;i<20;i++) rec.skip('picture',10,['light','walls'])
+  for (let i=0;i<150;i++) rec.frame('picture',10)             // 1.5 s more
+  rec.mark('picture','Two')
+  rec.skip('picture',100,['files'])
+  for (let i=0;i<100;i++) rec.frame('picture',10)
+  rec.frame('picture',40)
+  const sum=rec.summary('picture')
+  assert.equal(sum.frames,451)
+  assert.ok(Math.abs(sum.seconds-5.14)<1e-9,'the part lasted as long as it lasted')
+  assert.ok(Math.abs(sum.counted-4.54)<1e-9)
+  assert.ok(Math.abs(sum.average-451/4.54)<1e-9,'the average is of the counted frames in their own time')
+  assert.equal(sum.longest.ms,40,'the stall of 300 ms is not a frame of drawing')
+  assert.ok(Math.abs(sum.longest.t-5.14)<1e-9)
+  assert.equal(sum.over50,0)
+  assert.ok(Math.abs(sum.left.seconds-.6)<1e-9)
+  assert.equal(sum.left.frames,22)
+  assert.deepEqual(sum.left.spans.map(span=>[+span.from.toFixed(2),+span.to.toFixed(2),span.why.join()]),[[2,2.5,'light,walls'],[4,4.1,'files']])
+  assert.deepEqual(sum.left.why.map(({name,seconds})=>[name,+seconds.toFixed(2)]),[['light',.5],['walls',.2],['files',.1]])
+  assert.equal(markAt(sum.marks,4.05).label,'Two','a mark stands where the film was')
+  // Three lines: a stretch that was left out ends one.
+  assert.deepEqual([...new Set(sum.curve.map(point=>point.run))],[0,1,2])
+  assert.ok(sum.curve.every(point=>Math.abs(point.fps-100)<4),'no point of the curve takes a left-out stretch for a slow second')
+  assert.ok(sum.curve.every(point=>point.t<2 || point.t>2.5 && point.t<4 || point.t>4.1))
+  const none=recorder()
+  none.skip('picture',500,['files'])
+  const all=none.summary('picture')
+  assert.equal(all.frames,0)
+  assert.equal(all.average,null)
+  assert.ok(Math.abs(all.left.seconds-.5)<1e-9 && Math.abs(all.seconds-.5)<1e-9)
+})
+
+test('a place is complete when nothing is on its way and nothing changes any more',()=>{
+  const queue={active:[0,0,0],waiting:[0,0,0],decoded:0}, pages={active:0,waiting:0}
+  const stats={phase:'Ready',pages:0,glass:0}, walls={active:0,loading:0,pages:0,missing:0,fading:0}
+  const map={wanted:4,current:-1,fade:0,loading:true,failed:false}, display={shadowUpdated:false}
+  let range=0
+  const stage={phone:true,pending:null,traffic:()=>queue,atlasTraffic:()=>pages,renderStats:()=>stats,walls:()=>walls,panorama:()=>map,
+    lightRange:()=>range,light:{display:()=>display}}
+  const guard=watcher(stage)
+  let now=1000
+  const frame=(change,options={still:true})=>{
+    change?.()
+    now+=20
+    return guard.read(now,{gap:20,...options})
+  }
+  const frames=(n,change)=>{ for (let i=0;i<n;i++) frame(change) }
+  guard.reset(now)
+  assert.equal(guard.quiet,600,'a phone asks for a facade only when it has seen it for a while')
+  stage.pending={}
+  assert.deepEqual(frame().loading,['area','maps'])
+  stage.pending=null
+  queue.active[1]=3
+  stats.phase='Textures'
+  walls.missing=6
+  assert.deepEqual(frame().loading,['files','light','walls','maps'])
+  frames(40)
+  assert.ok(!guard.complete(now) && !guard.loaded(now))
+  assert.deepEqual(guard.open(now),['area','files','light','walls','maps'].slice(1),'the area has been quiet for long enough')
+  // The files, the light pages and the map arrive; the page light spreads; the walls go up and fade in.
+  queue.active[1]=0
+  queue.decoded=5e6
+  stats.phase='Ready'
+  stats.pages=14
+  Object.assign(map,{current:4,loading:false})
+  walls.missing=0
+  walls.active=6
+  walls.fading=1
+  assert.deepEqual(frame(),{loading:[],settling:['fade','wallfade','pages']})
+  frames(60,()=>{
+    range+=(60-range)*.1
+    map.fade=Math.min(1,map.fade+.1)
+    if (now>1900+300) walls.fading=0
+  })
+  assert.ok(guard.loaded(now),'everything is there')
+  assert.ok(60-range<1 && guard.complete(now),'and at rest')
+  // A shadow drawn again, a long frame: something still arrived. Only a camera at rest can tell.
+  display.shadowUpdated=true
+  assert.deepEqual(frame().settling,['shadow'])
+  display.shadowUpdated=false
+  assert.ok(!guard.complete(now))
+  frames(6)
+  assert.ok(guard.complete(now))
+  now+=180
+  assert.deepEqual(guard.read(now,{still:true,gap:200}).settling,['stall'])
+  display.shadowUpdated=true
+  assert.deepEqual(frame(null,{still:false}).settling,[],'a moving camera draws its shadows again as it goes')
+  display.shadowUpdated=false
+  // A sheet of walls that failed and a map that could not be fetched are not waited for.
+  Object.assign(map,{wanted:7,current:4,failed:true})
+  assert.deepEqual(frame().loading,[])
+  // Progress: as long as bytes, pages or walls come in, the loading gets somewhere.
+  guard.reset(now)
+  walls.missing=5
+  frames(100)
+  assert.ok(guard.sinceProgress(now)>=1900,'five walls that never go up')
+  frames(100,()=>{ if (now%400===0) walls.missing=Math.max(1,walls.missing-1) })
+  assert.ok(guard.sinceProgress(now)<1900)
+  assert.ok(guard.sinceLoad(now)<=20 && !guard.loaded(now))
+  // A walk that lends none of the new readings (an older page) still gets an answer.
+  const plain=watcher({pending:null,traffic:()=>queue,atlasTraffic:()=>pages})
+  plain.reset(0)
+  for (let t=20;t<=400;t+=20) plain.read(t,{still:true,gap:20})
+  assert.ok(plain.complete(400) && plain.quiet===350)
+  assert.equal(listed(['light','walls','range','pages']),'light pages, glass walls and page light spreading')
 })
 
 test('fetched files are counted from the start of the flight, by where they came from',()=>{

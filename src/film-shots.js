@@ -96,7 +96,7 @@ export function settle(shot,level=()=>null) {
 settle(flight)
 
 // Speeds by the second. The cruise is the one free number: it is chosen so that
-// the way made good in 31 s is the length of the path, and comes to 33 m/s.
+// the way made good in 31 s is the length of the path, and comes to 34 m/s.
 {
   const first=speedAt(oaks,oaks.seconds), length=railLength(flight)
   const paces=cruise=>[[0,first],[4,6],[9.5,cruise],[13.5,cruise],[18,9.5],[flight.arrive,4.25],[26.5,4.25],[31,0]]
@@ -106,8 +106,8 @@ settle(flight)
   }
   flight.speed=paces((length-made(0))/(made(1)-made(0)))
   // It looks where the shot before looked, to the left of its way and up into
-  // the crowns, then ahead and a little down, and at the end where the research's
-  // picture of the terrace looks.
+  // the crowns, then ahead and a little down, and at the end 3.6 degrees under
+  // the level: the far shore lies a little above the middle of the picture.
   const head=pose({...flight,rail:undefined,turn:0,tilt:0},0,0,{still:true})
   const turn=Math.atan2(Math.sin(last.yaw-head.yaw),Math.cos(last.yaw-head.yaw))*deg
   flight.turn=[[0,turn],[6,0]]
