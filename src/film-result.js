@@ -220,7 +220,9 @@ export function resultPanel(host,actions) {
   })
   function fill() {
     const {title,ended,line,sections}=report(data)
-    const head=make('header')
+    // Not a <header>: the walk's stylesheet pins every header to the top of the
+    // window as one row, and this one then lay under the buttons.
+    const head=make('div','film-head')
     head.append(make('p','film-kicker','Campus Walk · demo film'),Object.assign(make('h2','',title),{id:'film-result-title'}),make('p','film-line',line))
     if (ended) head.append(make('p','film-ended',ended))
     curve=make('canvas','film-curve')

@@ -52,6 +52,8 @@
   animation:film-in .5s both}
 @keyframes film-in {from {opacity:0}}
 .film-result:focus {outline:0}
+/* One block in the column, whatever the walk's page says about its own head. */
+.film-head {position:static;display:block;min-width:0}
 .film-kicker {font-size:12px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:var(--mint)}
 .film-result h2 {margin:6px 0 5px;font:normal clamp(28px,4vw,44px)/1.05 Georgia,serif;letter-spacing:-.02em}
 .film-line {font-size:14px;color:#cfe3df;line-height:1.4}
