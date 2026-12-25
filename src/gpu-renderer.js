@@ -6,6 +6,7 @@ import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { gpuBudget } from './gpu-budget.js'
 import { swiftDraws } from './gpu-swift.js'
 import { releaseUploads } from './gpu-release.js'
+import { campusSun } from './gpu-sun.js'
 import { pipelineSamples } from './gpu-warmup.js'
 import { engine, WebGPUUnavailable } from './gpu-mode.js'
 import { mobile } from './device.js'
@@ -180,7 +181,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
   renderer.shadowMap.enabled=features.shadows
   renderer.shadowMap.type=T.PCFShadowMap
   camera.coordinateSystem=renderer.coordinateSystem
-  SunLight.registerNode(SunLightNode)
+  // With ?fast=1 a sun whose shaders do not keep their builders, and with
+  // WebGPU a shadow map without the colour picture nothing reads.
+  SunLight.registerNode(fast ? campusSun() : SunLightNode)
   const sun=new SunLight(), fill=new T.HemisphereLight(0xb1d7ff,0xf4cda2)
   sun.castShadow=features.shadows
   const shadow=sun.shadow
