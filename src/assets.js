@@ -4,6 +4,7 @@ import { smallTextures } from './detail-size.js';
 import { features } from './features.js';
 import { taken } from './ahead.js';
 import { mended } from './film-mode.js';
+import { patient } from './patient.js';
 import { restoreTile, restoreOwnedTile } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
 import { mobileMaps, mobileParts } from './mobile-maps.js';
@@ -93,37 +94,6 @@ async function retry(url,read) {
     }
   }
 }
-// With a film on the page or ?fast=1: a transfer that hangs, as when a phone
-// changes from one network to another, is given up after 12 s without an
-// answer or 15 s without another piece, and retry() asks again. Without this
-// it held one of the two places of a walk until the browser gave up.
-function patient(url,options) {
-  const stop=new AbortController()
-  let timer=setTimeout(()=>stop.abort(),12000)
-  const done=()=>clearTimeout(timer)
-  const heard=()=>{
-    done()
-    timer=setTimeout(()=>stop.abort(),15000)
-  }
-  return fetch(url,{...options,signal:stop.signal}).then(response=>{
-    if (response.status!==200 || !response.body) {
-      done()
-      return response
-    }
-    heard()
-    const body=response.body.pipeThrough(new TransformStream({
-      transform(piece,out) {
-        heard()
-        out.enqueue(piece)
-      },
-      flush:done,
-    }))
-    return new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers})
-  },error=>{
-    done()
-    throw error
-  })
-}
 async function load(url,priority,attempt) {
   // What the demo film fetched ahead of its camera (ahead.js). Nothing on a walk.
   const kept=!attempt && taken(url)
@@ -132,6 +102,7 @@ async function load(url,priority,attempt) {
     if (ready) return ready
   }
   const options={priority:priority?'low':'high',cache:attempt?'reload':'default'}
+  // With a film or ?fast=1 a transfer that hangs is given up and asked again, see patient.js.
   const response = await (mended() ? patient(url,options) : fetch(url,options))
   if (!response.ok) {
     const e=new Error('HTTP '+response.status)

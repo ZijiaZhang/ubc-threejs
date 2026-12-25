@@ -51,6 +51,8 @@ Object.assign(globalThis,listen(windowHeard),{
   document:{createElement:element,getElementById:id=>ids[id]??=element(),hidden:false,activeElement:null,execCommand:()=>false,...listen(pageHeard)},
   matchMedia:()=>({matches:false}),innerWidth:1920,innerHeight:1080,devicePixelRatio:1,location:{origin:'http://localhost'},
 })
+// The clock on the wall, for the one check that waits in real time.
+const wall=globalThis.performance
 Object.defineProperty(globalThis,'performance',{value:{now:()=>clock},configurable:true})
 Object.defineProperty(globalThis,'navigator',{configurable:true,value:{
   userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
@@ -668,22 +670,96 @@ await test('files fetched ahead of the camera: one after the other, kept packed,
   }
 })
 
+await test('a transfer that hangs is given up; one that waits its turn behind others is left alone, for a while',async()=>{
+  const line=globalThis.fetch, turned=globalThis.performance, open=new Map()
+  Object.defineProperty(globalThis,'performance',{value:wall,configurable:true})
+  globalThis.fetch=(url,{signal})=>new Promise((resolve,reject)=>{
+    let body
+    const stream=new ReadableStream({start(controller) { body=controller }})
+    signal.addEventListener('abort',()=>{
+      const error=new DOMException('The transfer was given up','AbortError')
+      reject(error)
+      try { body.error(error) } catch {}
+    })
+    open.set(url,{answer:()=>resolve(new Response(stream,{status:200})),piece:()=>body.enqueue(new Uint8Array(100)),end:()=>body.close()})
+  })
+  try {
+    const {patient}=await import('../src/patient.js')
+    // The real waits are 12 s, 15 s and a minute; here a hundredth of them.
+    const wait={answer:120,piece:150,most:600,look:10}, rest=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+    const ask=url=>{
+      const began=performance.now(), task=patient(url,{priority:'high'},wait).then(response=>response.arrayBuffer())
+      return task.then(data=>({bytes:data.byteLength,after:performance.now()-began}),error=>({error:error.name,after:performance.now()-began}))
+    }
+    // No answer and nothing else on the line.
+    const dead=await ask('dead')
+    assert.equal(dead.error,'AbortError')
+    assert.ok(dead.after>=110 && dead.after<400,'given up after its 12 s: '+dead.after)
+    // A transfer that comes in piece by piece, each within the wait.
+    const whole=ask('whole')
+    open.get('whole').answer()
+    for (let i=0;i<5;i++) {
+      await rest(60)
+      open.get('whole').piece()
+    }
+    open.get('whole').end()
+    assert.equal((await whole).bytes,500,'the pieces are handed on as they came')
+    // Answered, then silence on all of the line.
+    await rest(200)
+    const stalled=ask('stalled')
+    open.get('stalled').answer()
+    await rest(30)
+    open.get('stalled').piece()
+    const gone=await stalled
+    assert.equal(gone.error,'AbortError')
+    assert.ok(gone.after>=170 && gone.after<500,'given up 15 s after its last piece: '+gone.after)
+    // Silent while another transfer keeps coming: it waits its turn.
+    const queued=ask('queued'), busy=ask('busy')
+    open.get('queued').answer()
+    open.get('busy').answer()
+    for (let i=0;i<8;i++) {
+      await rest(40)
+      open.get('busy').piece()
+    }
+    open.get('queued').piece()
+    open.get('queued').end()
+    const turn=await queued
+    assert.equal(turn.bytes,100,'left alone for '+turn.after+' ms, twice its wait')
+    assert.ok(turn.after>=300)
+    // But not for ever: after a minute of its own silence it is asked for again.
+    const starved=ask('starved')
+    open.get('starved').answer()
+    for (let i=0;i<20 && !(await Promise.race([starved,rest(40)]));i++) open.get('busy').piece()
+    open.get('busy').end()
+    const late=await starved
+    assert.equal(late.error,'AbortError')
+    assert.ok(late.after>=590 && late.after<900,'given up after its minute: '+late.after)
+    assert.ok((await busy).bytes>=800,'and the one that kept coming came whole')
+    // Anything but a plain answer with a body is handed on as it is.
+    globalThis.fetch=async()=>new Response(null,{status:404})
+    assert.equal((await patient('none',{},wait)).status,404)
+  } finally {
+    globalThis.fetch=line
+    Object.defineProperty(globalThis,'performance',{value:turned,configurable:true})
+  }
+})
+
 await test('every name the film and its hooks in the walk use is declared or imported where it is used',async()=>{
   // Nothing here runs main.js, entry.js or props.js, and a build passes a name
   // that nobody declared. So the files are read: all of the film's own and of
   // those that take something from it, and in every other file the film's names.
   const fs=await import('node:fs'), {freeNames}=await import('./free-names.mjs')
-  const dir=new URL('../src/',import.meta.url), own=/^(film(-[a-z]+)?|ahead)\.js$/
+  const dir=new URL('../src/',import.meta.url), own=/^(film(-[a-z]+)?|ahead|patient)\.js$/
   const files=fs.readdirSync(dir).filter(name=>name.endsWith('.js')), text=name=>fs.readFileSync(new URL(name,dir),'utf8')
   const lent=new Set()
   for (const name of files.filter(name=>own.test(name)))
     for (const [,one,list] of text(name).matchAll(/^export (?:async )?(?:function\*?|const|let|class) (\w+)|^export \{([^}]*)\}/gm))
       for (const word of one ? [one] : list.split(',')) lent.add(word.trim().split(/\s+as\s+/).pop())
-  assert.ok(lent.has('filmMode') && lent.has('mended') && lent.has('taken') && lent.has('fetchAhead'))
+  assert.ok(['filmMode','mended','taken','fetchAhead','patient'].every(name=>lent.has(name)))
   const wrong=[]
   let read=0
   for (const name of files) {
-    const source=text(name), close=own.test(name) || /from '\.\/(film(-[a-z]+)?|ahead)\.js'/.test(source)
+    const source=text(name), close=own.test(name) || /from '\.\/(film(-[a-z]+)?|ahead|patient)\.js'/.test(source)
     if (close) read++
     for (const word of freeNames(source)) if (close || lent.has(word)) wrong.push(name+': '+word)
   }
