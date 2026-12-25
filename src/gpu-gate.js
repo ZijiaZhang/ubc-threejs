@@ -16,12 +16,21 @@ import { sampleKey, sampler } from './gpu-warmup.js'
 // sample a picture at most. What was sampled behind the loading screen
 // (gpu-warmup.js, `seen`) needs nothing here.
 //
-// A sample is seen where its mesh will be seen and not elsewhere: it has the
-// mesh's place and bounds. For a mesh out of view three.js writes no shader
-// until the walker turns to it, and it does not for the sample either: such a
-// mesh joins after two pictures as it always did, and the next one of its kind
-// asks again and is given the same sample. So nothing is written here that
-// would not have been written, and there is one sample of a kind at most.
+// A sample is drawn wherever the walker looks: three.js tests no bounds for it.
+// So a mesh that arrives behind the walker is made ready like one in front of
+// him. Left to itself three.js writes the shader of such a mesh and has its
+// pipeline made in the frame in which the walker first turns to it, for all such
+// kinds in that one frame: with the walker looking around after 50 s the harness
+// showed 1.1 to 1.4 s without a picture there (2.0 s at a fifth of the speed),
+// and 0.11 s (0.28 s) with the samples drawn at once. The price: the shader of a
+// kind that arrives out of view is written when it arrives, in a frame of a
+// walker who may never turn to it, once for each kind. A walker who does turn
+// has the same shaders written either way.
+//
+// A sample that the walker's camera did not draw all the same (a loading screen
+// came first, or it is on none of the camera's layers) has had nothing made for
+// that camera: its mesh joins as it always did, and the next one of its kind
+// asks again and is given the same sample. One sample of a kind at most.
 //
 // A mesh waits LONGEST at most. Only while a pipeline of its sample is still
 // being made does it wait on, to LAST: it would get that same pipeline, three.js
@@ -43,11 +52,9 @@ export function gpuGate(scene,prepare,seen,camera) {
     clearTimeout(record.timer)
     spares.remove(record.proxy)
     record.proxy.userData.spare=null
-    // The sample asked its mesh what is in view. It lets go of it now.
-    delete record.proxy.intersectsFrustum
     if (record.drawn) kept.push(record.proxy)
     else {
-      // Never in the walker's view: nothing was made for it.
+      // Never drawn by the walker's camera: nothing was made for it.
       if (seen.get(record.key)===record.proxy) seen.delete(record.key)
       idle.set(record.key,record.proxy)
     }
@@ -73,21 +80,9 @@ export function gpuGate(scene,prepare,seen,camera) {
     record.timer=setTimeout(limit,LONGEST,record)
     proxy.userData.spare=record
     proxy.castShadow=casts
-    const g=mesh.geometry
-    if (!g.boundingSphere) g.computeBoundingSphere()
-    proxy.geometry.boundingSphere=g.boundingSphere.clone()
-    proxy.position.copy(mesh.position)
-    proxy.quaternion.copy(mesh.quaternion)
-    proxy.scale.copy(mesh.scale)
-    proxy.matrix.copy(mesh.matrix)
-    proxy.matrixAutoUpdate=mesh.matrixAutoUpdate
-    proxy.matrixWorldNeedsUpdate=true
+    // For the cameras that will draw the mesh, wherever they look: the sampler
+    // has turned off the test of the sample's bounds.
     proxy.layers.mask=mesh.layers.mask
-    proxy.frustumCulled=mesh.frustumCulled
-    // Ground, buildings and street tiles have tests of their own on a phone.
-    if (mesh.boundingSphere) proxy.boundingSphere=mesh.boundingSphere.clone()
-    else if (proxy.boundingSphere) delete proxy.boundingSphere
-    if (Object.hasOwn(mesh,'intersectsFrustum')) proxy.intersectsFrustum=frustum=>mesh.intersectsFrustum(frustum)
     proxy.onBeforeRender=(renderer,drawn,eye)=>{
       if (eye===camera) record.drawn=true
     }
