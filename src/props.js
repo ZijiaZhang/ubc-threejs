@@ -6,11 +6,11 @@ import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { geometry, json, unpack, unpackMesh, promoteMesh, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
+import { mended, filmed, flying } from './film-mode.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
 import { levels } from './lod.js';
 import { fast, tilePairs, solidTiles } from './fast.js';
-import { mended } from './film-mode.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
 import { tagEntrances, entranceLight } from './entrances.js';
@@ -746,80 +746,14 @@ export async function createProps(scene,renderer,reflection,attach) {
     return tile.pending;
   }
 
-  // Film only (main.js keepStreet, film-shots.js). The export sorts the
-  // triangles of a tile by their size into three files, and the top of one
-  // loose paver is several triangles: its large ones come with the structure,
-  // the small ones with the fittings, which a phone has only when they are
-  // near and inside its allowance. A court of such pavers with half its files
-  // is a field of shards over a dark bed. The film names the files of the one
-  // court its camera crosses:
-  // - the large tiles among them are fetched at once, wherever the camera is,
-  //   and stay;
-  // - with `fittings` so are the others, and they count in the allowance of
-  //   stream() like any fittings;
-  // - on a phone the part of them that is the court (inside(x,y,z)) is drawn
-  //   only when every named file is there, see courtLast(). Until then the
-  //   ground below shows its own painted paving.
-  // keep() without names gives all of it back to the walk's own rules.
-  let kept=null, at=null;
-  function settle() {
-    const whole=!kept || kept.every(tile=>tile.mesh);
-    for (const tile of kept ?? [])
-      if (tile.mesh && tile.cut!=null) tile.mesh.geometry.setDrawRange(0,whole ? Infinity : tile.cut);
-  }
-  function fetchKept() {
-    if (!at || quality===undefined) return;
-    const now=performance.now();
-    for (const tile of kept) {
-      if (!tile.kept || tile.mesh || tile.pending || tile.retryAt>now) continue;
-      tile.parent.wanted=true;
-      // Far from the visitor it is drawn only, like any tile that the view brings.
-      tile.d=distance(tile,at.x,at.z);
-      // The small pieces come one after the other at the loader's pace for what is
-      // not underfoot: six of them unpacked in a row would be seen as a stall.
-      load(tile,tile.tier ? 1 : 0).then(added=>{ if (added) dirty=true; },()=>{ tile.retryAt=performance.now()+15000; });
-    }
-  }
-  function keep(names,fittings=false,inside=null) {
-    const named=new Set(names ?? []);
-    for (const tile of kept ?? []) {
-      if (named.has(tile.name)) continue;
-      if (tile.mesh && tile.cut!=null) tile.mesh.geometry.setDrawRange(0,Infinity);
-      tile.kept=false;
-      tile.court=null;
-      delete tile.cut;
-    }
-    kept=named.size ? parents.flatMap(parent=>parent.parts.filter(tile=>named.has(tile.name))) : null;
-    for (const tile of kept ?? []) {
-      tile.court=mobile ? inside : null;
-      tile.kept=tile.tier===0 || fittings;
-      // Here already, with its court somewhere in its list: it comes again.
-      if (tile.court && tile.mesh && tile.cut===undefined) unload(tile);
-      if (tile.kept && !targets.includes(tile)) targets.push(tile);
-    }
-    settle();
-    if (kept) fetchKept();
-  }
-  // Film only (ahead.js): the addresses of what the walk will ask for around
-  // these points of the film's rail, the named files first, then in the order
-  // of the points: the tiles and fittings inside the rings of update().
-  function along(points,names=[]) {
-    const named=new Set(names), found=[];
-    for (const parent of parents) for (const tile of parent.parts) {
-      if (tile.mesh || tile.pending || tile.tier===2) continue;
-      const order=named.has(tile.name) ? -1 : points.findIndex(p=>distance(tile,p.x,p.z)<=initial[tile.tier]);
-      if (order>=0 || named.has(tile.name)) found.push({url:tile.url,order});
-    }
-    return found.sort((a,b)=>a.order-b.order).map(row=>row.url);
-  }
-
-  // film: the demo film has the camera and nobody stands on the ground.
-  // aloft: its flight, which asks for no walker's rings either.
-  async function update({x,z,film,aloft},high) {
+  async function update({x,z},high) {
     const current = ++generation;
     quality=high;
     updating=true;
     at={x,z};
+    // The demo film has the camera: nobody stands on the ground. In its
+    // flight nobody walks under it either (film-mode.js).
+    const film=filmed(), aloft=flying();
     targets.length=queue.length=0;
     const first=[];
     let changed = false;
@@ -987,5 +921,72 @@ export async function createProps(scene,renderer,reflection,attach) {
     if (kept) fetchKept();
     return changed;
   }
+  // Film only (main.js keepStreet, film-shots.js). The export sorts the
+  // triangles of a tile by their size into three files, and the top of one
+  // loose paver is several triangles: its large ones come with the structure,
+  // the small ones with the fittings, which a phone has only when they are
+  // near and inside its allowance. A court of such pavers with half its files
+  // is a field of shards over a dark bed. The film names the files of the one
+  // court its camera crosses:
+  // - the large tiles among them are fetched at once, wherever the camera is,
+  //   and stay;
+  // - with `fittings` so are the others, and they count in the allowance of
+  //   stream() like any fittings;
+  // - on a phone the part of them that is the court (inside(x,y,z)) is drawn
+  //   only when every named file is there, see courtLast(). Until then the
+  //   ground below shows its own painted paving.
+  // keep() without names gives all of it back to the walk's own rules.
+  let kept=null, at=null;
+  function settle() {
+    const whole=!kept || kept.every(tile=>tile.mesh);
+    for (const tile of kept ?? [])
+      if (tile.mesh && tile.cut!=null) tile.mesh.geometry.setDrawRange(0,whole ? Infinity : tile.cut);
+  }
+  function fetchKept() {
+    if (!at || quality===undefined) return;
+    const now=performance.now();
+    for (const tile of kept) {
+      if (!tile.kept || tile.mesh || tile.pending || tile.retryAt>now) continue;
+      tile.parent.wanted=true;
+      // Far from the visitor it is drawn only, like any tile that the view brings.
+      tile.d=distance(tile,at.x,at.z);
+      // The small pieces come one after the other at the loader's pace for what is
+      // not underfoot: six of them unpacked in a row would be seen as a stall.
+      load(tile,tile.tier ? 1 : 0).then(added=>{ if (added) dirty=true; },()=>{ tile.retryAt=performance.now()+15000; });
+    }
+  }
+  function keep(names,fittings=false,inside=null) {
+    const named=new Set(names ?? []);
+    for (const tile of kept ?? []) {
+      if (named.has(tile.name)) continue;
+      if (tile.mesh && tile.cut!=null) tile.mesh.geometry.setDrawRange(0,Infinity);
+      tile.kept=false;
+      tile.court=null;
+      delete tile.cut;
+    }
+    kept=named.size ? parents.flatMap(parent=>parent.parts.filter(tile=>named.has(tile.name))) : null;
+    for (const tile of kept ?? []) {
+      tile.court=mobile ? inside : null;
+      tile.kept=tile.tier===0 || fittings;
+      // Here already, with its court somewhere in its list: it comes again.
+      if (tile.court && tile.mesh && tile.cut===undefined) unload(tile);
+      if (tile.kept && !targets.includes(tile)) targets.push(tile);
+    }
+    settle();
+    if (kept) fetchKept();
+  }
+  // Film only (ahead.js): the addresses of what the walk will ask for around
+  // these points of the film's rail, the named files first, then in the order
+  // of the points: the tiles and fittings inside the rings of update().
+  function along(points,names=[]) {
+    const named=new Set(names), found=[];
+    for (const parent of parents) for (const tile of parent.parts) {
+      if (tile.mesh || tile.pending || tile.tier===2) continue;
+      const order=named.has(tile.name) ? -1 : points.findIndex(p=>distance(tile,p.x,p.z)<=initial[tile.tier]);
+      if (order>=0 || named.has(tile.name)) found.push({url:tile.url,order});
+    }
+    return found.sort((a,b)=>a.order-b.order).map(row=>row.url);
+  }
+
   return {update, stream, reflect, keep, along, shaded:()=>shaded, ...collisions(nearby)};
 }

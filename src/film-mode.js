@@ -18,3 +18,16 @@ export function filmMode(value) {
   on=!!value
 }
 export const mended=()=>fast || on
+
+// What main.js says of the camera while the film has it (stage.take, stage.aloft):
+// - filmed: the film has the camera, so nobody stands on the ground and no
+//   tile that is drawn only has to be fetched again with faces to walk on;
+// - flying: it flies, so nobody walks under it either, and the rings a walker
+//   gets around his feet (street tiles, near light pages, ground floors) are
+//   not asked for. What its camera sees still is.
+let camera=false, flight=false
+export function filmCamera(has,flies=false) {
+  camera=!!has
+  flight=camera && !!flies
+}
+export const filmed=()=>camera, flying=()=>flight

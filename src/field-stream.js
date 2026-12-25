@@ -2,6 +2,7 @@ import * as T from 'three';
 import { json,unpack,inView } from './assets.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
+import { flying } from './film-mode.js';
 import { lightUpload } from './light-upload.js';
 import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
   GROUND_COLS,GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES,BAND_PAGES,
@@ -192,9 +193,10 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
       }
     }
     queue.sort((a,b)=>a.d-b.d);
-    // The flight of the demo film asks for no walker's ring of pages (main.js);
+    // The flight of the demo film asks for no walker's ring of pages;
     // stream() brings what its camera sees.
-    if (point.aloft) queue.length=0;
+    const aloft=flying();
+    if (aloft) queue.length=0;
     const worker=async()=>{
       while (queue.length) {
         const {e}=queue.shift();
@@ -206,7 +208,7 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
     };
     preparing++;
     try {
-      await Promise.all([request(base,0),point.aloft ? null : fine?.near(point),worker(),worker(),pool?null:worker()]);
+      await Promise.all([request(base,0),aloft ? null : fine?.near(point),worker(),worker(),pool?null:worker()]);
     } finally {preparing--;}
   }
 

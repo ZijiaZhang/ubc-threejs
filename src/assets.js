@@ -2,12 +2,12 @@ import * as T from 'three';
 import { mobile } from './device.js';
 import { smallTextures } from './detail-size.js';
 import { features } from './features.js';
+import { taken } from './ahead.js';
+import { mended } from './film-mode.js';
 import { restoreTile, restoreOwnedTile } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
 import { mobileMaps, mobileParts } from './mobile-maps.js';
 import { loadPacked } from './astc-textures.js';
-import { taken } from './ahead.js';
-import { mended } from './film-mode.js';
 
 // Keep bandwidth available for the next footstep even while distant layers
 // are streaming. The queue covers transfers, decompression and image decoding.

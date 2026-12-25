@@ -231,13 +231,13 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     stage.keepStreet?.(take.street.tiles,false,take.street.court)
     court=1
     stage.ahead?.(rail,take.street.tiles)
-    stage.ground.aim?.(rail,take.ground)
+    stage.aimGround?.(rail,take.ground)
   }
   // The walk has its own ways again.
   function unasked() {
     stage.keepStreet?.(null)
     stage.ahead?.(null)
-    stage.ground.aim?.(null)
+    stage.aimGround?.(null)
     stage.aloft?.(false)
     court=0
   }
@@ -261,7 +261,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       apply(shown)
       watch(now)
       // A little longer while the ground of the last picture is still on its way.
-      if (now>=holdUntil && (!(stage.ground.awaited?.()>0) || now>=holdUntil+1000*take.rest.linger)) finish(true)
+      if (now>=holdUntil && (!(stage.groundAwaited?.()>0) || now>=holdUntil+1000*take.rest.linger)) finish(true)
     } else if (phase==='result') {
       apply(shown)
       watch(now)
@@ -430,7 +430,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     for (let d=0;d<=far;d+=60) land.push(seen(d))
     for (let d=0;d<=before;d+=15) places.push(seen(d))
     stage.aloft?.(true)
-    stage.ground.aim?.(land,ground)
+    stage.aimGround?.(land,ground)
     stage.ahead?.(places)
     const from=performance.now()
     travel={from,decoded:traffic().decoded,net:transfers(from,location.origin),areas:[],peak:0,busy:from,

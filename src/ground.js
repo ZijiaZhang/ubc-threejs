@@ -112,7 +112,7 @@ export async function createGround(scene, renderer) {
   if (shoreOn) farSea(scene, material)
   const growth = (x,z)=>oaks.growth(x,z)*mown(x,z)
   growth.mown = (x,z)=>1-mown(x,z)
-  const { update, sample, stream, lawn, layer, states:dress, aim, awaited } = terrainCells(scene, rows, material, fallback, turf, growth, strip)
+  const { update, sample, stream, lawn, layer, states:dress } = terrainCells(scene, rows, material, fallback, turf, growth, strip)
   function setOaks(sites) {
     oaks.set(sites)
     turf.clear()
@@ -153,7 +153,7 @@ export async function createGround(scene, renderer) {
     await update(point,high)
     await Promise.all([materials(point,2,1,0),reach<160 && relief])
   }
-  return { update:around, sample, stream, aim, awaited, setOaks, shore:strip, material, layer, states, prepareScans:point=>materials(point,18,3,2) }
+  return { update:around, sample, stream, setOaks, shore:strip, material, layer, states, prepareScans:point=>materials(point,18,3,2) }
 }
 
 export async function groundMaterial(renderer, oakUniforms) {

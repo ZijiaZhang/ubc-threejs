@@ -30,8 +30,9 @@ import { configureASTC } from './astc-textures.js';
 import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
 import { fast } from './fast.js';
-import { mended } from './film-mode.js';
+import { mended, filmCamera } from './film-mode.js';
 import { fetchAhead } from './ahead.js';
+import { aimGround, groundAwaited } from './terrain-cells.js';
 import { atlasUniforms } from './atlas-light.js';
 import { holdPanorama, keepPanorama, panoramaState } from './reflection-maps.js';
 
@@ -184,10 +185,6 @@ async function setup(options,openMenu) {
   function loadAround(point,yaw=view.yaw) {
     loadedLevels=levels;
     point.yaw=yaw;
-    // The demo film has the camera: nobody stands on the ground, and in its
-    // flight nobody walks either (props.js, rooms.js, field-stream.js).
-    point.film=!!film;
-    point.aloft=aloft;
     // Lead the next terrain disk along the actual path, including strafing.
     // A map jump instead uses its selected camera heading.
     const dx=point.x-last.x,dz=point.z-last.z,d=Math.hypot(dx,dz);
@@ -374,7 +371,7 @@ async function setup(options,openMenu) {
   }
   // The demo film (film.js, loaded only when it is asked for) moves the camera
   // in place of the visitor: its step runs where the walk reads its input.
-  let film=null, aloft=false;
+  let film=null;
   const playFilm=play=>failed ? null : play({
     camera,view,state,light,input,map,ground,renderer,traffic,atlasTraffic,walkingStream,
     // What the film's first picture waits for, and its way with the reflection map: see film-ready.js, reflection-maps.js.
@@ -382,14 +379,17 @@ async function setup(options,openMenu) {
     lightRange:()=>atlasUniforms.atlasRange.value.y,
     walls:()=>light.reflection.walls?.stats() ?? null,
     get pending() { return pending; },
-    take(step) { film=step; if (!step) aloft=false; },
+    take(step) { film=step; filmCamera(!!step); },
     // The film's ways with loading. Tiles of the street that it names stay
     // (props.js keep()); the packed files of what lies along its rail are
-    // fetched while its camera is elsewhere (props.js along(), ahead.js); its
-    // flight asks for no walker's rings. The ground has its own (ground.aim).
+    // fetched while its camera is elsewhere (props.js along(), ahead.js);
+    // ground around points it names counts as near (terrain-cells.js aim());
+    // its flight asks for no walker's rings (film-mode.js flying()).
     keepStreet:(names,fittings,inside)=>props.keep(names,fittings,inside),
     ahead:(points,names)=>fetchAhead(points && props.along(points,names)),
-    aloft(on) { aloft=!!on; },
+    aimGround:(points,reach)=>aimGround(points,reach),
+    groundAwaited:()=>groundAwaited(),
+    aloft(on) { filmCamera(!!film,on); },
     // Back to the walk where the film's camera is, or at the listed place
     // nearest to it when nobody can stand there.
     async land(spot) {

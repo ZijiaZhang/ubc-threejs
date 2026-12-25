@@ -11,6 +11,9 @@ import { features } from './features.js'
 import { closeFaces } from './shore-ground.js'
 import { fast } from './fast.js'
 
+// Film only: aim() and awaited() of the one terrain there is, see terrainCells().
+export let aimGround = () => {}, groundAwaited = () => 0
+
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
   'grass', 'gravel', 'grass', 'grass', 'grass', 'grass', 'gravel', 'grass', 'grass',
@@ -330,6 +333,8 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     if (aims) for (const cell of aims.keys()) if (!cell.mesh) missing++
     return missing
   }
+  aimGround = aim
+  groundAwaited = awaited
 
   function load(cell, priority) {
     const version = cell.name.startsWith('SEC_005_011.') ? '?v=beaty' : cell.name.startsWith('SEC_005_010.') ? '?v=cairn' : ''
@@ -468,5 +473,5 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     return changed || !!shore
   }
 
-  return { update, sample, stream, lawn, layer, states, aim, awaited }
+  return { update, sample, stream, lawn, layer, states }
 }

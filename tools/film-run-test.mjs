@@ -87,12 +87,12 @@ function walk({area=120,file=200,files=5,phone=false,pages=0,walls=0,map=0,redra
     map:{update() {}},
     // Ground that differs a little from what the take has written down, and
     // only where the walk has loaded it.
-    ground:{sample:(x,z)=>Math.hypot(x-view.position.x,z-view.position.z)<150 ? {y:z<-250 ? 82.63 : 89.54} : null,
-      aim(points,reach) {
-        count.aim.push({points,reach,at:clock})
-        aimed=points ? clock+late : 0
-      },
-      awaited:()=>aimed && clock<aimed ? 3 : 0},
+    ground:{sample:(x,z)=>Math.hypot(x-view.position.x,z-view.position.z)<150 ? {y:z<-250 ? 82.63 : 89.54} : null},
+    aimGround(points,reach) {
+      count.aim.push({points,reach,at:clock})
+      aimed=points ? clock+late : 0
+    },
+    groundAwaited:()=>aimed && clock<aimed ? 3 : 0,
     keepStreet(names,fittings,inside) { count.street.push({names,fittings,inside,at:clock}) },
     ahead(points,names) { count.ahead.push({points,names,at:clock}) },
     aloft(on) { count.aloft.push(on) },

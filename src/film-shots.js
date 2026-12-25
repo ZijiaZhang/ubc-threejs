@@ -141,8 +141,8 @@ export const take={id:'take',seconds:END,
   // Where the fast part ends: from here on the camera is no faster than a visitor who runs (4.25 m/s).
   arrive:65.5,
   // What the film asks of the walk's loading beyond what a walker gets
-  // (film.js lookAhead(), cues() and depart(); main.js keepStreet, ahead;
-  // terrain-cells.js aim). On a phone on a slow line the court before Koerner
+  // (film.js lookAhead(), cues() and depart(); main.js keepStreet, ahead,
+  // aimGround; terrain-cells.js aim()). On a phone on a slow line the court before Koerner
   // Library was shards over a dark bed and half of it black, and the flight
   // ended over ground of a few large triangles. So:
   // - From the first frame the packed files of the street along the pass are
