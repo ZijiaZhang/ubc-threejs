@@ -8,6 +8,7 @@ import { receiverLight } from './receiver-light.js';
 import { atlasLight, atlasFragment, atlasVertex, atlasUniforms } from './atlas-light.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
+import { mended } from './film-mode.js';
 
 const fallback=mobile ? 0 : BASE;
 
@@ -52,6 +53,8 @@ export function irradiance(scene, lighting, renderer) {
     receiverMap:{value:null}, receiverActive:{value:0},
     groundDetailPages:{value:null}, campusField:{value:null}, fieldCoverage:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:atlasUniforms.atlasBounce,
     pavementGrid:{value:new T.Vector4()}, bakeAmount:{value:1},
+    // 1 with a film on the page, else 0: see coveredGround in the shader below.
+    coveredGround:{get value() { return mended() ? 1 : 0 }},
     chartFrame:{value:new T.Vector4()},chartScale:{value:1},
   };
   if (mobile) uniforms.fieldSlots={value:null};
@@ -124,7 +127,7 @@ export function irradiance(scene, lighting, renderer) {
         uniform highp sampler2DArray campusField;
         uniform vec4 campusGrid, pavementGrid;
         uniform vec3 campusBounce;
-        uniform float bakeAmount;
+        uniform float bakeAmount, coveredGround;
         uniform vec4 fieldCoverage[${FLAGS}];
         ${mobile ? `uniform vec4 fieldSlots[${BASE/4}];` : ''}
         const vec2 fieldSize=vec2(${WIDTH}.,${HEIGHT}.);
@@ -215,6 +218,14 @@ export function irradiance(scene, lighting, renderer) {
             // sky mask on top of the probe mask would darken contact twice.
             vec4 surface;
             float coverage=sampleAtlas(length(vViewPosition),surface)*bakeAmount;
+            ${ground && !paving ? `
+              // Ground that the bake found under a slab or a court of pavers
+              // has neither sky nor bounce on its page. It shows only while the
+              // street tile above it is late, and was black then. With a film
+              // on the page it keeps the light it has without a page.
+              coverage*=mix(1.,max(smoothstep(1.5/255.,4./255.,surface.a),
+                smoothstep(6./255.,14./255.,max(surface.r,max(surface.g,surface.b)))),coveredGround);
+            ` : ''}
             access=mix(access,.08+.92*surface.a,coverage);
             indirect=mix(indirect,surface.rgb*surface.rgb*.25,coverage);
           ` : ''}

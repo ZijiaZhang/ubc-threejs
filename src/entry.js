@@ -259,6 +259,8 @@ let filming=false
 async function playFilm(options,clicked) {
   if (starting || filming) return
   filming=true
+  // From here until the page is the walk's again, see film-mode.js.
+  filmMode(true)
   try {
     const film=await import('./film.js')
     // The settings in the words of the menu, for the film's result.
@@ -271,6 +273,7 @@ async function playFilm(options,clicked) {
     if (menu.hidden && !session) openMenu(options)
   } finally {
     filming=false
+    filmMode(false)
   }
 }
 $('play-film').onclick=()=>{

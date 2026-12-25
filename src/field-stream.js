@@ -192,6 +192,9 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
       }
     }
     queue.sort((a,b)=>a.d-b.d);
+    // The flight of the demo film asks for no walker's ring of pages (main.js);
+    // stream() brings what its camera sees.
+    if (point.aloft) queue.length=0;
     const worker=async()=>{
       while (queue.length) {
         const {e}=queue.shift();
@@ -203,7 +206,7 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
     };
     preparing++;
     try {
-      await Promise.all([request(base,0),fine?.near(point),worker(),worker(),pool?null:worker()]);
+      await Promise.all([request(base,0),point.aloft ? null : fine?.near(point),worker(),worker(),pool?null:worker()]);
     } finally {preparing--;}
   }
 

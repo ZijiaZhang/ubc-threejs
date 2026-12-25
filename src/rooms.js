@@ -381,7 +381,8 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
         room.floor??=decks(room.index)
         const d=gap(room,point), reach=mobile ? 46 : Math.min(150,levels?.museum ?? 120)
         if (d>reach+25) return release(room)
-        if (d<=reach && !room.group) {
+        // aloft: the flight of the demo film, from which nobody looks into a ground floor (main.js)
+        if (d<=reach && !room.group && !point.aloft) {
           room.pending??=load(room,d<20 ? 0 : 1,closeUp(room,d)).finally(()=>{room.pending=null})
           await room.pending
         }

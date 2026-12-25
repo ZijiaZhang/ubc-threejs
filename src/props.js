@@ -10,6 +10,7 @@ import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
 import { levels } from './lod.js';
 import { fast, tilePairs, solidTiles } from './fast.js';
+import { mended } from './film-mode.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
 import { tagEntrances, entranceLight } from './entrances.js';
@@ -280,10 +281,10 @@ export function projects(box,planes,sun,reach) {
 
 // Build the bounds before position packing or GPU upload. Keep neither
 // source array reachable from the long-lived culling callbacks.
-function shadowRuns(g,opaque) {
+function shadowRuns(g,opaque,from=0) {
   const pos=g.attributes.position.array, indices=g.index.array, runs=[];
   const step=3*512, point=new THREE.Vector3();
-  for (let start=0;start<opaque;start+=step) {
+  for (let start=from;start<opaque;start+=step) {
     const end=Math.min(opaque,start+step), bounds=new THREE.Box3();
     for (let k=start;k<end;k++) bounds.expandByPoint(point.fromArray(pos,3*indices[k]));
     runs.push({start,end,bounds});
@@ -323,13 +324,15 @@ function mobilePropViews(sun) {
     slices.fit(camera);
   }
 
-  function attach(mesh,tile,opaque) {
+  // behind: film only, the triangles of a court behind the clear panes, see courtLast().
+  function attach(mesh,tile,opaque,behind=0) {
     const g=mesh.geometry, box=g.boundingBox;
     mesh.intersectsFrustum=frustum=>frustum.intersectsBox(box);
     if (!sun?.castShadow || tile.tier===2 || !opaque) return;
     // A street tile can span 96 m. Keep the existing index order, UVs
     // and geometry. Only its opaque runs participate in the depth pass.
     const runs=shadowRuns(g,opaque);
+    if (behind) runs.push(...shadowRuns(g,g.index.count,g.index.count-behind));
     if (!Array.isArray(mesh.material)) {
       mesh.material=[mesh.material];
       g.addGroup(0,opaque,0);
@@ -457,16 +460,22 @@ function siteMesh(data,tile,material,pane,views) {
   // With ?fast=1: the box of these was measured from their own corners, see
   // siteGeometry, so reflect() can tell when all of a tile is near.
   if (tilePairs) tile.exact=!movable;
+  // Film only, see keep(): where the court begins in a tile that is kept back
+  // until the court is whole, and how much of it lies behind clear panes.
+  let cut=null;
   if (mobile) {
     if (!tile.displayOnly && tile.tier!==2) tile.collision=walkFaces(g);
     tile.cost=g.index.array.byteLength;
     for (const a of Object.values(g.attributes)) tile.cost+=a.array.byteLength;
+    if (tile.court) cut=tile.cut=movable ? null : courtLast(g,tile.court,clear);
   }
+  const behind=clear && cut!=null ? g.index.count-cut : 0;
   const mesh = new THREE.Mesh(g,clear ? [material,pane] : material);
   if (clear) {
-    const opaque = g.index.count-clear;
+    const opaque = g.index.count-clear-behind;
     if (opaque) g.addGroup(0,opaque,0);
     g.addGroup(opaque,clear,1);
+    if (behind) g.addGroup(cut,behind,0);
     // The mobile caster ranges already stop before the first clear pane.
     if (!views || movable || !opaque) {
       mesh.onBeforeShadow = () => g.setDrawRange(0,opaque);
@@ -475,12 +484,39 @@ function siteMesh(data,tile,material,pane,views) {
   }
   mesh.name = tile.url;
   mesh.userData.shrubs=shrubs;
-  if (views && !movable) views.attach(mesh,tile,g.index.count-clear);
+  if (views && !movable) views.attach(mesh,tile,g.index.count-clear-behind,behind);
   registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
   if (mobile && !movable) packPositions(mesh);
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
   return mesh;
+}
+
+// The demo film keeps a court of loose pavers back until all its files are
+// there, see keep() in createProps. The triangles that lie wholly inside the
+// court go to the end of the tile's list, behind its clear panes, so that a
+// draw range can leave them out of the picture and of the sun's map alike.
+// Returns where they begin, or null when the tile has none or nothing else.
+function courtLast(g,inside,clear) {
+  const p=g.attributes.position.array, index=g.index.array, opaque=index.length-clear;
+  const within=new Uint8Array(p.length/3);
+  for (let v=0;v<within.length;v++) within[v]=inside(p[3*v],p[3*v+1],p[3*v+2]) ? 1 : 0;
+  const last=[];
+  for (let i=0;i<opaque;i+=3) {
+    const a=index[i], b=index[i+1], c=index[i+2];
+    if (within[a] && within[b] && within[c]) last.push(a,b,c);
+  }
+  if (!last.length || last.length===opaque) return null;
+  let kept=0;
+  for (let i=0;i<opaque;i+=3) {
+    const a=index[i], b=index[i+1], c=index[i+2];
+    if (within[a] && within[b] && within[c]) continue;
+    index[kept]=a; index[kept+1]=b; index[kept+2]=c;
+    kept+=3;
+  }
+  index.copyWithin(kept,opaque);
+  index.set(last,kept+clear);
+  return kept+clear;
 }
 
 // iOS discards display-only arrays on upload. Preserve the exact XYZs and
@@ -627,7 +663,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     parent.parts = parts.map(([left,top,right,bottom],id) => {
       const name='props/'+(cells[key] ? 'cells/'+key+'_'+id : key);
       return {
-      tier,left,top,right,bottom,parent,span:tier===2 ? 0 : heights[heightIndex++],
+      tier,left,top,right,bottom,parent,name,span:tier===2 ? 0 : heights[heightIndex++],
       // The packer splits at triangle quantiles. Estimate before the
       // first download, then replace with the actual attribute bytes.
       cost:Math.ceil(count/parts.length)*64,
@@ -682,6 +718,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     tile.mesh.geometry.dispose();
     tile.mesh.dispose();
     tile.mesh=tile.high=tile.cells=tile.collision=null;
+    if (tile.court) settle();
   }
 
   function load(tile,priority) {
@@ -700,6 +737,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       configure(tile,quality);
       scene.add(tile.mesh);
       resident.add(tile);
+      if (tile.court) settle();
       if (mobile) tile.lastSeen=performance.now();
       if (tile.tier!==2 && !tile.displayOnly && tile.d<=32) nearby.add(tile);
       tile.retryAt=0;
@@ -708,17 +746,87 @@ export async function createProps(scene,renderer,reflection,attach) {
     return tile.pending;
   }
 
-  async function update({x,z},high) {
+  // Film only (main.js keepStreet, film-shots.js). The export sorts the
+  // triangles of a tile by their size into three files, and the top of one
+  // loose paver is several triangles: its large ones come with the structure,
+  // the small ones with the fittings, which a phone has only when they are
+  // near and inside its allowance. A court of such pavers with half its files
+  // is a field of shards over a dark bed. The film names the files of the one
+  // court its camera crosses:
+  // - the large tiles among them are fetched at once, wherever the camera is,
+  //   and stay;
+  // - with `fittings` so are the others, and they count in the allowance of
+  //   stream() like any fittings;
+  // - on a phone the part of them that is the court (inside(x,y,z)) is drawn
+  //   only when every named file is there, see courtLast(). Until then the
+  //   ground below shows its own painted paving.
+  // keep() without names gives all of it back to the walk's own rules.
+  let kept=null, at=null;
+  function settle() {
+    const whole=!kept || kept.every(tile=>tile.mesh);
+    for (const tile of kept ?? [])
+      if (tile.mesh && tile.cut!=null) tile.mesh.geometry.setDrawRange(0,whole ? Infinity : tile.cut);
+  }
+  function fetchKept() {
+    if (!at || quality===undefined) return;
+    const now=performance.now();
+    for (const tile of kept) {
+      if (!tile.kept || tile.mesh || tile.pending || tile.retryAt>now) continue;
+      tile.parent.wanted=true;
+      // Far from the visitor it is drawn only, like any tile that the view brings.
+      tile.d=distance(tile,at.x,at.z);
+      // The small pieces come one after the other at the loader's pace for what is
+      // not underfoot: six of them unpacked in a row would be seen as a stall.
+      load(tile,tile.tier ? 1 : 0).then(added=>{ if (added) dirty=true; },()=>{ tile.retryAt=performance.now()+15000; });
+    }
+  }
+  function keep(names,fittings=false,inside=null) {
+    const named=new Set(names ?? []);
+    for (const tile of kept ?? []) {
+      if (named.has(tile.name)) continue;
+      if (tile.mesh && tile.cut!=null) tile.mesh.geometry.setDrawRange(0,Infinity);
+      tile.kept=false;
+      tile.court=null;
+      delete tile.cut;
+    }
+    kept=named.size ? parents.flatMap(parent=>parent.parts.filter(tile=>named.has(tile.name))) : null;
+    for (const tile of kept ?? []) {
+      tile.court=mobile ? inside : null;
+      tile.kept=tile.tier===0 || fittings;
+      // Here already, with its court somewhere in its list: it comes again.
+      if (tile.court && tile.mesh && tile.cut===undefined) unload(tile);
+      if (tile.kept && !targets.includes(tile)) targets.push(tile);
+    }
+    settle();
+    if (kept) fetchKept();
+  }
+  // Film only (ahead.js): the addresses of what the walk will ask for around
+  // these points of the film's rail, the named files first, then in the order
+  // of the points: the tiles and fittings inside the rings of update().
+  function along(points,names=[]) {
+    const named=new Set(names), found=[];
+    for (const parent of parents) for (const tile of parent.parts) {
+      if (tile.mesh || tile.pending || tile.tier===2) continue;
+      const order=named.has(tile.name) ? -1 : points.findIndex(p=>distance(tile,p.x,p.z)<=initial[tile.tier]);
+      if (order>=0 || named.has(tile.name)) found.push({url:tile.url,order});
+    }
+    return found.sort((a,b)=>a.order-b.order).map(row=>row.url);
+  }
+
+  // film: the demo film has the camera and nobody stands on the ground.
+  // aloft: its flight, which asks for no walker's rings either.
+  async function update({x,z,film,aloft},high) {
     const current = ++generation;
     quality=high;
     updating=true;
+    at={x,z};
     targets.length=queue.length=0;
     const first=[];
     let changed = false;
     for (const parent of parents) {
       parent.d = distance(parent,x,z);
       parent.metres = rangeFor(parent,high);
-      parent.wanted = parent.d<=parent.metres+lead;
+      parent.wanted = parent.d<=parent.metres+lead || !!kept && parent.parts.some(tile=>tile.kept);
       const evict = mobile ? !parent.wanted : parent.d>parent.metres+lead+retain[parent.tier];
       for (const tile of parent.parts) {
         if (!parent.wanted && !tile.mesh) continue;
@@ -726,12 +834,12 @@ export async function createProps(scene,renderer,reflection,attach) {
         if (parent.wanted) targets.push(tile);
         // Rehydrate an approaching tile before exposing it to collisions.
         // The initial ring below always includes this radius for tiers 0/1.
-        if (tile.mesh && tile.displayOnly && tile.d<=walkRadius) {
+        if (tile.mesh && tile.displayOnly && tile.d<=walkRadius && !film) {
           unload(tile);
           changed=true;
         }
         if (!tile.mesh) {
-          if (tile.d<=initial[tile.tier]) first.push(tile);
+          if (tile.d<=initial[tile.tier] && !aloft) first.push(tile);
           continue;
         }
         if (tile.d>32 || tile.displayOnly || evict) {
@@ -748,7 +856,10 @@ export async function createProps(scene,renderer,reflection,attach) {
         } else configure(tile,high);
       }
     }
-    first.sort((a,b) => a.d-b.d || a.tier-b.tier);
+    // With a film or ?fast=1 the large tile goes before the fittings that stand
+    // on it: 200 to 300 kB that no longer wait behind nearer packets of plants.
+    first.sort(mended() ? (a,b) => a.tier-b.tier || a.d-b.d : (a,b) => a.d-b.d || a.tier-b.tier);
+    if (kept) fetchKept();
     async function worker() {
       while (current===generation && first.length) {
         if (await load(first.shift(),0)) changed=true;
@@ -799,6 +910,12 @@ export async function createProps(scene,renderer,reflection,attach) {
     for (const tile of targets) {
       if (tile.pending) {
         if (mobile && tile.tier>0) remaining-=tile.cost;
+        continue;
+      }
+      // Film only, see keep(): a named tile stays whatever the view shows.
+      if (tile.kept) {
+        if (mobile && tile.tier>0) remaining-=tile.cost;
+        if (tile.mesh) tile.lastSeen=now;
         continue;
       }
       if ((!mobile && tile.mesh) || tile.retryAt>now) continue;
@@ -867,7 +984,8 @@ export async function createProps(scene,renderer,reflection,attach) {
     }
     queue.sort((a,b)=>a.priority-b.priority || a.score-b.score);
     pump();
+    if (kept) fetchKept();
     return changed;
   }
-  return {update, stream, reflect, shaded:()=>shaded, ...collisions(nearby)};
+  return {update, stream, reflect, keep, along, shaded:()=>shaded, ...collisions(nearby)};
 }
