@@ -66,7 +66,7 @@ try{
     new MutationObserver(()=>{
       const text=stats.textContent
       if(text.includes('· 0 calls') && Number(text.match(/^Main ([\d.]+)/m)?.[1])>0) c.emptySamples++
-    }).observe(stats,{childList:true})
+    }).observe(stats,{childList:true,subtree:true})
     view.yaw=-2.795
     view.pitch=.139
     // Count affected frames, since a single frame can update many attributes.

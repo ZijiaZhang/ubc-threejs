@@ -2,7 +2,13 @@
 // work is still outstanding. If the early check misses, check again after
 // another 20 ms and at the next animation callback. Timers can run late,
 // so report their observed delay. Never flush or gate rendering on a result.
+import { frameHistory } from './frame-history.js'
+
 export function frameTiming(gl,gpu) {
+  // Kept over a pause, a hidden tab and settings changed during the walk without a
+  // loading screen; the time in between is no frame and is left out. It begins again
+  // with every loading screen and when the overlay is switched on.
+  const history=frameHistory()
   let supported=!!(gl.fenceSync && gl.clientWaitSync && gl.deleteSync)
   let fence=null, next=0, last=0, start=0, drawing=0
   let submitted=0, timer=0, delay=0
@@ -36,6 +42,7 @@ export function frameTiming(gl,gpu) {
       const interval=start-last
       elapsed+=interval
       if (interval>1000/30) stalls.push({time:start,interval})
+      history.add(interval)
       intervals++
     }
     last=start
@@ -125,6 +132,6 @@ export function frameTiming(gl,gpu) {
     }
     clear()
   }
-  return {begin,beforeDraw,end,report,reset,get lines(){return lines},
+  return {begin,beforeDraw,end,report,reset,history,get lines(){return lines},
     get slow(){return peak ? 'Last 5 s · '+stalls.length+' over 33 ms · Peak '+Math.round(peak)+' ms' : ''}}
 }
