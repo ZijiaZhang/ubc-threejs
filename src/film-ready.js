@@ -53,6 +53,10 @@ export function watcher(stage) {
       if (range!=null && before.range!=null && gap>0 && Math.abs(range-before.range)>.006*gap) settling.push('range')
       if (stats.glass!==before.glass) settling.push('glass')
     }
+    // With ?fast=1 on a computer the live reflection is first prepared beside
+    // the walk and nothing is captured meanwhile (gpu-renderer.js). Without the
+    // switch this is never set.
+    if (stage.light?.display?.().reflectionsPending && !settling.includes('glass')) settling.push('glass')
     // Only a camera at rest says something with these two: a moving one draws
     // its shadows again as it goes, and its long frames are its own.
     if (still && stage.light?.display?.().shadowUpdated && frames>1) settling.push('shadow')

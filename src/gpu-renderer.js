@@ -383,6 +383,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
       // Fit the depth atlas to the walker, never to a cube face or mirror.
       shadow.needsUpdate=false
       reflection.draw(key,display.shadowUpdated)
+      // With ?fast=1: no face of the cube is captured while its pipelines are
+      // being made beside the walk. The film waits for that too, see film-ready.js.
+      if (fast) display.reflectionsPending=reflection.preparing()
       display.floorMirror=!!floor?.(display)
       shadow.needsUpdate=display.shadowUpdated
       display.glassWalls=reflection.walls?.uniforms.wallCount.value ?? 0
