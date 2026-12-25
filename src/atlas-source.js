@@ -1,4 +1,5 @@
 import {mobile} from './device.js'
+import {fast} from './fast.js'
 import {atlasStep} from './capture-budget.js'
 import {atlasCells,atlasVersion} from './ios-atlas-cells.js'
 import landingRows from './sedgewick-atlas.json' with {type:'json'}
@@ -316,6 +317,37 @@ async function pixels(parts) {
   }
 }
 
+// With ?fast=1 on a computer: read the pictures in a worker where the browser
+// can. The bytes are the same. The worker starts with the first page it is asked for.
+let reader, asked=0
+const answers=new Map()
+let working=true
+function readPage(color,sky) {
+  if (!reader) {
+    try {reader=new Worker(new URL('./atlas-pixels.js',import.meta.url),{type:'module'})} catch (error) {
+      working=false
+      return Promise.reject(error)
+    }
+    reader.onmessage=({data:{id,color,error}})=>{
+      const {resolve,reject}=answers.get(id)
+      answers.delete(id)
+      if (error) reject(Error(error))
+      else resolve(color)
+    }
+    reader.onerror=()=>{
+      working=false
+      for (const {reject} of answers.values()) reject(Error('No worker'))
+      answers.clear()
+    }
+  }
+  return new Promise((resolve,reject)=>{
+    answers.set(++asked,{resolve,reject})
+    // The bundle stays in the cache here, so send copies.
+    const a=color.slice(), b=sky.slice()
+    reader.postMessage({id:asked,color:a,sky:b},[a.buffer,b.buffer])
+  })
+}
+
 export async function loadAtlasPage(page,key,mesh) {
   const channel=channels.indexOf(key)
   // v1 has at most 416 local pages per mesh. Only look up the few pages
@@ -325,6 +357,12 @@ export async function loadAtlasPage(page,key,mesh) {
   if (!tile || channel<1) throw Error('Missing lightmap page · '+page+' '+key)
   const record=mesh.packs?.[1][index]
   const data=record && await bundleBytes(mesh,record,channel)
+  if (fast && data && !mobile && working && globalThis.OffscreenCanvas) {
+    const pair=[data.subarray(data.length-record[3+channel]),data.subarray(0,record[3])]
+    const read=await readPage(...pair).catch(()=>null)
+    // Otherwise the way below, which also reports what is wrong.
+    if (read) return read
+  }
   const decode=(i,parts)=>atlasStep(i?'Decoding lightmap':'Decoding skylight',()=>pixels(parts))
   const get=i=>data ? decode(i,[i ? data.subarray(data.length-record[3+i]) : data.subarray(0,record[3])]) :
     packet((mesh.pagePath??mesh.base)+'/'+tile[0]+'-'+channels[i]+'-',tile[7+i],parts=>decode(i,parts))
