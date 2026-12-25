@@ -4,6 +4,7 @@ import { Fn, acesFilmicToneMapping, uniform, vec3 } from 'three/tsl'
 import { SunLight } from 'three/addons/lights/SunLight.js'
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { gpuBudget } from './gpu-budget.js'
+import { swiftDraws } from './gpu-swift.js'
 import { pipelineSamples } from './gpu-warmup.js'
 import { engine, WebGPUUnavailable } from './gpu-mode.js'
 import { mobile } from './device.js'
@@ -27,7 +28,7 @@ import { openEye } from './gpu-effects.js'
 import { sunFilter } from './gpu-penumbra.js'
 import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
 import { adaptEyes, eyes, SHORT } from './eyes.js'
-import { keepFast, leavesLast, tilePairs, solidTiles } from './fast.js'
+import { fast, keepFast, leavesLast, tilePairs, solidTiles } from './fast.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -157,6 +158,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
     if (native) throw new WebGPUUnavailable('Could not start WebGPU')
     throw new Error('Could not start WebGL 2')
   }
+  // With ?fast=1 and WebGPU: fewer questions before each draw call.
+  if (fast && native) swiftDraws(renderer)
   renderer.onDeviceLost=()=>{
     renderer.setAnimationLoop(null)
     lost()
