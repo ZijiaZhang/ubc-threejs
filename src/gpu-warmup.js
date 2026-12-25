@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, Color, Group, InstancedMesh, Mesh } from 'three/webgpu'
 import { mobile } from './device.js'
 import { features } from './features.js'
+import { fast } from './fast.js'
 
 // Precompile upcoming LODs and lightmap layouts in the same pass as the
 // visible scene. Using real (hidden) batches would upload every tree and
@@ -41,7 +42,8 @@ export function pipelineSamples(scene,twin) {
       sample(mesh,mesh.material,false)
     } else if (features.atlas && mesh.geometry.attributes.finish && !mesh.geometry.attributes.atlasUV) {
       for (const m of [mesh.material].flat()) {
-        if (m.name==='GPU site' || m.name==='GPU facade') sample(mesh,m,true)
+        // With ?fast=1 the ground too, whose light map arrives during the walk.
+        if (fast ? /^(GPU site|GPU facade|Campus terrain)/.test(m.name) : m.name==='GPU site' || m.name==='GPU facade') sample(mesh,m,true)
       }
     }
     // A street tile changes to the other material of its pair as the walker

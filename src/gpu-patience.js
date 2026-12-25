@@ -7,9 +7,9 @@
 // of them could be drawn. The function's own picture has gaps.
 export function patientPipelines(backend,scene,camera,ready) {
   const make=backend.createRenderPipeline, jobs=new Set()
-  let tried=null
+  let tried=null, every=false
   backend.createRenderPipeline=function(object,promises) {
-    if (tried && !promises && object.scene!==scene) {
+    if (tried && !promises && (every || object.scene!==scene)) {
       const parts=[], made=this.get(object.pipeline)
       make.call(this,object,parts)
       made.error=true
@@ -38,6 +38,15 @@ export function patientPipelines(backend,scene,camera,ready) {
       const parts=tried=[]
       try {draw()} finally {tried=null}
       return Promise.all(parts)
+    },
+    // For a picture that nobody sees: the graphics card gets all new pipelines at
+    // once and makes them side by side. Asked for one by one in the middle of a
+    // frame they hold up everything behind them. Returns nothing if none was new.
+    rehearse(draw) {
+      const before=tried, parts=tried=[]
+      every=true
+      try {draw()} finally {tried=before;every=false}
+      return parts.length ? Promise.all(parts) : null
     },
   }
 }

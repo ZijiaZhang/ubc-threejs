@@ -121,7 +121,7 @@ export function forget(renderer,...textures) {
 
 // Keep a complete old cube available until all six faces of the replacement
 // have been drawn. Never bind either capture attachment as an input.
-function liveProbes(renderer,scene,camera,glass,water,weight,basin) {
+function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   const config={type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter}
   const blank=glass ? new T.CubeRenderTarget(1,{...config,depthBuffer:false}) : null
   if (blank) renderer.initRenderTarget(blank)
@@ -142,6 +142,8 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin) {
     if (mobile) cube.layers.set(2)
   }
   let face=0, next=0, wanted=true, ready=false, fade=1, last=0, shot=0
+  // `beside` comes with ?fast=1 and WebGPU. Without it the cube counts as made.
+  let made=!beside, making=null, again=false
   let resume=performance.now()+(mobile?1200:0)
   const previous=new T.Quaternion()
   const pool=water && createFountain(scene,renderer,eye=>{
@@ -157,6 +159,25 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin) {
     weight.value=basin.value=0
     if (glass) current.value=prior.value=blank.texture
     mirror.value=black
+    made=!beside
+    again=!!making
+  }
+  // The cube needs shaders and pipelines of its own for the whole scene. Have them
+  // made beside the walk, before the first cube is drawn.
+  async function make(target) {
+    for (let side=0;side<6;side++) {
+      const rt=renderer.getRenderTarget(), old=renderer.getActiveCubeFace(), mip=renderer.getActiveMipmapLevel()
+      let job
+      try {
+        renderer.setRenderTarget(target,side)
+        job=renderer.compileAsync(scene,cube.children[side],null,null)
+      } finally {renderer.setRenderTarget(rt,old,mip)}
+      await job
+      // Every step of compileAsync() ends by making current the target it was
+      // called with: the cube. The renderer's draw() sets that right before
+      // each picture. Here for whatever else comes before the next one.
+      if (renderer.getRenderTarget()===target) renderer.setRenderTarget(null)
+    }
   }
   function capture(target) {
     const rt=renderer.getRenderTarget(), side=renderer.getActiveCubeFace(), mip=renderer.getActiveMipmapLevel()
@@ -210,6 +231,15 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin) {
       wanted=false
     }
     shot=now
+    if (!made) {
+      making??=make(targets[next]).catch(error=>console.warn('Preparing the reflections',error)).finally(()=>{
+        making=null
+        made=!again
+        again=false
+      })
+      wanted=true
+      return
+    }
     capture(targets[next])
     captured('glass')
     if (++face!==6) return
@@ -240,13 +270,14 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin) {
   return {draw,reset,environment,planar,request(){wanted=true}}
 }
 
-export function gpuReflections(renderer,scene,camera) {
+// beside: have the pipelines of the live cube made beside the walk, see liveProbes().
+export function gpuReflections(renderer,scene,camera,beside=false) {
   const {glass,water}=features
   const baked=bakedReflections, weight=uniform(0), basin=uniform(0)
   const probes=baked && (glass || water) ? panoramaBank(camera) : null
   const walls=baked && glass ? wallReflections(arrayUpload,camera) : null
   const fitted=walls && wallNodes(walls)
-  const live=!baked && (glass || water) ? liveProbes(renderer,scene,camera,glass,water,weight,basin) : null
+  const live=!baked && (glass || water) ? liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) : null
   const black=new T.DataTexture(new Uint8Array(4),1,1)
   black.wrapS=T.RepeatWrapping
   black.generateMipmaps=true

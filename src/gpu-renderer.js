@@ -204,7 +204,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
   const direction=sun.position, horizon=gpuHorizon(scene)
   const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
   const budgetDraw=gpuBudget(renderer,scene,shadow)
-  const reflection=gpuReflections(renderer,scene,camera)
+  // With ?fast=1 and WebGPU the live cube has its pipelines made beside the walk.
+  const reflection=gpuReflections(renderer,scene,camera,fast && native)
   reflection.floor=bakedReflections ? null : floorPass(gpuMirrorPass(renderer))
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)
@@ -345,8 +346,22 @@ export async function comparisonView(canvas,scene,camera,lost) {
         try {await post.compile()} finally {scene.remove(samples)}
       } else await post.compile()
       invalidate()
+      // With ?fast=1 and WebGPU. The shadows and the effects have pipelines of
+      // their own, which the first picture would ask for one by one. A picture
+      // that nobody sees asks for all of them at once; what it drew with gaps
+      // is drawn again.
+      if (fast && patience) {
+        // If it fails, the first picture makes them as it always did.
+        try {await patience.rehearse(()=>this.draw(reflect,key))} catch (error) {console.warn('?fast=1: the picture before the first one',error)}
+        invalidate(true)
+      }
     },
     draw(reflect,key,floor) {
+      // With ?fast=1 pipelines are made beside the walk, see gpu-reflections.js.
+      // Between two steps of compileAsync() three.js leaves the target current
+      // that it was called with, here a face of the cube. Each of its steps
+      // sets its own target again, so this takes nothing from them.
+      if (fast && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       if (sun.castShadow && (shadowEye.distanceToSquared(camera.position)>2.25 ||
           shadowRotation.angleTo(camera.quaternion)>.072)) invalidate()
       renderer.shadowMap.needsUpdate=shadow.needsUpdate

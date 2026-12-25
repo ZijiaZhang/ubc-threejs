@@ -179,6 +179,9 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
         swap()
         changed()
       }
+      // With ?fast=1 a compile beside the walk may have left its target current,
+      // see draw() in gpu-renderer.js. This one is for the walker's own view.
+      if (fast && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       return shown.view ? shown.view.compileAsync(renderer) : renderer.compileAsync(scene,camera)
     },
     reset:restart,
