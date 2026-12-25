@@ -9,6 +9,7 @@ import { registerAtlas } from './atlas-uv.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
 import { closeFaces } from './shore-ground.js'
+import { fast } from './fast.js'
 
 // Surface IDs follow Generate_Roads.MATS, the 15 mm curb, then road paint.
 const surfaces = [
@@ -287,22 +288,22 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   let eye, radius, high, revision = 0, waiting = false
   let dirty = false, changedLawn = false, queued = [], pending = 0
 
-  function lawn() {
+  function lawn(sliced) {
     if (!eye) return
     const missing = cells.filter(t => !t.mesh && distance(t, eye.x, eye.z) <= (high ? 144 : 100))
     function ready(x, z, size) {
       return !missing.some(t => x < t.x1 && z < t.z1 && x + size > t.x0 && z + size > t.z0)
     }
-    turf.update(eye.x, eye.z, query, high, growth, ready)
+    turf.update(eye.x, eye.z, query, high, growth, ready, sliced === true)
     changedLawn = false
   }
 
-  function refresh() {
+  function refresh(sliced) {
     fallback.update(eye.x, eye.z, radius, name => {
       const sector = byName.get(name)
       return !sector || sector.loaded === sector.total
     })
-    if (changedLawn) lawn()
+    if (changedLawn) lawn(sliced)
     dirty = false
   }
 
@@ -435,7 +436,8 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     queued.sort((a, b) => b.cost - a.cost)
     const shore = strip?.stream(camera, distant, turning)
     const changed = dirty
-    if (changed) refresh()
+    // Behind a loading screen update() plants all of the lawn at once.
+    if (changed) refresh(fast)
     pump()
     return changed || !!shore
   }

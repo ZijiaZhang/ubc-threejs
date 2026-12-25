@@ -284,7 +284,10 @@ export async function createTurf(scene) {
     }
   }
 
-  function update(x, z, sample, high = true, growth, ready) {
+  // sliced: a terrain cell arrived during a walk. Then the patches inside their
+  // visible radius are planted in short slices too, nearest first, where they
+  // otherwise all come in the frame of the cell (?fast=1, see terrain-cells.js).
+  function update(x, z, sample, high = true, growth, ready, sliced = false) {
     const quality = high ? 0 : 1
     const next = new Set()
     const queue = []
@@ -316,7 +319,7 @@ export async function createTurf(scene) {
       while (queue.length) {
         const { i, j, key, d, patch } = queue.pop()
         cells.set(key, plant(i, j, patch, sample, growth))
-        if (d > 0 && performance.now() > deadline) break
+        if ((sliced || d > 0) && performance.now() > deadline) break
       }
       if (queue.length) pending = setTimeout(grow, 0)
     }
