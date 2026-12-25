@@ -177,29 +177,6 @@ export function uprightFov(fov,aspect,most=78) {
   return Math.max(fov,Math.min(most,half))
 }
 
-// The clock of the film. It runs on real time. One frame that takes longer than
-// `most` seconds moves the film by `most` only: the picture never jumps further
-// than that, and the film ends that much later. A gap over `gone` seconds was no
-// frame at all (the device stood still): it is not counted. The page tells a
-// hidden tab apart by itself and calls skip().
-export function filmClock(most=.25,gone=10) {
-  let time=0, late=0, breaks=0
-  return {
-    get time() { return time }, get late() { return late }, get breaks() { return breaks },
-    // Returns true when the gap counts as a frame for the result.
-    tick(real) {
-      if (!(real>0)) return false
-      if (real>gone) { breaks++; return false }
-      const step=Math.min(real,most)
-      time+=step
-      late+=real-step
-      return true
-    },
-    skip() { breaks++ },
-    reset() { time=late=breaks=0 },
-  }
-}
-
 // What a shot asks of the viewer: fastest speed, acceleration, turn. Used by the
 // test and by the author of a new shot.
 export function measure(shot,dt=1/120) {

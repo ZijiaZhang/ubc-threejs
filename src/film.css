@@ -1,0 +1,91 @@
+/* The demo film lies over the walk and under the loading screen (film.js puts
+   it before #loading). Its class says where it is: card, playing or result. */
+#film {position:fixed;inset:0;overflow:hidden;color:#fff;--bar:0%;font-variant-numeric:tabular-nums;
+  --side:max(clamp(16px,4.4vw,88px),env(safe-area-inset-left),env(safe-area-inset-right))}
+#film.card,#film.playing {touch-action:none}
+#film.playing {cursor:none}
+/* Without weight, so that every rule below can set its own margins. */
+:where(#film) :is(p,h2,h3) {margin:0}
+
+/* The bars of a film on a wide screen. An upright one has none (--bar is 0). */
+.film-bar {position:absolute;left:0;right:0;height:var(--bar);background:#000;transition:transform .9s cubic-bezier(.2,.7,.2,1)}
+.film-bar:first-child {top:0;transform:translateY(-101%)}
+.film-bar:nth-child(2) {bottom:0;transform:translateY(101%)}
+#film.playing .film-bar {transform:none}
+/* A cut dips to black, and the result lies on a darkened picture. */
+.film-black {position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .3s linear}
+#film.dark .film-black {opacity:1;transition-duration:.28s}
+#film.result .film-black {opacity:.5;transition-duration:.6s}
+
+.film-caption {position:absolute;left:var(--side);right:var(--side);bottom:calc(var(--bar) + clamp(18px,5vh,54px));display:grid;gap:6px;justify-items:start;
+  opacity:0;transform:translateY(6px);transition:opacity .8s,transform .8s;text-shadow:0 1px 4px #000a,0 2px 24px #0008;pointer-events:none}
+.film-caption b {font:normal clamp(24px,3.4vw,46px)/1.05 Georgia,serif;letter-spacing:-.02em}
+.film-caption span {font-size:clamp(11px,1.2vw,14px);font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:#e6f3f0}
+#film.playing .film-caption.show {opacity:1;transform:none}
+#film.dark .film-caption {opacity:0;transition-duration:.2s}
+.film-live,.film-skip {position:absolute;top:calc(var(--bar) + clamp(10px,2.4vh,22px));opacity:0;pointer-events:none;text-shadow:0 1px 3px #000c}
+.film-live {right:var(--side);font:11px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:#d6ebe7;white-space:nowrap}
+#film.playing .film-live {opacity:.85}
+.film-skip {left:var(--side);font-size:12px;line-height:1.2;letter-spacing:.04em;color:#fff}
+#film.playing .film-skip {animation:film-skip 5.5s both}
+@keyframes film-skip {0%,12% {opacity:0} 24%,76% {opacity:.9} 100% {opacity:0}}
+
+/* The title card looks like the loading screen it follows. */
+.film-card {position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;
+  background:radial-gradient(ellipse at 45% 80%,#24515a,#0c2029);opacity:0;visibility:hidden;transition:opacity .7s,visibility 0s .7s}
+#film.card .film-card {opacity:1;visibility:visible;transition:none}
+.film-inner {width:min(396px,88vw)}
+.film-card h2 {margin:32px 0 6px;font-size:17px;font-weight:400;letter-spacing:.01em;color:#f2fffc}
+.film-card .film-sub {margin-bottom:22px;font-size:13px;color:#c2dcda}
+.film-status {text-align:left;font-size:14px;color:#edf6f6;min-height:19px}
+.film-track {margin:9px 0 10px;border-radius:6px;height:5px;background:#ffffff25;overflow:hidden}
+.film-track div {width:0;height:100%;background:var(--mint);border-radius:inherit;transition:width .16s}
+.film-turn,.film-hint {font-size:12px;color:#c2dcda;line-height:1.5}
+.film-card .film-turn {margin-top:14px;color:#ffe2ae}
+@media (pointer:coarse) {.film-hint {display:none}}
+@media (max-height:410px) {.film-card h2 {margin-top:14px} .film-card .film-sub {margin-bottom:12px}}
+
+/* The result: a page of figures that can be marked and copied. */
+.film-result {position:absolute;inset:0;overflow:hidden auto;overscroll-behavior:contain;touch-action:pan-y;user-select:text;-webkit-user-select:text;
+  display:grid;grid-template-columns:minmax(0,940px);justify-content:center;align-content:start;gap:14px;
+  padding:max(clamp(16px,4vh,44px),env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(22px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  animation:film-in .5s both}
+@keyframes film-in {from {opacity:0}}
+.film-result:focus {outline:0}
+.film-kicker {font-size:12px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:var(--mint)}
+.film-result h2 {margin:6px 0 5px;font:normal clamp(28px,4vw,44px)/1.05 Georgia,serif;letter-spacing:-.02em}
+.film-line {font-size:14px;color:#cfe3df;line-height:1.4}
+.film-ended {margin-top:10px;padding:9px 12px;border:1px solid #ffdc9f8c;border-radius:10px;background:#3a2c0a99;color:#ffe9c2;font-size:13.5px;line-height:1.4}
+.film-actions {display:flex;flex-wrap:wrap;gap:8px;user-select:none;-webkit-user-select:none}
+.film-actions button {min-height:44px;padding:0 18px;border-radius:12px;border:1.5px solid #ffffff8c;background:#062028b3;font-size:15px;font-weight:600;white-space:nowrap}
+.film-actions button:hover {background:#0a2c36}
+.film-actions .film-main {background:var(--mint);border-color:transparent;color:#0a322f}
+.film-actions .film-main:hover {background:#c5f5e7}
+.film-actions .film-copy {margin-left:auto;border-color:#ffffff4d;font-weight:500}
+.film-curve {display:block;width:100%;height:170px;border-radius:14px;background:#061d24d9;border:1px solid #d0f6ef2e}
+.film-parts {display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.film-part {min-width:0;padding:16px 18px 17px;border-radius:14px;background:#061d24d9;border:1px solid #d0f6ef2e}
+.film-part h3 {font-size:12px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--mint)}
+.film-travel h3 {color:#ffdc9f}
+.film-big {display:flex;align-items:baseline;gap:10px;margin:8px 0 2px}
+.film-big b {font:600 clamp(44px,6vw,64px)/1 system-ui,sans-serif;letter-spacing:-.03em}
+.film-big span {font-size:14px;color:#cfe3df}
+.film-what {margin:6px 0 12px;font-size:13px;line-height:1.45;color:#b9d2ce;text-wrap:pretty}
+.film-part dl {margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;font-size:13.5px;line-height:1.4}
+.film-part dt {color:#a9c9c6}
+.film-part dd {margin:0;overflow-wrap:anywhere}
+.film-note {margin-top:11px;font-size:12.5px;line-height:1.45;color:#ffe2ae;text-wrap:pretty}
+.film-system h3 {margin-bottom:10px}
+@media (max-width:720px) {
+  .film-parts {grid-template-columns:1fr}
+  .film-curve {height:132px}
+  .film-part dl {grid-template-columns:1fr;gap:1px}
+  .film-part dd {margin-bottom:7px}
+  .film-actions button {flex:1 1 auto;padding:0 12px}
+  .film-actions .film-copy {margin-left:0}
+}
+@media (prefers-reduced-motion:reduce) {
+  .film-bar {transition:none}
+  .film-caption {transform:none;transition:opacity .3s}
+  .film-result {animation:none}
+}

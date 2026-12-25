@@ -23,8 +23,9 @@ const P0=[-42.64,-2.01,.809,-.588], P4=[-57.33,1.65,-.907,.421], P5=[-197.35,-28
 const C=[29.63,-45.40], axis=[.87,-.49]                                // Buck Fountain and the line to the Barber portal
 const pool=(d,h)=>[C[0]-axis[0]*d,h,C[1]-axis[1]*d]
 
-// The walk starts here and at this time of day, see entry.js.
-export const opening={place:0,light:'gold'}
+// The walk starts here and at this time of day, see entry.js. The pose keeps a
+// camera that the link may name (?view=, ?pose=) out of the film.
+export const opening={place:0,light:'gold',pose:{x:P0[0],z:P0[1],yaw:Math.atan2(-P0[2],-P0[3]),pitch:0}}
 
 const clock={id:'clock',part:'picture',name:'Ladner Clock Tower',caption:'Library Garden',seconds:8,cut:true,
   datum:{x:P0[0],z:P0[1],y:89.5},
@@ -91,7 +92,7 @@ export function settle(shot,level=()=>null) {
 settle(flight)
 
 // Speeds by the second. The cruise is the one free number: it is chosen so that
-// the way made good in 31 s is the length of the path, and comes to 32 m/s.
+// the way made good in 31 s is the length of the path, and comes to 33 m/s.
 {
   const first=speedAt(oaks,oaks.seconds), length=railLength(flight)
   const paces=cruise=>[[0,first],[4,6],[9.5,cruise],[13.5,cruise],[18,9.5],[flight.arrive,4.25],[25,3.3],[31,0]]
@@ -100,7 +101,7 @@ settle(flight)
     return list.slice(1).reduce((sum,[t,v],i)=>sum+(t-list[i][0])*(v+list[i][1])/2,0)
   }
   flight.speed=paces((length-made(0))/(made(1)-made(0)))
-  // It looks where the shot before looked, 20 degrees left of its way and up into
+  // It looks where the shot before looked, to the left of its way and up into
   // the crowns, then ahead and a little down, and at the end where the research's
   // picture of the terrace looks.
   const head=pose({...flight,rail:undefined,turn:0,tilt:0},0,0,{still:true})
@@ -111,7 +112,6 @@ settle(flight)
 }
 
 export const shots=[clock,fountain,koerner,oaks,flight]
-export const parts={picture:'Picture',travel:'Travel'}
 // Seconds the last picture stays before the result.
 export const hold=3
 export const length=shots.reduce((sum,shot)=>sum+shot.seconds,0)
