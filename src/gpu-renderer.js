@@ -27,7 +27,7 @@ import { openEye } from './gpu-effects.js'
 import { sunFilter } from './gpu-penumbra.js'
 import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
 import { adaptEyes, eyes, SHORT } from './eyes.js'
-import { keepFast } from './fast.js'
+import { keepFast, leavesLast } from './fast.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -55,12 +55,29 @@ export function reloadView(state,view,renderer=engine) {
     location.replace('?'+keepFast(query))
 }
 
-function sceneMaterials(field,street,reflection) {
+// The order of three.js, with the plants in `late` behind everything else of
+// their group and render order. Among themselves both halves keep their order.
+const leavesBehind=late=>(a,b)=>{
+  if (a.groupOrder!==b.groupOrder) return a.groupOrder-b.groupOrder
+  if (a.renderOrder!==b.renderOrder) return a.renderOrder-b.renderOrder
+  const wait=late.has(a.material)-late.has(b.material)
+  if (wait) return wait
+  if (a.z!==b.z) return a.z-b.z
+  return a.id-b.id
+}
+
+// late: with ?fast=1 on a phone, the set that collects the plant materials
+// that can discard, else null.
+function sceneMaterials(field,street,reflection,late) {
   const ground=gpuGround(), plants=gpuPlants(), architecture=gpuArchitecture(reflection)
   const shore=gpuShoreSkins()
   function convert(mesh,source) {
     if (!source || source.isNodeMaterial) return source
-    const material=ground(mesh,source) ?? shore(mesh,source) ?? architecture(mesh,source) ?? plants(mesh,source) ?? source
+    let material=ground(mesh,source) ?? shore(mesh,source) ?? architecture(mesh,source)
+    if (material==null) {
+      material=plants(mesh,source) ?? source
+      if (late && material!==source && (material.alphaTest>0 || material.maskNode)) late.add(material)
+    }
     field.apply(material,source,mesh)
     street.apply(material,source)
     return material
@@ -139,7 +156,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
   reflection.floor=bakedReflections ? null : floorPass(gpuMirrorPass(renderer))
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)
-  const prepareMaterial=sceneMaterials(field,street,reflection)
+  const late=leavesLast ? new WeakSet() : null
+  if (late) renderer.setOpaqueSort(leavesBehind(late))
+  const prepareMaterial=sceneMaterials(field,street,reflection,late)
   // The shadows and mirrors that were drawn without the room come again.
   const patience=native ? patientPipelines(renderer.backend,scene,camera,()=>invalidate()) : null
   const post=gpuPost(renderer,scene,camera,sun,{trial:patience?.trial,changed(){configurePost();invalidate()}})
