@@ -123,7 +123,7 @@ function siteWater(m,raw,water,jet,u,base,n) {
     rough:rough.add(pond.select(flow.mul(.073).sub(.016),0))}
 }
 
-function campus(source,u,site,edges,reflections,outer) {
+function campus(source,u,site,edges,reflections,outer,solid) {
   const m=standard(source)
   const ink=attribute('finish','vec4'), raw=ink.a.mul(255), tag=raw.round()
   const evening=level(u.evening)
@@ -141,7 +141,10 @@ function campus(source,u,site,edges,reflections,outer) {
     const reach=uniform(512).onObjectUpdate(({object})=>
       2*(object.geometry.attributes.siteRange?.array?.[0] || 256))
     const cutoff=smoothstep(reach.mul(.88),reach,positionWorld.xz.sub(cameraPosition.xz).length())
-    m.maskNode=interleavedGradientNoise(screenCoordinate.xy).greaterThanEqual(cutoff)
+    // The noise is never below zero, so nothing is discarded inside 88 % of the
+    // reach. "solid" is the same material for a tile that lies wholly in there,
+    // without the test (?fast=1, see solidTiles in fast.js).
+    if (!solid) m.maskNode=interleavedGradientNoise(screenCoordinate.xy).greaterThanEqual(cutoff)
     // Shadow passes bind the cascade camera, hundreds of metres from the
     // walker. Reusing the view fade there makes nearby roofs stop casting
     // as the view turns. props.js already limits opaque shadow casters.
@@ -331,7 +334,7 @@ function campus(source,u,site,edges,reflections,outer) {
 export function gpuArchitecture(reflections) {
   const cache=new Map(), uniforms=new Map()
   const museum=gpuMuseum(reflections,standard), rooms=gpuRooms(reflections,standard)
-  return function convert(mesh,material) {
+  return function convert(mesh,material,solid=false) {
     const a=mesh.geometry?.attributes
     const beaty=material.name?.match(/^Beaty (Glass|Proxy|Lamp|Alloy|Bone|Surface)$/)?.[1]
     if (beaty) return museum(material,beaty)
@@ -343,11 +346,13 @@ export function gpuArchitecture(reflections) {
     if (a?.paverEdge) a.paverEdge.normalized=true
     const site=!!a?.siteRange || material.userData?.surfaceLight==='paving'
     const family=site?'site':'facade'
+    // Panes are blended and keep their fade.
+    const plain=solid && site && !material.transparent
     const key=[family,material.side,material.transparent,material.opacity,material.depthWrite,!!a?.paverEdge,
-      material.userData?.vertexLight===true,material.userData?.outer===true].join(':')
+      material.userData?.vertexLight===true,material.userData?.outer===true].join(':')+(plain?':solid':'')
     if (!cache.has(key)) {
       if (!uniforms.has(family)) uniforms.set(family,bindings(material))
-      const m=campus(material,uniforms.get(family),site,!!a.paverEdge,reflections,material.userData?.outer===true)
+      const m=campus(material,uniforms.get(family),site,!!a.paverEdge,reflections,material.userData?.outer===true,plain)
       m.name='GPU '+family
       cache.set(key,m)
     }

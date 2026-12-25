@@ -27,7 +27,7 @@ import { openEye } from './gpu-effects.js'
 import { sunFilter } from './gpu-penumbra.js'
 import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
 import { adaptEyes, eyes, SHORT } from './eyes.js'
-import { keepFast, leavesLast } from './fast.js'
+import { keepFast, leavesLast, tilePairs, solidTiles } from './fast.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -71,6 +71,10 @@ const leavesBehind=late=>(a,b)=>{
 function sceneMaterials(field,street,reflection,late) {
   const ground=gpuGround(), plants=gpuPlants(), architecture=gpuArchitecture(reflection)
   const shore=gpuShoreSkins()
+  // With ?fast=1 on a phone: a street material and its copy without the
+  // distance fade. Both know the pair. A material made while mirrors were
+  // live has none (null) and keeps its fade.
+  const twins=new WeakMap()
   function convert(mesh,source) {
     if (!source || source.isNodeMaterial) return source
     let material=ground(mesh,source) ?? shore(mesh,source) ?? architecture(mesh,source)
@@ -80,14 +84,53 @@ function sceneMaterials(field,street,reflection,late) {
     }
     field.apply(material,source,mesh)
     street.apply(material,source)
+    if (tilePairs && material.name==='GPU site' && !material.transparent && !twins.has(material)) {
+      // The copy is made in the same call and from the same source as the
+      // first, so the baked light of both is the same, or never.
+      let pair=null
+      if (solidTiles()) {
+        const solid=architecture(mesh,source,true)
+        field.apply(solid,source,mesh)
+        street.apply(solid,source)
+        pair={masked:material,solid}
+        twins.set(solid,pair)
+      }
+      twins.set(material,pair)
+    }
     return material
   }
-  const converted=new WeakMap()
-  return mesh=>{
-    if (!mesh.isMesh || converted.get(mesh)===mesh.material) return
-    mesh.material=Array.isArray(mesh.material) ? mesh.material.map(m=>convert(mesh,m)) : convert(mesh,mesh.material)
-    converted.set(mesh,mesh.material)
+  // props.js says for each street tile whether all of it lies inside the start
+  // of its fade. There the copy without the discard gives the same pixels.
+  function choose(mesh) {
+    const solid=mesh.userData.solidSite
+    if (solid===undefined) return
+    const now=mesh.material
+    if (Array.isArray(now)) {
+      for (let i=0;i<now.length;i++) {
+        const pair=twins.get(now[i])
+        if (pair) now[i]=solid ? pair.solid : pair.masked
+      }
+    } else {
+      const pair=twins.get(now)
+      if (!pair) return
+      mesh.material=solid ? pair.solid : pair.masked
+      converted.set(mesh,mesh.material)
+    }
   }
+  const converted=new WeakMap()
+  function prepare(mesh) {
+    if (!mesh.isMesh) return
+    if (converted.get(mesh)!==mesh.material) {
+      mesh.material=Array.isArray(mesh.material) ? mesh.material.map(m=>convert(mesh,m)) : convert(mesh,mesh.material)
+      converted.set(mesh,mesh.material)
+    }
+    if (tilePairs) choose(mesh)
+  }
+  prepare.twin=material=>{
+    const pair=twins.get(material)
+    return pair && (pair.masked===material ? pair.solid : pair.masked)
+  }
+  return prepare
 }
 
 export async function comparisonView(canvas,scene,camera,lost) {
@@ -287,7 +330,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       // Reuse the same small set across teleports. Three keeps render
       // objects for these alive, even after their last real tile leaves.
       if (native && features.prewarm) {
-        samples??=pipelineSamples(scene)
+        samples??=pipelineSamples(scene,solidTiles() ? prepareMaterial.twin : null)
         display.prewarmed=samples.children.length
         scene.add(samples)
         try {await post.compile()} finally {scene.remove(samples)}

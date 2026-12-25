@@ -5,7 +5,8 @@ import { features } from './features.js'
 // Precompile upcoming LODs and lightmap layouts in the same pass as the
 // visible scene. Using real (hidden) batches would upload every tree and
 // allocate full instance buffers before the walk starts.
-export function pipelineSamples(scene) {
+// twin: with ?fast=1, the other material of a street tile's pair, see gpu-renderer.js.
+export function pipelineSamples(scene,twin) {
   const samples=new Group(), seen=new Set()
   function sample(mesh,material,atlas) {
     const {attributes,index}=mesh.geometry
@@ -41,6 +42,16 @@ export function pipelineSamples(scene) {
     } else if (features.atlas && mesh.geometry.attributes.finish && !mesh.geometry.attributes.atlasUV) {
       for (const m of [mesh.material].flat()) {
         if (m.name==='GPU site' || m.name==='GPU facade') sample(mesh,m,true)
+      }
+    }
+    // A street tile changes to the other material of its pair as the walker
+    // comes near or leaves. Both are made here, with and without a light map.
+    if (twin && mesh.geometry.attributes.siteRange) {
+      for (const m of [mesh.material].flat()) {
+        const other=twin(m)
+        if (!other) continue
+        sample(mesh,other,false)
+        if (features.atlas && !mesh.geometry.attributes.atlasUV) sample(mesh,other,true)
       }
     }
   })

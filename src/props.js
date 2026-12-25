@@ -9,7 +9,7 @@ import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
 import { levels } from './lod.js';
-import { fast } from './fast.js';
+import { fast, tilePairs, solidTiles } from './fast.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
 import { tagEntrances, entranceLight } from './entrances.js';
@@ -454,6 +454,8 @@ function siteMesh(data,tile,material,pane,views) {
     changed:()=>{ if (!mobile) tile.cells=null; }
   };
   const {g,clear,shrubs,movable} = siteGeometry(data,tile,options);
+  // The box of these was measured from their own corners, see siteGeometry.
+  tile.exact=mobile && !movable;
   if (mobile) {
     if (!tile.displayOnly && tile.tier!==2) tile.collision=walkFaces(g);
     tile.cost=g.index.array.byteLength;
@@ -643,11 +645,23 @@ export async function createProps(scene,renderer,reflection,attach) {
     // probe or main camera until at least one corner is within range.
     if (views && renderer.shadowMap.needsUpdate) views.fit(camera);
     const {x,z} = camera.position;
-    for (const {parent,mesh} of resident) {
+    const solid=solidTiles();
+    for (const {parent,mesh,exact} of resident) {
       const box=mobile ? mesh.geometry.boundingBox : null;
       const dx = box ? Math.max(0,box.min.x-x,x-box.max.x) : Math.max(0,parent.left-x,x-parent.right);
       const dz = box ? Math.max(0,box.min.z-z,z-box.max.z) : Math.max(0,parent.top-z,z-parent.bottom);
       mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
+      if (tilePairs && exact) {
+        // The fade of gpu-architecture.js discards nothing nearer than 88 % of
+        // the reach it reads from siteRange. A tile whose farthest corner is
+        // nearer than that takes the material without the discard. A metre is
+        // left out, and two more before a tile changes over, so it does not
+        // go back and forth. With live mirrors every tile keeps its fade.
+        const reach=2*(mesh.geometry.attributes.siteRange?.array?.[0] || 256);
+        const fx=Math.max(x-box.min.x,box.max.x-x), fz=Math.max(z-box.min.z,box.max.z-z);
+        const limit=.88*reach-(mesh.userData.solidSite ? 1 : 3);
+        mesh.userData.solidSite=solid && limit>0 && fx*fx+fz*fz<=limit*limit;
+      }
       if (mesh.userData.shrubs.length) updateShoots(mesh,camera.position,shoots);
     }
     return fountain.reflect?.(camera,high,gold,defer);
