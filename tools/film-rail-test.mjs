@@ -3,7 +3,8 @@
 // tools/film-clearance.py.
 import assert from 'node:assert/strict'
 import {shots,settle,length,hold} from '../src/film-shots.js'
-import {pose,travel,track,speedAt,railLength,measure,uprightFov,filmClock} from '../src/film-rail.js'
+import {pose,travel,track,speedAt,railLength,measure,uprightFov} from '../src/film-rail.js'
+import {recorder,markAt,transfers} from '../src/film-stats.js'
 
 const deg=180/Math.PI
 const base=shot=>settle(shot)
@@ -131,18 +132,47 @@ test('an upright screen gets a wider lens, a wide one the lens as written',()=>{
   assert.ok(uprightFov(50,.8)>=50)
 })
 
-test('the clock of the film never jumps and does not count a pause',()=>{
-  const clock=filmClock()
-  assert.equal(clock.tick(1/60),true)
-  assert.ok(Math.abs(clock.time-1/60)<1e-12)
-  assert.equal(clock.tick(1.6),true)                    // a long frame is a frame, the film moves a quarter second
-  assert.ok(Math.abs(clock.time-1/60-.25)<1e-12)
-  assert.ok(Math.abs(clock.late-1.35)<1e-12)
-  assert.equal(clock.tick(30),false)                    // the device stood still: no frame
-  assert.equal(clock.breaks,1)
-  assert.equal(clock.tick(0),false)
-  clock.reset()
-  assert.equal(clock.time,0)
+test('the figures of a part: average, slowest hundredth, longest frame, a point a second',()=>{
+  const rec=recorder()
+  rec.mark('picture','One')
+  for (let i=0;i<300;i++) rec.frame('picture',10)             // 3 s at 100 fps
+  rec.mark('picture','Two')
+  rec.frame('picture',120)
+  for (let i=0;i<99;i++) rec.frame('picture',20)              // then 2.1 s with one long frame
+  const sum=rec.summary('picture')
+  assert.equal(sum.frames,400)
+  assert.ok(Math.abs(sum.seconds-5.1)<1e-9)
+  assert.ok(Math.abs(sum.average-400/5.1)<1e-9)
+  // The slowest four frames: 120 ms and three of 20 ms.
+  assert.ok(Math.abs(sum.low-4000/180)<1e-9,'slowest 1 % '+sum.low)
+  assert.equal(sum.longest.ms,120)
+  assert.ok(Math.abs(sum.longest.t-3.12)<1e-9)
+  assert.equal(markAt(sum.marks,sum.longest.t).label,'Two')
+  assert.equal(markAt(sum.marks,2.9).label,'One')
+  assert.equal(sum.over50,1)
+  assert.equal(sum.curve.length,5)
+  assert.ok(Math.abs(sum.curve[0].fps-100)<1e-9 && Math.abs(sum.curve[0].worst-100)<1e-9)
+  assert.ok(Math.abs(sum.curve[3].worst-1000/120)<1e-9,'the shade reaches down to the long frame')
+  assert.equal(sum.refresh,100,'the screen shows 100 a second')
+  const empty=rec.summary('travel')
+  assert.equal(empty.frames,0)
+  assert.equal(empty.average,null)
+  assert.equal(empty.longest,null)
+  const few=recorder()
+  for (let i=0;i<50;i++) few.frame('travel',16.7)
+  assert.equal(few.summary('travel').low,null,'no slowest hundredth of fifty frames')
+  assert.equal(few.summary('travel').refresh,null)
+})
+
+test('fetched files are counted from the start of the flight, by where they came from',()=>{
+  const net=transfers(1000,'https://example.org/')
+  net.read([
+    {name:'https://example.org/a.bin',startTime:900,encodedBodySize:5000,transferSize:5300,responseEnd:1100},   // asked for before the flight
+    {name:'https://example.org/b.bin',startTime:1200,encodedBodySize:3000,transferSize:3300,responseEnd:1900},
+    {name:'https://example.org/c.bin',startTime:1300,encodedBodySize:2000,transferSize:0,responseEnd:1400},     // out of the cache
+    {name:'https://other.example/d.webp',startTime:1500,encodedBodySize:0,transferSize:0,responseEnd:2600},     // sizes withheld
+  ])
+  assert.deepEqual(net.seen,{files:3,bytes:5000,network:3000,cache:2000,hidden:1,last:2600})
 })
 
 console.log(`${passed} checks passed`)

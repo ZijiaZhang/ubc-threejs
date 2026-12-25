@@ -38,7 +38,7 @@
     "test:switch": "node tools/filter-switch-test.mjs",
     "test:exposure": "node tools/exposure-test.mjs",
     "test:curve": "node tools/frame-history-test.mjs",
-    "test:film": "node tools/film-rail-test.mjs"
+    "test:film": "node tools/film-rail-test.mjs && node tools/film-run-test.mjs"
   },
   "dependencies": {
     "n8ao": "2.1.2",
