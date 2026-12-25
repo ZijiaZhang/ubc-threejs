@@ -4,6 +4,7 @@ import { geometry, material as fixture, vertexLight } from './beaty.js'
 import { mobile } from './device.js'
 import { smallTextures } from './detail-size.js'
 import { features } from './features.js'
+import { fast } from './fast.js'
 import { levels } from './lod.js'
 import { lux, readRoom } from './eyes.js'
 import { decks } from './room-walk.js'
@@ -284,6 +285,12 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     room.sky=[]
   }
 
+  // With ?fast=1: the worn paths of the rooms next door can wait for the first
+  // frame. They take a second, and everybody would wait for it.
+  async function pathsLater(room,traces) {
+    while (state.busy && gap(room,camera.position)>0) await new Promise(resolve=>setTimeout(resolve,120))
+    await traces.finish()
+  }
   async function load(room,priority,fine) {
     const {index}=room
     const pages=index.pages && roomPages(renderer,index,room.path)
@@ -343,7 +350,8 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
       group.add(mesh)
     }
     // The room opens before the paths across its floors are known.
-    traces.finish().catch(console.warn)
+    const paths=fast ? pathsLater(room,traces) : traces.finish()
+    paths.catch(console.warn)
     if (shadows) {
       const g=geometry(cast,shadows,index.units)
       g.deleteAttribute('normal')

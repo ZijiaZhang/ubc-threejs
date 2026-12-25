@@ -1,4 +1,5 @@
 import openings from './open-ground.json' with {type:'json'}
+import { fast } from './fast.js'
 
 // The campus ground passes below every building. Where a ground floor is open
 // and lies lower than the ground around it, the terrain ends at the facade.
@@ -46,24 +47,61 @@ export function subtract(poly,pieces) {
   return left
 }
 
+// With ?fast=1: the box of an opening, found once.
+const outlines=new Map()
+function outline(q) {
+  if (!outlines.has(q)) outlines.set(q,[Math.min(...q.map(p=>p[0])),Math.min(...q.map(p=>p[1])),Math.max(...q.map(p=>p[0])),Math.max(...q.map(p=>p[1]))])
+  return outlines.get(q)
+}
+
 // Changes the decoded arrays of a terrain cell. A triangle that vanishes stays
 // as a point, so that every source face still has a run of its own. Returns the
 // three old corners and their weights for each new vertex.
 export function openGround(data,name,table=openings.cells) {
-  const pieces=table[name]
+  let pieces=table[name]
   if (!pieces?.length) return null
   const {xyz,ns,finish,index,grassMargin,paint,sources}=data, n=xyz.length/3
-  const boxes=pieces.map(q=>[Math.min(...q.map(p=>p[0])),Math.min(...q.map(p=>p[1])),Math.max(...q.map(p=>p[0])),Math.max(...q.map(p=>p[1]))])
+  let boxes
+  if (fast) {
+    // With ?fast=1, see fast.js: the same result in less time. Only the openings
+    // within reach of this mesh are looked at. The coarse grid knows them all.
+    let west=Infinity, south=Infinity, east=-Infinity, north=-Infinity
+    for (let i=0;i<xyz.length;i+=3) {
+      const x=xyz[i], y=-xyz[i+2]
+      if (x<west) west=x
+      if (x>east) east=x
+      if (y<south) south=y
+      if (y>north) north=y
+    }
+    const all=pieces
+    pieces=[]
+    boxes=[]
+    for (const q of all) {
+      const box=outline(q)
+      if (east<=box[0] || north<=box[1] || west>=box[2] || south>=box[3]) continue
+      pieces.push(q)
+      boxes.push(box)
+    }
+    if (!pieces.length) return null
+  } else boxes=pieces.map(q=>[Math.min(...q.map(p=>p[0])),Math.min(...q.map(p=>p[1])),Math.max(...q.map(p=>p[0])),Math.max(...q.map(p=>p[1]))])
   const left=Math.min(...boxes.map(b=>b[0])), bottom=Math.min(...boxes.map(b=>b[1])), right=Math.max(...boxes.map(b=>b[2])), top=Math.max(...boxes.map(b=>b[3]))
   const beyond=(a,b,c)=>{
     const x=xyz[3*a], y=xyz[3*b], z=xyz[3*c], s=-xyz[3*a+2], t=-xyz[3*b+2], u=-xyz[3*c+2]
     return x<=left && y<=left && z<=left || x>=right && y>=right && z>=right ||
       s<=bottom && t<=bottom && u<=bottom || s>=top && t>=top && u>=top
   }
+  // With ?fast=1. Most triangles lie between the openings. Tell them apart before
+  // anything is made for them: the same test as `near` below, without a polygon.
+  const none=(a,b,c)=>{
+    const x=xyz[3*a], y=xyz[3*b], z=xyz[3*c], s=-xyz[3*a+2], t=-xyz[3*b+2], u=-xyz[3*c+2]
+    const x0=Math.min(x,y,z), x1=Math.max(x,y,z), y0=Math.min(s,t,u), y1=Math.max(s,t,u)
+    for (const [l,o,r,h] of boxes) if (x1>l && x0<r && y1>o && y0<h) return false
+    return true
+  }
   const faces=[], order=[], from=[], weights=[]
   let painted=0, changed=false
   for (let t=0;t<index.length;t+=3) {
-    if (beyond(index[t],index[t+1],index[t+2])) {
+    if (beyond(index[t],index[t+1],index[t+2]) || fast && none(index[t],index[t+1],index[t+2])) {
       faces.push(index[t],index[t+1],index[t+2])
       order.push(sources ? sources[t/3] : t/3)
       if (t>=index.length-paint) painted+=3

@@ -182,6 +182,9 @@ async function setup(options,openMenu) {
   function loadAround(point,yaw=view.yaw) {
     loadedLevels=levels;
     point.yaw=yaw;
+    // With ?fast=1 the lawn grows once, after the last change of the ground
+    // behind the loading screen, see hold() in terrain-cells.js.
+    if (fast && state.busy) ground.hold(true);
     // Lead the next terrain disk along the actual path, including strafing.
     // A map jump instead uses its selected camera heading.
     const dx=point.x-last.x,dz=point.z-last.z,d=Math.hypot(dx,dz);
@@ -198,7 +201,10 @@ async function setup(options,openMenu) {
       scanDirty=true;
       light.bind();
       light.invalidate();
-    }).finally(()=>{pending=null;});
+    }).finally(()=>{
+      pending=null;
+      if (fast) ground.hold(false);
+    });
     return pending;
   }
   function show(text,kind) {

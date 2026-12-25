@@ -286,16 +286,25 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   }
 
   let eye, radius, high, revision = 0, waiting = false
-  let dirty = false, changedLawn = false, queued = [], pending = 0
+  let dirty = false, changedLawn = false, queued = [], pending = 0, held = false
 
   function lawn(sliced) {
-    if (!eye) return
+    if (!eye || held) return
     const missing = cells.filter(t => !t.mesh && distance(t, eye.x, eye.z) <= (high ? 144 : 100))
     function ready(x, z, size) {
       return !missing.some(t => x < t.x1 && z < t.z1 && x + size > t.x0 && z + size > t.z0)
     }
     turf.update(eye.x, eye.z, query, high, growth, ready, sliced === true)
     changedLawn = false
+  }
+
+  // With ?fast=1, see loadAround() in main.js: behind the loading screen the
+  // lawn waits for the last change of the ground and grows once. Nobody else
+  // calls this, so without the switch `held` stays false.
+  function hold(on) {
+    if (held === on) return
+    held = on
+    if (!on) lawn()
   }
 
   function refresh(sliced) {
@@ -442,5 +451,5 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     return changed || !!shore
   }
 
-  return { update, sample, stream, lawn, layer, states }
+  return { update, sample, stream, lawn, hold, layer, states }
 }
