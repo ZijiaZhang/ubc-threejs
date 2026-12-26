@@ -20,7 +20,8 @@ walls.json: m material, th thickness, up top above the ground behind, h height a
 ground (the rest of the drop is a bank), kind (free, seat, low, tiers, mouth, stones, bed), r railing
 (0 none), p plants behind the top, q plants at the foot, line, more (further pieces with their own
 keys), x the measured extra_lines too, l2 also line2, of: part of another wall, lawn: so many metres behind a free or
-seat wall the lawn rises to the level the survey has there, up to the wall. "estimated by eye" names what was only
+seat wall the lawn rises to the level the survey has there, up to the wall. tops: the top itself, [length along the
+line, height] of every corner of it. "estimated by eye" names what was only
 seen in a street picture; no program reads it."""
 import argparse
 import shapely as sh
@@ -112,7 +113,7 @@ def side_of(w, r):
     say = compass(r.get('high_side', ''), w['line'])
     if r.get('circle') or not w.get('main') or say == 0:
         return 1 if a >= b else -1
-    if (a-b)*say < -.3:
+    if (a-b)*say < -.3 and not w.get('tops'):
         w.setdefault('notes', []).append(f'survey rises to the other side than the list says ({a:.2f} left, {b:.2f} right)')
         return 1 if a >= b else -1
     return say
@@ -980,8 +981,8 @@ def plan(w, G, old=None):
             y = np.minimum(y, np.maximum(rear+.12, front+.25))
     else:
         y = rear+w.get('up', .03)
-    segs = []
-    for a, b in rest(0, F.length, gaps):
+    segs = [(max(a[0], 0.), min(b[0], F.length), a[1], b[1]) for a, b in zip(w.get('tops', []), w.get('tops', [])[1:])]
+    for a, b in rest(0, F.length, gaps) if not segs else []:
         m = (s >= a-.3) & (s <= b+.3)
         first = len(segs)
         for g in profile(s[m], y[m], w.get('top'), w.get('m') in ('stone', 'pale', *BRICK)):
