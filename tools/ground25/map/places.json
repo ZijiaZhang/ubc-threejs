@@ -1,0 +1,28 @@
+{
+"keep": [
+ {"name": "building pit of the Sauder extension", "x": -97, "z": 200, "r": 62, "least": 0.3, "why": "pit with a crane in 2025; the model shows the finished building"},
+ {"name": "earth heap east of Thunderbird Stadium", "x": 768, "z": 1292, "r": 95, "least": 0.3, "why": "stockpile, grown to 5.5 m by 2025"},
+ {"name": "lots east of Theory and Echo, Gray Avenue", "polygon": [[1590, 1600], [1755, 1600], [1755, 1860], [1700, 1860], [1690, 1800], [1672, 1735], [1600, 1735], [1590, 1700]], "least": 0.3, "why": "building site with heaps and pits in 2025"},
+ {"name": "site at Wordsworth", "x": 1206, "z": 1650, "r": 55, "least": 0.6, "why": "crane still standing in 2025"},
+ {"name": "site of the old St. John's College", "x": -220, "z": 470, "r": 85, "least": 0.3, "why": "new residence under construction by the register of 2026"}
+],
+"works": [],
+"no_works": [],
+"hold": [
+ {"name": "bank below the clock tower", "polygon": [[-6, -62], [6, -64], [20, -46], [16, -38], [4, -40], [-4, -52]], "needs": "wall", "why": "terrace 86.7 above path 84.7 in 2025; the model has no wall there"},
+ {"name": "steps up to the clock tower terrace", "polygon": [[11, -44.5], [18.5, -51.5], [21.5, -47], [20, -40.5], [11.5, -39.5]], "needs": "steps", "why": "8 steps in three short flights, 84.57 to 85.99; the ground alone would become a ramp"},
+ {"name": "old stair", "polygon": [[-14.5, -26], [-9, -23.5], [-3.5, -33.5], [1.5, -34], [3.5, -38.5], [9.5, -39.3], [9.5, -43], [0, -44], [-3, -38.5], [-9.5, -37.5]], "needs": "steps", "why": "the old stair objects follow the 2016 heights and cannot take the 2025 shape; to be replaced"},
+ {"name": "FPInnovations with its sunken courtyards", "polygon": [[681.3, 1053.5], [637.9, 1076.5], [638.1, 1078.5], [621.9, 1087.8], [640.1, 1122.2], [638.4, 1124.1], [645.6, 1137.7], [635.2, 1143.6], [640.1, 1153.5], [653.7, 1147.4], [659.6, 1158.5], [656.9, 1160.5], [659.2, 1165.2], [663.0, 1164.3], [667.4, 1172.6], [665.5, 1174.1], [663.1, 1171.5], [654.4, 1176.3], [660.4, 1188.3], [689.2, 1173.8], [690.7, 1175.0], [699.7, 1171.4], [733.3, 1152.6]], "needs": "wall", "why": "courtyards 2 m lower in 2025; the walls of the model end at the present ground and would stand in the air"}
+],
+"fill": [
+ {"name": "shrubs along the bank south of Totem Park", "polygon": [[96, 1118], [112, 1122], [128, 1132], [134, 1142], [126, 1142], [110, 1134], [94, 1128]], "why": "bushes counted as ground in 2025, looked at in the height pictures; 2016 has nothing there"},
+ {"name": "bush south of Totem Park, west", "x": 140, "z": 1146, "r": 7, "why": "bushes counted as ground in 2025, looked at in the height pictures; 2016 has nothing there"},
+ {"name": "bush south of Totem Park, east", "x": 151, "z": 1154.5, "r": 7, "why": "bushes counted as ground in 2025, looked at in the height pictures; 2016 has nothing there"},
+ {"name": "bush at Totem Park", "x": 233, "z": 1118, "r": 6, "why": "bushes counted as ground in 2025, looked at in the height pictures; 2016 has nothing there"},
+ {"name": "bush by Totem Field", "x": 168, "z": 1258, "r": 7, "why": "bushes counted as ground in 2025, looked at in the height pictures; 2016 has nothing there"},
+ {"name": "bush near the Botanical Garden", "x": 378, "z": 1246, "r": 7, "why": "bushes counted as ground in 2025, looked at in the height pictures; 2016 has nothing there"},
+ {"name": "hedge, west part", "x": 1221, "z": 838, "r": 5, "why": "bushes counted as ground in 2025, looked at in the height pictures; 2016 has nothing there"},
+ {"name": "hedge, east part", "x": 1231, "z": 839, "r": 7, "why": "bushes counted as ground in 2025, looked at in the height pictures; 2016 has nothing there"},
+ {"name": "object beside the curved garden wall", "x": -194, "z": -253, "r": 8, "why": "both surveys see the top of a wall or planter 1.7 m above the ground; the page has it as an object, the ground below stays"}
+]
+}

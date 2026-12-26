@@ -1,0 +1,249 @@
+{
+ "note": "The hand decisions of the trial of 300 x 300 m (branch ground-2025), numbers of groups and doors as in its own inventory. Kept to compare; run.py does not read this file",
+ "area": [
+  -175,
+  -175,
+  125,
+  125
+ ],
+ "groups": {
+  "116": {
+   "value": -0.25,
+   "reach": 0.5,
+   "why": "Basin of Buck Fountain, 0.25 m lower: rim and water then agree with the surface of 2025; the paving around follows the map. The water level is typed in src, see typed"
+  },
+  "693": {
+   "value": 0,
+   "reach": 0.6,
+   "why": "seat on the terrace of the clock tower, at the edge of the bank"
+  },
+  "364": {
+   "value": 0,
+   "reach": 3.5,
+   "why": "garden steps north of David Lam: they stay, though the walk below them is 0.3 to 0.4 m lower in 2025. Wide transition, so that the walk does not get a hump"
+  },
+  "468": {
+   "value": 0,
+   "free": true,
+   "why": "light bollard on the terrace of the Dialogue Centre, which stays"
+  }
+ },
+ "hold": [],
+ "doors_as_the_map": [
+  "717"
+ ],
+ "doors": {
+  "883": 84.5,
+  "885": 80.64
+ },
+ "typed": {
+  "src/fountain.js": [
+   [
+    "const height = 86.636962890625;",
+    "const height = 86.386962890625;"
+   ]
+  ],
+  "src/fountain-jets.js": [
+   [
+    "{name:'Buck',x:29.6308,y:86.637,",
+    "{name:'Buck',x:29.6308,y:86.387,"
+   ]
+  ],
+  "src/gpu-architecture.js": [
+   [
+    "P.y.sub(86.63696)",
+    "P.y.sub(86.38696)"
+   ]
+  ],
+  "src/gpu-reflections.js": [
+   [
+    "vec3(29.683,86.63696,-45.451)",
+    "vec3(29.683,86.38696,-45.451)"
+   ]
+  ],
+  "tools/bake-fountain.mjs": [
+   [
+    "center:[29.683,86.66,-45.451]",
+    "center:[29.683,86.41,-45.451]"
+   ]
+  ]
+ },
+ "split": {
+  "466": "levels",
+  "467": "levels",
+  "746": "pieces",
+  "747": "pieces",
+  "748": "pieces",
+  "116": [
+   {
+    "name": "sign with four streams",
+    "as": "stand",
+    "polygon": [
+     [
+      17.3,
+      -53.6
+     ],
+     [
+      20.2,
+      -53.6
+     ],
+     [
+      20.2,
+      -51.4
+     ],
+     [
+      17.3,
+      -51.4
+     ]
+    ]
+   },
+   {
+    "name": "plaque on the approach",
+    "as": "stand",
+    "polygon": [
+     [
+      37.9,
+      -50.9
+     ],
+     [
+      38.6,
+      -50.9
+     ],
+     [
+      38.6,
+      -50.1
+     ],
+     [
+      37.9,
+      -50.1
+     ]
+    ]
+   },
+   {
+    "name": "garden seat with its wing walls, stands on the paving east of the basin",
+    "as": "stand",
+    "polygon": [
+     [
+      31.53,
+      -56.94
+     ],
+     [
+      40.25,
+      -41.3
+     ],
+     [
+      38.9,
+      -40.55
+     ],
+     [
+      30.18,
+      -56.19
+     ]
+    ]
+   },
+   {
+    "name": "shrubs behind the seat",
+    "as": "mass",
+    "polygon": [
+     [
+      31.31,
+      -56.82
+     ],
+     [
+      33.82,
+      -58.23
+     ],
+     [
+      42.54,
+      -42.59
+     ],
+     [
+      40.03,
+      -41.18
+     ]
+    ]
+   }
+  ]
+ },
+ "terraces": [
+  {
+   "name": "terrace at the main door (717) of the Dialogue Centre",
+   "level": 84.5,
+   "polygon": [
+    [
+     8,
+     -25
+    ],
+    [
+     10,
+     -28.8
+    ],
+    [
+     14,
+     -30.6
+    ],
+    [
+     16.5,
+     -25
+    ],
+    [
+     17.2,
+     -20.5
+    ],
+    [
+     14,
+     -18.5
+    ],
+    [
+     11,
+     -21
+    ]
+   ],
+   "why": "lies under the roof, where a survey from the air sees nothing. The 2025 ground outside (84.6 to 84.7) fits its present level and the sill"
+  }
+ ],
+ "new_buildings": [
+  "IRSC"
+ ],
+ "door_places": {
+  "717": [
+   12.55,
+   -23.2,
+   0.894,
+   -0.447,
+   84.5
+  ]
+ },
+ "banks": [
+  {
+   "name": "planted bank between the path and the terrace of the clock tower",
+   "polygon": [
+    [
+     -6,
+     -62
+    ],
+    [
+     6,
+     -64
+    ],
+    [
+     20,
+     -46
+    ],
+    [
+     16,
+     -38
+    ],
+    [
+     4,
+     -40
+    ],
+    [
+     -4,
+     -52
+    ]
+   ],
+   "why": "2 m of height within a bed 1 to 2 m wide: path and terrace keep their own level, the bed carries all of it"
+  }
+ ]
+}

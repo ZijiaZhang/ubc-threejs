@@ -388,4 +388,6 @@ npm run dev
 
 推送到 `main` 会触发 [GitHub Pages 工作流](.github/workflows/pages.yml)。Ubuntu 构建任务先用 `tools/repack.py` 把 `dist/` 里的数据文件压得更紧（无损，逐个解压比对，`public/` 不变），再检查关键文件和站点体积，然后发布 `dist/`。压好的文件存入 Actions 缓存，下次只压有变化的；缓存失效时要全部重压，构建会多花几分钟。也可以在 Actions 中手动运行。
 
+校园地面的高度来自不列颠哥伦比亚省 2025 年的机载激光测量（LidarBC，GeoBC），为配合道路、建筑、台阶和挡墙做过修改，不是原始测量值。室外台阶、挡墙以及长椅、护柱、自行车架、路灯等小物件的位置和尺寸，量自 Metro Vancouver 2025 年的正射航拍和同一次激光测量；航拍图本身不在本仓库和网站里，部分尺寸为估计。Contains information licensed under the [Open Government Licence – British Columbia](https://www2.gov.bc.ca/gov/content/data/open-data/open-government-licence-bc). Contains information licensed under the [Open Government Licence – Metro Vancouver](https://open-data-portal-metrovancouver.hub.arcgis.com/pages/Open%20Government%20Licence).
+
 素材和数据各有授权条件，请参阅[来源与署名](https://zijiazhang.github.io/ubc-threejs/credits.html)、[橡树叶贴图许可](public/trees/red-oak/LICENSE-leaf.txt)和[第三方软件许可](public/THIRD-PARTY.txt)。

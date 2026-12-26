@@ -1,0 +1,121 @@
+{
+ "start": "2c622945",
+ "areas": {
+  "A": [
+   -1280,
+   -1024,
+   80,
+   -30
+  ],
+  "B": [
+   -1280,
+   -30,
+   80,
+   340
+  ],
+  "C": [
+   80,
+   -1024,
+   340,
+   340
+  ],
+  "D": [
+   340,
+   -1024,
+   2048,
+   340
+  ],
+  "E": [
+   -1280,
+   340,
+   530,
+   600
+  ],
+  "F": [
+   -1280,
+   600,
+   530,
+   3328
+  ],
+  "G": [
+   530,
+   340,
+   2048,
+   1090
+  ],
+  "H": [
+   530,
+   1090,
+   2048,
+   3328
+  ]
+ },
+ "tile": 128,
+ "step": 0.25,
+ "halo": 36,
+ "skirt": 4,
+ "smooth": 0.75,
+ "rim": {
+  "still": 1.5,
+  "fade": 12
+ },
+ "around": {
+  "full": 16,
+  "fade": 10
+ },
+ "reach": {
+  "things": {
+   "base": 1.2,
+   "per": 0.075,
+   "low": 1.2,
+   "high": 6
+  },
+  "stays": {
+   "base": 1,
+   "per": 0.2,
+   "low": 1.2,
+   "high": 4.5
+  },
+  "doors": {
+   "base": 1.2,
+   "per": 0.075,
+   "low": 2.2,
+   "high": 4.5
+  },
+  "hold": {
+   "base": 1.5,
+   "per": 0.04,
+   "low": 2,
+   "high": 16
+  }
+ },
+ "show": 6,
+ "limits": {
+  "shown_percent": 0.02,
+  "seam_mm": 3,
+  "buried_percent": 0.01,
+  "high_percent": 0.1,
+  "torn_per_file": 0.05,
+  "steep": {
+   "from": 0.12,
+   "more": 0.05,
+   "ramp": 0.2,
+   "walked": 0.5,
+   "m2_per_ha": 1
+  },
+  "bank": {
+   "from": 0.6,
+   "more": 0.25,
+   "m2_per_ha": 2
+  },
+  "walls_share": 0.001,
+  "floors_above": 0,
+  "door stays": 0.03,
+  "door level": 0.05,
+  "uneven": 0.05,
+  "uneven_count": 0,
+  "plant": 0.05,
+  "plants": 0,
+  "stand_in_m2": 1
+ }
+}

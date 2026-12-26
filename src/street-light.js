@@ -26,7 +26,8 @@ function bakeAtlas(lamps,depth) {
     word(j,Math.round((x+640)*24))
     word(j+2,Math.round(y*512))
     word(j+4,south&65535)
-    data[j+6]=Math.round(h*28)
+    // A byte: a mast above 9.1 m counts as that high, or it would wrap to a low one.
+    data[j+6]=Math.min(255,Math.round(h*28))
     data[j+7]=Math.round(r*500)
     data[j+8]=type
     data[j+9]=south>>16
@@ -131,10 +132,12 @@ export function streetLighting(scene) {
   let halo,lamps,live=null
   async function select(night) {
     if(night) {
-      lamps ??= await json('./finishes/street-lamps.json')
+      // The list and its depth maps are one pair: an old one beside a new one
+      // stops the night. Raise the word in both whenever either file changes.
+      lamps ??= await json('./finishes/street-lamps.json?v=ground25')
       if(!live) {
         // The night of the campus does not wait for, or depend on, the rest.
-        const [depth,extra]=await Promise.all([unpack('./finishes/lamp-depth.bin'),
+        const [depth,extra]=await Promise.all([unpack('./finishes/lamp-depth.bin?v=ground25'),
           outerLamps().catch(error=>{console.warn('The lanterns of the outer map stay dark',error);return null})])
         let all=lamps, maps=new Uint8Array(depth)
         if(extra) {

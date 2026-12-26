@@ -47,6 +47,24 @@ export function subtract(poly,pieces) {
   return left
 }
 
+// Lawn and earth beside new steps and walls: the ground below them went down
+// and they are laid again at their old height (tools/ground25/steps). The file
+// of a cell must keep its corners and triangles for the baked light, so the
+// pieces come in ground/cells/laid.bin: for each cell rows of [triangle of the
+// file, its three corners, number of pieces + surface << 24 (255: as the
+// triangle)], then x, y, z of the three corners of every piece.
+export function laidIndex(bytes) {
+  const view=new DataView(bytes), cells=new Map()
+  const pad=x=>String(x).padStart(3,'0')
+  for (let i=0;i<view.byteLength;) {
+    const rows=view.getUint32(i+4,true), count=view.getUint32(i+8,true)
+    cells.set('SEC_'+pad(view.getUint8(i))+'_'+pad(view.getUint8(i+1))+'.'+view.getUint16(i+2,true),
+      {rows:new Uint32Array(bytes,i+12,5*rows),xyz:new Float32Array(bytes,i+12+20*rows,9*count)})
+    i+=12+20*rows+36*count
+  }
+  return cells
+}
+
 // With ?fast=1: the box of an opening, found once.
 const outlines=new Map()
 function outline(q) {
@@ -56,10 +74,15 @@ function outline(q) {
 
 // Changes the decoded arrays of a terrain cell. A triangle that vanishes stays
 // as a point, so that every source face still has a run of its own. Returns the
-// three old corners and their weights for each new vertex.
-export function openGround(data,name,table=openings.cells) {
-  let pieces=table[name]
-  if (!pieces?.length) return null
+// three old corners and their weights for each new vertex. laid: the pieces of
+// this cell from laidIndex. They stand before their triangle in its run, so
+// that walkers and grass roots find the upper face, and keep its place in the
+// light chart and, where they lie as it lay, its normals. The verge of a lawn
+// comes from the faces the lawn edge has made of the triangle (lawn-edge.js),
+// because three corners at a kerb would paint a whole piece as bare soil.
+export function openGround(data,name,table=openings.cells,laid) {
+  let pieces=table[name] ?? []
+  if (!pieces.length && !laid) return null
   const {xyz,ns,finish,index,grassMargin,paint,sources}=data, n=xyz.length/3
   let boxes
   if (fast) {
@@ -82,7 +105,8 @@ export function openGround(data,name,table=openings.cells) {
       pieces.push(q)
       boxes.push(box)
     }
-    if (!pieces.length) return null
+    // Laid pieces are put in also where no opening is within reach.
+    if (!pieces.length && !laid) return null
   } else boxes=pieces.map(q=>[Math.min(...q.map(p=>p[0])),Math.min(...q.map(p=>p[1])),Math.max(...q.map(p=>p[0])),Math.max(...q.map(p=>p[1]))])
   const left=Math.min(...boxes.map(b=>b[0])), bottom=Math.min(...boxes.map(b=>b[1])), right=Math.max(...boxes.map(b=>b[2])), top=Math.max(...boxes.map(b=>b[3]))
   const beyond=(a,b,c)=>{
@@ -98,9 +122,42 @@ export function openGround(data,name,table=openings.cells) {
     for (const [l,o,r,h] of boxes) if (x1>l && x0<r && y1>o && y0<h) return false
     return true
   }
-  const faces=[], order=[], from=[], weights=[]
+  const faces=[], order=[], from=[], weights=[], sods=[], groups=new Map()
+  for (let g=0,at=0;laid && g<laid.rows.length;at+=laid.rows[g+4]&0xffffff,g+=5) {
+    if (!groups.has(laid.rows[g])) groups.set(laid.rows[g],[])
+    groups.get(laid.rows[g]).push(g,at)
+  }
   let painted=0, changed=false
   for (let t=0;t<index.length;t+=3) {
+    const source=sources ? sources[t/3] : t/3, lots=groups.get(source)
+    groups.delete(source)
+    let run=t+3
+    while (lots && run<index.length && sources?.[run/3]===source) run+=3
+    for (let l=0;lots && l<lots.length;l+=2) {
+      const g=lots[l], ids=laid.rows.subarray(g+1,g+4), [a,b,c]=ids, kind=laid.rows[g+4]>>>24
+      const bx=xyz[3*b]-xyz[3*a], bz=xyz[3*b+2]-xyz[3*a+2], cx=xyz[3*c]-xyz[3*a], cz=xyz[3*c+2]-xyz[3*a+2], det=bx*cz-bz*cx
+      if (Math.abs(det)<1e-9) continue
+      changed=true
+      for (let p=9*lots[l+1],end=p+9*(laid.rows[g+4]&0xffffff);p<end;p+=3) {
+        // A bank may reach past the triangle: its light and verge end at the edge.
+        const x=laid.xyz[p], z=laid.xyz[p+2], dx=x-xyz[3*a], dz=z-xyz[3*a+2]
+        const v=Math.max(0,(dx*cz-dz*cx)/det), w=Math.max(0,(dz*bx-dx*bz)/det), u=Math.max(0,1-v-w), sum=u+v+w
+        from.push(a,b,c)
+        weights.push(u/sum,v/sum,w/sum)
+        faces.push(n+weights.length/3-1)
+        let verge=-1, margin=0
+        for (let f=t;f<run && verge<0;f+=3) {
+          const i=index[f], j=index[f+1], k=index[f+2]
+          const ex=xyz[3*j]-xyz[3*i], ez=xyz[3*j+2]-xyz[3*i+2], fx=xyz[3*k]-xyz[3*i], fz=xyz[3*k+2]-xyz[3*i+2], area=ex*fz-ez*fx
+          const q=((x-xyz[3*i])*fz-(z-xyz[3*i+2])*fx)/area, r=((z-xyz[3*i+2])*ex-(x-xyz[3*i])*ez)/area
+          if (!(q>=-1e-3 && r>=-1e-3 && q+r<=1.001)) continue
+          verge=finish[2*i+1]*(1-q-r)+finish[2*j+1]*q+finish[2*k+1]*r
+          if (grassMargin) margin=grassMargin[i]*(1-q-r)+grassMargin[j]*q+grassMargin[k]*r
+        }
+        sods.push(n+weights.length/3-1,p,kind,verge,margin)
+        if (p%9===6) order.push(source)
+      }
+    }
     if (beyond(index[t],index[t+1],index[t+2]) || fast && none(index[t],index[t+1],index[t+2])) {
       faces.push(index[t],index[t+1],index[t+2])
       order.push(sources ? sources[t/3] : t/3)
@@ -144,10 +201,28 @@ export function openGround(data,name,table=openings.cells) {
     }
     return out
   }
-  const marks=grow(finish,2,true)
+  const marks=grow(finish,2,true), places=grow(xyz,3), normals=grow(ns,3,true), margins=grassMargin && grow(grassMargin,1)
   // The first of the two finish bytes is the number of a surface.
   for (let i=0;i<weights.length/3;i++) marks[2*(n+i)]=finish[2*from[3*i]]
-  Object.assign(data,{xyz:grow(xyz,3),ns:grow(ns,3,true),finish:marks,grassMargin:grassMargin && grow(grassMargin,1),paint:painted,
+  // Laid pieces lie where the list says. One that slopes otherwise than the old
+  // ground did, a bank or the rise to a step, is lit as it lies.
+  for (let i=0;i<sods.length;i+=15) {
+    const q=[sods[i],sods[i+5],sods[i+10]]
+    for (let k=0;k<3;k++) {
+      const p=sods[i+5*k+1]
+      places.set(laid.xyz.subarray(p,p+3),3*q[k])
+      if (sods[i+2]<255) marks[2*q[k]]=sods[i+2]
+      if (sods[i+5*k+3]<0) continue
+      marks[2*q[k]+1]=Math.round(sods[i+5*k+3])
+      if (margins) margins[q[k]]=sods[i+5*k+4]
+    }
+    const [a,b,c]=q.map(at=>places.subarray(3*at,3*at+3))
+    const up=[(b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1]),(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]),(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])]
+    const size=Math.hypot(...up)*(up[1]<0 ? -1 : 1), old=[0,1,2].map(k=>normals[3*q[0]+k]+normals[3*q[1]+k]+normals[3*q[2]+k])
+    if (!size || up.reduce((sum,x,k)=>sum+x/size*old[k],0)>=.966*Math.hypot(...old) && old.some(Boolean)) continue
+    for (const at of q) for (let k=0;k<3;k++) normals[3*at+k]=Math.round(127*up[k]/size)
+  }
+  Object.assign(data,{xyz:places,ns:normals,finish:marks,grassMargin:margins,paint:painted,
     index:new (count<65536 ? Uint16Array : Uint32Array)(faces),sources:new Uint32Array(order)})
   return {first:n,from:Uint32Array.from(from),weights:Float32Array.from(weights)}
 }

@@ -3,6 +3,11 @@ import { beatyFloor } from './beaty-walk.js';
 
 const eye = 1.66;
 const radius = .26;
+// Ways tried from a raised spot down to open ground, in steps of .1 m: the
+// near part of all of them first, where buildings.js keeps one patch of
+// steps. One arrival may spend the steps of them all once: on a wide roof
+// every way ends only at its edge.
+const spokes = 16, near = 28, far = 150, patience = spokes*far;
 const key = (x,z) => Math.floor(x/32)*1024 + Math.floor(z/32);
 const squared = (x,z) => x*x+z*z;
 
@@ -96,11 +101,47 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     if (!underfoot || previous!=null && (underfoot.y-previous>.36 || previous-underfoot.y>drop)) return;
     return underfoot;
   }
+  // Could one have walked up here? Straight out from the spot, every step
+  // one that can be taken back, as far as a floor within a step of the
+  // terrain, which an arrival finds by itself. A roof, a table or the top of
+  // a wall has no such way down.
+  let searching = 0;
+  function walkedTo(x,z,y0) {
+    const level = Array(spokes).fill(y0);
+    for (const [first,last] of [[1,near],[near+1,far]]) for (let i=0;i<spokes;i++) {
+      const dx = .1*Math.cos(i*2*Math.PI/spokes), dz = .1*Math.sin(i*2*Math.PI/spokes);
+      let y = level[i];
+      for (let n=first;y!==undefined && n<=last;n++) {
+        if (--searching<0) return false;
+        const px = x+n*dx, pz = z+n*dz, next = floor(px,pz,y);
+        y = next && next.y-y<=.36 && y-next.y<=.31 ? next.y : undefined;
+        if (y!==undefined && ground.sample(px,pz)?.y>=y-.31) return true;
+      }
+      level[i] = y;
+    }
+    return false;
+  }
+  // A spot picked on the map has no height. Paving, decks and steps can lie
+  // far above the surveyed terrain, with a hollow below them. Take the
+  // highest of them that carries a visitor, and else the terrain as before.
+  function arrive(x,z) {
+    const base = ground.sample(x,z)?.y;
+    // Without terrain the highest surface counts already.
+    if (base!==undefined) for (let reach=Infinity; searching>0;) {
+      const top = props.floor(x,z,base,reach);
+      if (!(top>base+.31)) break;
+      const underfoot = step(x,z,top);
+      if (underfoot && walkedTo(x,z,underfoot.y)) return underfoot;
+      // The next one that a visitor at this height would not step up from.
+      reach = top-.63;
+    }
+    return step(x,z);
+  }
   function move(x,z,spawn,landing) {
     // Elevated entrances have paving above the surveyed terrain. Use
     // the landing height as a search hint, still requiring a walkable hit.
     const previous=spawn ? landing : floorY;
-    const underfoot = step(x,z,previous);
+    const underfoot = spawn && landing==null ? arrive(x,z) : step(x,z,previous);
     if (!underfoot) return false;
     floorY = underfoot.y;
     view.museum = !!underfoot.museum;
@@ -112,6 +153,7 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
   function land(place) {
     // Not on a ledge or a handrail that leads nowhere.
     const free = () => loose || !shutIn();
+    searching = patience;
     let found = move(place.x,place.z,true,place.landing) && free();
     // A mapped destination may be occupied by a seat, planter or pole.
     for (let r=.6; !found && r<16; r+=.6) {

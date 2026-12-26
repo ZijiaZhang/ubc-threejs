@@ -4,3 +4,5 @@ dist/
 test-results/
 __pycache__/
 *.pyc
+# Folders outside the repository for tools/ground25
+tools/ground25/local.json

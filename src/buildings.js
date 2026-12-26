@@ -523,7 +523,8 @@ function stairPositions(mesh) {
 }
 
 // Some entrance stairs and plazas belong to the building bank. Keep a
-// small patch of upward-facing triangles around the walker's current feet.
+// small patch of upward-facing triangles around the walker's current feet,
+// those within four metres of their height.
 function stairPatch(rows,x,z,level) {
   const patch = [];
   for (const {mesh,world,full,treads} of rows) {
@@ -544,7 +545,7 @@ function stairPatch(rows,x,z,level) {
       patch.push([ax,az,ay,bx-ax,bz-az,position.getY(b)+oy-ay,cx-ax,cz-az,position.getY(c)+oy-ay,det]);
     }
   }
-  return {x,z,patch};
+  return {x,z,level,patch};
 }
 
 export async function createBuildings(scene, renderer, reflection, camera) {
@@ -848,7 +849,9 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     step(x,z,base,previous) {
       const level = previous ?? base;
       if (level == null) return;
-      if (!stairs || Math.abs(stairs.x-x)>2.95 || Math.abs(stairs.z-z)>2.95)
+      // An arrival asks at the same spot for a deck and for the ground far
+      // below it.
+      if (!stairs || Math.abs(stairs.x-x)>2.95 || Math.abs(stairs.z-z)>2.95 || Math.abs(stairs.level-level)>3)
         stairs=stairPatch(rows,x,z,level);
       let result = base ?? -Infinity;
       for (const [ax,az,ay,u,v,h,s,t,k,det] of stairs.patch) {

@@ -70,7 +70,7 @@ for (const [area,path] of Object.entries(atlasCells)) {
 }
 for (const path of ['index.html','credits.html','compare/index.html','places.json','ground/covered.bin','ground/barriers.bin','ground/Fescue.glb','ground/PaverWear.png',
   'trees/cells/trunks.bin','trees/mall.json','trees/red-oak/oak.json','trees/red-oak/anchors.bin',
-  'ground/cells/base.bin','ground/cells/lawn-edge.bin','finishes/scans.json','finishes/walls.json']) check(path)
+  'ground/cells/base.bin','ground/cells/laid.bin','ground/cells/lawn-edge.bin','finishes/scans.json','finishes/walls.json']) check(path)
 const starts=JSON.parse(readFileSync('src/starts.json'))
 assert.deepEqual(starts,read('places.json').places.map(p=>[p.name,p.zh]))
 for(const i of starts.keys()) for(const light of ['sun','gold','night']) {
@@ -198,7 +198,7 @@ for (const [name,tiles] of read('ground/cells/index.json')) {
 }
 assert.equal(edges.size,0)
 const garden=read('beds/index.json')
-assert.equal(garden.models.reduce((n,m)=>n+m.count,0),36388)
+assert.equal(garden.models.reduce((n,m)=>n+m.count,0),38297)
 for (const [file] of garden.cells) check('beds/'+file+'.bin')
 for (const i of garden.models.keys()) {
   check('beds/m'+i+'.bin')

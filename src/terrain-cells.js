@@ -4,7 +4,7 @@ import { decodeTerrain } from './terrain-codec.js'
 import { boundTerrain } from './terrain-fallback.js'
 import { gradeSedgewick, touchesSedgewick } from './sedgewick-grade.js'
 import { edgeIndex, shapeLawn } from './lawn-edge.js'
-import { openGround } from './open-ground.js'
+import { laidIndex, openGround } from './open-ground.js'
 import { registerAtlas } from './atlas-uv.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
@@ -184,14 +184,14 @@ function meshFor(cell, data, material, options) {
   return mesh
 }
 
-// Sparse provenance for the extra triangles along a lawn edge and around open
-// ground floors. The source face IDs of a split form one run, even in cells
-// with nonlocal numbering.
-function shapeForAtlas(data, codes, name, cut) {
+// Sparse provenance for the extra triangles along a lawn edge, around open
+// ground floors and of lawn laid again beside new steps. The source face IDs of
+// a split form one run, even in cells with nonlocal numbering.
+function shapeForAtlas(data, codes, name, cut, laid) {
   const { index } = data
   const count = data.xyz.length/3
   shapeLawn(data,codes)
-  const opened = openGround(data,name)
+  const opened = openGround(data,name,undefined,laid)
   if (cut) closeFaces(data,cut)
   // The iOS atlas masks seams without rewriting vertex or index arrays.
   // Only the original vertex count is needed to validate its UV packet.
@@ -220,7 +220,7 @@ function distance(cell, x, z) {
 // Exact cells are immutable. Only the dense central sectors subdivide.
 // Their measured bounds overlap where a triangle crosses a split line.
 export function terrainCells(scene, rows, material, fallback, turf, growth, strip) {
-  let edges
+  let edges, laid
   const sectors = new Map(), byName = new Map(), cells = [], overlaps = new Map()
   for (const [name, tiles] of rows) {
     const [, col, row] = name.split('_')
@@ -366,14 +366,19 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       edges = null
       throw error
     })
-    cell.request = Promise.all([unpack(path, priority), edges, strip?.ready(cell.name)]).then(fast ? parts => arrive(cell, parts) : ([bytes, margins, cut]) => {
+    // A site without new steps and walls has no laid ground and no such file.
+    laid ??= unpack('./ground/cells/laid.bin', 0).then(laidIndex).catch(error => {
+      if (!/HTTP 404/.test(error.message)) console.warn('The ground beside new steps stays low', error)
+      return new Map()
+    })
+    cell.request = Promise.all([unpack(path, priority), edges, strip?.ready(cell.name), laid]).then(fast ? parts => arrive(cell, parts) : ([bytes, margins, cut, pieces]) => {
       const d = distance(cell, eye.x, eye.z)
       if (d > radius + 48) return // Completed after a jump.
       const since = performance.now()
       const data = decodeTerrain(bytes)
       if (mobile) bytes.transfer?.(0)
       if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
-      const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut)
+      const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut, pieces.get(cell.name))
       cell.mesh = meshFor(cell, data, material, options)
       if (tell) dress(cell)
       if (mobile) cell.lastSeen=performance.now()
@@ -391,8 +396,8 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   // With ?fast=1: the same cell by the same steps as in load(). During a walk
   // they are spread over the gaps between pictures, and the mesh joins the scene
   // once a shader for it exists, see arrival.js. Until then the cell counts as
-  // on its way and the coarse ground stays.
-  async function arrive(cell, [bytes, margins, cut]) {
+  // on its way and the coarse ground stays. pieces: the laid ground, as in load().
+  async function arrive(cell, [bytes, margins, cut, pieces]) {
     const gone = () => distance(cell, eye.x, eye.z) > radius + 48
     if (gone()) return // Completed after a jump.
     const work = pace('ground')
@@ -403,7 +408,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       if (mobile) bytes.transfer?.(0)
       if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
       await work.turn()
-      const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut)
+      const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut, pieces.get(cell.name))
       await work.turn()
       const mesh = meshFor(cell, data, material, options), told = tell
       if (tell) dress(cell, mesh)
