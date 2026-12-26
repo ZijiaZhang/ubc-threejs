@@ -11,6 +11,7 @@ const { places, walkWorld } = await import('./walk-world.mjs');
 const { mobile } = await import('../src/device.js');
 const { walker, footprints } = await import('../src/walk.js');
 const { decodeCovered, decodeBarriers } = await import('../src/covered.js');
+const { binary, walkingStream } = await import('../src/assets.js');
 assert(mobile);
 const table = name => new Uint8Array(gunzipSync(readFileSync(new URL(`../public/ground/${name}.bin`,import.meta.url)))).buffer;
 
@@ -69,6 +70,35 @@ for (const {name,files,foot,top,from,rise} of [
   }
   assert(on>3,`${name}: drawn, but carries nobody (${on} of 19)`);
   console.log(`${name}: waits for the file, then up ${rise} m; carries from afar`);
+}
+
+// Two large files hold both places that a phone has during a walk: the steps
+// come all the same. A file that fails does not end the request for the area.
+{
+  const foot = [-46.31,-44.25], middle = [-49.4,-49.9], file = '0_900_12.bin';
+  await world.around(5000,5000);
+  walkingStream(true);
+  let free;
+  const later = new Promise(done=>{ free = done; });
+  for (const name of ['places.json','index.json']) held.set(name,later);
+  const large = [binary('./places.json'),binary('./props/index.json')], area = world.around(...foot);
+  assert(props.awaited(...middle),'Nothing is awaited');
+  for (let i=0;i<100 && props.awaited(...middle);i++) await moment();
+  assert(!props.awaited(...middle),'The steps wait behind large files');
+  held.clear();
+  free();
+  await Promise.all([...large,area]);
+  walkingStream(false);
+  await world.around(5000,5000);
+  const broken = Promise.reject(new Error('no line')), {warn} = console;
+  broken.catch(()=>{});
+  held.set(file,broken);
+  console.warn = ()=>{};
+  await world.around(...foot);
+  console.warn = warn;
+  assert(props.awaited(...middle),'A file that failed is not awaited');
+  held.clear();
+  console.log('The steps pass large files in the line; one that fails does not end the walk.');
 }
 
 // Spots on the map that lie close to a rail or on the seat rows: beside or on

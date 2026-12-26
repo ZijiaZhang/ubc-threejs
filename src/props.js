@@ -4,7 +4,7 @@ import { mapReceivers } from './receiver-light.js';
 import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
-import { geometry, json, unpack, unpackMesh, promoteMesh, finishMap, inView, staticUpload } from './assets.js';
+import { geometry, json, unpack, unpackMesh, promoteMesh, urgentMesh, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
 import { mended, filmed, flying } from './film-mode.js';
 import { packPositions, decodePosition } from './position-pack.js';
@@ -723,9 +723,13 @@ export async function createProps(scene,renderer,reflection,attach) {
     return false;
   };
   function awaited(x,z) {
-    const tile=pitted.find(tile=>!nearby.has(tile) && distance(tile,x,z)<=1.5 && inPit(pits[tile.name.slice(6)],x,z,.35));
-    if (tile) hurry(tile);
-    return !!tile;
+    let missing=false;
+    for (const tile of pitted) {
+      if (nearby.has(tile) || distance(tile,x,z)>1.5 || !inPit(pits[tile.name.slice(6)],x,z,.35)) continue;
+      hurry(tile);
+      missing=true;
+    }
+    return missing;
   }
   function reflect(camera,high,gold,defer,warm=false) {
     updateJets(camera,warm);
@@ -833,10 +837,24 @@ export async function createProps(scene,renderer,reflection,attach) {
     } finally {work.end();}
   }
 
-  // A visitor waits for it, see awaited().
+  // The files of the new steps are small, and nothing else carries or stops
+  // anybody there: they wait behind no building. One that fails is asked for
+  // again after a while, and does not end the walk: a visitor waits in front
+  // of it, see awaited(). He may have come far since the last request for the
+  // area, which decides what is wanted.
   function hurry(tile) {
-    if (tile.pending && tile.rank===0 || tile.retryAt>performance.now()) return;
-    load(tile,0).then(added=>{ if (added) dirty=true; },()=>{ tile.retryAt=performance.now()+15000; });
+    if (tile.retryAt>performance.now()) return null;
+    tile.parent.wanted=true;
+    tile.hurried ??= load(tile,0).then(added=>{
+      if (added) dirty=true;
+      if (fast && added && tile.mesh && casting(tile)) cast=true;
+      return added;
+    },error=>{
+      console.warn('Could not load the steps. Retrying later.',tile.url,error);
+      tile.retryAt=performance.now()+15000;
+    }).finally(()=>{ tile.hurried=null; });
+    urgentMesh(tile.url);
+    return tile.hurried;
   }
 
   async function update({x,z},high) {
@@ -886,11 +904,14 @@ export async function createProps(scene,renderer,reflection,attach) {
     }
     // With a film or ?fast=1 the large tile goes before the fittings that stand
     // on it: 200 to 300 kB that no longer wait behind nearer packets of plants.
-    first.sort(mended() ? (a,b) => a.tier-b.tier || a.d-b.d : (a,b) => a.d-b.d || a.tier-b.tier);
+    // The new steps and their rails go before both, see hurry().
+    const nearer=mended() ? (a,b) => a.tier-b.tier || a.d-b.d : (a,b) => a.d-b.d || a.tier-b.tier;
+    first.sort((a,b) => b.solid-a.solid || nearer(a,b));
     if (kept) fetchKept();
     async function worker() {
       while (current===generation && first.length) {
-        if (await load(first.shift(),0)) changed=true;
+        const tile=first.shift();
+        if (await (tile.solid ? hurry(tile) : load(tile,0))) changed=true;
       }
     }
     try {

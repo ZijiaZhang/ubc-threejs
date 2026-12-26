@@ -47,7 +47,7 @@ export function walkingStream(active) {
   }
 }
 function pump() {
-  while (active[0]+active[1]+active[2]<(walking ? 2 : parallel)) {
+  while (queues[0][0]?.urgent || active[0]+active[1]+active[2]<(walking ? 2 : parallel)) {
     const rank = queues[0].length ? 0 :
       queues[1].length && active[1]+active[2]<background ? 1 :
       queues[2].length && active[2]<(mobile ? 1 : 3) && active[1]+active[2]<background ? 2 : -1
@@ -154,6 +154,18 @@ export function promote(id,priority) {
   if (tasks.has(id)) request(id,priority)
 }
 export const promoteMesh=(url,priority)=>promote('mesh:'+url,priority)
+// For small files that a visitor stands still for or is about to walk on. Both
+// places of a walk can be taken by buildings of 5 to 20 MiB, so these start at once.
+export function urgentMesh(url) {
+  const job=tasks.get('mesh:'+url)
+  if (!job || job.started) return
+  const q=queues[job.priority]
+  q.splice(q.indexOf(job),1)
+  job.priority=0
+  job.urgent=true
+  queues[0].unshift(job)
+  pump()
+}
 export const gpuTexture=(key,priority=0)=>loadPacked(key,priority,unpackMesh)
 // With ?fast=1, WebGPU and a computer. The upload of a picture element decodes it
 // on the spot, in the middle of the compilation. A bitmap is decoded beside the
