@@ -35,19 +35,20 @@ def run_folder(public, over, out):
     """one run as the tests want it: the overlay over the given ground, as links"""
     run = out/'run'
     shutil.rmtree(run, ignore_errors=True)
-    base = Path(SET['present']).resolve()
-    for top in (over, public):
+    base, layers = Path(SET['present']).resolve(), [Path(q) for q in public.split(';')]
+    for top in (over, *layers):
         for f in Path(top).rglob('*'):
             to = run/'public'/f.relative_to(top)
-            if not f.is_file() or to.exists() or Path(public).resolve() == base and top is public:
+            if not f.is_file() or to.exists() or top is not over and top.resolve() == base:
                 continue
             to.parent.mkdir(parents=True, exist_ok=True)
             try:
                 os.link(f, to)
             except OSError:
                 shutil.copyfile(f, to)
-    if (Path(public).parent/'src').is_dir():
-        shutil.copytree(Path(public).parent/'src', run/'src')
+    for q in layers:
+        if (q.parent/'src').is_dir() and not (run/'src').exists():
+            shutil.copytree(q.parent/'src', run/'src')
     return run
 
 
@@ -121,7 +122,7 @@ def air(v, N, px, size=27.):
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument('public', type=Path), a.add_argument('over', type=Path), a.add_argument('out', type=Path)
+    a.add_argument('public'), a.add_argument('over', type=Path), a.add_argument('out', type=Path)
     a.add_argument('--again', nargs='*', metavar='NN')
     a = a.parse_args()
     work = a.out/'work'

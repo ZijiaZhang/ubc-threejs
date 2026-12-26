@@ -16,13 +16,13 @@ import kinds
 
 def made(r, k):
     """the mesh for a row of list.json"""
-    angle = kinds.turn(r['kind'], r['angle'])
+    angle = r['facing'] if 'facing' in r else kinds.turn(r['kind'], r['angle'])
     path = r.get('path')
     if path:                                                    # one line, or the parts of a line
         path = [kinds.local(q, r['x'], r['z'], angle).tolist() for q in (path if np.ndim(path[0]) > 1 else [path])]
         path = path if len(path) > 1 else path[0]
-    posts = kinds.told(r['kind'], r['count'], r['x'], r['z'], angle)
-    return kinds.make(r['cls'], r['kind'], r['length'], r['width'], r['count'], k, posts=posts, path=path), angle
+    posts = kinds.told(r['kind'], r['count'], r['x'], r['z'], angle, r.get('look'))
+    return kinds.make(r['cls'], r['kind'], r['length'], r['width'], r['count'], k, posts=posts, path=path, look=r.get('look')), angle
 
 
 def write(work, cells):

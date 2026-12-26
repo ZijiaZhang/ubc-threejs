@@ -11,6 +11,8 @@ import { open, exists, ground, laid, pack } from '../codec.mjs'
 import { files } from '../area.mjs'
 import { encode } from '../../prop-codec.mjs'
 const [what, from_, a, b] = process.argv.slice(2), from = from_.replace(/\/?$/, '/')
+// small files come out of a shared buffer of node: only their own bytes
+const bytes_ = p => { const q = fs.readFileSync(p); return q.buffer.slice(q.byteOffset, q.byteOffset + q.length) }
 const buf = x => Buffer.from(x.buffer, x.byteOffset, x.byteLength)
 // one object file: count, corners, colours with the kind in the last byte, normals, triangles
 const tile = (t, f32, work) => {
@@ -48,11 +50,11 @@ if (what === 'size') {
   const put = (p, bytes) => { fs.mkdirSync(path.dirname(over + p), { recursive: true }); fs.writeFileSync(over + p, bytes); sizes[p] = bytes.length }
   const f32 = reader(work)
   // ground
-  const y = f32('y.f32'), old = f32('xyz.f32'), ns = new Int8Array(fs.readFileSync(work + '/ns.i8').buffer.slice(0))
+  const y = f32('y.f32'), old = f32('xyz.f32'), ns = new Int8Array(bytes_(work + '/ns.i8'))
   const flat = new Uint8Array(fs.readFileSync(work + '/flat.u8'))
   // lawn and earth laid into the ground (lib.Sod): rows of [triangle in index.u32, surface], nine numbers each
-  const sod = fs.existsSync(work + '/laid.u32') ? new Uint32Array(fs.readFileSync(work + '/laid.u32').buffer.slice(0)) : [], turf = sod.length ? f32('laid.f32') : []
-  const pieces = new Map(), all = sod.length ? new Uint32Array(fs.readFileSync(work + '/index.u32').buffer.slice(0)) : []
+  const sod = fs.existsSync(work + '/laid.u32') ? new Uint32Array(bytes_(work + '/laid.u32')) : [], turf = sod.length ? f32('laid.f32') : []
+  const pieces = new Map(), all = sod.length ? new Uint32Array(bytes_(work + '/index.u32')) : []
   for (let i = 0; i < sod.length; i += 2) pieces.get(sod[i])?.push(i / 2) ?? pieces.set(sod[i], [i / 2])
   const lawns = exists('ground/cells/laid.bin', from) ? laid.decode(open('ground/cells/laid.bin', from).raw) : new Map()
   let cells = 0, face = 0
@@ -88,11 +90,16 @@ if (what === 'size') {
   for (const t of spec.tiles) {
     const data = tile(t, f32, work)
     const bytes = encode(data), [tier, u, v] = t.key
-    if (rows.some(r => r[0] === tier && r[1] === u && r[2] === v)) throw new Error('taken ' + t.key)
+    if (rows.some(r => r[0] === tier && r[1] === u && r[2] === v)) {
+      // MORE=1: a few new things on the finished site; their files get the next free numbers of the column
+      if (!process.env.MORE) throw new Error('taken ' + t.key)
+      t.key[2] = Math.max(...rows.filter(r => r[0] === tier && r[1] === u).map(r => r[2])) + 1
+    }
     put(`props/${t.key.join('_')}.bin`, bytes)
-    rows.push([tier, u, v, ...t.box, t.triangles, bytes.length])
+    rows.push([...t.key, ...t.box, t.triangles, bytes.length])
     if (tier < 2) spans.push(Math.ceil(t.span))
   }
+  if (process.env.MORE) fs.writeFileSync(work + '/new.json', JSON.stringify(spec))
   if (spec.tiles.length) { put('props/index.json', JSON.stringify(rows)); put('props/cells/heights.json', JSON.stringify(spans)) }
   // bed plants: rows of [model, x, y, z, turn, three sizes] in 64 m cells
   const beds = JSON.parse(fs.readFileSync(from + 'beds/index.json')), by = new Map()

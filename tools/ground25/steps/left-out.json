@@ -74,6 +74,7 @@
  "new-A45-2": "cannot be walked in any of 2 lanes (stops at -284.0 -527.7, mesh)",
  "new-A45-3": "gap of +5 cm at the top",
  "new-A45-4": "cannot be walked in any of 3 lanes (stops at -305.2 -527.2, building part)",
+ "new-B31-1": "the model has this flight already: it lies under the building's own stair, only its cheek and rail stick out",
  "new-C08-1": "the model has this flight already, with its walls and rails: it stays",
  "new-C12-1": "the ground behind the top is held 1.0 m below it: the paving would climb to it as a mound",
  "new-C32-1": "the model has a wall in the same line (95%)",

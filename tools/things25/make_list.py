@@ -8,7 +8,9 @@ that move, H.. things of the model that go. Names and positions of other lists s
 gets own id -> id of the result, for looking things up; do not commit it.
 
 Things of the model are named by their corners: {file: [first corner, number, ..]}, with the number of corners
-of the file beside it, which must still be the same when place.py runs."""
+of the file beside it, which must still be the same when place.py runs.
+
+seen.py holds what a closer look told later; it is applied last."""
 import csv
 import gzip
 import json
@@ -20,6 +22,7 @@ import numpy as np
 import shapely as sh
 sys.path.insert(1, str(Path(__file__).resolve().parents[1]/'ground25'))
 import codec
+import seen
 
 HERE = Path(__file__).resolve().parent
 THINGS, INV, PUBLIC = map(Path, sys.argv[1:4])
@@ -317,10 +320,24 @@ def looked():
     MOVE.remove(old)
 
 
+def lamp(n):
+    """corners of a lamp of the model with a post of its own, where it stands, and the corners of the street names on it"""
+    k = LAMPS[n]['group']
+    if k < 2:
+        raise SystemExit('lamp without a post of its own')
+    ps = groups[gfirst[k]:gfirst[k+1]]
+    C, N, p = corners(ps)
+    y = LO[ps, 1].min()
+    blades = ps[(LO[ps, 1] > y+2.45) & (HI[ps, 1] < y+3.2)] if any(re.search('Street (?:names|lettering)', names[o]) for o in np.unique(OB[ps])) else ps[:0]
+    q = p[p[:, 1] < p[:, 1].min()+.35][:, [0, 2]]
+    return C, N, *np.round((q.min(0)+q.max(0))/2, 2).tolist(), corners(blades)[0] if len(blades) else None
+
+
 twice()
 looked()
+seen.apply(ADD, MOVE, HIDE, STAY, lamp)
 out = dict(credit='Contains information licensed under the Open Government Licence - Metro Vancouver (ortho photo 2025).',
-           units='metres, x east, z south; angle and turn in degrees counter-clockwise from east, seen from above',
+           units='metres, x east, z south; angle, facing and turn in degrees counter-clockwise from east, seen from above',
            add=ADD, move=MOVE, hide=HIDE, stay=STAY)
 line = lambda v: json.dumps(v, ensure_ascii=False, separators=(',', ':'))
 (HERE/'list.json').write_text('{\n'+',\n'.join(f'{line(k)}:'+('[\n'+',\n'.join(map(line, v))+'\n]' if isinstance(v, list) else line(v)) for k, v in out.items())+'\n}\n', encoding='utf8', newline='\n')
