@@ -266,6 +266,13 @@ function campus(source,u,site,edges,reflections,outer,solid) {
       bump=bump.add(T.mul(edge.x).add(B.mul(edge.y)).mul(brick,smoothstep(.0012,.005,wide).oneMinus(),.42))
     }
     color=mix(color,outer ? vec3(.235,.212,.182) : vec3(.29,.264,.224),joint.mul(.76))
+    if (!outer) {
+      // Dark window frames are bronzed metal, not black: a sheen of the sky, no grain of concrete.
+      const dark=is(kind,0).mul(smoothstep(.022,.045,max(base.r,max(base.g,base.b))).oneMinus(),step(n.y.abs(),.5))
+      color=mix(color,max(color,vec3(.034,.035,.036)),dark)
+      rough=mix(rough,.42,dark)
+      bump=bump.mul(dark.oneMinus())
+    }
     // Dusk occupancy is encoded per corner. Resolve the flag before the
     // sill-to-head value interpolates across the window.
     const dusk=varying(is(raw.round().mod(16),1).mul(step(16,raw)))

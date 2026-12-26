@@ -335,7 +335,10 @@ async function facade(renderer, reflection) {
           diffuseColor.rgb *= 1.-.16*length(bevel)*mask;
           diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.29,.264,.224),joint*.76);
         }
-        normal = normalize(normal + mat3(viewMatrix) * (T*(detail.r-.5)+B*(detail.g-.5))*amount*proximity);
+        // Dark window frames are bronzed metal, not black, and have no grain of concrete.
+        float dark = kind==0 && abs(N.y)<.5 ? 1.-smoothstep(.022,.045,max(vFinish.r,max(vFinish.g,vFinish.b))) : 0.;
+        diffuseColor.rgb = mix(diffuseColor.rgb,max(diffuseColor.rgb,vec3(.034,.035,.036)),dark);
+        normal = normalize(normal + mat3(viewMatrix) * (T*(detail.r-.5)+B*(detail.g-.5))*amount*proximity*(1.-dark));
         // Linear B shares the normal's UVs and mip chain. Preserve satin
         // timber by centring the raw wood scan (mean .891) on its finish.
         float scanned = layer==2 ? .55 + (detail.b-.891) : detail.b;
@@ -353,6 +356,7 @@ async function facade(renderer, reflection) {
         vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
         // When the cubemap is disabled or being captured, use the same
         // night horizon and dark ground as the sky, including on mobile.
+        roughnessFactor = mix(roughnessFactor,.42,dark);
         vec3 reflected;
         if (nightMode>0.)
           reflected = mix(vec3(.003,.005,.008),vec3(.015,.032,.07),smoothstep(-.18,.14,R.y));
