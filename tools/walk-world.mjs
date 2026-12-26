@@ -77,7 +77,7 @@ export async function walkWorld() {
   const {json} = await import('../src/assets.js');
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62,1.6,.11,900);
   const renderer = {capabilities:{getMaxAnisotropy:()=>1},info:{render:{frame:0}},shadowMap:{}};
-  const ground = terrainCells(scene,await json('./ground/cells/index.json?v=beaty'),new T.MeshBasicMaterial(),
+  const ground = terrainCells(scene,await json('./ground/cells/index.json?v=street'),new T.MeshBasicMaterial(),
     {update() {}},{update() {},clear() {}},()=>1);
   const props = await createProps(scene,renderer,{},()=>{});
   const buildings = await createBuildings(scene,renderer,{},camera);

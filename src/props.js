@@ -670,7 +670,7 @@ export async function createProps(scene,renderer,reflection,attach) {
   const updateJets = fountainJets(scene);
   const updateFlag = campusFlag(scene);
   const [rows, cells, heights, material, paving] = await Promise.all([
-    json('./props/index.json?v=ground25'), json('./props/cells/index.json?v=ground25'), json('./props/cells/heights.json?v=ground25'),
+    json('./props/index.json?v=street'), json('./props/cells/index.json?v=street'), json('./props/cells/heights.json?v=street'),
     siteMaterial(renderer,reflection,fountain),
     unpack('./props/paving.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer)))
   ]);
@@ -713,7 +713,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       // first download, then replace with the actual attribute bytes.
       cost:Math.ceil(count/parts.length)*64,
       paving:paving[cells[key] ? key+'_'+id : key],
-      url:'./'+name+'.bin?v=ground25'+(opened.tiles[name] ? '-'+opened.tiles[name] : '')
+      url:'./'+name+'.bin?v=street'+(opened.tiles[name] ? '-'+opened.tiles[name] : '')
     }});
     return parent;
   });
