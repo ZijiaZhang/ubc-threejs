@@ -636,7 +636,7 @@ function stairPatch(rows,x,z,level) {
   return {x,z,level,patch};
 }
 
-const shell={position:'f32x3',finish:'u8x4n',normal:'i8x3n'};
+const shellLayout={position:'f32x3',finish:'u8x4n',normal:'i8x3n'};
 
 export async function createBuildings(scene, renderer, reflection, camera) {
   const [rows, material, walls, blocks] = await Promise.all([
@@ -774,14 +774,14 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   }
   const seen=mobile ? {also:2} : {};
   offer('facade',kind=>{
-    const layout=kind==='paver' ? {...shell,paverEdge:'u16x4'} : shell;
+    const layout=kind==='paver' ? {...shellLayout,paverEdge:'u16x4'} : shellLayout;
     const list=[standIn('Facade '+kind,material,layout,{casts:true,lit:true,...seen})];
     // The silhouette that throws the shadow of a full facade, see place().
     if (mobile && features.shadows && kind!=='paver') list.push(standIn('Facade shadow',material,layout,{casts:true,receives:false,layer:1}));
     return list;
   });
   // They share one shader, but three.js writes its text for each material.
-  offer('pane',()=>[...panes].map(([opacity,pane])=>standIn('Pane '+opacity,pane,shell,{lit:true,...seen})));
+  offer('pane',()=>[...panes].map(([opacity,pane])=>standIn('Pane '+opacity,pane,shellLayout,{casts:true,lit:true,...seen})));
   offer('outer-house',()=>[standIn('Outer house',outerMaterial,{position:'f32x3',normal:'i8x4n',finish:'u8x4n',bakedLight:'u8x4n'},{casts:true})]);
   function disposeMesh(mesh) {
     scene.remove(mesh);
