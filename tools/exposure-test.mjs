@@ -4,16 +4,29 @@
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
-import {KNEE,LIFT,MEAN,ROOM,SKY,TOE,eyes,frame,adaptEyes,inside,opened,opening,respond,unopened} from '../src/eyes.js'
+import {CLOSES,GREY,OPENS,eyes,frame,adaptEyes,average,held,inside,places,respond,unopened} from '../src/eyes.js'
 import {lightingViews} from '../src/lighting-views.js'
 
 // openEye of eyes.js, for the luminance alone
-const shown=(y,gain,awake,{x:all,y:sky})=>{
-  const least=Math.min(gain,all), bend=KNEE*all, knee=bend+(ROOM/gain-bend)*awake, low=sky+(1-sky)*awake
-  const seen=y*(least+(gain-least)*knee/(y+knee))*(low+(1-low)/(1+(y/SKY)**2))
-  return seen*(1+LIFT*awake*TOE/(seen+TOE))
-}
+const shown=(y,gain)=>y*gain*held(y*gain)
 
+// The meter: a flat picture reads as what it is. A few lamps, a black corner or a
+// broken pixel do not move it, and it finds the mean of the middle four fifths.
+const weights=places.map(p=>p[2]), read=light=>average(places.map(light),weights)
+for (const y of [.0004,.013,.18,1.7]) assert(Math.abs(read(()=>y)-Math.log2(y))<.03)
+assert(Math.abs(read(([x,y])=>x<.1 ? 60 : y<.1 ? 1e-5 : .05)-Math.log2(.05))<.03)
+assert(Math.abs(read(([x])=>x<.05 ? NaN : .05)-Math.log2(.05))<.03)
+{
+  const lights=places.map(([x,y])=>2**(-6+5*Math.sin(9*x)*Math.cos(7*y))), order=lights.map((y,i)=>[Math.log2(y),weights[i]]).sort((a,b)=>a[0]-b[0])
+  const all=weights.reduce((a,b)=>a+b)
+  let below=0, sum=0
+  for (const [stop,weight] of order) {
+    sum+=stop*Math.max(0,Math.min(below+weight,.9*all)-Math.max(below,.1*all))
+    below+=weight
+  }
+  assert(Math.abs(average(lights,weights)-sum/(.8*all))<.05,'The histogram loses the average')
+}
+// The gain follows the picture without a jump.
 for (const key of ['sun','gold','night']) {
   let before=respond(3,key)
   for (let energy=3;energy>-13;energy-=.05) {
@@ -23,24 +36,22 @@ for (const key of ['sun','gold','night']) {
     assert(now.awake>=0 && now.awake<=1)
     before=now
   }
-  adaptEyes(false,key)
-  // What is brighter in the scene is brighter in the picture.
-  for (const energy of [MEAN,MEAN-2.5,MEAN-6]) for (let y=.0005;y<60;y*=1.05) {
-    const {gain,awake}=respond(energy,key), see=light=>shown(light,gain,awake,opening.value)
-    assert(see(1.05*y)>see(y),'The eye turns bright and dim round')
-  }
-  // In the sun only shade gains, see openEye: sunlit paving hardly gets brighter.
-  const {gain,awake}=respond(MEAN,key), paving=shown(.18,gain,awake,opening.value)/.18
-  assert(key==='night' ? gain===1 : gain>1 && gain<2 && paving<1.25)
 }
-// Shade in the evening stays shade, and its light keeps its colour. The sky keeps
-// its own: above .7 the display curve has little but white left for it.
-const shade=respond(MEAN-2.5,'gold')
-assert(shade.gain/respond(MEAN,'gold').gain<2.5 && respond(MEAN-3.2,'gold').awake===0)
-adaptEyes(false,'gold')
-for (const y of [.65,.8]) assert(shown(y,shade.gain,0,opening.value)<.7)
-// Where the meter has opened the eye before, the display curve leaves it alone.
-for (const y of [.01,.2,5]) assert.equal(shown(y,1,0,opened),y)
+// The ratio of light and dark stays: only the sky and a window seen from inside,
+// far above a sunlit wall, are held back. What is brighter stays brighter.
+for (const gain of [1,3,35]) {
+  for (let y=1e-4;y<.4;y*=1.5) assert(Math.abs(shown(y/gain,gain)/y-1)<.02,'The eye takes light away from a wall')
+  for (let y=1e-4;y<4000;y*=1.05) assert(shown(1.05*y/gain,gain)>shown(y/gain,gain),'The eye turns bright and dim round')
+}
+// How bright a picture ends up, in stops from middle grey: the sunlit street, then
+// shade, then the evening and a room by day, which still show what is in them.
+const level=(dark,key)=>Math.log2(respond(GREY-dark,key).gain)-dark
+assert(respond(GREY,'sun').gain>=1 && respond(GREY-.3,'sun').gain<1.25)
+assert(level(.3,'sun')>level(2.4,'sun')+1 && level(2.4,'sun')>Math.max(level(3.2,'gold'),level(5,'sun'))+.1)
+for (const dark of [5,6,6.8]) assert(level(dark,'sun')>-1.6 && level(dark,'sun')<-1.1)
+// Shade in the evening stays shade, and its light keeps its colour.
+const shade=respond(GREY-3.2,'gold')
+assert(shade.gain>2.5 && shade.gain<3.5 && shade.awake===0 && respond(GREY-6,'sun').awake===1)
 // The same reading is worth the same in a room and on the street.
 frame.live=true
 for (const within of [true,false]) {
@@ -50,24 +61,24 @@ for (const within of [true,false]) {
   assert(Math.abs(eyes.gain/respond(-6,'gold').gain-1)<1e-3)
   assert.equal(inside.value,Number(within))
 }
-// A turn of the head, one stop, hardly shows in a quarter of a second. A door does.
+// A turn of the head, one stop, hardly shows in a quarter of a second. Behind a door
+// the eye goes at an even speed, to the dark at half that of the way to the light.
 const after=(stops,seconds)=>{
   eyes.gain=1
   frame.gain=2**stops
   for (let t=0;t<seconds;t+=.05) adaptEyes(false,'gold',.05)
   return Math.log2(eyes.gain)
 }
-assert(after(1,.25)<.25 && after(-1,.25)>-.4 && after(5,1)>3.5)
+assert(after(1,.25)<.25 && after(-1,.25)>-.4)
+assert(Math.abs(after(5,1)-OPENS)<.1 && Math.abs(after(-5,1)+CLOSES)<.1 && OPENS<CLOSES)
+assert(after(4,5)>3.7,'The eye does not get used to the room')
 // The first picture of a place may lack half of it. A second later that is forgotten.
 adaptEyes(true,'gold')
 assert(after(5,1)>4.8,'The place starts dark')
 adaptEyes(true,'gold',99,undefined,true)
 assert(Math.abs(eyes.gain-1)<1e-6,'The museum keeps its own exposure')
 // The meter of the finished frame undoes what the eye did.
-for (const [y,gain,awake,key] of [[.02,1.3,0,'gold'],[.004,30,1,'gold'],[.18,2,0,'gold'],[.17,8,.5,'sun'],[.05,2.1,1,'night']]) {
-  adaptEyes(false,key)
-  assert(Math.abs(unopened(shown(y,gain,awake,opening.value),gain,awake,opening.value)/y-1)<1e-3)
-}
+for (const [y,gain] of [[.02,1.3],[.004,30],[.18,2],[.7,3],[2,35]]) assert(Math.abs(unopened(shown(y,gain),gain)/y-1)<1e-3)
 
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})
 const base=new URL(process.env.URL||server.resolvedUrls.local[0])

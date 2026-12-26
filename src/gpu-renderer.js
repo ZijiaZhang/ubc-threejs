@@ -35,7 +35,7 @@ import { gpuPost } from './gpu-post.js'
 import { openEye } from './gpu-effects.js'
 import { sunFilter } from './gpu-penumbra.js'
 import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
-import { adaptEyes, eyes, opened, opening, SHORT } from './eyes.js'
+import { adaptEyes, eyes, SHORT } from './eyes.js'
 import { fast, keepFast, leavesLast, tilePairs, solidTiles } from './fast.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
@@ -189,12 +189,13 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // All campus texture loaders use the same small capabilities interface.
   renderer.capabilities={getMaxAnisotropy:()=>Math.min(16,renderer.getMaxAnisotropy())}
   // Without the meter the eye opens inside the display curve: gain, how much
-  // blue it adds, how far it is used to the dark, and how far it opens for what
-  // is bright, see coolWhite and openEye of eyes.js.
-  const bare=uniform(new T.Vector3(1,0,0)), open=uniform(new T.Vector2(1,1))
+  // blue it adds and how far it is used to the dark, see coolWhite and openEye of
+  // eyes.js. A gain of zero says that the meter has opened the eye before.
+  const bare=uniform(new T.Vector3(0,0,0))
   renderer.library.addToneMapping(Fn(([color,exposure])=>{
     const {x:gain,y:cool,z:awake}=bare
-    return acesFilmicToneMapping(openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),awake,open),exposure)
+    const seen=openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),awake)
+    return acesFilmicToneMapping(gain.greaterThan(0).select(seen,color),exposure)
   }),T.CustomToneMapping)
   renderer.toneMapping=T.CustomToneMapping
   renderer.shadowMap.enabled=features.shadows
@@ -282,8 +283,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     const base=sun.userData.night ? 1.72 : sun.userData.gold?1.08:1.04
     renderer.toneMappingExposure=base
     // The meter has opened the eye before, and not twice.
-    bare.value.set(metered ? 1 : eyes.gain,eyes.cool,metered ? 0 : eyes.awake)
-    open.value.copy(metered ? opened : opening.value)
+    bare.value.set(metered ? 0 : eyes.gain,eyes.cool,eyes.awake)
   }
   function resize() {
     if (!innerWidth || !innerHeight) return
