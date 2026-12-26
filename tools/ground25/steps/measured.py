@@ -1,6 +1,6 @@
 """The measured flights of steps as place files, one per area: places/<A..H>.json.
     python measured.py            all areas, prints what was joined and left out
-Reads result.json of the photo measurement (local.json "measured")
+Reads result.json of the photo measurement (local.json "measured") and added.json,
 and takes the records with use "build with these values". What the descriptions say about sides,
 hand rails and stone is written down once in LOOK below, in short codes, because it is free text.
 
@@ -12,8 +12,6 @@ import re
 import shapely as sh
 from lib import *
 
-SOURCE = Path(LOCAL['measured'])
-
 # id: 'sides ; rails ; look'. Sides: <side>:<what>, side = l r (left, right when climbing) or a compass
 # letter. What: p planting or lawn up to the steps, k flush kerb, b building, w wall of the wall list,
 # c<thick>h<over the nosing> cheek wall, + at its end: white, n nothing. Rails: l, r = at the edge, a number
@@ -23,7 +21,7 @@ LOOK = {
  'UBC-6007': 'lr:p', 'UBC-3805': 'lr:p;l;slabs', 'UBC-7479': 'lr:p;l;pale', 'UBC-3804': 'lr:p;;pale', 'new-A07-1': 'l:p r:w',
  'UBC-5779': 'l:p r:w;l;concrete green', 'UBC-5822': 'lr:p;r;concrete green', 'UBC-5787': 'lr:p', 'UBC-5307': 'lr:p;;pale',
  'UBC-3801': 'lr:p;l r', 'UBC-5785': 'lr:p;;slabs', 'new-A18-1': 'lr:p;r;pale', 'UBC-835': 'l:k r:c.2h.35;.42 .58',
- 'UBC-6871': 'lr:c.12h.2+;l r', 'new-A27-1': 'l:p r:w', 'UBC-5945': 'l:k r:b;l r;old', 'UBC-6844': 'l:p r:w;r;pale',
+ 'UBC-6871': 'lr:c.12h.2+;l r', 'new-A22-2': 'l:w r:p;l;concrete dark', 'new-A27-1': 'l:p r:w', 'UBC-5945': 'l:k r:b;l r;old', 'UBC-6844': 'l:p r:w;r;pale',
  'UBC-4074': 'lr:p;.2 .75;pale dark', 'UBC-955': 'lr:p;l;stripe dark', 'UBC-6395': 'lr:b;.35 .8', 'UBC-3799': 'l:p r:c.25h.35;.97;aggregate',
  'new-A45-1': 'lr:p;l;slabs', 'new-A45-2': 'lr:c.35h.5+;.22 .5 .82;pale', 'new-A45-3': 'l:n r:c.3h.3;.12 .41 .7;pale', 'new-A45-4': 'lr:p;;slabs',
  'new-A45-5': 'lr:p;;slabs', 'UBC-3904': 'l:b r:c.15h.9+;l .5 r', 'new-A47-1': 'l:c.5h.8+ r:p;;pale', 'new-A47-2': 'l:p r:n;;pale',
@@ -205,7 +203,7 @@ def same(a, b):
 
 
 def main():
-    Q = {(q['place'], q['id']): q for q in json.loads(SOURCE.read_text(encoding='utf8')) if q['kind'] == 'steps' and q['use'].startswith('build')}
+    Q = {(q['place'], q['id']): q for q in listed() if q['kind'] == 'steps' and q['use'].startswith('build')}
     by = {}
     for (p, i), q in Q.items():
         by.setdefault(i, q)
@@ -287,7 +285,7 @@ def main():
             keep.append(f)
     # a wall of the list that runs along a side is built with the walls: no cheek there
     import shapely as sh
-    walls = [q for q in json.loads(SOURCE.read_text(encoding='utf8')) if q['is'] == 'wall' and q['use'].startswith('build') and len(q.get('line') or []) > 1]
+    walls = [q for q in listed() if q['is'] == 'wall' and q['use'].startswith('build') and len(q.get('line') or []) > 1]
     band = sh.union_all([sh.LineString(arr([c[:2] for c in q['line']])).buffer(.6) for q in walls])
     for f in keep:
         for s in (0, 1):

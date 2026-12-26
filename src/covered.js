@@ -77,7 +77,7 @@ export function decodeBarriers(data) {
 
 async function load(name,decode,note) {
   try {
-    return decode(await unpack(`./ground/${name}.bin`));
+    return decode(await unpack(`./ground/${name}.bin?v=street`));
   } catch (error) {
     console.warn(note,error);
     return () => false;

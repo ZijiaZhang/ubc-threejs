@@ -892,7 +892,7 @@ def footprint(lines):
 
 def main():
     area, work, public, over, *only = sys.argv[1:]
-    work = Path(work)
+    work, only = Path(work), only or LOCAL.get('only')
     spec = json.loads((HERE/'places'/f'{area}.json').read_text(encoding='utf8'))
     left = {q['id'] for q in measured() if q.get('left_out')}
     todo = [f for f in spec['flights'] if (not only or set(only) & {*f['ids'], f['id'], f['place']}) and not left & {*f['ids'], f['id']}]

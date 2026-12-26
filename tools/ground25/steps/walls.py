@@ -19,7 +19,10 @@ where the ground lay (Fill).
 walls.json: m material, th thickness, up top above the ground behind, h height above the lower
 ground (the rest of the drop is a bank), kind (free, seat, low, tiers, mouth, stones, bed), r railing
 (0 none), p plants behind the top, q plants at the foot, line, more (further pieces with their own
-keys), x the measured extra_lines too, l2 also line2, of: part of another wall."""
+keys), x the measured extra_lines too, l2 also line2, of: part of another wall, lawn: so many metres behind a free or
+seat wall the lawn rises to the level the survey has there, up to the wall. tops: the top itself, [length along the
+line, height] of every corner of it. "estimated by eye" names what was only
+seen in a street picture; no program reads it."""
 import argparse
 import shapely as sh
 import shapely.ops
@@ -110,7 +113,7 @@ def side_of(w, r):
     say = compass(r.get('high_side', ''), w['line'])
     if r.get('circle') or not w.get('main') or say == 0:
         return 1 if a >= b else -1
-    if (a-b)*say < -.3:
+    if (a-b)*say < -.3 and not w.get('tops'):
         w.setdefault('notes', []).append(f'survey rises to the other side than the list says ({a:.2f} left, {b:.2f} right)')
         return 1 if a >= b else -1
     return say
@@ -220,9 +223,11 @@ def band(line, a, b):
 
 UP = np.array([0., 1, 0])
 INK = dict(concrete=(0x87, 0x85, 0x7f), white=(0xb4, 0xb2, 0xaa), old=(0x6f, 0x6d, 0x65), dark=(0x4f, 0x4f, 0x4d), board=(0x80, 0x7d, 0x76), ribbed=(0x82, 0x80, 0x7a),
-           brick=(0x6e, 0x4a, 0x3d), stone=(0x6f, 0x6e, 0x6a), pale=(0xa3, 0x9f, 0x94), blocks=(0x86, 0x82, 0x78))
+           brick=(0x6e, 0x4a, 0x3d), stone=(0x6f, 0x6e, 0x6a), pale=(0xa3, 0x9f, 0x94), blocks=(0x86, 0x82, 0x78), buff=(0x8a, 0x7a, 0x62))
+BRICK = ('brick', 'buff')
 # unit length and height, joint, how far it stands out, colours: courses laid over the face
 COURSES = dict(brick=(.2, .066, .011, .004, ((0x86, 0x4e, 0x3c), (0x79, 0x43, 0x34), (0x90, 0x5a, 0x45), (0x6b, 0x3c, 0x31), (0x82, 0x55, 0x47))),
+               buff=(.2, .066, .011, .004, ((0xa8, 0x95, 0x78), (0x9b, 0x88, 0x6c), (0xb3, 0xa1, 0x84), (0x8f, 0x7d, 0x63), (0xa1, 0x8d, 0x72))),   # light buff, tones estimated by eye
                stone=(.42, .19, .014, .02, ((0x80, 0x80, 0x7c), (0x74, 0x74, 0x72), (0x8b, 0x89, 0x83), (0x69, 0x6a, 0x69))),
                pale=(.4, .19, .012, .02, ((0xb4, 0xae, 0xa0), (0xa9, 0xa3, 0x96), (0xbd, 0xb8, 0xab), (0xa0, 0x99, 0x8b))),
                board=(2.4, .14, .005, .003, ((0x82, 0x7f, 0x78), (0x7a, 0x77, 0x70), (0x88, 0x85, 0x7d), (0x7e, 0x7b, 0x73))))
@@ -424,9 +429,9 @@ def upright(T, F, a, b, off, foot, top, mat, rng, front=True, joint=3.2, wear=1.
         y0 = min(foot(a), foot(b))-.06
         for r in range(int((max(top(a), top(b))-y0)/(H+J))+1):
             y = y0+r*(H+J)
-            v = a-(L+J)*(.5*(r % 2)+(rng.uniform(0, .5) if mat != 'brick' else 0))
+            v = a-(L+J)*(.5*(r % 2)+(rng.uniform(0, .5) if mat not in BRICK else 0))
             while v < b:
-                l = L*(1 if mat == 'brick' else rng.uniform(.6, 1.25))
+                l = L*(1 if mat in BRICK else rng.uniform(.6, 1.25))
                 p, q = max(v, a), min(v+l, b)
                 e = [z for z in cuts if p < z < q]
                 if e:
@@ -434,7 +439,7 @@ def upright(T, F, a, b, off, foot, top, mat, rng, front=True, joint=3.2, wear=1.
                 y1 = min(y+H, top((p+q)/2)-.004)
                 if q-p > .02 and y1-y > .02 and y1 > foot((p+q)/2)-.05:
                     n = F.back((p+q)/2)*sign
-                    d = off+sign*(D if mat in ('brick', 'board') else rng.uniform(.004, D))
+                    d = off+sign*(D if mat in (*BRICK, 'board') else rng.uniform(.004, D))
                     low = np.clip((y-foot((p+q)/2))/.5, 0, 1)
                     ink = np.array(pal[rng.integers(len(pal))])*rng.uniform(.93, 1.07)*(.78+.22*low)
                     if mat in ('stone', 'pale'):
@@ -739,6 +744,38 @@ class Fill:
                             earth(S, P, name, size)
         return {k: round(v, 1) for k, v in area.items()}
 
+    def rise(self, w, F, top):
+        """Lawn behind a wall that holds no ground: the triangles of the ground are too coarse for the step the survey has at
+        the wall, and a trough stays behind it. The lawn is laid from the back of the wall, at the level of the survey
+        but below the top, down to the ground w['lawn'] metres behind. top: lowest top of the wall. Returns m2"""
+        G, wide, th, done = self.G, w['lawn'], w['th'], 0.
+        s, _, hi = levels(w)
+        hi = np.minimum(nd.maximum_filter1d(hi, max(int(3/max(s[1]-s[0], .1)) | 1, 3), mode='nearest'), top-.03)
+        strip = sh.make_valid(F.g.buffer(-F.side*(th+wide), single_sided=True, join_style='mitre')).difference(
+            sh.make_valid(F.g.buffer(-F.side*(th-.03), single_sided=True, join_style='mitre')).buffer(1e-4))
+        for t in G.near(strip.bounds, .1):
+            c = G.x[G.i[t]].copy()
+            c[:, 1] = G.y[G.i[t]]
+            p = sh.Polygon(c[:, [0, 2]])
+            if p.area < 1e-5 or not p.intersects(strip):
+                continue
+            e = np.linalg.solve(np.c_[c[:, [0, 2]], np.ones(3)], c[:, 1])
+            g = p.intersection(strip)
+            b = np.floor(np.array(g.bounds)/.8).astype(int)
+            for q in [q for i in range(b[0], b[2]+1) for k in range(b[1], b[3]+1) for q in sh.get_parts(g.intersection(sh.box(i*.8, k*.8, i*.8+.8, k*.8+.8)))]:
+                if q.geom_type != 'Polygon' or q.area < 2e-4:
+                    continue
+                r = sh.get_coordinates(q.exterior)[:-1]
+                u, d = F.beside(r[:, 0], r[:, 1])
+                low = r@e[:2]+e[2]
+                f = np.clip((th+wide-d)/(wide/2), 0, 1)*np.clip(u/.8, 0, 1)
+                y = np.maximum(low, low+(np.interp(u, s, hi)-low)*f)
+                if (y-low).max() < .008:
+                    continue
+                done += q.area
+                G.sod(t, [np.c_[r[:, 0], y, r[:, 1]][[0, k, k+1]] for k in range(1, len(r)-1)], 255 if KIND.get(int(G.k[t])) == 'lawn' else 5)
+        return done
+
 
 def crossings(F):
     """lengths of a wall that flights of the list go through"""
@@ -944,11 +981,11 @@ def plan(w, G, old=None):
             y = np.minimum(y, np.maximum(rear+.12, front+.25))
     else:
         y = rear+w.get('up', .03)
-    segs = []
-    for a, b in rest(0, F.length, gaps):
+    segs = [(max(a[0], 0.), min(b[0], F.length), a[1], b[1]) for a, b in zip(w.get('tops', []), w.get('tops', [])[1:])]
+    for a, b in rest(0, F.length, gaps) if not segs else []:
         m = (s >= a-.3) & (s <= b+.3)
         first = len(segs)
-        for g in profile(s[m], y[m], w.get('top'), w.get('m') in ('stone', 'pale', 'brick')):
+        for g in profile(s[m], y[m], w.get('top'), w.get('m') in ('stone', 'pale', *BRICK)):
             f = lambda v: g[2]+(g[3]-g[2])*(v-g[0])/max(g[1]-g[0], 1e-6)
             u, v = max(g[0], a), min(g[1], b)
             if v-u > .05:
@@ -1002,6 +1039,9 @@ def build(P, G, T, old=None, seed=7):
         j['info']['ground_corners'] = sum(fill.low(w, F, lo, hi, a, b, w['th']) for a, b in rest(0, F.length, j['gaps'], .1))
         holds.append((F, hi, w['th'], 'soil' if w.get('p') in ('shrubs', 'dense', 'ivy', 'hedge') else 'lawn', lo, (w['id'], w['part'])))
     laid = fill.lay(T, holds)
+    for j in jobs:
+        if j['w'].get('lawn') and 'segs' in j:
+            j['info']['lawn'] = round(fill.rise(j['w'], j['F'], min(min(g[2:]) for g in j['segs'])), 1)
     for j in jobs:                                         # ground that still stands up right before a wall
         if j['k'] in FLAT or 'segs' not in j:
             continue
@@ -1231,7 +1271,7 @@ def main():
             for m in w.get('notes', []):
                 print(w['id'], w['part'], m)
         return
-    work, ids = Path(o.work), set(o.ids.split(',')) if o.ids else None
+    work, ids = Path(o.work), set(o.ids.split(',') if o.ids else LOCAL.get('only') or ()) or None
     P = [w for w in pieces() if w['area'] == o.area and (ids is None or w['id'] in ids)]
     G, T = Ground(work), Tiles()
     if o.prep:

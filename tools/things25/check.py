@@ -3,7 +3,7 @@
     python check.py <public in> <overlay out> [--base <complete public>] [--work <folder>] [--walk]
 
 Every thing: feet at most 1 cm in the air and at most 3 cm in the ground, within 0.3 m of its measured
-place, clear of buildings, trees, doors, lanes, other things. --walk: the page's walker goes along the
+place, clear of buildings, trees, doors, lanes, other things; what went away is wholly below the ground. --walk: the page's walker goes along the
 mapped ways that pass within 4 m, before and after, and only the differences are told; `beside` is
 how far to the side it gets past (two processes). The report goes to <overlay out>/../things25-check.json."""
 import argparse
@@ -51,6 +51,7 @@ def main():
 def things(S, log_, work):
     L = {r['id']: r for k in ('move', 'hide') for r in json.loads((HERE/'list.json').read_text(encoding='utf8'))[k]}
     N = [n for n in log_['placed'] if n['what'] != 'hide']
+    upper = {r['id'] for r in json.loads((HERE/'list.json').read_text(encoding='utf8'))['add'] if 'note' in r}
     tile, skip = {}, {}
 
     def get(path):
@@ -67,15 +68,27 @@ def things(S, log_, work):
             t = get(path)
             for s, m in zip(q[::2], q[1::2]):
                 skip[path][s:s+m] = True
-                if n['what'] != 'hide':
-                    for x, z in t.xyz[s:s+m][::max(m//6, 1), [0, 2]]:
-                        A.add(x, z, 4.)
+                for x, z in t.xyz[s:s+m][::max(m//6, 1), [0, 2]]:
+                    A.add(x, z, 4.)
     for path in skip:
         if COLUMN <= int(Path(path).name.split('_')[1].split('.')[0]) < COLUMN+30 and not skip[path].all():
             raise SystemExit(f'{path} has corners that belong to nothing')
     W = World(S, A, skip, work, log)
     P = Places(W)
     rows, bad = [], collections.defaultdict(list)
+    for n in log_['placed']:
+        if n['what'] == 'hide':                                 # but the street names that went along to a new post
+            r, h = L[n['id']], -99.
+            for path, q in r['corners'].items():
+                gone, on = np.zeros(tile[path].n, bool), r.get('carry', {}).get(path, [])
+                for v, l in ((True, q), (False, on)):
+                    for s, k in zip(l[::2], l[1::2]):
+                        gone[s:s+k] = v
+                p = tile[path].xyz[gone]
+                if len(p):
+                    h = max(h, float(np.nanmax(p[:, 1]-W.surface(p[:, 0], p[:, 2])[0])))
+            if h > -.2:
+                bad['shows'].append(dict(id=n['id'], cls=n['cls'], x=n['x'], z=n['z'], above=round(h, 2)))
     for n in N:
         p, tri, m = [], [], 0
         for path, q in n['files'].items():
@@ -86,6 +99,7 @@ def things(S, log_, work):
             tri.append(f[(f >= 0).all(1)]), p.append(t.xyz[i])
             m += len(i)
         p, tri = np.concatenate(p), np.concatenate(tri)
+        W.upper = n['id'] in upper
         size, one = np.ptp(p[:, [0, 2]], axis=0).max(), n['base'][0] == n['base'][1]
         G = ground_of(W, p, n['base'], one)
         g = G(p[:, 0], p[:, 2])
@@ -145,7 +159,7 @@ def walks(public, over, base, log_, w):
     (w/'jobs.json').write_text(json.dumps(jobs))
     log(len(jobs), 'ways', round(sum(np.hypot(*np.diff(np.array(j['pts']), axis=0).T).sum() for j in jobs)/1000, 1), 'km')
     R = {}
-    for name, layers in (('before', [public, base]), ('after', [over, public, base])):
+    for name, layers in (('before', [*public.split(';'), base]), ('after', [over, *public.split(';'), base])):
         run = [subprocess.Popen(['node', '--max-old-space-size=3000', str(HERE/'walk.mjs'), str(w/'jobs.json'), str(w/f'{name}.{k}.json'), str(k), '2', *map(str, layers)], stdin=subprocess.DEVNULL) for k in range(2)]
         if any([r.wait() for r in run]):
             raise SystemExit('walk.mjs failed')

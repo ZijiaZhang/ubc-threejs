@@ -28,10 +28,17 @@ def rows(name):
     return list(csv.DictReader(open(Path(LOCAL['lists'])/name, encoding='utf-8-sig')))
 
 
-def measured():
-    """the measured list. Things of left-out.json (leave.py) are not built: their use becomes "hold", so the ground
-    there stays as it is on the live site"""
+def listed():
+    """the measured list, and behind it added.json: things found after it, in the same form"""
     want = json.loads(Path(LOCAL['measured']).read_text(encoding='utf8'))
+    have = {q['id'] for q in want}
+    return want+[q for q in json.loads((HERE/'added.json').read_text(encoding='utf8')) if q['id'] not in have]
+
+
+def measured():
+    """the list as it is built. Things of left-out.json (leave.py) are not built: their use becomes "hold", so the ground
+    there stays as it is on the live site. With "only" in the settings (one.sh) it holds nothing but these ids"""
+    want = [q for q in listed() if not LOCAL.get('only') or q['id'] in LOCAL['only']]
     f = HERE/'left-out.json'
     left = json.loads(f.read_text(encoding='utf8')) if f.exists() else {}
     one = {q.get('build_once') or q['id']: left[q['id']] for q in want if q['id'] in left}
