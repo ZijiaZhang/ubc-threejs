@@ -12,6 +12,7 @@ import { crownLighting, leafLighting, toSun } from './leaf-light.js'
 import { oldPlants } from './shore-old-plants.js'
 import { behindCrest, lookAround } from './shore-crest.js'
 import { corners, offer } from './kinds.js'
+import { contactSpots, SPOTS } from './contact-spots.js'
 
 const CELL = 24
 const cellKey = (x, z) => x * 65536 + z
@@ -82,7 +83,10 @@ export function leafShader(clock, model) {
     shader.vertexShader = `
       uniform float breezeTime, skyGain;
       uniform vec2 crownSize;
-      varying float vLeafSky;
+      varying float vLeafSky, vLeafSun;
+      #ifndef USE_MAP
+        varying vec3 vOut;
+      #endif
     ` + shader.vertexShader
       .replace('#include <begin_vertex>', `
         #include <begin_vertex>
@@ -94,6 +98,17 @@ export function leafShader(clock, model) {
           float openness = position.y / crownSize.y + 1.65 * radius * radius;
           vLeafSky *= mix(0.58, 1.06, smoothstep(0.45, 1.0, openness));
         }
+        #ifdef USE_MAP
+          // Close to the ground little sky is left.
+          else vLeafSky *= 0.5 + 0.5 * smoothstep(0.0, 0.5, position.y);
+          vLeafSun = 1.0;
+        #else
+          // The shrubs without a picture, see inBush in gpu-plants.js.
+          float inside = mix(0.40, 1.0, smoothstep(0.12, 0.62, length(vec3(position.x * 0.69, position.y * 0.89 - 0.02, position.z * 0.69))));
+          vLeafSky *= inside;
+          vLeafSun = 0.7 + 0.3 * inside;
+          vOut = mat3(viewMatrix) * (mat3(instanceMatrix) * (position - vec3(0.0, 0.14, 0.0)));
+        #endif
         vec3 p = (instanceMatrix * vec4(position, 1.0)).xyz;
         float gust = sin(dot(p.xz, vec2(0.32, 0.24)) + breezeTime * 1.53);
         float flutter = sin(p.y * 3.1 + p.x * 1.84 + breezeTime * 3.1);
@@ -102,7 +117,13 @@ export function leafShader(clock, model) {
       `)
     // Thin leaves scatter light forward when looking towards the sun.
     // Both transmission and the broad surface highlight use shadowed light.
-    shader.fragmentShader = 'varying float vLeafSky;\n' + leafLighting(shader.fragmentShader,false)
+    shader.fragmentShader = 'varying float vLeafSky, vLeafSun;\n#ifndef USE_MAP\n varying vec3 vOut;\n#endif\n' + leafLighting(shader.fragmentShader,false)
+      .replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        #ifndef USE_MAP
+          normal = normalize(mix(normal, normalize(vOut), .40));
+        #endif
+      `)
       .replace('#include <map_fragment>', `
         #ifdef LEAF_COVERAGE
           // Undo the coverage weighting after filtering, then linearize
@@ -117,6 +138,7 @@ export function leafShader(clock, model) {
       .replace('#include <lights_fragment_end>', `
         #include <lights_fragment_end>
         reflectedLight.indirectDiffuse *= vLeafSky*.64;
+        reflectedLight.directDiffuse *= vLeafSun;
       `)
   }
 }
@@ -141,6 +163,16 @@ export function closeMaterial(s, model, textures, clock) {
     m.roughness = 0.9
   }
   return m
+}
+
+// The stems of the shrubs without a picture were painted terracotta. Those of real
+// ones are grey brown, and dull where the soil splashes on them.
+function dullStems(g) {
+  const {color,position}=g.attributes, near=(v,to)=>Math.abs(v-to)<.006
+  for (let i=0;i<color.count;i++) if (near(color.getX(i),.200) && near(color.getY(i),.094) && near(color.getZ(i),.043)) {
+    const k=.55+.45*THREE.MathUtils.smoothstep(position.getY(i),0,.45)
+    color.setXYZ(i,.092*k,.078*k,.060*k)
+  }
 }
 
 // The campus-wide capacity of a species is rarely needed in one view. Keep
@@ -364,6 +396,7 @@ export async function createTrees(scene, renderer, camera) {
   const herbFade = { value: 0 }, shrubFade = { value: 0 }
   const group = new THREE.Group()
   group.name = 'Campus planting'
+  const stain = contactSpots(group), spots = []
   const jacaranda = models.find(m => m.name.includes('jacaranda'))
   for (const model of models) {
     model.near = []
@@ -384,6 +417,7 @@ export async function createTrees(scene, renderer, camera) {
     for (const s of model.meshes) {
       const { buffer, local } = compact ? pendingSurfaces.get(s) : { buffer:data, local:s }
       const g = geometry(buffer, local)
+      if (model.kind === 'shrub' && !s.map) dullStems(g)
       pendingSurfaces.delete(s)
       const material = closeMaterial(s, model, textures, clock)
       if (model.kind === 'herb') fadeAtDistance(material, herbFade)
@@ -677,6 +711,7 @@ export async function createTrees(scene, renderer, camera) {
     function refresh(grid, range, prototypes) {
       const treesOnly = grid === trunks
       const candidates = []
+      if (grid === beds) spots.length = 0
       const active = new Map(), old = previous.get(grid)
       const coverage = { shrub: 0, stone: 0, herb: 0 }
       const hold = treesOnly ? 7 : 3
@@ -742,6 +777,11 @@ export async function createTrees(scene, renderer, camera) {
               priority = d * (0.92 + 0.16 * ((sourceID(i) * 37) % 101) / 100) + Math.max(0, outside)
               coverage[m.kind] += m.midCost
             }
+            if (m.kind === 'shrub' && d < SPOTS) {
+              const k = 9 * i
+              spots.push({ key: sourceID(i), x: roots[3*i], y: roots[3*i+1], z: roots[3*i+2],
+                size: Math.hypot(axes[k], axes[k+3], axes[k+6]) / 2048 * m.size[0] * .72, turn: axes[k] })
+            }
             ranks[i] = priority - (retained ? hold : 0)
             candidates.push(i)
           }
@@ -796,6 +836,7 @@ export async function createTrees(scene, renderer, camera) {
     }
     refresh(trunks, high ? 780 : 580, street)
     refresh(beds, shrubFade.value, understorey)
+    stain(spots, position)
     if (features.plants) refresh(herbs, ranges.herb, groundCover)
     return dirty || mallDirty
   }

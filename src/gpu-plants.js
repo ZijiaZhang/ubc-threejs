@@ -231,19 +231,39 @@ function street(m,source,isCard) {
   m.positionNode=pose(p.add(vec3(.018,0,.008).mul(sway)))
   m.castShadowPositionNode=pose(p)
   const {kind,width,height,wax}=foliage
-  const open=kind==='tree' ? 1.7 : 1.34
-  let sky=fast ? given(open*.64) : float(open).mul(.64)
+  const bright=kind==='tree' ? 1.7 : 1.34
+  let sky=fast ? given(bright*.64) : float(bright).mul(.64)
   if (width>0 && height>0) {
     const openness=p.y.div(given(height)).add(p.xz.dot(p.xz).mul(given(1.65/(width*width))))
     sky=sky.mul(mix(.58,1.06,smoothstep(.45,1,openness)))
+  } else if (source.map) sky=sky.mul(smoothstep(0,.5,p.y).mul(.5).add(.5)) // close to the ground little sky is left
+  let open=null
+  if (kind==='shrub' && !source.map) {
+    // The shrubs without a picture: a crown of a metre and a half on stems.
+    const inside=inBush(vec3(p.x.mul(.69),p.y.mul(.89).sub(.02),p.z.mul(.69)))
+    sky=sky.mul(inside)
+    open=varying(inside.mul(.3).add(.7))
+    m.normalNode=rounded(p.sub(vec3(0,.14,0)))
   }
   const gain=varying(sky)
-  m.setupLightingModel=()=>new LeafLight(gain,null,null,wax)
+  m.setupLightingModel=()=>new LeafLight(gain,null,null,wax,{open})
+}
+
+// Less sky and sun reach the middle of a bush and its foot. at: place in a bush
+// one unit wide, from the foot of its stems.
+const inBush=at=>mix(.40,1,smoothstep(.12,.62,at.length()))
+// The leaves lean outwards: that gives a bush a sunny and a shady side.
+function rounded(out) {
+  const axes=bx.mul(out.x).add(by.mul(out.y)).add(bz.mul(out.z))
+  return mix(normalViewGeometry.mul(faceDirection),varying(cameraViewMatrix.mul(vec4(axes,0)).xyz).normalize(),.40).normalize()
 }
 
 function bed(m,source) {
   const {range,transmission}=source.userData.bed
-  let pass
+  // No two plants have the same green, and neighbours are more alike than others.
+  const each=root.xz.dot(vec2(5.412,7.831)).fract(), patch=root.x.mul(.9).add(root.z.mul(.7).sin().mul(1.3)).sin().mul(.5).add(.5)
+  const own=mix(vec3(.80,.86,.84),vec3(1.18,1.10,.94),mix(each,patch,.5)).mul(p.y.mul(.25).add(1))
+  let pass, inside
   if (source.map) {
     const tint=texture(source.map)
     m.colorNode=vec4(tint.rgb.div(tint.a.max(.001)).pow2(),tint.a)
@@ -252,13 +272,21 @@ function bed(m,source) {
     m.maskNode=noise.greaterThanEqual(smoothstep(reach.mul(.84),reach.sub(1),positionView.length()))
     m.maskShadowNode=float(1).greaterThan(0)
     pass=fast ? given(transmission) : float(transmission)
+    inside=mix(.45,1,smoothstep(-.5,.12,varying(p.y)))
+    m.colorNode=vec4(m.colorNode.rgb.mul(varying(own)),tint.a)
   } else {
     const pigment=attribute('pigment','vec4')
-    m.colorNode=vec4(varying(pigment.rgb.pow2()),1)
+    // Stems let no light through. So do the hearts of flowers, which are bright.
+    // Those of real shrubs are grey brown, not terracotta, and dull at the foot.
+    const paint=pigment.rgb.pow2(), stem=pigment.a.lessThan(.002).and(paint.r.lessThan(.12))
+    const bark=vec3(.060,.052,.042).mul(mix(.55,1,smoothstep(-.5,0,p.y)))
+    m.colorNode=vec4(varying(select(stem,bark,select(pigment.a.lessThan(.002),paint,paint.mul(own)))),1)
     m.userData.plainShadow=!(source.alphaTest>0)
     pass=varying(pigment.a)
+    inside=varying(inBush(p.mul(vec3(1,.8,1)).add(vec3(0,.38,0))))
+    m.normalNode=rounded(p.add(vec3(0,.35,0)))
   }
-  m.setupLightingModel=()=>new LeafLight(1,null,pass)
+  m.setupLightingModel=()=>new LeafLight(inside,null,pass,null,{open:inside.mul(.3).add(.7)})
 }
 
 function lawn(m) {
@@ -321,15 +349,15 @@ export function gpuPlants() {
     } else if (source.userData.bed) {
       m=materialFor(source)
       bed(m,source)
+    } else if (group==='Main Mall · fallen leaves' || source.userData.stain) {
+      m=materialFor(source)
+      litter(m,source)
     } else if (group==='Campus planting' || source.userData.foliage || mesh.userData.instanceLimit) {
       m=materialFor(source)
       street(m,source,card)
     } else if (mesh.name==='Lawn') {
       m=materialFor(source)
       lawn(m)
-    } else if (group==='Main Mall · fallen leaves') {
-      m=materialFor(source)
-      litter(m,source)
     } else if (mesh.name.startsWith('Oak roots ')) {
       m=materialFor(source)
       m.map=source.map
