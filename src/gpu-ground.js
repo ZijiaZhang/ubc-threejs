@@ -5,7 +5,7 @@ import { seaSurface, seaSilt, shoreFinish, shoreNoise, shorePlace, shoreWay } fr
 import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG, SLABS, ASPHALT, TRENCH } from './ground.js'
 import { seaHaze } from './far-sea.js'
 import { darkness } from './street-light.js'
-import { garden as gardenLawn, paleRoad, paving, woodFloor, woodPath } from './gpu-outer-paving.js'
+import { garden as gardenLawn, paleRoad, paving, scatter, woodFloor, woodPath } from './gpu-outer-paving.js'
 import {
   Fn, If, Loop, Break, exp, materialEnvIntensity, property, attribute, cameraPosition, cameraViewMatrix,
   positionWorld, normalGeometry, normalViewGeometry, faceDirection, time, texture,
@@ -153,8 +153,9 @@ function pavingEdges(unit,pitch,footprint,bond,chip,loss,rake) {
     damage:max(broken.x,broken.y).mul(smoothstep(.0001,.004,loss),joint.oneMinus())}
 }
 
-function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye,eyeLift,
+function pave({k,p,dx,dy,maps,crown,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye,eyeLift,
   sample,detail,color,slope,rough}) {
+  crown.assign(surveyed(sample,maps,p,dx,dy).a.oneMinus())
   const bond = k.equal(17).and(between(g.x,-83.96,-75.30))
     .and(between(g.y,26.77,104).or(between(g.y,-94.55,-65.60)))
   const walk = k.equal(17).and(between(g.y,27,39.2).and(between(g.x,-75.275,-57.38))
@@ -369,11 +370,27 @@ function oakSoil({k,p,g,dx,dy,toEye,grain,medium,sample,color,slope,rough},plot,
   })
 }
 
-// The map of the roads.
+// The map of the roads. Its alpha is one minus the crowns of the trees above.
 function surveyed(sample,maps,p,dx,dy) {
   const m = vec2(1,-1).div(4096), {width,height} = maps.roadMasks.value.image
   const border = vec2(.5/width,.5/height)
   return sample('roadMasks',clamp(p.mul(m).add(.25),border,border.oneMinus()),dx.mul(m),dy.mul(m),0)
+}
+
+// Leaves lie under the crowns, most of them along the edges where nobody walks,
+// and there the walks are green with moss. It takes a tree: open ground has none.
+function litter(surface) {
+  const {k,p,coarse,medium,grain,bank,edge,pixel,color,rough,crown} = surface
+  If(crown.greaterThan(.03),()=>{
+    const walk = select(k.equal(12).or(k.equal(16)).or(k.equal(17)),1,0)
+    const moss = smoothstep(.62,.90,crown.mul(.6).add(bank.mul(.4),coarse.sub(.5).mul(.5))).mul(walk,.6).toVar()
+    color.assign(mix(color,vec3(.058,.076,.026).mul(grain.mul(.72).add(.62)),moss))
+    rough.assign(mix(rough,.93,moss))
+    const chance = crown.mul(fade(.10,.70,edge).mul(.30).add(mix(.015,.05,walk)),fade(.025,.05,pixel)).toVar()
+    If(chance.greaterThan(.004),()=>{
+      scatter(hash,surface,p,[.118,.087],chance,smoothstep(.25,.65,medium.mul(.6).add(coarse.mul(.4))),pixel)
+    })
+  })
 }
 
 // The asphalt of the campus is grey with age, not black: in the air photo of 2025
@@ -388,7 +405,7 @@ function aged(p,g,medium,grain,pixel) {
     .mul(ASPHALT,inside.mul(fract(r.x.mul(47)).mul(.30).sub(.32)).add(1),tar.mul(-.5).add(1))
 }
 
-function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample,detail,color,slope,rough,maps,state,street,beach}) {
+function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample,detail,color,slope,rough,maps,state,street,beach,crown}) {
   const uv = p.add(vec2(coarse,medium).mul(.128)).div(2.1)
   const tone = sample('asphaltColor',uv,dx.div(2.1),dy.div(2.1)).rgb
   const scan = detail(1,uv,dx.div(2.1),dy.div(2.1))
@@ -415,6 +432,7 @@ function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample
   // The old roads in the woods are grey already, see paleRoad().
   if (!street && !beach) {
     const old = aged(p,garden(p.sub(vec2(10.44009164,55.54872128))),medium,grain,pixel).toVar()
+    crown.assign(wear.a.oneMinus())
     color.mulAssign(state ? mix(old,1,smoothstep(.14,.40,state.y).mul(fade(.012,.05,state.z))) : old)
   }
   If(k.greaterThanEqual(21),()=>{
@@ -466,7 +484,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     const coarse = noise(g.mul(.219)), medium = noise(rotate(g).mul(1.153))
     const age = coarse.mul(.60).add(medium.mul(.40))
     const grain = mix(.5,noise(g.mul(9.481)),fade(.035,.22,pixel))
-    const bank = verge.toVar(), margin = (hasMargin ? near.saturate() : float(0)).toVar()
+    const bank = verge.toVar(), margin = (hasMargin ? near.saturate() : float(0)).toVar(), edge = float(9).toVar()
     if (!beach && !street) {
       // The mark of the edges is one or nought for every corner of the survey, so
       // it runs across whole triangles. Its slope gives the metres to the edge
@@ -478,7 +496,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
       const ax = away.dFdx(), ay = away.dFdy(), det = max(abs(dx.x.mul(dy.y).sub(dx.y.mul(dy.x))),1e-9)
       const rise = length(vec2(ax.mul(dy.y).sub(ay.mul(dx.y)),ay.mul(dx.x).sub(ax.mul(dy.x)))).div(det).toVar()
       const metres = away.div(max(rise,1e-4)), level = rise.lessThan(.02)
-      const edge = select(level,select(away.lessThan(.03),.3,9),hasMargin ? select(measured,away,metres) : metres)
+      edge.assign(select(level,select(away.lessThan(.03),.3,9),hasMargin ? select(measured,away,metres) : metres))
       const soft = pixel.min(1).mul(.5), reach = medium.mul(.32).add(.10,grain.mul(.12))
       bank.assign(fade(float(.04).sub(soft),reach.add(soft),edge).mul(reach.div(reach.add(soft))))
       if (hasMargin) margin.assign(select(level,0,margin))
@@ -494,8 +512,8 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     const hx = height && height.dFdx().toVar(), hy = height && height.dFdy().toVar()
     // Four bytes round the new houses only: see outer-paving.js.
     const state = !beach && builder.hasGeometryAttribute('state') ? attribute('state','vec4').toVar() : null
-    const surface = { k,p,dx,dy,g,gx,gy,coarse,medium,age,grain,bank,verge,wood:beach && zones.x,beach,margin,pixel,closeUp,state,street,
-      toEye,eyeLift,sample,detail,color,slope,rough,maps }
+    const surface = { k,p,dx,dy,g,gx,gy,coarse,medium,age,grain,bank,verge,edge,wood:beach && zones.x,beach,margin,pixel,closeUp,state,street,
+      toEye,eyeLift,sample,detail,color,slope,rough,maps,crown:float(0).toVar() }
     // The slope of the smooth normals, on the sea that of its bed: the faces break at every edge.
     const rise = beach && varying(vec2(normalGeometry.x.negate(),normalGeometry.z).div(max(normalGeometry.y,.2)))
     const way = beach && shoreWay(water,height,rise)
@@ -578,6 +596,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
       slope.assign(slopeOf(detail(2,uv,ax,ay)).mul(.63))
       if (state) woodPath({hash,noise},surface,state)
     })
+    if (!beach) litter(surface)
     if (state) color.assign(moonlit(color))
     offset.assign(vec3(slope.x,up,slope.y.negate()))
     return color

@@ -22,7 +22,7 @@ function fallen(hash,p,size,chance,pixel) {
 }
 const leafColour=t=>select(t.lessThan(.45),mix(vec3(.105,.058,.024),vec3(.20,.118,.045),t.div(.45)),
   select(t.lessThan(.8),mix(vec3(.27,.165,.065),vec3(.36,.235,.06),t.sub(.45).div(.35)),mix(vec3(.19,.075,.028),vec3(.17,.19,.05),t.sub(.8).div(.2))))
-function scatter(hash,{color,grain},p,sizes,chance,thin,pixel) {
+export function scatter(hash,{color,grain},p,sizes,chance,thin,pixel) {
   for (const [at,size,share] of [[p,sizes[0],1],[turn(p).add(3.7),sizes[1],.8]]) {
     const {cover,tone}=fallen(hash,at,size,chance.mul(share,thin),pixel)
     color.assign(mix(color,leafColour(tone).mul(grain.mul(.4).add(.8)),cover))
