@@ -1,12 +1,23 @@
 // Run after pack-terrain.mjs. Recover the shared edge through the material
 // and streaming splits, without moving a vertex in the source survey.
-import { readFileSync, writeFileSync } from 'node:fs'
+//   node --max-old-space-size=8000 tools/pack-lawn-edge.mjs [cells] [output] [borders]
+// The present lawn-edge.bin is read as well: a kerb once found raw stays raw
+// after new heights moved it by some millimetres. borders: which other edges
+// get a distance too, any of bed,path,road (all by default, none for the kerbs alone).
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { decodeTerrain } from '../src/terrain-codec.js'
-import { EDGE, DISTANCE, lawn, walk, shapeLawn, incenter } from '../src/lawn-edge.js'
+import { EDGE, DISTANCE, bed, edgeIndex, lawn, walk, shapeLawn, incenter } from '../src/lawn-edge.js'
 
 const root = resolve(process.argv[2] || 'public/ground/cells')
+const present = join(root,'lawn-edge.bin'), output = resolve(process.argv[3] || present)
+const wanted = new Set((process.argv[4] ?? 'bed,path,road').split(','))
+let before = new Map()
+if (existsSync(present)) {
+  const bytes = gunzipSync(readFileSync(present))
+  before = edgeIndex(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength))
+}
 const cells = []
 for (const [name, tiles] of JSON.parse(readFileSync(join(root, 'index.json')))) {
   for (const i of tiles.keys()) {
@@ -100,14 +111,12 @@ for (const { xyz, finish, index, paint } of cells) {
 
 // Store true point-to-segment distance. Quadratic quantisation reserves
 // sub-centimetre precision for the near band even on 4–8 m triangles.
-function encode(x, z) {
+function encode(x, z, ...more) {
   let best = 64
   const u = bin(x), v = bin(z)
   for (let i = u-2; i <= u+2; i++) {
     for (let j = v-2; j <= v+2; j++) {
-      const row = grid.get(key(i,j))
-      if (!row) continue
-      for (const s of row) {
+      for (const lines of [grid,...more]) for (const s of lines.get(key(i,j)) ?? []) {
         const a = x - s.x, b = z - s.z
         const t = Math.max(0, Math.min(1, (a*s.dx + b*s.dz)*s.inv))
         const c = a - t*s.dx, d = b - t*s.dz
@@ -118,8 +127,61 @@ function encode(x, z) {
   return Math.max(1, Math.round(Math.sqrt(Math.sqrt(best) / 8) * EDGE.far))
 }
 
+// Lawn ends at planting too, at gravel and at asphalt, and planting at all of
+// them. There is no kerb: the distance is all that these faces need, nothing
+// is lowered. Join the points of all cells, then keep the edges two kinds share.
+const LAWN = 1, BED = 2, WALK = 4, PATH = 8, ROAD = 16
+const group = k => lawn(k) ? LAWN : bed(k) ? BED : walk(k) ? WALK : k === 9 || k === 10 ? PATH
+  : k === 11 || k >= 13 && k <= 15 || k >= 21 ? ROAD : 0
+const soft = new Map()
+let borders = 0, open = 0
+if (wanted.has('bed') || wanted.has('path') || wanted.has('road')) {
+  const places = new Map(), kinds = []
+  const place = (x, z) => {
+    if (!places.has(x)) places.set(x, new Map())
+    const col = places.get(x)
+    if (!col.has(z)) col.set(z, kinds.push(0) - 1)
+    return col.get(z)
+  }
+  for (const { xyz, finish } of cells) for (let i = 0; i < finish.length/2; i++) {
+    const g = group(finish[2*i])
+    if (g) kinds[place(xyz[3*i], xyz[3*i+2])] |= g
+  }
+  const mixed = g => (g & (LAWN|BED)) && g !== LAWN && g !== BED
+  const shared = new Map()
+  for (const pass of [LAWN|BED, WALK|PATH|ROAD]) for (const { xyz, finish, index, paint } of cells) {
+    for (let t = 0; t < index.length - paint; t += 3) {
+      const g = group(finish[2*index[t]])
+      if (!(g & pass)) continue
+      const ids = [0,1,2].map(j => place(xyz[3*index[t+j]], xyz[3*index[t+j]+2]))
+      for (let j = 0; j < 3; j++) {
+        const a = ids[j], b = ids[(j+1)%3], u = index[t+j], v = index[t+(j+1)%3]
+        if (a === b || !mixed(kinds[a]) || !mixed(kinds[b])) continue
+        const id = Math.min(a,b)*2**26 + Math.max(a,b), edge = shared.get(id)
+        if (edge) edge[0] |= g
+        else if (g & (LAWN|BED)) shared.set(id, [g, xyz[3*u], xyz[3*u+2], xyz[3*v], xyz[3*v+2]])
+      }
+    }
+  }
+  for (const [g, x0, z0, x1, z1] of shared.values()) {
+    const at = g & BED && g & (LAWN|WALK) && wanted.has('bed') || g & PATH && wanted.has('path') || g & ROAD && wanted.has('road')
+    const dx = x1 - x0, dz = z1 - z0, len = dx*dx + dz*dz
+    if (!mixed(g) || !at || !len) continue
+    const segment = { x:x0, z:z0, dx, dz, inv:1/len }
+    for (let x = bin(Math.min(x0,x1)); x <= bin(Math.max(x0,x1)); x++) {
+      for (let z = bin(Math.min(z0,z1)); z <= bin(Math.max(z0,z1)); z++) {
+        const id = key(x,z)
+        if (!soft.has(id)) soft.set(id, [])
+        soft.get(id).push(segment)
+      }
+    }
+    borders++
+    open += Math.sqrt(len)
+  }
+}
+
 const parts = []
-let toes = 0, baked = 0, corners = 0
+let toes = 0, baked = 0, corners = 0, kept = 0, near = 0
 for (const { name, i, xyz, finish, index, paint } of cells) {
   const n = xyz.length / 3
   const data = Buffer.alloc(n + 8)
@@ -159,33 +221,78 @@ for (const { name, i, xyz, finish, index, paint } of cells) {
       codes[j] = EDGE.rim
     }
   }
+  const old = before.get(name + '.' + i)
+  if (old && old.length >= n && (old.length-n)%8 === 0) for (let j = 0; j < n; j++) {
+    if (codes[j] <= EDGE.far || old[j] <= EDGE.far || codes[j] === old[j]) continue
+    if (codes[j] === EDGE.cut || old[j] === EDGE.cut) toes += old[j] === EDGE.cut ? 1 : -1
+    codes[j] = old[j]
+    kept++
+  }
+  // The borders without a kerb. Distances only shrink here. Beyond half a metre
+  // a distance only gives the slope of the face, so coarse steps will do.
+  const found = soft.size && new Uint8Array(n), kerb = Uint8Array.from(codes)
+  for (let t = 0; found && t < index.length - paint; t += 3) {
+    if (!(group(finish[2*index[t]]) & (LAWN|WALK))) continue
+    let least = 8
+    for (let j = 0; j < 3; j++) {
+      const v = index[t+j]
+      if (!found[v]) {
+        const d = encode(xyz[3*v], xyz[3*v+2], soft)
+        found[v] = DISTANCE[d] > .5 ? Math.min(EDGE.far, 4*Math.round(d/4)) : d
+      }
+      least = Math.min(least, DISTANCE[found[v]])
+    }
+    if (least > .55) continue
+    for (let j = 0; j < 3; j++) {
+      const v = index[t+j]
+      if (codes[v] > EDGE.far || codes[v] && codes[v] <= found[v]) continue
+      codes[v] = found[v]
+      near++
+    }
+  }
   // Near a path corner the closest side can change partway across a
   // triangle. Test the midpoint of each near diagonal against the real
   // segments, and add a sparse refinement only where the linear distance
   // would extend the near band well into the interior of the lawn/walk.
+  // Every new corner costs bytes, faces and, on a phone, the baked light of its
+  // face. Without a kerb only lawns get them, where 10 cm would be wrong: there
+  // the soil shows. Walks keep those of their kerbs, planting has none.
   const records = []
   const joins = new Map()
+  const side = (a,b) => Math.hypot(xyz[3*a]-xyz[3*b], xyz[3*a+2]-xyz[3*b+2])
+  const inner = (a,b,c) => {
+    const area = (xyz[3*b]-xyz[3*a])*(xyz[3*c+2]-xyz[3*a+2]) - (xyz[3*c]-xyz[3*a])*(xyz[3*b+2]-xyz[3*a+2])
+    return Math.abs(area)/(side(a,b)+side(b,c)+side(c,a))
+  }
+  // Would the kerbs alone have split this face?
+  const kerbed = (...q) => [0,1,2].some(j => {
+    const a = q[j], b = q[(j+1)%3], s = DISTANCE[kerb[a]], t = DISTANCE[kerb[b]]
+    return (s <= .20 || t <= .20) && DISTANCE[encode((xyz[3*a]+xyz[3*b])/2, (xyz[3*a+2]+xyz[3*b+2])/2)] > (s+t)*.62 + .025
+  })
   function midpoint(a,b) {
-    const s = DISTANCE[codes[a]], t = DISTANCE[codes[b]]
+    const paved = walk(finish[2*a]), near = paved ? kerb : codes
+    const s = DISTANCE[near[a]], t = DISTANCE[near[b]]
     if (s > .20 && t > .20) return 0
     const key = Math.min(a,b)*n + Math.max(a,b)
     if (joins.has(key)) return joins.get(key)
-    const m = encode((xyz[3*a]+xyz[3*b])/2, (xyz[3*a+2]+xyz[3*b+2])/2)
-    const value = DISTANCE[m] > (s+t)*.62 + .025 ? m : 0
+    const x = (xyz[3*a]+xyz[3*b])/2, z = (xyz[3*a+2]+xyz[3*b+2])/2, m = paved ? encode(x,z) : encode(x,z,soft)
+    const value = DISTANCE[m] > (s+t)*.62 + .025 ? paved ? encode(x,z,soft) : m : 0
     joins.set(key,value)
     return value
   }
   for (let t = 0; t < index.length - paint; t += 3) {
     const a = index[t], b = index[t+1], c = index[t+2], k = finish[2*a]
     if (!lawn(k) && !walk(k)) continue
-    if (Math.min(DISTANCE[codes[a]], DISTANCE[codes[b]], DISTANCE[codes[c]]) > .20) continue
+    const least = q => Math.min(DISTANCE[q[a]], DISTANCE[q[b]], DISTANCE[q[c]])
+    if (least(walk(k) ? kerb : codes) > .20) continue
+    if ((least(kerb) > .20 || !kerbed(a,b,c)) && inner(a,b,c) < .10) continue
     const u = midpoint(a,b), v = midpoint(b,c), w = midpoint(c,a)
     if (!(u || v || w)) continue
     const dx = xyz[3*b]-xyz[3*a], dz = xyz[3*b+2]-xyz[3*a+2]
     const ex = xyz[3*c]-xyz[3*a], ez = xyz[3*c+2]-xyz[3*a+2]
     if (dz*ex-dx*ez < .002*Math.max(Math.abs(dx),Math.abs(dz),Math.abs(ex),Math.abs(ez))) continue
     const [,wb,wc] = incenter(xyz,a,b,c)
-    const centre = encode(xyz[3*a]+dx*wb+ex*wc, xyz[3*a+2]+dz*wb+ez*wc)
+    const centre = encode(xyz[3*a]+dx*wb+ex*wc, xyz[3*a+2]+dz*wb+ez*wc, soft)
     const f = t/3
     records.push(f & 255, f>>8 & 255, f>>16 & 255, f>>>24, u, v, w, centre)
   }
@@ -256,5 +363,5 @@ for (;;) {
   }
 }
 const result = gzipSync(Buffer.concat(parts), { level:9 })
-writeFileSync(join(root,'lawn-edge.bin'), result)
-console.log({ cells:cells.length, edges, metres:Math.round(metres), toes, baked, corners, pinned, bytes:result.length })
+writeFileSync(output, result)
+console.log({ cells:cells.length, edges, metres:Math.round(metres), toes, kept, baked, corners, borders, open:Math.round(open), near, pinned, bytes:result.length })
