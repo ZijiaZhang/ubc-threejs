@@ -49,18 +49,26 @@ export const roomViewShader=/* glsl */ `
   vec3 roomWorld(vec3 q) {
     return vec3(roomFrame.x*q.x-roomFrame.y*q.y,q.z,-roomFrame.y*q.x-roomFrame.x*q.y);
   }
+  // Spaces are blended where they meet. A place in none of them, a niche or a
+  // stair, takes the nearest, whose walls move back behind it.
   vec3 roomView(vec3 p,vec3 ray,float lod) {
     vec3 total=vec3(0.);
-    float sum=0.;
+    float sum=0.,best=-1.e9;
+    int nearest=0;
     lod+=roomBoxes[0].w;
     ray+=vec3(1.e-5);
-    for (int i=0;i<${LIMIT};i++) {
-      if (float(i)>=roomFrame.z) break;
+    for (int k=0;k<=${LIMIT};k++) {
+      bool beyond=float(k)>=roomFrame.z;
+      if (beyond&&sum>0.) break;
+      int i=beyond?nearest:k;
       vec3 lo=roomBoxes[3*i].xyz,hi=roomBoxes[3*i+1].xyz;
       vec3 inside=min(p-lo,hi-p);
-      float weight=smoothstep(-.6,.5,min(inside.x,min(inside.y,inside.z)));
-      if (i==0) weight=max(weight,.001);
+      float least=min(inside.x,min(inside.y,inside.z));
+      if (least>best) { best=least; nearest=i; }
+      float weight=beyond?1.:smoothstep(-.6,.5,least);
       if (weight<=0.) continue;
+      lo=min(lo,2.*p-lo);
+      hi=max(hi,2.*p-hi);
       // The mirrored ray ends on the walls of the space.
       vec3 start=clamp(p,lo+.01,hi-.01);
       vec3 far=(mix(lo,hi,step(vec3(0.),ray))-start)/ray;
