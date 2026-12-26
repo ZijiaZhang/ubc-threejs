@@ -302,6 +302,8 @@ export function dressShader(shader) {
     .replace('bool occupied = vFinish.a > 15.;','bool occupied = vFinish.a > 15.5;')
     .replace('diffuseColor.rgb = vFinish.rgb;','diffuseColor.rgb = shop ? vec3(.008) : vFinish.rgb;')
     .replace('if(opacity==1. && abs(N.y)<.15','if(!shop && opacity==1. && abs(N.y)<.15')
+    // Its panes that are not dressed have no blinds.
+    .replace('float own = float(taken)*(1.-nightMode);','float own = 0.;')
     .replace(pane,`if(kind == 1 && vLook < -5.) {
         // The step from pixel to pixel comes from the view: 900 m from the origin
         // the difference of two world positions is too coarse to count panes with.

@@ -124,6 +124,32 @@ function siteWater(m,raw,water,jet,u,base,n) {
     rough:rough.add(pond.select(flow.mul(.073).sub(.016),0))}
 }
 
+// Behind a closed window of the campus. By day a room is dark, at sunset a lamp is
+// on in one of four, and in any light some have curtains and three of seven kinds
+// of room a blind. After the glass branch of buildings.js, keep them together.
+// own: the colour of the pane itself. taken: a window with a room of its own, not
+// a wall of glass. low: not as high as a glass door. Returns the colour, and how
+// bright the lamp makes it.
+const behindGlass=Fn(([pane,ray,face,distance,room,height,taken,low,own])=>{
+  const back=pane.sub(ray.mul(2.35)).toVar(), shade=pane.sub(ray.mul(.34)).add(vec2(room.mul(2.3),0)).toVar()
+  const wall=back.x.mul(1.46).add(back.y.mul(1.9).sin().mul(.41)).sin().mul(.5).add(.5).toVar()
+  const curtain=smoothstep(.15,.87,shade.x.mul(1.81).add(shade.x.mul(.65).sin().mul(.56)).sin()).mul(mix(.4,1,taken)).toVar()
+  const folds=shade.x.mul(31).add(shade.x.mul(26).sin().mul(.32),shade.y.mul(.15)).sin().mul(.18,smoothstep(16,46,distance).oneMinus(),taken).add(.82).toVar()
+  const phase=fract(room.mul(.391).add(.29)).toVar(), bay=fract(room.mul(.618).add(.24))
+  // A blind hangs close to the glass, down to where its cord was let go.
+  const slats=smoothstep(.62,.95,fract(pane.y.div(.05))).mul(-.34,smoothstep(6,18,distance).oneMinus()).add(1)
+  const down=height.sub(ray.y.mul(.04)).sub(fract(phase.mul(7.3)).oneMinus()), soft=distance.mul(.0008).add(.008)
+  const blind=smoothstep(soft.negate(),soft,down).mul(step(.63,bay),taken,low).toVar()
+  const ceiling=smoothstep(.74,.98,height.sub(ray.y.mul(.61))).mul(taken)
+  const inside=mix(own.mul(.54),vec3(.054,.047,.039),wall).toVar()
+  inside.assign(mix(inside,vec3(.099,.093,.083).mul(folds,fract(phase.mul(3.1)).mul(1.4).add(.8)),curtain.mul(.72)))
+  inside.assign(mix(inside,vec3(.36,.352,.335).mul(slats),blind))
+  const glow=mix(wall.mul(.062).add(.045,ceiling.mul(wall.mul(.117).add(.05))),folds.mul(.030),max(curtain.mul(.94),blind))
+  // Only a pale blind still shows from further off, of the rest the mean light.
+  const seen=smoothstep(.22,.76,face).mul(max(smoothstep(42,95,distance).oneMinus(),blind.mul(smoothstep(190,290,distance).oneMinus()))).toVar()
+  return vec4(mix(own,inside,seen.mul(blind.mul(.25).add(.68))),mix(height.mul(.075).add(.045),glow,seen))
+})
+
 function campus(source,u,site,edges,reflections,outer,solid) {
   const m=standard(source)
   const ink=attribute('finish','vec4'), raw=ink.a.mul(255), tag=raw.round()
@@ -173,7 +199,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   const woodN=site ? u.woodN?.value : u.detailScans?.value[1]
   const woodMean=site ? u.woodMean?.value : u.averages?.value[2]
   const uv=st.div(site ? 2.18 : mix(4,.91,is(kind,7)))
-  const grain=st.div(site ? 1.64 : 1.8)
+  const grain=st.div(site ? 1.64 : 1.8), pane=vec2(T.dot(positionLocal),B.dot(positionLocal))
   let tint=mix(scan(stone,uv,stoneMean),scan(wood,grain,woodMean),cedar)
   let texel=mix(detail(stoneN,uv),detail(woodN,grain),cedar)
   let strength=site ? mix(.61,.23,is(kind,0)) : float(.41)
@@ -210,7 +236,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   let bump=T.mul(texel.r.sub(.5)).add(B.mul(texel.g.sub(.5))).mul(amount)
   let rough=mix(.81,.55,cedar).add(texel.b.sub(.81).mul(amount))
   let metallic=metal.mul(.55).add(glass.mul(.29))
-  let emission=vec3(0)
+  let emission=vec3(0), clear=base.mul(vec3(.50,.61,.65)), turn=vec2(0)
   // 242: a shop window. Its colour is a place in the room behind it, or what
   // is lit from inside and mirrors nothing. No varyings of its own: a pane has
   // the same bytes in all corners, and WebGPU stops at 16.
@@ -245,7 +271,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     const dusk=varying(is(raw.round().mod(16),1).mul(step(16,raw)))
     const room=raw.sub(9).div(32).floor()
     const lamp=mix(vec3(1,.56,.27),vec3(.93,.88,.84),fract(room.mul(.618).add(.24)))
-    let glow=float(.112)
+    let glow=float(.112), atDusk=lamp.mul(evening,.12)
     if (outer) {
       // About a third of the panes have a lamp, the others stay dark. The room
       // is brighter towards its ceiling, rooms 1, 4 and 6 have
@@ -255,12 +281,30 @@ function campus(source,u,site,edges,reflections,outer,solid) {
       const folds=st.x.mul(31).add(st.x.mul(26).sin().mul(.32)).sin().mul(.13).mul(smoothstep(12,40,distance).oneMinus()).sub(.13).mul(curtained).add(1)
       glow=mix(height.mul(.115).add(.045),float(.052),blind).mul(phase.mul(.95).add(.5)).mul(folds).mul(taken)
     }
-    emission=lamp.mul(glass).mul(mix(evening.mul(dusk).mul(.12),glow,night))
+    emission=glass.mul(mix(atDusk.mul(dusk),lamp.mul(glow),night))
     if (outer) emission=mix(emission,gpuShops({mask:shop,code:ink.rgb,eye:cameraPosition.sub(P).normalize(),T,B,N:n,distance,day:evening.oneMinus(),night:max(night,evening.mul(.8))}),shop)
     if (outer) {
       // Dressed panes draw their own room, see outer-panes.js.
       const taken=varying(step(16,raw))
       panes=gpuPanes({ink,coat,glass:glass.mul(box.mul(-.88).add(1)),kind:raw,n,P,evening,night,lit:mix(evening.mul(dusk).mul(3.2),taken,night)})
+    } else {
+      const taken=step(16,raw), height=raw.sub(17).sub(room.mul(32)).div(16).clamp().toVar()
+      const own=clear, eye=cameraPosition.sub(P).normalize(), face=n.dot(eye).abs()
+      const view=Fn(()=>{
+        const out=vec4(own,height.mul(.075).add(.045)).toVar()
+        // From sill to head the byte rises by 16. No blind in a glass door.
+        const low=smoothstep(1.9,2.1,fwidth(P.y).mul(16).div(max(fwidth(raw),.00001))).oneMinus().toVar()
+        If(glass.greaterThan(.5).and(n.y.abs().lessThan(.15),distance.lessThan(290)),()=>{
+          out.assign(behindGlass(pane,vec2(T.dot(eye),B.dot(eye)).div(max(face,.22)),face,distance,room,height,taken,low,own))
+        })
+        return out
+      })().toVar()
+      clear=view.rgb
+      // Not all lamps are on yet, and by the light of the evening they are orange.
+      const phase=fract(room.mul(.391).add(.29)), dimmer=evening.sub(phase.mul(.43)).mul(1.8).clamp().mul(phase.mul(.43).add(.72))
+      atDusk=mix(vec3(1,.812,.613),vec3(1,.527,.245),step(3,room)).mul(view.a,dimmer,1.8)
+      // No two windows hang alike, and every pane bulges a little.
+      turn=vec2(fract(room.mul(.618).add(.24)),fract(room.mul(.391).add(.29))).sub(.5).mul(.026).add(vec2(0,height.sub(.5).mul(.012))).mul(taken)
       emission=mix(emission,panes.lamp,panes.mask)
     }
     // 241 is the glass of a porch lamp.
@@ -305,10 +349,9 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   color=mix(color,slab.color,paver)
   bump=mix(bump,slab.bump,paver)
   rough=mix(rough,slab.rough,paver)
-  const pane=vec2(T.dot(positionLocal),B.dot(positionLocal))
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
   bump=bump.add(T.mul(warp.x).add(B.mul(warp.y)).mul(glass).mul(.004))
-  color=mix(color,base.mul(vec3(.50,.61,.65)),glass)
+  color=mix(color,clear,glass)
   if (outer) color=mix(color,vec3(.008),shop)
   if (panes) {
     color=mix(color,panes.color,panes.mask)

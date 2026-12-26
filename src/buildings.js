@@ -113,7 +113,7 @@ async function facade(renderer, reflection) {
       evening:reflection.evening, nightMode:reflection.night ?? {value:0},
       barber:{value:!!this.userData.barber},
     });
-    const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish, vPaverEdge;\n';
+    const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish, vPaverEdge; varying float vRoom;\n';
     shader.vertexShader = vary + 'attribute vec4 finish, paverEdge; uniform float nightMode;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
@@ -122,7 +122,9 @@ async function facade(renderer, reflection) {
       vLocal = transformed;
       vFace = normal;
       // Decode the night-only flag before the sill and head values interpolate.
+      // vRoom keeps it at any hour: a dark room has curtains and blinds too.
       float tag = floor(finish.a*255.+.5);
+      vRoom = tag>15. && mod(tag,16.)==2. ? tag-1. : tag;
       if (tag>15. && mod(tag,16.)==2.) tag = nightMode>0. ? tag-1. : 1.;
       if ((tag==8. || tag==10.) && nightMode>0.) tag = 1.;
       vFinish = vec4(pow(finish.rgb, vec3(2.2)),tag);`);
@@ -154,7 +156,13 @@ async function facade(renderer, reflection) {
       vec3 B = normalize(cross(N,T));
       vec2 st = vec2(dot(T,vCampus),dot(B,vCampus));
       float distanceM = length(vViewPosition);
-      float vision = 0.;
+      float vision = 0., code = vRoom;
+      // Three windows of four keep their lamp for the night, see markWindows.
+      bool taken = code>15.;
+      float roomId = floor((code-9.)/32.), height = clamp((code-17.-32.*roomId)/16.,0.,1.);
+      // From sill to head the byte rises by 16. No blind in a glass door.
+      float low = 1.-smoothstep(1.9,2.1,fwidth(vCampus.y)*16./max(fwidth(code),.00001));
+      vec2 turn = taken ? (vec2(fract(roomId*.618+.24),fract(roomId*.391+.29))-.5)*.026+vec2(0.,.012*(height-.5)) : vec2(0.);
       diffuseColor.rgb = vFinish.rgb;
       if(kind == 1) {
         // Glazing spans both small individual lights and continuous walls.
@@ -166,22 +174,34 @@ async function facade(renderer, reflection) {
         diffuseColor.rgb *= vec3(.55,.65,.68);
         normal = normalize(normal + mat3(viewMatrix)*(T*warp.x+B*warp.y)*.004);
         float vestibule = 0.;
-        if(opacity==1. && abs(N.y)<.15 && (distanceM<95. || (nightMode>0. && occupied))) {
+        if(opacity==1. && abs(N.y)<.15 && (distanceM<290. || occupied)) {
           // Project through the glass to a recessed shade and a deeper wall.
           // Broad, low-contrast folds avoid imposing synthetic window divisions.
           vec3 eye = normalize(cameraPosition-vCampus);
           float facing = abs(dot(N,eye));
           vec2 ray = vec2(dot(T,eye),dot(B,eye))/max(facing,.22);
           vec2 back = pane - ray*2.35;
-          vec2 shade = pane - ray*.34;
+          float own = float(taken)*(1.-nightMode);
+          vec2 shade = pane - ray*.34 + vec2(2.3*roomId*own,0.);
           float wall = .5+.5*sin(back.x*1.46+.41*sin(back.y*1.9));
-          float curtain = smoothstep(.15,.87,sin(shade.x*1.81+.56*sin(shade.x*.65)));
+          float curtain = smoothstep(.15,.87,sin(shade.x*1.81+.56*sin(shade.x*.65)))*(taken ? 1. : .4);
           float folds = .82+.18*sin(31.*shade.x+.32*sin(26.*shade.x)+.15*shade.y)
-                            *(1.-smoothstep(16.,46.,distanceM));
+                            *(1.-smoothstep(16.,46.,distanceM))*float(taken);
+          // Three of seven kinds of room have a blind close to the glass, down
+          // to where its cord was let go.
+          float phase = fract(roomId*.391+.29);
+          float slats = 1.-.34*smoothstep(.62,.95,fract(pane.y/.05))*(1.-smoothstep(6.,18.,distanceM));
+          float soft = .008+.0008*distanceM;
+          float blind = own*low*step(.63,fract(roomId*.618+.24))*
+                        smoothstep(-soft,soft,height-.04*ray.y-1.+fract(phase*7.3));
           vec3 room = mix(diffuseColor.rgb*.54,vec3(.054,.047,.039),wall);
-          room = mix(room,vec3(.099,.093,.083)*folds,curtain*.72);
+          room = mix(room,vec3(.099,.093,.083)*folds*(taken ? .8+1.4*fract(phase*3.1) : 1.),curtain*.72);
+          room = mix(room,vec3(.36,.352,.335)*slats,blind);
           float transmission = smoothstep(.22,.76,facing)*(1.-smoothstep(42.,95.,distanceM));
-          diffuseColor.rgb = mix(diffuseColor.rgb,room,.68*transmission);
+          // gpu-architecture.js has the same in behindGlass, keep them together.
+          // Only a pale blind still shows from further off.
+          float seen = max(transmission,smoothstep(.22,.76,facing)*blind*(1.-smoothstep(190.,290.,distanceM)));
+          diffuseColor.rgb = mix(diffuseColor.rgb,room,(.68+.25*blind)*seen);
           if (barber && distanceM<95.) {
             // The west door has a solid wooden back only centimetres
             // behind its panes. Project the lobby inside the frame.
@@ -217,10 +237,7 @@ async function facade(renderer, reflection) {
           if (occupied && evening>0.) {
             // Each pane carries one room choice plus its sill-to-head height.
             // Project the ceiling behind the glass, keeping blinds in front.
-            float roomId = floor((vFinish.a-9.)/32.);
-            float height = (vFinish.a-17.-32.*roomId)/16.;
             float ceiling = smoothstep(.74,.98,height-.61*ray.y);
-            float phase = fract(roomId*.391+.29);
             if (nightMode>0.) {
               // Keep the same room colours on the skyline. At street level
               // trace the eye ray to the ceiling and the back of the room.
@@ -250,8 +267,8 @@ async function facade(renderer, reflection) {
               float dimmer = clamp((evening-phase*.43)*1.8,0.,1.)*(.72+phase*.43);
               vec3 lamp = mix(vec3(1.,.812,.613),vec3(1.,.527,.245),step(3.,roomId));
               float interior = .045+.062*wall + ceiling*(.05+.117*wall);
-              float light = mix(interior,.024*folds,curtain*.94);
-              totalEmissiveRadiance += lamp*light*dimmer*transmission;
+              float light = mix(interior,.030*folds,max(curtain*.94,blind));
+              totalEmissiveRadiance += lamp*mix(.045+.075*height,light,seen)*dimmer*1.8;
             }
           }
         }
