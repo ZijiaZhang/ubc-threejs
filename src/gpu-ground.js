@@ -251,8 +251,13 @@ function lawn(surface) {
   const uv = p.mul(scale), alt = rotate(p).mul(.324).add(.317)
   const ax = rotate(dx).mul(.324), ay = rotate(dy).mul(.324)
   const weight = smoothstep(.2,.8,age).mul(.67)
-  const blades = mix(sample('grassColor',uv,dx.mul(scale),dy.mul(scale)).rgb,
-    sample('grassColor',alt,ax,ay).rgb,weight)
+  // Among the tufts one looks down into their shade, not at a photograph of
+  // grass: blur the scan there and darken it. Mown lawns have no tufts.
+  const tall = beach || street ? null : select(k.equal(5),fade(5,15,length(surface.toEye)).mul(bank.oneMinus()),0).toVar()
+  if (tall && state) tall.mulAssign(state.y.add(state.z,state.w).mul(8).saturate().oneMinus())
+  const blur = tall ? tall.mul(.8).add(1) : 1
+  const blades = mix(sample('grassColor',uv,dx.mul(scale).mul(blur),dy.mul(scale).mul(blur)).rgb,
+    sample('grassColor',alt,ax.mul(blur),ay.mul(blur)).rgb,weight)
   const scan = detail(0,uv,dx.mul(scale),dy.mul(scale))
   const tint = select(k.equal(8),vec3(.15,.52,.47),vec3(.263,.56,.246)).toVar()
   If(k.equal(0).or(k.equal(3)),()=>{tint.assign(vec3(.39,.49,.27))})
@@ -269,6 +274,7 @@ function lawn(surface) {
   tint.mulAssign(mix(vec3(1),vec3(1.27,.96,.92),thatch))
   const shade = closeUp.mul(.14,fade(.065,.2,blades.g)).oneMinus()
   color.assign(mix(blades.mul(tint,moisture,shade,grain.mul(.35).add(.82)),vec3(.071,.042,.019),bank.mul(.71)))
+  if (tall) color.mulAssign(mix(vec3(1),vec3(.62,.66,.56),tall))
   // The lawns of the homes. The campus has no state and stays as it is.
   if (state) {
     if (street) {

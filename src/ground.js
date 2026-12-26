@@ -581,8 +581,12 @@ ${garden ? '    if (k == 1) albedo = woodFloor(albedo,vState,p,coarse,medium,gra
     vec2 uv = p * scale;
     vec2 alt = rotateUV * p * .324 + .317;
     float weight = smoothstep(.2, .8, age) * .67;
-    vec3 t = textureGrad(grassColor, uv, dx * scale, dy * scale).rgb;
-    vec3 b = textureGrad(grassColor, alt, rotateUV * dx * .324, rotateUV * dy * .324).rgb;
+    // Among the tufts one looks down into their shade, not at a photograph of
+    // grass: blur the scan there and darken it. Mown lawns have no tufts.
+    float tall = ${beach || street ? '0.' : `k == 5 ? (1. - smoothstep(5., 15., distance(cameraPosition.xz * vec2(1., -1.), p))) * (1. - bank)${garden ? ' * (1. - clamp(8. * (vState.y + vState.z + vState.w), 0., 1.))' : ''} : 0.`};
+    float blur = 1. + .8 * tall;
+    vec3 t = textureGrad(grassColor, uv, dx * scale * blur, dy * scale * blur).rgb;
+    vec3 b = textureGrad(grassColor, alt, rotateUV * dx * .324 * blur, rotateUV * dy * .324 * blur).rgb;
     vec3 detail = textureGrad(surfaceDetail, vec3(uv,0.), dx * scale, dy * scale).rgb;
     vec3 tint = k == 8 ? vec3(.15, .52, .47) : vec3(.263, .56, .246);
     if (k == 0 || k == 3) tint = vec3(.39, .49, .27);
@@ -605,6 +609,7 @@ ${beach ? '    if (k == 5) tint = vec3(.30, .50, .20);\n' : ''}    float dry = s
     }
     albedo = blades * tint * moisture * (.82 + grain * .35);
     albedo = mix(albedo, vec3(.071, .042, .019), bank * .71);
+    albedo *= mix(vec3(1.), vec3(.62, .66, .56), tall);
     slope = bladeSlope * (.55 + .16 * closeUp);
     finishRoughness = mix(.89, bladeRoughness, .46 + .22 * closeUp);
 ${beach ? `    // By the sea the grass dries out in patches of a few metres.
