@@ -7,10 +7,18 @@ import { skinNodes } from './gpu-room-skins.js'
 import { roomNodes } from './gpu-room-views.js'
 import { floorNodes } from './gpu-room-mirror.js'
 import { pageNodes } from './gpu-room-light.js'
-import { given } from './gpu-uniform.js'
+import { given, uniform } from './gpu-uniform.js'
 
-// The room itself is what shows in its floors and handrails, not the sky.
+// The room itself is what shows in its floors and handrails, not the sky. moon:
+// the share of the direct light that a room gets at this hour.
 class RoomLighting extends InteriorLighting {
+  constructor(moon) {
+    super()
+    this.moon=moon
+  }
+  direct(input,builder) {
+    super.direct({...input,lightColor:input.lightColor.mul(this.moon)},builder)
+  }
   indirectSpecular(builder) {
     builder.context.radiance.assign(vec3(0))
     super.indirectSpecular(builder)
@@ -31,7 +39,9 @@ function surface(source,type,standard) {
   const gloss=property('float','roomGloss'), relief=property('float','roomRelief'), feet=property('float','roomFeet')
   const page=source.userData.paged && pageNodes(source), day=property('vec4','roomDay'), own=property('vec3','roomOwn')
   if (page) m.pageLight=day
-  m.setupLightingModel=()=>new RoomLighting()
+  // Beside its lamps nobody sees the moon in a room, see rooms.js.
+  const moon=uniform(1).onRenderUpdate(()=>1-.75*source.uniforms.night.value)
+  m.setupLightingModel=()=>new RoomLighting(moon)
   // The skin has split a metal into what it mirrors and a dark rest. Only the
   // sun sees the former, see rooms.js.
   m.metalness=0

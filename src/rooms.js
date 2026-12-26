@@ -54,7 +54,7 @@ function surface(type,shared,paged) {
         fibre=grain*255.;
         ${paged ? pageBegin : ''}
       `)
-    shader.fragmentShader='varying vec4 tint;\nvarying vec3 point,upward;\nvarying vec4 fibre;\nuniform float lamps,lens;\n'+
+    shader.fragmentShader='varying vec4 tint;\nvarying vec3 point,upward;\nvarying vec4 fibre;\nuniform float lamps,lens,night;\n'+
       roomViewShader+(shared.floorMap ? mirrorShader : '')+(paged ? pageShader : '')+skinShader+
       shader.fragmentShader.replace('#include <color_fragment>',`
         #include <color_fragment>
@@ -96,6 +96,9 @@ function surface(type,shared,paged) {
           reflectedLight.directDiffuse=vec3(0.);
           reflectedLight.directSpecular=vec3(0.);
         #endif
+        // Beside its lamps nobody sees the moon in a room. It laid blue bars on the walls.
+        reflectedLight.directDiffuse*=1.-.75*night;
+        reflectedLight.directSpecular*=1.-.75*night;
         // The room itself is what shows in its floors and handrails, not the sky.
         radiance=vec3(0.);
         if (gloss>0.) {
