@@ -177,9 +177,11 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
     }
     tell()
     // The first one draws in the open: what three.js makes once from the sky, to
-    // light the scene, must have no gaps. It is lit, so the shadow map is drawn
-    // in every step, for the sake of the samples that only throw a shadow.
-    const anchor=todo.find(({proxy})=>proxy.receiveShadow && proxy.layers.isEnabled(0) && proxy.material.lights!==false) ?? todo[0]
+    // light the scene, must have no gaps. Only a standard material reads that
+    // light, the leaves do not. It is lit, so the shadow map is drawn in every
+    // step, for the sake of the samples that only throw a shadow.
+    const lit=todo.filter(({proxy})=>proxy.receiveShadow && proxy.layers.isEnabled(0) && proxy.material.lights!==false)
+    const anchor=lit.find(({proxy})=>proxy.material.isMeshStandardNodeMaterial) ?? lit[0] ?? todo[0]
     const others=hide([anchor])
     try {
       await guard.race(compile())

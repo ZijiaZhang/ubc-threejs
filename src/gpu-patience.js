@@ -8,8 +8,12 @@
 export function patientPipelines(backend,scene,camera,ready) {
   const make=backend.createRenderPipeline, jobs=new Set()
   let tried=null, every=false, asked=null
+  // three.js makes two pictures of the sky once and keeps them: the cube behind
+  // the scene, and the light on everything, filtered for each roughness. A gap in
+  // them would stay, so their pipelines are never waited for beside the walk.
+  const once=object=>object.scene!==scene && object.camera?.parent?.type==='CubeCamera'
   backend.createRenderPipeline=function(object,promises) {
-    if (tried && !promises && (every || object.scene!==scene)) {
+    if (tried && !promises && (every || object.scene!==scene) && !once(object)) {
       const parts=[], made=this.get(object.pipeline), since=performance.now()
       make.call(this,object,parts)
       made.error=true
