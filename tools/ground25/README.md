@@ -97,6 +97,8 @@ byte, also the small things that were laid over the steps later.
 Both write an overlay and never into the site. Take one place after the other, each on the result of the one before,
 because every result holds the lists of files of the whole campus. Afterwards run `steps/pits.mjs --write` and
 `tools/new-steps-test.mjs`. `steps/ground.py` renews `decisions/built.json` for the next whole build.
+What is new stops a visitor by itself, if it stands more than about 0.32 m above the ground. What is taken away still holds
+people up in `public/ground/barriers.bin`, until `node tools/bake-covered.mjs` has run in a checkout with all data.
 
 `steps/added.json` holds what was found after the measured list, in the same form; every step reads it as a part of that
 list. Places, plan sizes and levels come from the photo and the survey of 2025 there too. What was only seen by eye,

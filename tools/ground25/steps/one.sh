@@ -8,6 +8,7 @@
 set -eo pipefail
 [[ $1 =~ ^[A-H]$ && -n $4 ]] || { sed -n 2,8p "$0"; exit 1; }
 cd "$(dirname "$0")/.."
-export PYTHON=${PYTHON:-$(node -p "JSON.parse(require('fs').readFileSync('local.json')).python ?? 'python'")} PYTHONIOENCODING=utf-8
+PYTHON=${PYTHON:-$(node -p "JSON.parse(require('fs').readFileSync(process.env.GROUND25_LOCAL ?? 'local.json')).python ?? 'python'")}
+export PYTHON PYTHONIOENCODING=utf-8
 "$PYTHON" steps/one.py "$@"
 GROUND25_LOCAL=$2/local.json SKIP=run MORE=1 bash area.sh "$1" "$2"

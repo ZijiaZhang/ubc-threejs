@@ -74,6 +74,8 @@ def start(path):
 
 @lru_cache(40)
 def table(path):
+    if LOCAL.get('only'):                       # one.sh: the lists of the finished site, with the steps and small things in it
+        return json.loads((Path(LOCAL['present'])/path).read_text(encoding='utf8'))
     return json.loads(start(path).raw)
 
 
