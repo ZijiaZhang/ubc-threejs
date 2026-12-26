@@ -300,6 +300,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     attach(){},bind:atlas.bind,refreshProbes:reflection.invalidate,configurePost,
     adapt(inside,key,dt,own,museum) {
       adaptEyes(inside,key,dt,own,museum)
+      reflection.within(inside)
       expose()
       if (mobile && inside!==indoor) {
         indoor=inside

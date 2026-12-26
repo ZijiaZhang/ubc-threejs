@@ -281,6 +281,7 @@ export function daylight(scene, camera, renderer) {
     adapt(inside,key,dt,own,museum) {
       frame.live=!metering();
       adaptEyes(inside,key,dt,own,museum);
+      probes.within?.(inside);
       whale=museum;
       expose();
       if (mobile && inside!==indoor) {

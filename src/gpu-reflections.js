@@ -146,7 +146,10 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   // kept: gpu-prepare.js has made them for the whole visit.
   let made=!beside, making=null, again=false, kept=false
   let resume=performance.now()+(mobile?1200:0)
-  const previous=new T.Quaternion()
+  // Windows mirror the campus. From within a ground floor the cube would show the
+  // room in all of them, so the last one from outdoors stays, or none: the sky.
+  let indoors=false
+  const previous=new T.Quaternion(), eye=new T.Vector3()
   const pool=water && createFountain(scene,renderer,eye=>{
     basin.value=0
     mirror.value=black
@@ -228,7 +231,8 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
     previous.copy(camera.quaternion)
     const defer=dirty || holdCapture() || now<resume
     const travel=glass ? cube.position.distanceToSquared(camera.position) : 0
-    if (travel>35*35 && (ready || face)) reset()
+    if ((indoors ? eye.distanceToSquared(camera.position) : travel)>35*35 && (ready || face)) reset()
+    eye.copy(camera.position)
     let reflected=false
     if (pool && (!defer || mobile)) {
       reflected=pool.reflect(camera,true,key,defer)
@@ -253,6 +257,7 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
     }
     if (defer || reflected || (mobile && now-shot<95) || (!face && !wanted && travel<49)) return
     if (!face) {
+      if (indoors) return
       if (!ready || travel>4) cube.position.copy(camera.position)
       cube.updateMatrixWorld()
       wanted=false
@@ -297,7 +302,7 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   // preparing, settled: only ?fast=1 has the cube's pipelines made beside the
   // walk. Is that going on, and the promise that ends with it (never rejects).
   // Without the switch: false and null.
-  return {draw,reset,rehearse,environment,planar,request(){wanted=true},preparing:()=>!!making,settled:()=>making,
+  return {draw,reset,rehearse,environment,planar,request(){wanted=true},within(room){indoors=room},preparing:()=>!!making,settled:()=>making,
     // Its pipelines are there already, see gpu-prepare.js.
     prepared(){ kept=made=true }}
 }
@@ -398,7 +403,7 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
     environment(ray,lod,fallback) {
       return glass ? mix(fallback,baked ? pano(ray,lod) : live.environment(ray,lod),weight) : fallback
     },
-    update(){},invalidate(){live?.request()},
+    update(){},invalidate(){live?.request()},within(room){live?.within(room)},
     // See liveProbes(). Baked reflections have nothing to prepare.
     preparing:()=>live?.preparing() ?? false,settled:()=>live?.settled() ?? null,
     // Nothing without live reflections.
