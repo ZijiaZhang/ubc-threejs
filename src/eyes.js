@@ -51,15 +51,15 @@ export function average(lights,weights) {
 // lose its colour.
 const curve=(first,way,from,more)=>({x:first,y:way,z:from,w:more})
 const bounds=(least,most,sleep,wake)=>({x:least,y:most,z:sleep,w:wake})
-const day=curve(.1,.4,3,.65)
+const day=curve(.15,.45,3,.62)
 // The numbers of the scene stand for another amount of light at each time of day,
 // see lux. After dark the eye never sees as by day, and it is the light of a lit
 // room that it gets used to.
 // still: the gain of the street where nothing measures the picture
 // calm: up to this gain the glow grows with the picture, see glow
 const times={
-  sun:  {curve:day,bounds:bounds(0,5.6,4,5.2),calm:.95,share:.7,still:1.2},
-  gold: {curve:day,bounds:bounds(0,5.6,4.6,5.8),calm:1,share:.5,still:2.2},
+  sun:  {curve:day,bounds:bounds(0,5.9,4,5.2),calm:.95,share:.7,still:1.2},
+  gold: {curve:day,bounds:bounds(0,5.9,4.6,5.8),calm:1,share:.5,still:2.2},
   night:{curve:curve(.1,.4,99,0),bounds:bounds(0,1.2,4.6,3.4),calm:1.52,share:.42,still:1.36},
 }
 // The lamps of the Beaty museum are set for an eye of their own.
@@ -113,7 +113,7 @@ export const frame={gain:1,awake:0,live:false}
 // Only what is far brighter than a sunlit wall gets less than the rest: the sky of
 // the evening and a window seen from inside, where the display curve has little but
 // white left. Above HELD, as the picture shows it, GIVE of each stop is taken back.
-export const HELD=.9, GIVE=.5
+export const HELD=1, GIVE=.5
 export const held=y=>(1+(y/HELD)**4)**(-GIVE/4)
 // The luminance before openEye, from the one after it
 export function unopened(seen,gain) {

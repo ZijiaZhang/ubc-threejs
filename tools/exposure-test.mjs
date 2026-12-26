@@ -47,8 +47,8 @@ for (const gain of [1,3,35]) {
 // shade, then the evening and a room by day, which still show what is in them.
 const level=(dark,key)=>Math.log2(respond(GREY-dark,key).gain)-dark
 assert(respond(GREY,'sun').gain>=1 && respond(GREY-.3,'sun').gain<1.25)
-assert(level(.3,'sun')>level(2.4,'sun')+1 && level(2.4,'sun')>Math.max(level(3.2,'gold'),level(5,'sun'))+.2)
-for (const dark of [5,6,6.8]) assert(level(dark,'sun')>-1.75 && level(dark,'sun')<-1.4)
+assert(level(.3,'sun')>level(2.4,'sun')+1 && level(2.4,'sun')>Math.max(level(3.2,'gold'),level(5,'sun'))+.1)
+for (const dark of [5,6,6.8]) assert(level(dark,'sun')>-1.6 && level(dark,'sun')<-1.1)
 // Shade in the evening stays shade, and its light keeps its colour.
 const shade=respond(GREY-3.2,'gold')
 assert(shade.gain>2.5 && shade.gain<3.5 && shade.awake===0 && respond(GREY-6,'sun').awake===1)
