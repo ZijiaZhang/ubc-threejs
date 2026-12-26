@@ -33,14 +33,17 @@ export function gpuMirrorPass(renderer) {
       if (depths) {
         // The picture is cut off just above the floor, and through that gap the
         // street would shine in below a wall. Carry the foot of the wall down.
-        const gap=float(2.5).div(lens.y.mul(size.y)).add(sine(d).max(0).mul(.02).div(lift)).toVar()
-        const above=st.sub(vec2(0,lens.y.mul(gap,up.y.sign(),.5))).toVar(), near=closeness(above).toVar()
-        // A pixel on the edge has the depth of the wall and the street in its colour.
-        const under=min(closeness(st),closeness(st.add(vec2(0,float(1.5).div(size.y).mul(up.y.sign())))))
-        If(near.greaterThan(under).and(sine(slope(above)).sub(lift.mul(near)).lessThan(gap.mul(2))),()=>{
-          st.assign(above)
-          d.assign(slope(st))
+        // Far enough for a wall that runs steeply through the picture, and past
+        // the pixels on its edge: they have its depth and the street in their colour.
+        const rise=sine(d).max(0).mul(.02).div(lift).toVar(), above=st.toVar()
+        const under=min(closeness(st),closeness(st.add(vec2(0,float(2.5).div(size.y).mul(up.y.sign()))))).toVar()
+        Loop({start:1,end:4},({i})=>{
+          const gap=float(i).mul(4).div(lens.y.mul(size.y)).add(rise).toVar()
+          const q=st.sub(vec2(0,lens.y.mul(gap,up.y.sign(),.5))).toVar(), near=closeness(q).toVar()
+          If(near.greaterThan(under).and(sine(slope(q)).sub(lift.mul(near)).lessThan(gap.mul(2))),()=>{ above.assign(q) })
         })
+        st.assign(above)
+        d.assign(slope(st))
       }
       const len=d.dot(d).add(1).sqrt().toVar(), climb=up.dot(vec3(d,-1)).max(.001).toVar()
       // From the eye to the floor, and the angle at which it arrives there

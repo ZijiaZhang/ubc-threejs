@@ -247,12 +247,17 @@ const blur=/* glsl */`
     #ifdef ACROSS
       // The picture is cut off just above the floor, and through that gap the
       // street would shine in below a wall. Carry the foot of the wall down.
-      float gap=2.5/(lens.y*size.y)+.02*max(sine(d),0.)/lift,near;
-      vec2 above=p+vec2(0.,.5*lens.y*gap*sign(up.y));
-      near=closeness(above);
-      // A pixel on the edge has the depth of the wall and the street in its colour.
-      float under=min(closeness(p),closeness(p-vec2(0.,1.5/size.y*sign(up.y))));
-      if (near>under && sine(slope(above))-lift*near<2.*gap) d=slope(p=above);
+      // Far enough for a wall that runs steeply through the picture, and past
+      // the pixels on its edge: they have its depth and the street in their colour.
+      float rise=.02*max(sine(d),0.)/lift,under=min(closeness(p),closeness(p-vec2(0.,2.5/size.y*sign(up.y))));
+      vec2 above=p;
+      for (int i=1;i<4;i++) {
+        float gap=4.*float(i)/(lens.y*size.y)+rise;
+        vec2 q=p+vec2(0.,.5*lens.y*gap*sign(up.y));
+        float near=closeness(q);
+        if (near>under && sine(slope(q))-lift*near<2.*gap) above=q;
+      }
+      d=slope(p=above);
     #endif
     float len=sqrt(dot(d,d)+1.),climb=max(dot(up,vec3(d,-1.)),.001);
     // From the eye to the floor, and the angle at which it arrives there
