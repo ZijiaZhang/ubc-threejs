@@ -95,6 +95,13 @@ def lenses(tracer, tri, lamps, stray=.6, reach=3.):
         tri = np.concatenate((tri[rest], np.stack((a, (a+b)/2, c), 1), np.stack(((a+b)/2, b, c), 1)))
         n, area = n[part], np.concatenate((area[rest], area[big]/2, area[big]/2))
     middle = tri.mean(1)
+    if len(tri) and len(lamps):
+        away, near = cKDTree(middle).query(lamps[:, :3])
+        piece = touching(tri)
+        up = np.bincount(piece, n[:, 1]*area)/np.bincount(piece, area)
+        turned = (away < stray) & (up[piece[near]] > .3) & (middle[near, 1] > lamps[:, 1])
+        if turned.any():
+            print('TURN', turned.sum(), 'LENSES OVER IN THE PLAN: they shine up, away from the lamps below them, first at', lamps[turned][0, :3].round(2), flush=True)
     clear = tracer.hit(middle+.004*n, n, .06)[1] < 0 if len(tri) else np.zeros(0, bool)
     tri, n, area, middle = tri[clear], n[clear], area[clear], middle[clear]
     groups, bare = [], np.ones(len(lamps), bool)
