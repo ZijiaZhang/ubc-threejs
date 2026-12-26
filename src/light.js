@@ -10,6 +10,8 @@ import { json, unpack } from './assets.js';
 import { adaptEyes, eyes, eyeShader, frame, SHORT } from './eyes.js';
 import { frameMeter } from './frame-meter.js';
 import { twilight } from './night-sky.js';
+import { airChunks, breathe, carry } from './air.js';
+import { eveningClouds } from './evening-clouds.js';
 import { streetLighting } from './street-light.js';
 import { reflectionBank } from './reflections.js';
 import { mirrorPass } from './room-mirror.js';
@@ -31,6 +33,7 @@ T.ShaderChunk.tonemapping_pars_fragment=curve.replaceAll('toneMappingExposure','
     }
   `)
   .replace('color *= toneMappingExposure.x / 0.6;','color = openRoom(color) * toneMappingExposure.x / 0.6;');
+Object.assign(T.ShaderChunk,airChunks);
 
 // Normalize the sky separately from the solar disc. Direct sunlight is
 // integrated by the shadowed light, not a second time by the environment.
@@ -55,6 +58,7 @@ export async function panorama(name, field) {
   // and zenith fixed. Interpolate in linear radiance, never in RGBE bytes.
   const ratio = Math.tan(Math.PI*(.5-v))/Math.tan(elevation);
   const gain = Array.from({length:256},(_,e)=>2**(e-128)/(255*median));
+  const clouds = name==='gold' && eveningClouds({w,h,bearing:u,sun:elevation,coarse:mobile});
   for (let y=0, k=0; y<h; y++) {
     const blend = T.MathUtils.smoothstep(y/h, .495, .57);
     const a = Math.PI*(.5-(y+.5)/h);
@@ -68,9 +72,15 @@ export async function panorama(name, field) {
       // Compress cloud highlights separately so the solar disc is the
       // primary bloom source. Low-angle light loses more blue in haze.
       const knee=1/(1+Math.max(0,green-.9)*(name==='gold' ? .50:.18));
-      const R=Math.min(22,red*knee*(1+.34*dusk)+.18*blend);
-      const G=Math.min(22,green*knee*(1-.37*dusk)+.195*blend);
-      const B=Math.min(22,blue*knee*(1-.74*dusk)+.145*blend);
+      let R=Math.min(22,red*knee*(1+.34*dusk)+.18*blend);
+      let G=Math.min(22,green*knee*(1-.37*dusk)+.195*blend);
+      let B=Math.min(22,blue*knee*(1-.74*dusk)+.145*blend);
+      if (clouds && a>.02) {
+        const cloud=clouds(x,y);
+        R=R*cloud.clear+cloud.red;
+        G=G*cloud.clear+cloud.green;
+        B=B*cloud.clear+cloud.blue;
+      }
       if (row) {
         const p=(x>>1)*3;
         row[p]+=R;
@@ -168,6 +178,7 @@ export function daylight(scene, camera, renderer) {
   }
   scene.add(sun, fill);
   scene.fog = new T.Fog(0xc6dae3,48,745);
+  carry(scene.fog);
   const skies = {};
   let skyTarget;
   const lastPos = new T.Vector3(), lastRotation = new T.Quaternion();
@@ -248,6 +259,7 @@ export function daylight(scene, camera, renderer) {
       // At night the directional term approximates the brighter western sky.
       sun.userData.night=night;
       sun.userData.gold=gold;
+      breathe(key,sun.position);
       if (mobile) configurePost();
       if (night) sun.color.setRGB(.38,.60,1);
       else if (gold) sun.color.setRGB(1,.361,.104);

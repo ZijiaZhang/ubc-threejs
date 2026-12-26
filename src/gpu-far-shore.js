@@ -6,7 +6,7 @@ import {
   select, sin, smoothstep, step, texture, time, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { uniform } from './gpu-uniform.js'
-import { seaHaze } from './far-sea.js'
+import { hazeAlong } from './gpu-air.js'
 import { SPAN, START, TALL, TONES, shoreAir, skyline } from './far-shore.js'
 
 const speck=p=>{
@@ -49,7 +49,7 @@ export function gpuFarShore(scene,settlement) {
   horizon.renderOrder=1000
 
   const dusk=uniform(0), night=uniform(0), dark=night.greaterThan(0)
-  const observer=uniform(horizon.position), haze=uniform(seaHaze)
+  const observer=uniform(horizon.position)
   const profile=skyline()
   // The profile has one level. Explicit LOD also permits sampling inside
   // non-uniform control flow in WGSL.
@@ -64,7 +64,7 @@ export function gpuFarShore(scene,settlement) {
   // Leave output and any additional MRT attachments to NodeMaterial. Only
   // the sky passes the far-depth test; the campus already owns nearer depth.
   material.colorNode=Fn(()=>{
-    const direction=normalize(ray.xz).toVar()
+    const direction=normalize(ray.xz).toVar(), haze=hazeAlong(vec3(direction.x,0,direction.y)).toVar()
     const elevation=ray.y.div(length(ray.xz)).toVar()
     const az=atan(direction.x,direction.y.negate())
     const u=az.add(-START*Math.PI/180).div(SPAN*Math.PI/180).toVar()

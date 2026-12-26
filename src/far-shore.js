@@ -4,6 +4,7 @@
 // It also holds the air of the shore: how far the wood stays dark, and the
 // haze over the water.
 import * as T from 'three'
+import { air, airShader } from './air.js'
 import { coastDistance, seaHaze } from './far-sea.js'
 import { outerOn } from './outer-files.js'
 
@@ -55,7 +56,6 @@ export function skyline() {
 }
 
 // ------------------------------------------------------------ air of the shore --
-const HAZE={sun:0xb8d1dd,gold:0xeabda1,night:0x243651}
 // A wooded point at the end of what the page draws.
 const WOOD={sun:new T.Color(0x4a5e58),gold:new T.Color(0x7a6156),night:new T.Color(0x101a26)}
 // The fog hides where the streamed campus ends. Between houses it may start at
@@ -71,7 +71,6 @@ function eastAir(x,z) {
   return T.MathUtils.smoothstep(x-T.MathUtils.lerp(a[1],b[1],T.MathUtils.clamp((z-a[0])/(b[0]-a[0]),0,1)),0,200)
 }
 export function shoreAir(fog,position,light) {
-  seaHaze.setHex(HAZE[light] ?? HAZE.sun)
   const near=Math.max(1-T.MathUtils.smoothstep(coastDistance(position.x,position.z),160,460),outerOn ? eastAir(position.x,position.z) : 0)
   fog.near=T.MathUtils.lerp(fog.far>600?48:39,.6*fog.far,near)
   fog.color.copy(seaHaze).lerp(WOOD[light] ?? WOOD.sun,near)
@@ -91,7 +90,7 @@ export function farShore(scene,settlement) {
     blendSrc:T.SrcAlphaFactor, blendDst:T.OneMinusSrcAlphaFactor, blendSrcAlpha:T.OneFactor,
     uniforms:{
       profile:{value:skyline()}, dusk:{value:0}, night:{value:0}, tide:{value:0},
-      haze:{value:seaHaze}, observer:{value:new T.Vector3()},
+      sun:{value:air.sun}, observer:{value:new T.Vector3()},
     },
     vertexShader:`
       varying vec3 ray;
@@ -103,7 +102,8 @@ export function farShore(scene,settlement) {
       }`,
     fragmentShader:`
       varying vec3 ray;
-      uniform vec3 haze, observer;
+      uniform vec3 sun, observer;
+      ${airShader}
       uniform float dusk, night, tide;
       uniform sampler2D profile;
       ${settlement}
@@ -135,6 +135,7 @@ export function farShore(scene,settlement) {
       }
       void main(){
         vec2 direction = normalize(ray.xz);
+        vec3 haze = airHaze(mat3(viewMatrix)*vec3(direction.x,0.,direction.y),sun,night>0. ? 2. : dusk);
         float elevation = ray.y / length(ray.xz);
         float az = atan(direction.x,-direction.y);
         float u = (az + radians(${-START}.))/radians(${SPAN}.);

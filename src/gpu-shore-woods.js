@@ -9,6 +9,7 @@ import {
 } from 'three/tsl'
 import { uniform, uniformArray } from './gpu-uniform.js'
 import { lanternOnLeaves } from './gpu-street.js'
+import { throughAir } from './gpu-air.js'
 
 const root=attribute('root','vec4'), pose=attribute('pose','vec4'), more=attribute('more','vec4')
 const p=positionGeometry, still_=cameraProjectionMatrix.element(2).xy.abs(),
@@ -56,7 +57,7 @@ class LeafLight extends T.PhongLightingModel {
 // yellow out of the green, most of all in the shade. Low plants stand under
 // trees and houses and see less of the blue: with more of it they turned petrol.
 const veil=vec3(.016,.020,.044), lowVeil=vec3(.018,.020,.022)
-const CLEAR=.22 // share of a far crown that no haze covers
+const CLEAR=.22 // share of a far crown that the fog at the end of the campus leaves alone
 
 // The painted fern, blackberry, salmonberry and salal are bluer than any leaf:
 // real ones throw back half as much red as green, and less blue than red.
@@ -224,10 +225,7 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
     // A whole crown passes less light than one leaf.
     m.setupLightingModel=()=>new LeafLight(float(.42),open_,float(.3))
     // The crowns still tell apart where the air has taken everything else.
-    m.setupFog=(builder,colour)=>{
-      const clear=vec4(colour).toVar(), air=T.MeshLambertNodeMaterial.prototype.setupFog.call(m,builder,clear)
-      return vec4(mix(air.rgb,clear.rgb,CLEAR),air.a)
-    }
+    m.setupFog=(builder,colour)=>{ const clear=vec4(colour).toVar(); return vec4(throughAir(clear.rgb,CLEAR),clear.a) }
     return m
   }
 
