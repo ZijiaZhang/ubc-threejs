@@ -2,7 +2,7 @@
 import { Fn, cameraViewMatrix, float, mix, output, positionView, reference, renderGroup, smoothstep, vec4 } from 'three/tsl'
 import { uniform } from './gpu-uniform.js'
 import { seaHaze } from './far-sea.js'
-import { EVEN, air } from './air.js'
+import { CLEAR, EVEN, air } from './air.js'
 
 const shared=value=>uniform(value).setGroup(renderGroup)
 const sun=shared(air.sun), away=shared(air.away), toward=shared(air.toward), haze=shared(seaHaze)
@@ -16,7 +16,8 @@ const metres=positionView.length(), here=tint(positionView.div(metres),cameraVie
 // The colour of the haze in the direction of this pixel, and how much of what is
 // behind it still comes through.
 export const airHaze=haze.mul(here)
-export const airClear=thin.mul(metres,metres).div(metres.add(EVEN)).negate().exp()
+const beyond=metres.sub(CLEAR).max(0)
+export const airClear=thin.mul(beyond,beyond).div(beyond.add(EVEN)).negate().exp()
 
 let edge
 // keep: the share of the colour that the fog at the end of the streamed campus
