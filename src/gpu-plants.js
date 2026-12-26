@@ -99,6 +99,7 @@ function sampleColour(m,map,coords,bias,balance=vec3(1)) {
   const rgb = map.premultiplyAlpha ? sRGBTransferEOTF(texel.rgb.div(texel.a.max(.001))) : texel.rgb
   // Keep .map unset. Three's shadow override multiplies map.a and colorNode.a
   // otherwise, which would sample the wrong atlas cell and cut out twice.
+  m.userData.shadowAlpha = texel.a
   m.colorNode = vec4(rgb.mul(fast ? given(m.color.clone()) : vec3(m.color.r,m.color.g,m.color.b)).mul(balance),texel.a)
 }
 
@@ -190,10 +191,12 @@ function street(m,source,isCard) {
     const reach=rangeValue(fade.range).mul(fade.span ? scale.mul(given(fade.span*.62)).clamp(.56,1) : 1)
     const d=cameraPosition.xz.sub(root.xz).length()
     m.maskNode=noise.greaterThanEqual(varying(smoothstep(reach.mul(.80),reach.sub(1.3),d)))
-    // Shadow cameras are not the walking camera.
+    // Shadow cameras are not the walking camera: always true.
     m.maskShadowNode=float(1).greaterThan(0)
   }
   if (isCard) return card(m,source,false)
+  // Trunks, stones and leaves without a picture cut nothing out.
+  m.userData.plainShadow=!(source.alphaTest>0) && !source.transparent
   if (!foliage) {
     m.map=source.map
     return
@@ -220,6 +223,7 @@ function bed(m,source) {
   if (source.map) {
     const tint=texture(source.map)
     m.colorNode=vec4(tint.rgb.div(tint.a.max(.001)).pow2(),tint.a)
+    m.userData.shadowAlpha=tint.a
     const reach=rangeValue(range)
     m.maskNode=noise.greaterThanEqual(smoothstep(reach.mul(.84),reach.sub(1),positionView.length()))
     m.maskShadowNode=float(1).greaterThan(0)
@@ -227,6 +231,7 @@ function bed(m,source) {
   } else {
     const pigment=attribute('pigment','vec4')
     m.colorNode=vec4(varying(pigment.rgb.pow2()),1)
+    m.userData.plainShadow=!(source.alphaTest>0)
     pass=varying(pigment.a)
   }
   m.setupLightingModel=()=>new LeafLight(1,null,pass)
@@ -304,6 +309,7 @@ export function gpuPlants() {
     } else if (mesh.name.startsWith('Oak roots ')) {
       m=materialFor(source)
       m.map=source.map
+      m.userData.plainShadow=!(source.alphaTest>0)
     } else return null
     cache.set(key,m)
     return m

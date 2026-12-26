@@ -22,6 +22,7 @@ function surface(source,type,standard) {
   const m=standard(source)
   // A floor that casts its own shadow is striped by it.
   m.shadowSide=source.shadowSide
+  m.userData.plainShadow=true
   const room=roomNodes(source), {skin,f0,sheen}=skinNodes(source), floor=floorNodes(source), alloy=type==='Alloy'
   const ink=attribute('finish','vec4')
   // The colour runs first and leaves the relief and the gloss for the rest.

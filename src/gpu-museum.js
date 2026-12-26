@@ -73,6 +73,7 @@ function exhibit(source,type,standard,lights) {
   m.setupLightingModel=()=>new InteriorLighting()
   m.roughness=source.roughness
   m.metalness=source.metalness
+  m.userData.plainShadow=true
   m.aoNode=access
   m.colorNode=Fn(()=>{
     const color=sRGBTransferEOTF(ink.rgb).toVar()
@@ -101,6 +102,7 @@ export function panesAndFixtures(source,type,reflections,room) {
   m.transparent=source.transparent
   m.depthWrite=source.depthWrite
   m.lights=false
+  m.userData.plainShadow=!source.transparent
   const night=uniform(0).onRenderUpdate(()=>source.uniforms.night.value)
   const sunset=uniform(0).onRenderUpdate(()=>source.uniforms.sunset.value)
   const lens=uniform(0).onRenderUpdate(()=>source.uniforms.lens.value)

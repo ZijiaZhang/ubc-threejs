@@ -44,6 +44,8 @@ export function gpuShoreSkins() {
 function thing(source,{instanced,far,picture},worn) {
   const mat=new MeshStandardNodeMaterial({side:source.side})
   mat.name=source.name
+  // Nothing of it is cut out, see gpu-shadow-plain.js.
+  mat.userData.plainShadow=true
   skins.load({isWebGPURenderer:true,getMaxAnisotropy:()=>8}).catch(error=>console.warn('The things of the shore stay plain',error))
   const ink=attribute('ink','vec4'), tint=instanced ? attribute('tint','vec4') : vec4(128/255,128/255,128/255,0)
   const code=floor(ink.a.mul(255).add(.5)), piece=floor(tint.a.mul(255).add(.5))
