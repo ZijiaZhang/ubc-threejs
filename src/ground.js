@@ -619,7 +619,7 @@ ${beach ? '    if (k == 5) tint = vec3(.30, .50, .20);\n' : ''}    float dry = s
     }
     albedo = blades * tint * moisture * (.82 + grain * .35);
     albedo = mix(albedo, vec3(.071, .042, .019), bank * .71);
-    albedo *= mix(vec3(1.), vec3(.72, .75, .67), tall);
+    albedo *= mix(vec3(1.), vec3(.83, .85, .77), tall);
     slope = bladeSlope * (.55 + .16 * closeUp);
     finishRoughness = mix(.89, bladeRoughness, .46 + .22 * closeUp);
 ${beach ? `    // By the sea the grass dries out in patches of a few metres.

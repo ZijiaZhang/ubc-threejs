@@ -274,7 +274,7 @@ function lawn(surface) {
   tint.mulAssign(mix(vec3(1),vec3(1.27,.96,.92),thatch))
   const shade = closeUp.mul(.14,fade(.065,.2,blades.g)).oneMinus()
   color.assign(mix(blades.mul(tint,moisture,shade,grain.mul(.35).add(.82)),vec3(.071,.042,.019),bank.mul(.71)))
-  if (tall) color.mulAssign(mix(vec3(1),vec3(.72,.75,.67),tall))
+  if (tall) color.mulAssign(mix(vec3(1),vec3(.83,.85,.77),tall))
   // The lawns of the homes. The campus has no state and stays as it is.
   if (state) {
     if (street) {

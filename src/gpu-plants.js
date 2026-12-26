@@ -127,7 +127,7 @@ class BladeLight extends T.PhongLightingModel {
   }
   indirect(builder) {
     const {irradiance,ambientOcclusion,reflectedLight}=builder.context
-    reflectedLight.indirectDiffuse.addAssign(diffuseColor.rgb.mul(irradiance).mul(ambientOcclusion).mul(vec3(.93,1,1.09).mul(skyShare).div(Math.PI)))
+    reflectedLight.indirectDiffuse.addAssign(diffuseColor.rgb.mul(irradiance).mul(ambientOcclusion).mul(vec3(1.02,1.1,1.2).mul(skyShare).div(Math.PI)))
   }
 }
 
@@ -336,11 +336,13 @@ function lawn(m) {
   const spread=attribute('spread','vec2').mul(d.sub(6).mul(.00034).clamp(0,.022))
   const xz=p.xz.add(bendTip).add(spread).mul(smoothstep(0,.42,fade))
   m.positionNode=pose(bend(xz,p.y.add(.008).mul(fade).sub(.008)))
-  const shade=vec3(moisture.mul(.16).add(1.08),moisture.mul(-.05).add(1.08),.92)
+  const shade=vec3(moisture.mul(.27).add(1.10),moisture.mul(-.06).add(1.08),.92)
   // Near the eye a tuft is dark at its foot and light at its tips. Further away,
   // where nobody can tell the blades apart, both come close to the scan below.
   const far=smoothstep(4,14,d), tone=mix(mix(.62,.94,far),mix(1.25,1.06,far),tip)
-  const blade=attribute('color','vec3').mul(shade).mul(tone)
+  // No two tufts are the same: in the shade that is all one sees of them.
+  const tuft=root.xz.dot(vec2(23.7,41.3)).sin().mul(.24).add(1.04)
+  const blade=attribute('color','vec3').mul(shade).mul(tone).mul(tuft)
   m.vertexColors=false
   m.colorNode=vec4(varying(mix(blade,vec3(.112,.135,.032),smoothstep(5,40,d).mul(.85))),1)
   m.normalNode=normalViewGeometry
