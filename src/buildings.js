@@ -111,7 +111,7 @@ async function facade(renderer, reflection) {
       ...reflection.uniforms,
       ...reflection.walls?.uniforms,
       evening:reflection.evening, nightMode:reflection.night ?? {value:0},
-      barber:{value:!!this.userData.barber},
+      barber:{value:!!this.userData.barber}, course:{value:this.userData.course ?? new T.Vector3()},
     });
     const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish, vPaverEdge; varying float vRoom;\n';
     shader.vertexShader = vary + 'attribute vec4 finish, paverEdge; uniform float nightMode;\n' + shader.vertexShader.replace(
@@ -138,6 +138,7 @@ async function facade(renderer, reflection) {
       ${reflection.walls ? wallShader : ''}
       uniform float evening, nightMode;
       uniform bool barber;
+      uniform vec3 course;
       ${entranceLight}
       ${vestibuleLight}
       ${nightGlazing}
@@ -319,6 +320,10 @@ async function facade(renderer, reflection) {
         detail.rg = .5+(detail.rg-.5)*turn;
         if(block) tint *= vec3(.994,.983,.975);
         float amount = layer==0 ? .41 : kind==13 ? .4 : layer==1 ? .81 : .66;
+        // The brown faces of a house whose courses are modelled, see courses.
+        bool brown = course.z>.5 && (kind==0 || kind==4) && vFinish.r-vFinish.b>.06 && abs(N.y)<.5;
+        bool laid = brown && (course.z<1.5 || vFinish.b<.11);
+        if(brown) amount *= kind==4 ? .15 : .35;
         // Close raking light picks up pores below the scale of the main scan.
         if(distanceM<26. && kind!=3) {
           float fine = 1.-smoothstep(8.,26.,distanceM);
@@ -348,6 +353,18 @@ async function facade(renderer, reflection) {
           float fired = cell(floor(grid))-.5;
           diffuseColor.rgb *= 1.+vec3(.27,.36,.42)*fired*mask;
           diffuseColor.rgb *= 1.-.16*length(bevel)*mask;
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.29,.264,.224),joint*.76);
+        }
+        if(laid) {
+          // Upright joints between the modelled courses, mortar in the level ones, which a flat
+          // pier has only from here, and that no two bricks are alike.
+          float aa = max(.5*fwidth(st.x),.0001), ab = max(.5*fwidth(vLocal.y),.0001), wide = max(aa,ab);
+          float course1 = (vLocal.y-course.y)/course.x+.043, row = floor(course1);
+          vec2 place = vec2(st.x/.228+.5*mod(row,2.),row);
+          float upright = 1.-smoothstep(.0045-aa,.0045+aa,(.5-abs(fract(place.x)-.5))*.228);
+          float level = min(1.,.0035/ab)*(1.-smoothstep(.0035-ab,.0035+ab,(.5-abs(fract(course1)-.5))*course.x));
+          float joint = max(upright,level)*(1.-smoothstep(.01,.04,wide));
+          diffuseColor.rgb *= 1.+vec3(.27,.36,.42)*(cell(floor(place))-.5)*(1.-smoothstep(.014,.039,wide));
           diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.29,.264,.224),joint*.76);
         }
         // Dark window frames are bronzed metal, not black, and have no grain of concrete.
@@ -475,6 +492,11 @@ function entrancePaving(g, uid) {
   paverEdges(g);
 }
 
+// The brick courses of these houses are modelled: height of one, and the foot of the
+// first in the house's own metres. The shader adds the upright joints between them.
+// 2: the palest brown of the house is plaster.
+const courses = Object.fromEntries(Object.entries(windowFinishes.courses).map(([code,[pitch,foot,kind=1]])=>[code,new T.Vector3(pitch,foot,kind)]));
+
 function meshFor(row, buffer, material, full, siteMaterial) {
   const geometry = decode(buffer);
   const marks = full && row.room?.slice();
@@ -520,6 +542,7 @@ function meshFor(row, buffer, material, full, siteMaterial) {
     mesh.intersectsFrustum=row.intersects;
   }
   mesh.name = row.code;
+  if (courses[row.code]) mesh.userData.course = courses[row.code];
   mesh.position.fromArray(row.origin);
   mesh.castShadow = mesh.receiveShadow = true;
   if (water) {
@@ -724,13 +747,14 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       });
     }
     const chart = walls.faces[row.uid];
-    if (chart) {
-      // Only the chart transforms vary by building. Share the shader and
-      // textures, and keep the proxy mesh on the campus field at long range.
+    if (chart || courses[row.code]) {
+      // Only the chart transforms and the brick courses vary by building. Share the
+      // shader and textures, and keep the proxy mesh on the campus field at long range.
       row.lit = material.clone();
       row.lit.onBeforeCompile = material.onBeforeCompile;
       row.lit.userData.barber = row.code==='IBLC';
-      row.lit.userData.facadeLight = chart.map(rect=>new T.Vector4(...rect));
+      row.lit.userData.course = courses[row.code];
+      if (chart) row.lit.userData.facadeLight = chart.map(rect=>new T.Vector4(...rect));
     }
   }
   const seen=mobile ? {also:2} : {};

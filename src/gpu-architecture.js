@@ -33,6 +33,7 @@ const sunward=uniform(new Vector3(0,1,0)).onRenderUpdate(({scene},self)=>{
   const sun=scene?.children.find(o=>o.isSunLight)
   if (sun) self.value.copy(sun.position).normalize()
 })
+const noCourse=new Vector3()
 const facing=normal=>normal.dot(cameraPosition.sub(positionWorld).normalize()).abs().saturate()
 
 function standard(source) {
@@ -230,6 +231,14 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     texel=vec3(texel.xy.sub(.5).mul(turn).add(.5),texel.z)
     strength=mix(strength,.4,is(kind,13))
   }
+  // Houses whose brick courses are modelled, see courses in buildings.js: height of a
+  // course, foot of the first one in the house's own metres, 1. The bricks are the
+  // brown faces of finish 0 and 4, with 2 not the palest of them, which is plaster.
+  // Neither has the marks of a concrete wall or the blocks of the masonry scan.
+  const course=site || outer ? null : ofObject(new Vector3()).onObjectUpdate(({object})=>object.userData.course ?? noCourse)
+  const brown=course ? course.z.min(1).mul(is(tag,0).add(is(tag,4)),step(.06,base.r.sub(base.b)),step(n.y.abs(),.5)).toVar() : float(0)
+  const laid=course ? brown.mul(max(step(course.z,1.5),step(base.b,.11))).toVar() : float(0)
+  if (course) strength=strength.mul(brown.mul(is(tag,4).mul(.2).add(.65)).oneMinus())
   // The scan of all plain surfaces is concrete and has the marks of its formwork: hardly any of it on white paint.
   if (outer) strength=strength.mul(smoothstep(.44,.62,min(base.r,min(base.g,base.b))).mul(is(kind,0),.75).oneMinus())
   // 15 is the paint of a car: no metal, a clear coat that mirrors sky and street.
@@ -269,6 +278,16 @@ function campus(source,u,site,edges,reflections,outer,solid) {
       // The joint lies back: round edges, and a shadow under every brick.
       const edge=smoothstep(vec2(.0040),vec2(.0095).add(aa),d).oneMinus().mul(seam.oneMinus()).mul(sign(fract(cell).sub(.5)))
       bump=bump.add(T.mul(edge.x).add(B.mul(edge.y)).mul(brick,smoothstep(.0012,.005,wide).oneMinus(),.42))
+    }
+    if (!outer) {
+      // Upright joints between the modelled courses, mortar in the level ones, which a flat
+      // pier has only from here, and that no two bricks are alike.
+      const height=positionLocal.y.sub(course.y).div(course.x.max(.01)).add(.043).toVar(), row=height.floor()
+      const place=vec2(st.x.div(pitch.x).add(row.mod(2).mul(.5)),row).toVar()
+      const upright=smoothstep(aa.x.negate().add(.0045),aa.x.add(.0045),fract(place.x).sub(.5).abs().negate().add(.5).mul(pitch.x)).oneMinus()
+      color=color.mul(vec3(.27,.36,.42).mul(hash(place.floor()).x.sub(.5)).mul(laid,smoothstep(.014,.039,wide).oneMinus()).add(1))
+      const level=smoothstep(aa.y.negate().add(.0035),aa.y.add(.0035),fract(height).sub(.5).abs().negate().add(.5).mul(course.x)).oneMinus()
+      joint=max(joint,max(upright,level.mul(min(1,float(.0035).div(aa.y)))).mul(laid,kept))
     }
     color=mix(color,outer ? vec3(.235,.212,.182) : vec3(.29,.264,.224),joint.mul(.76))
     if (!outer) {
