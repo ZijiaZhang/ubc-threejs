@@ -12,6 +12,7 @@
 // gpu-shore-skins.js holds the same shader for the node renderers.
 import * as T from 'three'
 import { mobile } from './device.js'
+import { fast } from './fast.js'
 import { seaHaze } from './far-sea.js'
 import { greySheet, noiseMap, noiseShader } from './shore-reliefs.js'
 import { offer, standIn } from './kinds.js'
@@ -27,7 +28,10 @@ export const skins=greySheet('skins',[128,128,128])
 
 const family = new Map()
 // Stands in for the picture, so that a wall with one needs no other program.
+// The node renderers write another shader for a picture without a filter, so with
+// ?fast=1 its one point is filtered like a real picture and stays what it is.
 export const noPicture=new T.DataTexture(new Uint8Array(4),1,1)
+if (fast) noPicture.magFilter=noPicture.minFilter=T.LinearFilter
 noPicture.needsUpdate=true
 
 // instanced: the mesh is an InstancedMesh with a 'tint'.
