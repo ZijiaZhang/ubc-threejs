@@ -133,6 +133,10 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
   const eye=camera.clone(false), shape={lens:new Vector4(1,1,0,0),cut:new Vector4(0,0,-1,1),up:new Vector3(0,1,0),lift:1,spread:.1}
   function passes(samples) {
     const {shadow}=sun
+    // three.js draws the shadow map once in a frame at most, by its own count of
+    // the browser's frames. Between two steps there may have been none: the page
+    // is in the background, or the phone was busy with the pipelines.
+    renderer._nodes?.nodeFrame?.update()
     shadow.needsUpdate=renderer.shadowMap.needsUpdate=sun.castShadow
     view()
     shadow.needsUpdate=renderer.shadowMap.needsUpdate=false
