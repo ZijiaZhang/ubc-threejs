@@ -95,6 +95,19 @@ export const lightingViews = {
   lifesci: {x:605.354,z:484.605,landing:96.4,yaw:-2.6529,pitch:0.2,name:'Life Sciences Centre',zh:'生命科学中心西中庭'},
   'lifesci-hall': {x:578.172,z:488.866,landing:96.4,yaw:-1.0821,pitch:0.03,name:'Life Sciences Centre',zh:'生命科学中心走廊'},
   'lifesci-cafe': {x:634.714,z:517.241,landing:96.4,yaw:-1.2566,pitch:0.05,name:'Life Sciences Centre',zh:'生命科学中心咖啡馆'},
+  'scarfe-door': {x:71.258,z:296.988,yaw:2.0595,pitch:0.05,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},
+  'scarfe-hall': {x:51.755,z:304.188,landing:94.1,yaw:-2.6529,pitch:0,name:'Neville Scarfe Building',zh:'斯卡夫教学楼长廊'},
+  'scarfe-entrance': {x:61.199,z:302.564,landing:94.1,yaw:2.0595,pitch:0,name:'Neville Scarfe Building',zh:'斯卡夫教学楼门厅'},
+  'scarfe-library': {x:50.800,z:316.022,landing:94.1,yaw:-2.6529,pitch:-0.05,name:'Neville Scarfe Building',zh:'斯卡夫教学楼图书馆门前'},
+  'iccs-door': {x:314.343,z:646.500,yaw:-1.0821,pitch:0.05,name:'ICICS/Computer Science',zh:'计算机科学楼'},
+  iccs: {x:333.712,z:633.936,landing:97.05,yaw:-1.0821,pitch:0.15,name:'ICICS/Computer Science',zh:'计算机科学楼中庭'},
+  'iccs-lounge': {x:368.258,z:620.095,landing:97.05,yaw:2.0595,pitch:0,name:'ICICS/Computer Science',zh:'计算机科学楼休息区'},
+  'iccs-corridor': {x:389.274,z:655.356,landing:94.64,yaw:0.4887,pitch:0.05,name:'ICICS/Computer Science',zh:'计算机科学楼玻璃走廊'},
+  'iccs-cafe': {x:398.462,z:645.373,landing:94.64,yaw:-0.5585,pitch:0,name:'ICICS/Computer Science',zh:'计算机科学楼咖啡馆'},
+  'belkin-door': {x:-172.151,z:-161.541,yaw:2.2341,pitch:0.05,name:'Belkin Art Gallery',zh:'贝尔金美术馆'},
+  belkin: {x:-181.232,z:-152.635,landing:86.77,yaw:-2.6529,pitch:0,name:'Belkin Art Gallery',zh:'贝尔金美术馆大厅'},
+  'belkin-gallery': {x:-175.928,z:-151.605,landing:86.77,yaw:-1.7802,pitch:0.05,name:'Belkin Art Gallery',zh:'贝尔金美术馆展厅'},
+  'belkin-south': {x:-164.715,z:-132.650,landing:86.77,yaw:-0.5585,pitch:0,name:'Belkin Art Gallery',zh:'贝尔金美术馆南展厅'},
   verge: {x:110.42,z:338.63,yaw:.84,pitch:-.795,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},
   cairn: {x:224.03,z:522.60,yaw:-.423,pitch:-.11,name:'Engineering Cairn',zh:'工程学院纪念碑'},
   scarfe: {x:116.93,z:332.71,yaw:.04633,pitch:-.09846,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},
@@ -120,4 +133,5 @@ export const lightingViews = {
 // Before the open doors of the buildings in rooms.js, by building code
 export const roomDoors=Object.fromEntries(Object.entries({ESB:'esb',ALUM:'alum',KLIB:'klib',CIRS:'cirs',NEST:'nest',IBLC:'barber',
   CHAN:'chan',AQUA:'aqua',FSC:'fsc',HEBB:'hebb',KAIS:'kaiser',MOA:'moa',ALRD:'allard',ORCH:'orchard',GWHB:'gateway',
-  BUCH:'buchanan',PCE:'ponderosa',SHRM:'shrum',ANGU:'angus',PHRM:'pharmacy',LSC:'lifesci'}).map(([code,name])=>[code,lightingViews[name+'-door']]))
+  BUCH:'buchanan',PCE:'ponderosa',SHRM:'shrum',ANGU:'angus',PHRM:'pharmacy',LSC:'lifesci',
+  SCRF:'scarfe',ICCS:'iccs',BART:'belkin'}).map(([code,name])=>[code,lightingViews[name+'-door']]))

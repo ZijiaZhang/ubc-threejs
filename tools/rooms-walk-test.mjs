@@ -34,6 +34,9 @@ const closed={
   ANGU:[],
   PHRM:['west atrium','east atrium'],
   LSC:[],
+  SCRF:['cafe','south doors'],
+  ICCS:[],
+  BART:['behind the desk'],
 };
 const folder=(process.argv[2] ?? 'public/rooms')+'/';
 const tested=Object.entries(codes).filter(([code])=>process.argv.length<4 || process.argv.slice(3).includes(code));
@@ -255,15 +258,15 @@ for (const [code] of tested) {
 {
   const { decodeTerrain } = await import('../src/terrain-codec.js');
   const { edgeIndex,shapeLawn } = await import('../src/lawn-edge.js');
-  const { openGround } = await import('../src/open-ground.js');
+  const { laidIndex,openGround } = await import('../src/open-ground.js');
   const {cells,tiles}=JSON.parse(readFileSync('src/open-ground.json'));
   const raw=name=>{const b=gunzipSync(readFileSync('public/'+name+'.bin')); return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);};
-  const margins=edgeIndex(raw('ground/cells/lawn-edge'));
+  const margins=edgeIndex(raw('ground/cells/lawn-edge')), laid=laidIndex(raw('ground/cells/laid'));
   for (const [name,pieces] of Object.entries(cells)) {
     const data=decodeTerrain(raw('ground/cells/'+name)), faces=data.index.length/3;
     shapeLawn(data,margins.get(name));
     const before=data.sources?.slice();
-    assert(openGround(data,name),name+' has nothing to open');
+    assert(openGround(data,name,undefined,laid.get(name)),name+' has nothing to open');
     const {xyz,index,sources}=data;
     assert.equal(sources.length,index.length/3);
     for (let i=1;i<sources.length;i++) assert(sources[i]>=sources[i-1]);
