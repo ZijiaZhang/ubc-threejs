@@ -198,26 +198,28 @@ async function facade(renderer, reflection) {
           float facing = abs(dot(N,eye));
           vec2 ray = vec2(dot(T,eye),dot(B,eye))/max(facing,.22);
           vec2 back = pane - ray*2.35;
-          float own = float(taken)*(1.-nightMode);
+          float own = float(taken);
           vec2 shade = pane - ray*.34 + vec2(2.3*roomId*own,0.);
           float wall = .5+.5*sin(back.x*1.46+.41*sin(back.y*1.9));
           float curtain = smoothstep(.15,.87,sin(shade.x*1.81+.56*sin(shade.x*.65)))*(taken ? 1. : .4);
           float folds = .82+.18*sin(31.*shade.x+.32*sin(26.*shade.x)+.15*shade.y)
                             *(1.-smoothstep(16.,46.,distanceM))*float(taken);
           // Three of seven kinds of room have a blind close to the glass, down
-          // to where its cord was let go.
+          // to where its cord was let go. It is darker towards the sill, and no two in
+          // a row have the same grey.
           float phase = fract(roomId*.391+.29);
           float slats = 1.-.34*smoothstep(.62,.95,fract(pane.y/.05))*(1.-smoothstep(6.,18.,distanceM));
+          slats *= .92+.16*height+.17*sin(.9*pane.x+1.1*pane.y+2.4*roomId);
           float soft = .008+.0008*distanceM;
           float blind = own*low*step(.63,fract(roomId*.618+.24))*
                         smoothstep(-soft,soft,height-.04*ray.y-1.+fract(phase*7.3));
           vec3 room = mix(diffuseColor.rgb*.54,vec3(.054,.047,.039),wall);
           room = mix(room,vec3(.099,.093,.083)*folds*(taken ? .8+1.4*fract(phase*3.1) : 1.),curtain*.72);
-          room = mix(room,vec3(.36,.352,.335)*slats,blind);
+          room = mix(room,vec3(.17,.168,.163)*slats,blind);
           float transmission = smoothstep(.22,.76,facing)*(1.-smoothstep(42.,95.,distanceM));
-          // Only a pale blind still shows from further off.
+          // Only a pale blind still shows from further off, under the sky in the glass.
           float seen = max(transmission,smoothstep(.22,.76,facing)*blind*(1.-smoothstep(190.,290.,distanceM)));
-          diffuseColor.rgb = mix(diffuseColor.rgb,room,(.68+.25*blind)*seen);
+          diffuseColor.rgb = mix(diffuseColor.rgb,room,(.68+(.25-.45*smoothstep(20.,70.,distanceM))*blind)*seen);
           if (barber && distanceM<95.) {
             // The west door has a solid wooden back only centimetres
             // behind its panes. Project the lobby inside the frame.
@@ -271,10 +273,9 @@ async function facade(renderer, reflection) {
                               smoothstep(.02,.16,-ray.y);
                 float backHeight = height-ray.y;
                 float low = smoothstep(.04,.23,backHeight+.055*sin(back.x*3.2));
-                float shadeLevel = smoothstep(.73,.84,height+.18*phase-.16*ray.y);
-                float shadeMask = max(curtain*.88,shadeLevel*step(.63,bay));
+                float shadeMask = max(curtain*.88,blind);
                 float surface = (.053+.16*wall)*(.41+.59*low) + ceiling*(.10+.22*wall);
-                float indoor = mix(surface + .97*strip,.072*folds,shadeMask)*(.48+phase);
+                float indoor = mix(surface + .97*strip,.072*mix(folds,slats,blind),shadeMask)*(.48+phase);
                 roomLight = mix(indoor,farLight,smoothstep(34.,90.,distanceM));
               }
               float through = mix(.34,1.,smoothstep(.05,.64,facing));
@@ -283,7 +284,7 @@ async function facade(renderer, reflection) {
               float dimmer = clamp((evening-phase*.43)*1.8,0.,1.)*(.72+phase*.43);
               vec3 lamp = mix(vec3(1.,.812,.613),vec3(1.,.527,.245),step(3.,roomId));
               float interior = .045+.062*wall + ceiling*(.05+.117*wall);
-              float light = mix(interior,.030*folds,max(curtain*.94,blind));
+              float light = mix(interior,.030*mix(folds,slats,blind),max(curtain*.94,blind));
               totalEmissiveRadiance += lamp*mix(.045+.075*height,light,seen)*dimmer*1.8;
             }
           }
@@ -370,14 +371,14 @@ async function facade(renderer, reflection) {
         }
         // Dark window frames are bronzed metal, not black, and have no grain of concrete.
         float dark = kind==0 && abs(N.y)<.5 ? 1.-smoothstep(.022,.045,max(vFinish.r,max(vFinish.g,vFinish.b))) : 0.;
-        diffuseColor.rgb = mix(diffuseColor.rgb,max(diffuseColor.rgb,vec3(.034,.035,.036)),dark);
+        diffuseColor.rgb = mix(diffuseColor.rgb,max(diffuseColor.rgb,vec3(.014,.0144,.0149)),dark);
         normal = normalize(normal + mat3(viewMatrix) * (T*(detail.r-.5)+B*(detail.g-.5))*amount*proximity*(1.-dark));
         // Linear B shares the normal's UVs and mip chain. Preserve satin
         // timber by centring the raw wood scan (mean .891) on its finish.
         float scanned = layer==2 ? .55 + (detail.b-.891) : detail.b;
         roughnessFactor = mix(clamp(scanned,.32,1.), layer==2 ? .55 : .81,
                               smoothstep(35.,138.,distanceM));
-        roughnessFactor = mix(roughnessFactor,.42,dark);
+        roughnessFactor = mix(roughnessFactor,.6,dark);
         // Walls that have stood outside, see weatherWall in gpu-architecture.js.
         float outside = (1.-smoothstep(.35,.6,abs(N.y)))*(1.-smoothstep(150.,290.,distanceM));
         if(outside>.004) {
