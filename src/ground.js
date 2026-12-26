@@ -103,13 +103,23 @@ export const SEA_MIRROR = '.85', SEA_CLEAR = '.84', SEA_AIR = '.00006', SEA_FOG 
 
 // Where the walks really are laid with small slabs, on the air photo of 2025:
 // west, east, south and north end in metres of the Garden frame. In this order
-// both walks of Main Mall, Memorial Road, the court of the library, the row
-// south of it, University Boulevard, East Mall, the square before the Nest, the
-// flagpole and its road, the ends of the Mall and a court of Buchanan.
+// both walks of Main Mall, the two halves of Memorial Road, the court before the
+// library and the one with the steps beside it, the row south of it and its
+// crossing with the Mall, University Boulevard and the square of its fountain,
+// East Mall, the square before the Nest, the flagpole and its road, the south end
+// of the Mall, its crossing with the road there and a court of Buchanan.
+// They end past the edge of the walk, in the grass, or where the paving goes on, on
+// a joint: 12.25+.6n and -17.95+.6n, every 3 m also a joint of the poured bays.
 export const SLABS = [
-  [-92.9,-86.3,-905,207], [-72.8,-66.2,-905,207], [-215,108,62,92], [-93,-35,-62.5,27.5],
-  [-215,108,-106,-92.5], [-262,108,-297,-262], [97.5,108,-305,92], [108,178,-305,-142],
-  [-112,-50,207,262], [-50,116,243.5,258], [-93,-66,-905,-888], [-93,-57,-828,-808], [-20,13,122,197],
+  [-93.35,-84.35,-905.95,207.05], [-72.95,-64.55,-905.95,207.05],
+  [-212.15,-62.75,51.05,93.05], [-96.35,108.25,63.65,90.05], [-92.75,-50.75,-65.95,27.65],
+  [-51.95,-37.55,-57.55,-19.75], [-151.55,108.25,-101.95,-95.95],
+  [-104.75,-64.55,-107.95,-92.95], [-262.55,108.25,-274.75,-266.35],
+  [-262.55,108.25,-293.95,-284.95], [-100.55,-58.55,-299.95,-260.95],
+  [95.05,108.25,-305.95,90.05], [107.65,177.85,-305.95,-140.95],
+  [-111.95,-50.15,207.05,267.05], [-50.75,116.05,243.65,258.05],
+  [-92.75,-64.55,-905.95,-889.75], [-92.75,-64.55,-827.35,-809.95],
+  [-16.55,18.25,121.85,198.05],
 ]
 
 export async function createGround(scene, renderer) {
