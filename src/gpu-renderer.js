@@ -369,7 +369,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       camera.updateMatrixWorld()
       post.settle()
       try {
-        if (await ahead.run([post.kind(),sun.castShadow,features.atlas,features.plants].join('/'))) reflection.prepared()
+        if (await ahead.run([post.kind(),sun.castShadow,features.atlas,features.plants].join('/'),key)) reflection.prepared()
       } catch (error) {console.warn('?fast=1: preparing the shaders',error)}
       invalidate(true)
     } : null,

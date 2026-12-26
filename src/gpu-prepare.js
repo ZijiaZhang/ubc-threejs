@@ -48,10 +48,10 @@ const STEP=700, MANY=16
 export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,view,compile,mirrors,floor}) {
   const stage=new Group(), spares=new Group(), sample=sampler(spares,sampled)
   stage.name='Prepared samples'
-  // Which displays have everything. open: the rows of the list that could not
-  // tell yet. missed: the limit left some out.
-  const ready=new Set(), open=new Set()
-  let missed=false
+  // Which displays have everything, and since which change of the sky. open: the
+  // rows of the list that could not tell yet. missed: the limit left some out.
+  const ready=new Map(), open=new Set()
+  let missed=false, sky, skies=0
 
   // The samples of a mesh, for each of its materials, the other one of a street
   // tile's pair, and the layout with the light map that comes later.
@@ -76,7 +76,8 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
     return list.kinds.filter(([key])=>!keys || keys.has(key)).map((row,i)=>({row,i,rank:rank(row)}))
       .sort((a,b)=>a.rank-b.rank || b.row[1]-a.row[1] || a.i-b.i).map(({row:[key]})=>key)
   }
-  async function collect(keys) {
+  // all: also of the kinds whose real meshes bring materials of their own.
+  async function collect(keys,all) {
     const todo=new Map()
     let since=performance.now()
     scene.traverse(mesh=>take(mesh,todo))
@@ -87,9 +88,10 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
       } catch (error) {
         console.warn('?fast=1: no sample of '+key,error)
       }
+      const first=all || open.has(key)
       if (made) open.delete(key)
       else open.add(key)
-      for (const mesh of made ?? []) take(mesh,todo,true)
+      for (const mesh of made ?? []) if (first || !mesh.userData.once) take(mesh,todo,true)
       if (performance.now()-since<40) continue
       await breath()
       since=performance.now()
@@ -128,12 +130,18 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
     floor.draw(scene,eye,shape)
   }
 
-  // kind: which display this is, see gpu-renderer.js. Returns when all is made,
-  // true if nothing is missing.
-  async function run(kind) {
+  // kind: which display this is, see gpu-renderer.js. time: of the day. Returns
+  // when all is made, true if nothing is missing.
+  async function run(kind,time) {
+    if (time!==sky) skies++
+    sky=time
     const all=missed || !ready.has(kind), began=performance.now()
+    // With another sky three.js writes every shader again, and finds the pipelines
+    // by their text. In the walk that would be twenty at once when the visitor
+    // turns around.
+    const again=all || ready.get(kind)!==skies
     // Of a display that has everything only what is new.
-    const todo=[...(await collect(all ? rows() : rows(open))).values()].filter(s=>all || !s.known)
+    const todo=[...(await collect(again ? rows() : rows(open),all)).values()].filter(s=>again || !s.known)
     if (!todo.length) return true
     const total=todo.length, guard=limits(), pending=new Set()
     let done=0, size=1, cost=0, pipelines=0, waited=0, text=0, slowest={ms:0,name:''}, last=0
@@ -204,7 +212,7 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
     for (const {cacheKey} of pending) renderer._pipelines?.caches?.delete(cacheKey)
     missed=todo.length>0
     if (missed) console.warn('?fast=1: '+todo.length+' of '+total+' kinds of shaders are left for the walk after '+Math.round((performance.now()-began)/1000)+' s')
-    else ready.add(kind)
+    else ready.set(kind,skies)
     guard.stop()
     // For the debug overlay. A later loading screen that had nothing to make
     // leaves the line of the one that had.
