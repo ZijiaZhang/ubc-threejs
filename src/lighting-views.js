@@ -58,7 +58,7 @@ export const lightingViews = {
   moa: {x:-443.041,z:-271.321,landing:71.2,yaw:1.1869,pitch:0.08,name:'Museum of Anthropology',zh:'人类学博物馆大展厅'},
   'moa-hall': {x:-462.011,z:-279.092,landing:70.4,yaw:-1.4311,pitch:0.1,name:'Museum of Anthropology',zh:'人类学博物馆大展厅'},
   'moa-shop': {x:-418.033,z:-242.452,landing:72.8,yaw:2.7577,pitch:0,name:'Museum of Anthropology',zh:'人类学博物馆商店'},
-  'allard-door': {x:7.748,z:-329.844,yaw:-1.0821,pitch:0.08,name:'Allard Hall',zh:'阿拉德楼'},
+  'allard-door': {x:8.277,z:-330.126,yaw:-1.0821,pitch:0.1,name:'Allard Hall',zh:'阿拉德楼'},
   allard: {x:39.814,z:-345.367,landing:83.48,yaw:2.0595,pitch:0.03,name:'Allard Hall',zh:'阿拉德楼大厅'},
   'allard-forum': {x:25.706,z:-344.207,landing:83.48,yaw:-0.5585,pitch:0.12,name:'Allard Hall',zh:'阿拉德楼中庭'},
   'allard-student': {x:48.603,z:-332.032,landing:83.48,yaw:1.1869,pitch:0,name:'Allard Hall',zh:'阿拉德楼学生休息区'},
