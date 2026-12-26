@@ -1,30 +1,33 @@
 import * as T from 'three/webgpu'
 import {
-  Fn, If, Loop, context, deltaTime, dot, float, getNormalFromDepth, mix,
+  Fn, If, Loop, array, context, deltaTime, dot, float, getNormalFromDepth, int, mix,
   passTexture, perspectiveDepthToViewZ, rtt, sample, smoothstep, texture,
   interleavedGradientNoise, screenCoordinate, step, textureSize, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import {ssao} from 'three/addons/tsl/display/SSAONode.js'
 import {bloom} from 'three/addons/tsl/display/BloomNode.js'
 import {mobile} from './device.js'
-import {BRIGHT,DIM,FADE,KNEE,LAMP,LEAST,LIFT,MEAN,MORE,OPEN,ROOM,TOE,WAY,adaptation,eyes,glow,inside,share} from './eyes.js'
+import {AIM,BINS,CLOSES,FALL,GIVE,GREY,HELD,LAMP,LEAST,LOW,MOST,NEAR,OPENS,PLACES,SPAN,STEP,calm,compensation,eyes,glow,haste,inside,limits,share} from './eyes.js'
 
 const luma=vec3(.2126,.7152,.0722)
-const within=()=>uniform(0).onRenderUpdate(()=>inside.value)
+const now=source=>uniform(source.value).onRenderUpdate(()=>source.value)
+const nowFour=source=>{
+  const four=new T.Vector4().copy(source.value)
+  return uniform(four).onRenderUpdate(()=>four.copy(source.value))
+}
+const within=()=>now(inside)
 const ease=x=>x.clamp(0,1).mul(x.clamp(0,1)).mul(float(3).sub(x.clamp(0,1).mul(2)))
 
 // openEye of eyes.js
 export function openEye(color,gain,white,awake) {
-  const open=gain.min(OPEN), y=color.max(0).dot(luma).toVar(), own=y.mul(gain,.5), knee=mix(KNEE,float(ROOM).div(gain),awake)
-  const most=open.add(gain.sub(open).mul(knee).div(y.add(knee))).toVar(), shade=awake.mul(TOE).div(y.mul(most).add(TOE)).toVar()
-  const seen=color.mul(mix(vec3(1),white,awake.div(own.mul(own).add(1))),most,shade.mul(LIFT).add(1)).toVar()
-  return mix(seen,vec3(seen.dot(luma)),shade.mul(FADE))
+  const y=color.max(0).dot(luma).mul(gain).toVar(), own=y.mul(.5)
+  return color.mul(mix(vec3(1),white,awake.div(own.mul(own).add(1))),gain,y.div(HELD).pow(4).add(1).pow(-GIVE/4))
 }
 
 // Keep the meter entirely on the GPU. Only two 1×1 pixels of history, even
-// when the drawing buffer changes size. The scene pass owns both inputs.
+// when the drawing buffer changes size. The scene pass owns the input.
 class ExposureMeter extends T.Node {
-  constructor(color,depth,skyDepth) {
+  constructor(color) {
     super('vec4')
     this.updateBeforeType=T.NodeUpdateType.FRAME
     this.previous=new T.RenderTarget(1,1,{depthBuffer:false,type:T.HalfFloatType})
@@ -32,52 +35,58 @@ class ExposureMeter extends T.Node {
     this.reading=passTexture(this,this.current.texture)
     this.history=texture(this.previous.texture)
     this.valid=uniform(0)
-    const wanted=new T.Vector4(), {x:from,y:most,z:sleep,w:wake}=uniform(wanted).onRenderUpdate(()=>wanted.copy(adaptation.value))
-    const portion=uniform(0).onRenderUpdate(()=>share.value)
+    const {x:first,y:way,z:from,w:more}=nowFour(compensation), {x:least,y:most,z:sleep,w:wake}=nowFour(limits)
+    const portion=now(share), hurry=now(haste)
     this.quad=new T.QuadMesh(new T.NodeMaterial())
     this.quad.name='Campus exposure'
     this.quad.material.fragmentNode=Fn(()=>{
-      const energy=float(0).toVar(), total=float(0).toVar()
-      // As in atmosphere.js, meter log luminance around the centre of the
-      // frame and give sky pixels less weight than paths and buildings.
+      // One of the `places` of eyes.js. Here the picture begins at the top.
       const glance=i=>{
-        const at=vec2(float(i).mod(16),float(i).div(16).floor())
-        const p=at.add(.5).add(at.yx.mul(4.47).sin().mul(.32)).div(vec2(16,9)).toVar()
-        const d=p.sub(.5)
-        const seen=color.sample(p).rgb.toVar(), luminance=seen.dot(luma).toVar()
-        const sky=depth.sample(p).r.greaterThan(skyDepth)
-        const w=dot(d,d).mul(-5).exp().mul(sky.select(.22,1))
-        return {seen,luminance,w,valid:luminance.greaterThanEqual(0).and(luminance.lessThan(65505))}
+        const p=vec2(...STEP).mul(float(i)).add(.5).fract().toVar(), d=p.sub(vec2(.5,AIM))
+        const seen=color.sample(vec2(p.x,p.y.oneMinus())).level(0).rgb.toVar(), luminance=seen.dot(luma).toVar()
+        return {seen,luminance,w:luminance.greaterThanEqual(0).and(luminance.lessThan(65505)).select(dot(d,d).mul(-FALL).exp(),0).toVar()}
       }
-      Loop(144,({i})=>{
-        const {luminance,w,valid}=glance(i)
-        energy.addAssign(valid.select(luminance,.128).clamp(DIM,BRIGHT).log2().mul(w))
+      // average() of eyes.js
+      const bins=array('float',BINS).toVar(), total=float(0).toVar()
+      Loop(PLACES,({i})=>{
+        const {luminance,w}=glance(i)
+        const at=luminance.clamp(1e-6,65504).log2().sub(LOW).mul(BINS/SPAN).sub(.5).clamp(0,BINS-1.001).toVar(), k=int(at).toVar(), over=at.sub(float(k)).mul(w).toVar()
+        bins.element(k).addAssign(w.sub(over))
+        bins.element(k.add(1)).addAssign(over)
         total.addAssign(w)
       })
-      energy.divAssign(total)
+      const below=float(0).toVar(), sum=float(0).toVar()
+      Loop(BINS,({i})=>{
+        const above=below.add(bins.element(i)).toVar()
+        sum.addAssign(above.min(total.mul(MOST)).sub(below.max(total.mul(LEAST))).max(0).mul(float(i).add(.5)))
+        below.assign(above)
+      })
+      const energy=total.greaterThan(1e-6).select(sum.div(total.max(1e-6)).mul(SPAN/BINS/(MOST-LEAST)).add(LOW),GREY).toVar()
       // respond() of eyes.js
-      const dark=float(MEAN).sub(energy).toVar(), awake=ease(dark.sub(sleep).div(wake.sub(sleep))).toVar()
-      const target=dark.mul(WAY).add(dark.sub(from).max(0).mul(MORE)).clamp(LEAST,most).exp2().toVar()
+      const dark=float(GREY).sub(energy).toVar(), awake=ease(dark.sub(sleep).div(wake.sub(sleep))).toVar()
+      const target=dark.mul(way).add(first,dark.sub(from).max(0).mul(more)).clamp(least,most).exp2().toVar()
       // The colour of the light, from what is about as bright as most of the
       // picture. The greyer a thing, the more it tells.
-      const sum=vec4(0).toVar(), white=vec3(1).toVar()
+      const tones=vec4(0).toVar(), white=vec3(1).toVar()
       If(awake.greaterThan(0),()=>{
-        Loop(144,({i})=>{
-          const {seen,luminance,w,valid}=glance(i), y=luminance.max(1e-6)
+        // A third of the places is enough, and the first ones fill the frame as well.
+        Loop(PLACES/3,({i})=>{
+          const {seen,luminance,w}=glance(i), y=luminance.max(1e-6).toVar()
           const x=y.mul(energy.negate().exp2()), near=x.mul(2).div(x.mul(x).add(1))
           const grey=seen.r.min(seen.g).min(seen.b).max(0).div(seen.r.max(seen.g).max(seen.b).max(1e-6))
-          sum.addAssign(valid.select(vec4(seen.div(y),1).mul(w,near.mul(grey).pow2()),vec4(0)))
+          tones.addAssign(w.greaterThan(0).select(vec4(seen.div(y),1).mul(w,near.mul(grey).pow2()),vec4(0)))
         })
-        const cast=sum.a.greaterThan(1e-6).select(sum.rgb.div(sum.a.max(1e-6)).clamp(.4,1.8),vec3(1)).toVar()
+        const cast=tones.a.greaterThan(1e-6).select(tones.rgb.div(tones.a.max(1e-6)).clamp(.4,1.8),vec3(1)).toVar()
         // LAMP of eyes.js: red and blue in stops over green
         const tint=cast.div(cast.g).log2().mul(portion.negate()).toVar(), warm=tint.r.mul(-LAMP).toVar(), cool=tint.b.negate().toVar()
         white.assign(vec3(tint.r.clamp(cool.min(0),cool.max(0)),0,tint.b.clamp(warm.min(0),warm.max(0))).exp2())
         white.divAssign(white.dot(luma))
       })
       const seen=vec3(white.r,white.b,awake), old=this.history.sample(vec2(.5)).toVar(), time=deltaTime.clamp(0,.12)
-      // Even steps in stops. The eye takes longer to get used to the dark.
-      const damp=time.mul(old.r.greaterThan(target).select(-3.3,mix(-1.55,-1.1,awake))).exp()
-      return this.valid.greaterThan(0).select(vec4(target.mul(old.r.div(target).pow(damp)),mix(seen,old.gba,time.mul(-1.55).exp())),vec4(target,seen))
+      // pace() of eyes.js, in even steps of stops
+      const stops=target.div(old.r.max(1e-3)).log2().toVar(), pace=stops.lessThan(0).select(CLOSES,OPENS).div(stops.abs().max(NEAR)).add(hurry)
+      const kept=time.mul(pace).negate().exp(), away=time.mul(hurry.add(1.55)).negate().exp()
+      return this.valid.greaterThan(0).select(vec4(target.mul(stops.mul(kept).negate().exp2()),mix(seen,old.gba,away)),vec4(target,seen))
     })()
   }
 
@@ -250,10 +259,7 @@ export function gpuEffects({color,depth,camera,sun,active}) {
   const distance=z=>perspectiveDepthToViewZ(z,float(near),float(far)).negate()
   const indoors=within()
   let rgb=color.rgb, meter
-  if (active.exposure) {
-    const skyDepth=far*(1-near/Math.min(500,far))/(far-near)
-    meter=keep(new ExposureMeter(color,depth,skyDepth))
-  }
+  if (active.exposure) meter=keep(new ExposureMeter(color))
   if (active.ao) {
     const inverse=uniform(camera.projectionMatrixInverse)
     const normals=sample(p=>getNormalFromDepth(p,depth.value,inverse))
@@ -275,7 +281,7 @@ export function gpuEffects({color,depth,camera,sun,active}) {
     const halo=keep(bloom(color,meter ? .079 : uniform(.079).onRenderUpdate(glow),.60,threshold))
     halo.setResolutionScale(.25)
     halo.smoothWidth.value=.25
-    rgb=rgb.add(meter ? halo.rgb.mul(float(OPEN).div(meter.r).min(1)) : halo.rgb)
+    rgb=rgb.add(meter ? halo.rgb.mul(now(calm).div(meter.r).min(1)) : halo.rgb)
   }
   if (active.exposure) {
     const eye=meter.toVar()

@@ -3,6 +3,7 @@
 export const EDGE = { far:248, rim:249, cut:250, top:251, base:252, toe:253 }
 export const lawn = k => k <= 8 && k !== 1 && k !== 6
 export const walk = k => k === 12 || k === 16 || k === 17
+export const bed = k => k === 1 || k === 6
 
 export function edgeIndex(bytes) {
   const view = new DataView(bytes), cells = new Map()

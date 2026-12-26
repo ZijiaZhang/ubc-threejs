@@ -35,8 +35,7 @@ function composite(aa,air,ao,bloom,exposure) {
       ${exposure || ao?'uniform float inside;':''}
       ${exposure?`uniform sampler2D reading;
       vec3 metered(vec3 color) {
-        vec4 eye=texture2D(reading,vec2(.5));
-        return openEye(color,eye);
+        return openEye(color,texture2D(reading,vec2(.5)));
       }`:''}
       ${aa==='fxaa'?fxaa(exposure):'varying vec2 vUv; uniform sampler2D tDiffuse;'}
       ${depth?'uniform highp sampler2D sceneDepth;':''}
@@ -108,9 +107,7 @@ export function mobilePost(renderer,scene,camera,sun,floating) {
       if (fog) air??=mobileAir(camera,sun)
       if (active.ao) ao??=mobileAO(camera)
       if (active.bloom) bloom??=mobileBloom()
-      // Without TAA alpha is opacity, not depth. Use the same metering
-      // weights for every AA choice so toggling AA doesn't change exposure.
-      if (active.exposure) exposure??=exposureMeter({depthInAlpha:false})
+      if (active.exposure) exposure??=exposureMeter()
       if (aa==='taa') {
         if (!history) history=new TemporalHistory(camera,{},temporalLayers(air,ao))
         else if (layersChanged) history.setLayers(temporalLayers(air,ao))

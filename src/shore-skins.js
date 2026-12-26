@@ -97,7 +97,7 @@ export function thingsMaterial({instanced=false,far=false,picture=null}={}) {
           iblIrradiance *= thingLift;
         #endif`)
     if (far) shader.fragmentShader=shader.fragmentShader.replace('#include <fog_fragment>',
-      'gl_FragColor.rgb = mix(gl_FragColor.rgb,seaHaze,1.-.95*exp(-.00005*length(vViewPosition)));')
+      'gl_FragColor.rgb = mix(gl_FragColor.rgb,airHaze(),1.-.95*exp(-.00005*length(vViewPosition)));')
   }
   return material
 }

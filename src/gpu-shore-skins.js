@@ -8,6 +8,7 @@ import {
 import { uniform } from './gpu-uniform.js'
 import { mobile } from './device.js'
 import { seaHaze } from './far-sea.js'
+import { airHaze } from './gpu-air.js'
 import { shoreNoise as noise } from './gpu-shore.js'
 import { SKIN_GAIN, SKIN_SIZE, noPicture, skins } from './shore-skins.js'
 
@@ -365,7 +366,7 @@ function thing(source,{instanced,far,picture},worn) {
       const clip=MeshStandardNodeMaterial.prototype.setupVertex.call(mat,builder)
       return vec4(clip.xy,clip.w.mul(float(-.02).div(length(positionView).add(1500)).add(1)),clip.w)
     }
-    mat.setupFog=(builder,plain)=>vec4(mix(plain.rgb,uniform(seaHaze),exp(length(cameraPosition.sub(positionWorld)).mul(-.00005)).mul(-.95).add(1)),plain.a)
+    mat.setupFog=(builder,plain)=>vec4(mix(plain.rgb,airHaze,exp(length(cameraPosition.sub(positionWorld)).mul(-.00005)).mul(-.95).add(1)),plain.a)
   }
   return mat
 }

@@ -39,6 +39,7 @@ function grassMaterial() {
     shader.uniforms.breezeTime = clock
     shader.vertexShader = `
       uniform float breezeTime;
+      varying vec2 vBlade;
       attribute float reach;
       attribute vec2 spread;
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
@@ -60,14 +61,27 @@ function grassMaterial() {
       transformed.xz += spread * clamp((d - 6.0) * 0.00034, 0.0, 0.022);
       transformed.xz *= smoothstep(0.0, 0.42, fade);
       transformed.y = (position.y + 0.008) * fade - 0.008;
-      vColor.rgb *= vec3(0.90 + 0.16 * moisture, 1.10 - 0.05 * moisture, 1.05);
-      vColor.rgb *= mix(0.71, 1.13, tip);
-      // Linear-space mean of the mown lawn scan, before lighting.
-      vColor.rgb = mix(vColor.rgb, vec3(0.085, 0.133, 0.026), 0.81 * smoothstep(14.0, 74.0, d));
+      vColor.rgb *= vec3(1.10 + 0.27 * moisture, 1.08 - 0.06 * moisture, 0.92);
+      // The numbers and the light are those of gpu-plants.js: near tufts are dark
+      // at the foot and light at the tips, far ones have the colour of the ground.
+      float far = smoothstep(4.0, 14.0, d);
+      vColor.rgb *= mix(mix(0.62, 0.94, far), mix(1.25, 1.06, far), tip);
+      vColor.rgb *= 1.04 + 0.24 * sin(dot(root.xz, vec2(23.7, 41.3)));
+      vColor.rgb = mix(vColor.rgb, vec3(0.112, 0.135, 0.032), 0.85 * smoothstep(5.0, 40.0, d));
+      vBlade = vec2(1.0, tip) * (1.0 - smoothstep(14.0, 40.0, d));
     `)
     // The nursery's vertex normals face the sky on both sides of each blade.
     shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
       '#include <normal_fragment_begin>\nnormal *= faceDirection;')
+      .replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
+        'vec3 irradiance = dotNL * directLight.color;', `
+          float forwardLight = pow4(saturate(-dot(geometryViewDir, directLight.direction)));
+          vec3 irradiance = directLight.color * vec3(.85, 1.05, 1.) * (dotNL + 0.12 * vBlade.x * pow2(1.0 - dotNL)
+            + vec3(0.7, 1.2, 0.4) * 0.2 * vBlade.y * forwardLight);
+        `))
+      // No skyShare here: in this renderer the shade on blade and scan differ less.
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= vec3(1.04, 1.12, 1.23);')
+    shader.fragmentShader = 'varying vec2 vBlade;\n' + shader.fragmentShader
   }
   return material
 }

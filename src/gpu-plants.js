@@ -1,14 +1,15 @@
 import * as T from 'three/webgpu'
 import {
   atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cameraWorldMatrix,
-  diffuseColor, float, instanceIndex, interleavedGradientNoise, mix, normalMap, normalView,
-  normalViewGeometry, normalWorld, positionGeometry, positionView, positionViewDirection, referenceAttribute,
+  diffuseColor, faceDirection, float, instanceIndex, interleavedGradientNoise, mix, normalMap, normalView,
+  normalViewGeometry, normalWorld, positionGeometry, positionView, positionViewDirection, positionWorld, referenceAttribute,
   screenCoordinate, select, smoothstep, sRGBTransferEOTF, texture, time, uv, varying,
   vec2, vec3, vec4,
 } from 'three/tsl'
 import { uniform, ofObject, given } from './gpu-uniform.js'
 import { fast } from './fast.js'
 import { levels } from './lod.js'
+import { toSun as sunward } from './leaf-light.js'
 
 // NodeMaterial evaluates positionNode after applying instanceMatrix. Build from
 // the original vertex, transforming it exactly once, even during shadow passes.
@@ -19,6 +20,7 @@ const pose = xyz => matrix.mul(vec4(xyz,1)).xyz
 const noise = interleavedGradientNoise(screenCoordinate.xy)
 const rangeValue = ref => uniform(ref.value).onRenderUpdate(()=>ref.value)
 const bend = (xz,y) => vec3(xz.x,y,xz.y)
+const toSun = uniform(sunward)
 
 function materialFor(source) {
   const NodeMaterial = source.isMeshStandardMaterial ? T.MeshStandardNodeMaterial : T.MeshLambertNodeMaterial
@@ -44,8 +46,12 @@ function materialFor(source) {
 // Add the shadowed back-light and wax lobe of leaf-light.js to Lambert.
 // Pigment alpha in the flower beds specifies transmission, not coverage.
 class LeafLight extends T.PhongLightingModel {
-  constructor(sky,thickness,pass,gloss) {
+  // crown: one flat picture stands for all leaves of a tree, those that face the
+  // sun and those that let it through. open: share of the sun that gets in.
+  constructor(sky,thickness,pass,gloss,{crown,open}={}) {
     super(false)
+    this.crown = crown
+    this.open = open
     this.gloss = gloss
     this.sky = sky
     this.thickness = thickness
@@ -53,6 +59,7 @@ class LeafLight extends T.PhongLightingModel {
   }
   transmission() {
     const c = diffuseColor.rgb
+    if (this.crown) return c.mul(vec3(1.06,1.14,.60)).mul(this.pass)
     if (this.pass) return c.mul(this.pass)
     if (this.thickness) return c.mul(vec3(.7,.78,.43))
       .mul(float(.42).sub(this.thickness).mul(2.8).exp2()).min(vec3(.24,.38,.12))
@@ -62,7 +69,8 @@ class LeafLight extends T.PhongLightingModel {
     const V=positionViewDirection, N=normalView
     const nl=N.dot(L), front=nl.saturate(), nv=N.dot(V).saturate()
     const forward=V.dot(L).negate().saturate().pow4()
-    const through=this.transmission().mul(nl.negate().max(0)).mul(forward.mul(.68).add(.82))
+    const behind=this.crown ? nl.mul(-.75).add(.25) : nl.negate()
+    const through=this.transmission().mul(behind.max(0)).mul(forward.mul(.68).add(.82))
     const halfway=L.add(V)
     const H=halfway.div(halfway.dot(halfway).max(.000001).sqrt())
     const nh=N.dot(H).saturate(), vh=V.dot(H).saturate()
@@ -78,7 +86,9 @@ class LeafLight extends T.PhongLightingModel {
     let wax=D.mul(G).mul(F).mul(front).mul(smoothstep(0,.18,nv))
     if (this.gloss) wax=wax.min(this.gloss)
     const reflected=diffuseColor.rgb.mul(front).mul(.973)
-    reflectedLight.directDiffuse.addAssign(reflected.add(through).add(wax).mul(lightColor).mul(1/Math.PI))
+    let all=reflected.add(through).add(wax)
+    if (this.open) all=all.mul(this.open)
+    reflectedLight.directDiffuse.addAssign(all.mul(lightColor).mul(1/Math.PI))
   }
   indirect(builder) {
     const {irradiance,ambientOcclusion,reflectedLight}=builder.context
@@ -94,13 +104,43 @@ class LeafLight extends T.PhongLightingModel {
   }
 }
 
-function sampleColour(m,map,coords,bias,balance=vec3(1)) {
+// Upright blades catch a low sun that only grazes the ground, and glow against
+// it. The scan of the lawn below also gets the light of the sky's picture, which
+// a Lambert surface does not: without `skyShare` blades stand in the shade like pins.
+// By day that picture is strongest. With the light of the day at sunset the tips
+// were pale hairs. The blue in it keeps them from the colour of straw, and so does
+// the green in the sun's light on them.
+const skyShare = uniform(1.6).onRenderUpdate(({scene},self)=>{
+  if (scene) self.value=Math.max(1.2,.32+8*scene.environmentIntensity)
+})
+class BladeLight extends T.PhongLightingModel {
+  constructor(near,tip) {
+    super(false)
+    this.near = near
+    this.tip = tip
+  }
+  direct({lightDirection:L,lightColor,reflectedLight}) {
+    const nl=normalView.dot(L).saturate(), forward=positionViewDirection.dot(L).negate().saturate().pow4()
+    const front=nl.add(nl.oneMinus().pow2().mul(.12).mul(this.near))
+    const light=diffuseColor.rgb.mul(vec3(.85,1.05,1)).mul(vec3(.7,1.2,.4).mul(forward.mul(this.tip).mul(.2)).add(front))
+    reflectedLight.directDiffuse.addAssign(light.mul(lightColor).mul(1/Math.PI))
+  }
+  indirect(builder) {
+    const {irradiance,ambientOcclusion,reflectedLight}=builder.context
+    reflectedLight.indirectDiffuse.addAssign(diffuseColor.rgb.mul(irradiance).mul(ambientOcclusion).mul(vec3(1.02,1.1,1.2).mul(skyShare).div(Math.PI)))
+  }
+}
+
+function sampleColour(m,map,coords,bias,balance=vec3(1),bark=false) {
   const texel = texture(map,coords).bias(bias)
   const rgb = map.premultiplyAlpha ? sRGBTransferEOTF(texel.rgb.div(texel.a.max(.001))) : texel.rgb
   // Keep .map unset. Three's shadow override multiplies map.a and colorNode.a
   // otherwise, which would sample the wrong atlas cell and cut out twice.
   m.userData.shadowAlpha = texel.a
-  m.colorNode = vec4(rgb.mul(fast ? given(m.color.clone()) : vec3(m.color.r,m.color.g,m.color.b)).mul(balance),texel.a)
+  let tint = fast ? given(m.color.clone()) : vec3(m.color.r,m.color.g,m.color.b)
+  // The tint of a crown is for its leaves. Bark is all that is redder than green.
+  if (bark) tint = mix(tint,vec3(.74,.82,1),smoothstep(.92,1.08,rgb.r.div(rgb.g.max(.001))))
+  m.colorNode = vec4(rgb.mul(tint).mul(balance),texel.a)
 }
 
 function card(m,source,oak) {
@@ -121,12 +161,23 @@ function card(m,source,oak) {
       select(frame.lessThan(1.5),vec3(.97),select(frame.lessThan(2.5),
         vec3(1.36,1.30,1.24),vec3(.48,.66,.81)))))
   }
-  sampleColour(m,source.map,coords,oak ? -.55 : -.58,tint)
+  sampleColour(m,source.map,coords,oak ? -.55 : -.58,tint,source.userData.crown.bark)
   const offset = right.mul(p.x).mul(bx.length())
   m.positionNode = root.add(bend(offset,p.y.mul(by.length())))
   const lateral = right.mul(uv().x.sub(.5).mul(1.7)).add(front.mul(oak ? .58 : .64))
   const height = uv().y.sub(oak ? .43 : .46).mul(oak ? 1.85 : 1.9)
   m.normalNode = varying(cameraViewMatrix.mul(vec4(bend(lateral,height),0)).xyz).normalize()
+  // The picture has one side that faces the eye. A crown has leaves on all sides:
+  // the sun behind it comes through its edge and its top, and the sky reaches the
+  // top more than the foot, as in the near models.
+  const y=uv().y, edge=uv().x.mul(2).sub(1).abs().max(y)
+  const {open}=source.userData.crown
+  const sky=mix(.58,1.06,smoothstep(.08,.72,y)).mul(given(open))
+  m.setupLightingModel=()=>new LeafLight(sky,null,mix(.16,.45,smoothstep(.35,.95,edge)),float(.004),{crown:true})
+  // No crown lies in the shadow of its own picture, which stands across the sun.
+  const low=toSun.xz.length().max(.2), clear=p.x.abs().mul(bx.length()).mul(.5).min(2.2)
+  const across=varying(offset.dot(toSun.xz.div(low))), free=varying(clear)
+  m.receivedShadowPositionNode=positionWorld.add(toSun.mul(across.negate().max(0).add(free).div(low)))
 }
 
 function flutter() {
@@ -207,19 +258,39 @@ function street(m,source,isCard) {
   m.positionNode=pose(p.add(vec3(.018,0,.008).mul(sway)))
   m.castShadowPositionNode=pose(p)
   const {kind,width,height,wax}=foliage
-  const open=kind==='tree' ? 1.7 : 1.34
-  let sky=fast ? given(open*.64) : float(open).mul(.64)
+  const bright=kind==='tree' ? 1.7 : 1.34
+  let sky=fast ? given(bright*.64) : float(bright).mul(.64)
   if (width>0 && height>0) {
     const openness=p.y.div(given(height)).add(p.xz.dot(p.xz).mul(given(1.65/(width*width))))
     sky=sky.mul(mix(.58,1.06,smoothstep(.45,1,openness)))
+  } else if (source.map) sky=sky.mul(smoothstep(0,.5,p.y).mul(.5).add(.5)) // close to the ground little sky is left
+  let open=null
+  if (kind==='shrub' && !source.map) {
+    // The shrubs without a picture: a crown of a metre and a half on stems.
+    const inside=inBush(vec3(p.x.mul(.69),p.y.mul(.89).sub(.02),p.z.mul(.69)))
+    sky=sky.mul(inside)
+    open=varying(inside.mul(.3).add(.7))
+    m.normalNode=rounded(p.sub(vec3(0,.14,0)))
   }
   const gain=varying(sky)
-  m.setupLightingModel=()=>new LeafLight(gain,null,null,wax)
+  m.setupLightingModel=()=>new LeafLight(gain,null,null,wax,{open})
+}
+
+// Less sky and sun reach the middle of a bush and its foot. at: place in a bush
+// one unit wide, from the foot of its stems.
+const inBush=at=>mix(.40,1,smoothstep(.12,.62,at.length()))
+// The leaves lean outwards: that gives a bush a sunny and a shady side.
+function rounded(out) {
+  const axes=bx.mul(out.x).add(by.mul(out.y)).add(bz.mul(out.z))
+  return mix(normalViewGeometry.mul(faceDirection),varying(cameraViewMatrix.mul(vec4(axes,0)).xyz).normalize(),.40).normalize()
 }
 
 function bed(m,source) {
   const {range,transmission}=source.userData.bed
-  let pass
+  // No two plants have the same green, and neighbours are more alike than others.
+  const each=root.xz.dot(vec2(5.412,7.831)).fract(), patch=root.x.mul(.9).add(root.z.mul(.7).sin().mul(1.3)).sin().mul(.5).add(.5)
+  const own=mix(vec3(.80,.86,.84),vec3(1.18,1.10,.94),mix(each,patch,.5)).mul(p.y.mul(.25).add(1))
+  let pass, inside
   if (source.map) {
     const tint=texture(source.map)
     m.colorNode=vec4(tint.rgb.div(tint.a.max(.001)).pow2(),tint.a)
@@ -228,13 +299,21 @@ function bed(m,source) {
     m.maskNode=noise.greaterThanEqual(smoothstep(reach.mul(.84),reach.sub(1),positionView.length()))
     m.maskShadowNode=float(1).greaterThan(0)
     pass=fast ? given(transmission) : float(transmission)
+    inside=mix(.45,1,smoothstep(-.5,.12,varying(p.y)))
+    m.colorNode=vec4(m.colorNode.rgb.mul(varying(own)),tint.a)
   } else {
     const pigment=attribute('pigment','vec4')
-    m.colorNode=vec4(varying(pigment.rgb.pow2()),1)
+    // Stems let no light through. So do the hearts of flowers, which are bright.
+    // Those of real shrubs are grey brown, not terracotta, and dull at the foot.
+    const paint=pigment.rgb.pow2(), stem=pigment.a.lessThan(.002).and(paint.r.lessThan(.12))
+    const bark=vec3(.060,.052,.042).mul(mix(.55,1,smoothstep(-.5,0,p.y)))
+    m.colorNode=vec4(varying(select(stem,bark,select(pigment.a.lessThan(.002),paint,paint.mul(own)))),1)
     m.userData.plainShadow=!(source.alphaTest>0)
     pass=varying(pigment.a)
+    inside=varying(inBush(p.mul(vec3(1,.8,1)).add(vec3(0,.38,0))))
+    m.normalNode=rounded(p.add(vec3(0,.35,0)))
   }
-  m.setupLightingModel=()=>new LeafLight(1,null,pass)
+  m.setupLightingModel=()=>new LeafLight(inside,null,pass,null,{open:inside.mul(.3).add(.7)})
 }
 
 function lawn(m) {
@@ -257,11 +336,18 @@ function lawn(m) {
   const spread=attribute('spread','vec2').mul(d.sub(6).mul(.00034).clamp(0,.022))
   const xz=p.xz.add(bendTip).add(spread).mul(smoothstep(0,.42,fade))
   m.positionNode=pose(bend(xz,p.y.add(.008).mul(fade).sub(.008)))
-  const shade=vec3(moisture.mul(.16).add(.90),moisture.mul(-.05).add(1.10),1.05)
-  const blade=attribute('color','vec3').mul(shade).mul(mix(.71,1.13,tip))
+  const shade=vec3(moisture.mul(.27).add(1.10),moisture.mul(-.06).add(1.08),.92)
+  // Near the eye a tuft is dark at its foot and light at its tips. Further away,
+  // where nobody can tell the blades apart, both come close to the scan below.
+  const far=smoothstep(4,14,d), tone=mix(mix(.62,.94,far),mix(1.25,1.06,far),tip)
+  // No two tufts are the same: in the shade that is all one sees of them.
+  const tuft=root.xz.dot(vec2(23.7,41.3)).sin().mul(.24).add(1.04)
+  const blade=attribute('color','vec3').mul(shade).mul(tone).mul(tuft)
   m.vertexColors=false
-  m.colorNode=vec4(varying(mix(blade,vec3(.085,.133,.026),smoothstep(14,74,d).mul(.81))),1)
+  m.colorNode=vec4(varying(mix(blade,vec3(.112,.135,.032),smoothstep(5,40,d).mul(.85))),1)
   m.normalNode=normalViewGeometry
+  const near=varying(smoothstep(14,40,d).oneMinus()), top=varying(tip.mul(smoothstep(14,40,d).oneMinus()))
+  m.setupLightingModel=()=>new BladeLight(near,top)
 }
 
 function litter(m,source) {
@@ -297,15 +383,15 @@ export function gpuPlants() {
     } else if (source.userData.bed) {
       m=materialFor(source)
       bed(m,source)
+    } else if (group==='Main Mall · fallen leaves' || source.userData.stain) {
+      m=materialFor(source)
+      litter(m,source)
     } else if (group==='Campus planting' || source.userData.foliage || mesh.userData.instanceLimit) {
       m=materialFor(source)
       street(m,source,card)
     } else if (mesh.name==='Lawn') {
       m=materialFor(source)
       lawn(m)
-    } else if (group==='Main Mall · fallen leaves') {
-      m=materialFor(source)
-      litter(m,source)
     } else if (mesh.name.startsWith('Oak roots ')) {
       m=materialFor(source)
       m.map=source.map

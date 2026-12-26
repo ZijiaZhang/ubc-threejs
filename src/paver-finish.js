@@ -113,4 +113,22 @@ void weatherPaver(vec3 p, vec4 edge, sampler2D stone, sampler2D stoneN, vec3 sto
   rough=clamp(.69+.24*aggregate+.12*(batch.y-.5)+.10*deposit+.16*damage+
               .097*fissure-.24*damp-.065*sediment-.063*bevel,.37,.94);
 }
+
+// Modelled roads, walks and treads have no finish of their own: grey faces that look
+// up, not white paint, timber or turf. See gpu-architecture.js, keep them together.
+bool isPoured(vec3 base) {
+  float palest=max(base.r,max(base.g,base.b));
+  return palest<=.5 && palest-min(base.r,min(base.g,base.b))<=palest*.42;
+}
+
+// After weatherPaver. Less dirt than on a slab, and asphalt is grey all through.
+void pouredPaving(vec3 base, bool plain, vec3 normal, inout vec3 albedo) {
+  const vec3 tone=vec3(.2126,.7152,.0722);
+  float palest=max(base.r,max(base.g,base.b)), spread=palest-min(base.r,min(base.g,base.b));
+  if (plain && spread<=.02 && palest<=.25) {
+    vec3 relief=(vec4(normal,0.)*viewMatrix).xyz;
+    float worn=dot(albedo,tone)/max(.001,dot(base,tone))-1.;
+    albedo=base*(1.+.42*worn+.9*clamp(relief.x+relief.z,-.25,.25))*(1.-.22*smoothstep(.11,.21,palest));
+  } else albedo=mix(albedo,base,.38);
+}
 `;

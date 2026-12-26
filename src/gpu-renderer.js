@@ -20,6 +20,8 @@ import { shadowSize, sizeFor } from './display.js'
 import { lodParam } from './lod.js'
 import { compileProgress } from './loading.js'
 import { floorPass, panorama } from './light.js'
+import { breathe } from './air.js'
+import { airNode } from './gpu-air.js'
 import { gpuField } from './gpu-field.js'
 import { gpuAtlas } from './gpu-atlas.js'
 import { gpuReflections } from './gpu-reflections.js'
@@ -189,11 +191,13 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // All campus texture loaders use the same small capabilities interface.
   renderer.capabilities={getMaxAnisotropy:()=>Math.min(16,renderer.getMaxAnisotropy())}
   // Without the meter the eye opens inside the display curve: gain, how much
-  // blue it adds, and how far it is used to the dark, see coolWhite of eyes.js.
-  const bare=uniform(new T.Vector3(1,0,0))
+  // blue it adds and how far it is used to the dark, see coolWhite and openEye of
+  // eyes.js. A gain of zero says that the meter has opened the eye before.
+  const bare=uniform(new T.Vector3(0,0,0))
   renderer.library.addToneMapping(Fn(([color,exposure])=>{
     const {x:gain,y:cool,z:awake}=bare
-    return acesFilmicToneMapping(openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),awake),exposure)
+    const seen=openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),awake)
+    return acesFilmicToneMapping(gain.greaterThan(0).select(seen,color),exposure)
   }),T.CustomToneMapping)
   renderer.toneMapping=T.CustomToneMapping
   renderer.shadowMap.enabled=features.shadows
@@ -219,6 +223,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   shadow.camera.updateProjectionMatrix()
   scene.add(sun,fill)
   scene.fog=new T.Fog(0xc6dae3,48,745)
+  scene.fogNode=airNode(scene.fog)
   const direction=sun.position, horizon=gpuHorizon(scene)
   const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
   const budgetDraw=gpuBudget(renderer,scene,shadow)
@@ -280,7 +285,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
     const metered=display.effects.exposure
     const base=sun.userData.night ? 1.72 : sun.userData.gold?1.08:1.04
     renderer.toneMappingExposure=base
-    bare.value.set(metered ? 1 : eyes.gain,eyes.cool,metered ? 0 : eyes.awake)
+    // The meter has opened the eye before, and not twice.
+    bare.value.set(metered ? 0 : eyes.gain,eyes.cool,eyes.awake)
   }
   function resize() {
     if (!innerWidth || !innerHeight) return
@@ -350,6 +356,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       sun.userData.gold=gold
       configurePost()
       direction.set(Math.cos(azimuth)*Math.cos(elevation),Math.sin(elevation),Math.sin(azimuth)*Math.cos(elevation))
+      breathe(key,direction)
       if (night) sun.color.setRGB(.38,.60,1)
       else if (gold) sun.color.setRGB(1,.361,.104)
       else sun.color.set(0xffe3ba)

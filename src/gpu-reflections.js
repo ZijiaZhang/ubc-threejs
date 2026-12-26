@@ -1,9 +1,10 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, Loop, asin, atan, cameraPosition, float, int, max, min, mix, output, positionLocal,
-  positionWorld, reflect, smoothstep, uniformCubeTexture, uniformTexture,
+  positionWorld, property, reflect, smoothstep, uniformCubeTexture, uniformTexture,
   vec2, vec3, vec4,
 } from 'three/tsl'
+import { noise } from './gpu-outer-skins.js'
 import { uniform, uniformArray } from './gpu-uniform.js'
 import { features, bakedReflections } from './features.js'
 import { mobile } from './device.js'
@@ -17,6 +18,19 @@ function radiance(encoded) {
   const sq=encoded.rgb.pow(2)
   return sq.div(max(sq.oneMinus(),vec3(.0078)))
 }
+
+// What stands opposite a pane of the campus that no stored view reaches: a row of
+// trees 24 m from the wall, ground before them and `sky` above. After street() in
+// gpu-outer-panes.js, without its houses. `side` runs along the wall.
+const opposite=Fn(([P,N,side,R,sky,evening,pixel])=>{
+  const away=float(24).div(max(R.dot(N).abs(),.09)).toVar(), feet=min(cameraPosition.y.sub(1.65),P.y.sub(1))
+  const q=vec2(side.dot(P).add(R.dot(side).mul(away),N.x.mul(37)),P.y.sub(feet).add(R.y.mul(away))).toVar()
+  const blur=pixel.mul(away,.35).toVar()
+  const clumps=mix(noise(q.mul(vec2(.45,.6))),vec2(.5),smoothstep(.8,3,blur)).toVar(), leaves=mix(noise(q.mul(1.7)),vec2(.5),smoothstep(.2,.8,blur)).toVar()
+  const top=noise(vec2(q.x.mul(.11),N.z.mul(2).add(3.5))).x.mul(11).add(2.5,clumps.x.sub(.5).mul(2.6),leaves.x.sub(.5).mul(1.2)).toVar()
+  const low=mix(mix(vec3(.022,.030,.014),vec3(.105,.125,.060),clumps.y.mul(.9).add(.4).mul(leaves.y)),vec3(.19,.195,.17),smoothstep(0,blur.add(.5),q.y).oneMinus())
+  return mix(low.mul(mix(vec3(1),vec3(.52,.40,.31),smoothstep(0,.5,evening))),sky,smoothstep(top.sub(.2).sub(blur),top.add(.2).add(blur),q.y))
+})
 
 // The original bank owns neighbourhood selection, request cancellation and
 // crossfades. Expand RGB8 only once at the handoff to WebGPU's RGBA8 format.
@@ -101,6 +115,8 @@ function wallNodes(walls) {
         const sample=index=>radiance(map.sample(uv).depth(int(index)).level(0))
         const c=sample(layer.x).toVar()
         If(weight.y.greaterThan(.001),()=>{ c.assign(mix(c,sample(layer.y),weight.y.div(total))) })
+        // The sun itself comes from the light, not from its picture.
+        c.mulAssign(min(1,float(1.5).div(max(c.r,max(c.g,max(c.b,.001))))))
         color.assign(mix(color,c,total.saturate()))
         coverage.assign(max(coverage,total.saturate()))
       })
@@ -346,7 +362,47 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
     } else live?.draw(key,dirty)
   }
   const pano=(ray,lod)=>radiance(map.sample(equirect(ray)).level(lod))
-  function apply(material,normal,glazing,liquid,facade=false) {
+  // The closed windows of the campus. A stored view of its own wall or the live
+  // picture is best, then the panorama of the place, then trees and sky. All of it
+  // lies behind the air, so it is mixed in before the fog.
+  // pane: {N, side, up: axes of the wall, turn: how far the pane stands out of it,
+  // distance, evening, night}
+  function closed(material,normal,glazing,{N,side,up,turn,distance,evening,night}) {
+    const sky=property('vec3','skyInPane')
+    // three has looked up the sky in the direction of the mirror, dimmed as it is
+    // for light. Instead of the little that a dark, rough surface shows of it, the
+    // pane gets it as it is drawn. After dark it keeps what it had.
+    material.setupLightingModel=()=>new class extends T.PhysicalLightingModel {
+      indirect(builder) {
+        super.indirect(builder)
+        const {radiance,reflectedLight}=builder.context
+        sky.assign(radiance.mul(mix(2.6,3.7,evening.mul(2).clamp())))
+        reflectedLight.indirectSpecular.mulAssign(mix(1,night,glazing))
+      }
+    }()
+    material.setupFog=function(builder,plain) {
+      const seen=Fn(()=>{
+        const base=vec4(plain).toVar()
+        If(glazing.greaterThan(.5),()=>{
+          const incident=positionWorld.sub(cameraPosition).normalize().toVar(), grazing=normal.dot(incident).abs().saturate().oneMinus().toVar()
+          const ray=reflect(incident,normal.add(side.mul(turn.x),up.mul(turn.y)).normalize()).toVar()
+          const color=base.rgb.toVar(), coverage=weight.toVar()
+          If(night.lessThan(.5),()=>{
+            const bright=max(sky.r,max(sky.g,sky.b)).toVar(), above=sky.mul(min(1,float(.95).div(max(bright,.001)))).toVar()
+            above.assign(mix(above,vec3(above.dot(vec3(.3,.6,.1))),.25))
+            color.assign(opposite(positionWorld,N,side,ray,above,evening,distance.mul(.0016)))
+          })
+          If(weight.greaterThan(0),()=>{ color.assign(mix(color,baked ? pano(ray,1.08) : live.environment(ray,1.08),mix(weight,1,night))) })
+          if (fitted) fitted.shade(ray,normal,color,coverage)
+          const fresnel=mix(grazing.pow(3.2).mul(.86).add(.14),grazing.pow(4).mul(.54).add(.18).mul(coverage),night)
+          base.rgb.assign(mix(base.rgb,color,fresnel))
+        })
+        return base
+      })()
+      return T.MeshStandardNodeMaterial.prototype.setupFog.call(this,builder,seen)
+    }
+  }
+  function apply(material,normal,glazing,liquid,facade=false,pane=null) {
     const offset=liquid && positionWorld.sub(vec3(29.683,86.63696,-45.451))
     const pool=liquid && offset.x.abs().lessThan(5.5).and(offset.z.abs().lessThan(6.2)).and(offset.y.abs().lessThan(.015))
     if (liquid) {
@@ -364,6 +420,10 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
       material.setupLightingModel=()=>new PoolLighting()
     }
     if (!(glass && glazing) && !(water && liquid)) return
+    if (pane) {
+      closed(material,normal,glazing,pane)
+      return
+    }
     material.outputNode=Fn(()=>{
       const base=output.rgb.toVar(), incident=positionWorld.sub(cameraPosition).normalize()
       const ray=reflect(incident,normal), grazing=normal.dot(incident).abs().saturate().oneMinus()

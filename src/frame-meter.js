@@ -1,9 +1,9 @@
-import { BRIGHT, DIM, eyes, frame, respond, unopened } from './eyes.js'
+import { average, eyes, frame, respond, unopened, weigh } from './eyes.js'
 
 // Without post-processing the picture goes straight to the screen, and no shader
 // could measure it. Read a few rows of the finished frame back instead, twice a second
 // and without waiting for them, and undo the display curve.
-const ROWS=[.2,.34,.45,.55,.66,.8], COLUMNS=24, EVERY=450
+const ROWS=Array.from({length:12},(_,i)=>(i+.5)/12), COLUMNS=40, EVERY=450
 
 // The linear light before three's ACESFilmicToneMapping of a grey byte, for an
 // exposure of one
@@ -23,25 +23,22 @@ export function frameMeter(renderer) {
   const gl=renderer.getContext()
   let buffer=null, fence=null, bytes=null, width=0, due=0, broken=false
   // What the eye did to the frame that is on its way
-  let exposure=1, gain=1, awake=0
+  let exposure=1, gain=1
   function drop() {
     if (fence) gl.deleteSync(fence)
     fence=null
   }
   function read(key) {
-    let sum=0, total=0
+    const lights=[], weights=[]
     ROWS.forEach((y,row)=>{
       for (let i=0;i<COLUMNS;i++) {
-        const x=(i+.5)/COLUMNS, k=4*(row*width+Math.floor(x*width))
+        const x=(i+.5+.32*Math.sin(4.47*row))/COLUMNS, k=4*(row*width+Math.floor(x*width))
         const light=.2126*before[bytes[k]]+.7152*before[bytes[k+1]]+.0722*before[bytes[k+2]]
-        const seen=Math.min(BRIGHT,Math.max(DIM,unopened(light/exposure,gain,awake)))
-        // The brightest is the sky, which counts less than paths and buildings.
-        const weight=Math.exp(-5*((x-.5)**2+(y-.5)**2))*(seen===BRIGHT ? .22 : 1)
-        sum+=weight*Math.log2(seen)
-        total+=weight
+        lights.push(unopened(light/exposure,gain))
+        weights.push(weigh(x,y))
       }
     })
-    Object.assign(frame,respond(sum/total,key))
+    Object.assign(frame,respond(average(lights,weights),key))
   }
   return {
     // A frame of another place or light tells nothing about this one.
@@ -78,7 +75,6 @@ export function frameMeter(renderer) {
       if (!fence) broken=true
       exposure=base
       gain=eyes.gain
-      awake=eyes.awake
     },
   }
 }

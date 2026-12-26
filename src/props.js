@@ -93,6 +93,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       int finishId = tag & 15;
       int plant = (tag >> 4) & 3;
       diffuseColor.rgb = vSurface.rgb;
+      bool walked = (tag==0 || tag==4) && normalize(vPlane).y>.9 && isPoured(vSurface.rgb);
       bool inBasin = finishId==6 && abs(vSite.y-basinHeight)<.015 &&
                      all(lessThan(abs(vSite.xz-vec2(29.68,-45.45)),vec2(5.5,6.2)));
       if (plant == 1) {
@@ -146,8 +147,9 @@ async function siteMaterial(renderer, reflection, fountain) {
       } else if (finishId == 2) {
         metalnessFactor = .57;
         roughnessFactor = .34;
-      } else if (finishId == 9 || finishId == 11) {
+      } else if (finishId == 9 || finishId == 11 || walked) {
         weatherPaver(vSite,vPaverEdge,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
+        if (walked) pouredPaving(vSurface.rgb,finishId==0,normal,diffuseColor.rgb);
       } else if (finishId == 0 || finishId == 4 || finishId == 5) {
         vec3 N = normalize(vPlane);
         vec3 T = abs(N.y) > .85 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
