@@ -10,6 +10,7 @@ import { json, unpack } from './assets.js';
 import { adaptEyes, eyes, eyeShader, frame, opening, SHORT } from './eyes.js';
 import { frameMeter } from './frame-meter.js';
 import { twilight } from './night-sky.js';
+import { airChunks, breathe, carry } from './air.js';
 import { streetLighting } from './street-light.js';
 import { reflectionBank } from './reflections.js';
 import { mirrorPass } from './room-mirror.js';
@@ -32,6 +33,7 @@ T.ShaderChunk.tonemapping_pars_fragment=curve.replaceAll('toneMappingExposure','
     }
   `)
   .replace('color *= toneMappingExposure.x / 0.6;','color = openRoom(color) * toneMappingExposure.x / 0.6;');
+Object.assign(T.ShaderChunk,airChunks);
 
 // Normalize the sky separately from the solar disc. Direct sunlight is
 // integrated by the shadowed light, not a second time by the environment.
@@ -169,6 +171,7 @@ export function daylight(scene, camera, renderer) {
   }
   scene.add(sun, fill);
   scene.fog = new T.Fog(0xc6dae3,48,745);
+  carry(scene.fog);
   const skies = {};
   let skyTarget;
   const lastPos = new T.Vector3(), lastRotation = new T.Quaternion();
@@ -249,6 +252,7 @@ export function daylight(scene, camera, renderer) {
       // At night the directional term approximates the brighter western sky.
       sun.userData.night=night;
       sun.userData.gold=gold;
+      breathe(key,sun.position);
       if (mobile) configurePost();
       if (night) sun.color.setRGB(.38,.60,1);
       else if (gold) sun.color.setRGB(1,.361,.104);

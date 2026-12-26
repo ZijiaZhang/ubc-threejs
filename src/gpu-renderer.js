@@ -20,6 +20,8 @@ import { shadowSize, sizeFor } from './display.js'
 import { lodParam } from './lod.js'
 import { compileProgress } from './loading.js'
 import { floorPass, panorama } from './light.js'
+import { breathe } from './air.js'
+import { airNode } from './gpu-air.js'
 import { gpuField } from './gpu-field.js'
 import { gpuAtlas } from './gpu-atlas.js'
 import { gpuReflections } from './gpu-reflections.js'
@@ -220,6 +222,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   shadow.camera.updateProjectionMatrix()
   scene.add(sun,fill)
   scene.fog=new T.Fog(0xc6dae3,48,745)
+  scene.fogNode=airNode(scene.fog)
   const direction=sun.position, horizon=gpuHorizon(scene)
   const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
   const budgetDraw=gpuBudget(renderer,scene,shadow)
@@ -352,6 +355,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       sun.userData.gold=gold
       configurePost()
       direction.set(Math.cos(azimuth)*Math.cos(elevation),Math.sin(elevation),Math.sin(azimuth)*Math.cos(elevation))
+      breathe(key,direction)
       if (night) sun.color.setRGB(.38,.60,1)
       else if (gold) sun.color.setRGB(1,.361,.104)
       else sun.color.set(0xffe3ba)

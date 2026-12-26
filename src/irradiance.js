@@ -122,7 +122,7 @@ export function irradiance(scene, lighting, renderer) {
       }
       // Match the circular streaming footprint, including at wide screen edges.
       shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>',
-        T.ShaderChunk.fog_fragment.replaceAll('vFogDepth', 'length(vViewPosition)'));
+        T.ShaderChunk.fog_fragment.replace('-vAirRay.z', 'length(vAirRay)'));
       shader.fragmentShader = streetShader + `
         uniform highp sampler2DArray campusField;
         uniform vec4 campusGrid, pavementGrid;

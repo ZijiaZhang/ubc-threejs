@@ -242,7 +242,7 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
         .replace('#include <alphatest_fragment>',dither(false))
         .replace('#include <lights_fragment_begin>',relief)
         // The crowns still tell apart where the air has taken everything else.
-        .replace('#include <fog_fragment>','vec3 woodsClear=gl_FragColor.rgb;\n#include <fog_fragment>\n gl_FragColor.rgb=mix(gl_FragColor.rgb,woodsClear,.22);'),false),'.3')
+        .replace('#include <fog_fragment>','#ifdef USE_FOG\n gl_FragColor.rgb=throughAir(gl_FragColor.rgb,-vAirRay.z,.78);\n#endif'),false),'.3')
         .replace('leafRoughness = .57','leafT*=.42;\n leafRoughness = .57')
         .replace('#include <lights_fragment_end>',open_('woodsBump.z','.85'))
     })
