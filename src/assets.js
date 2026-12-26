@@ -150,10 +150,10 @@ export function unpackMesh(url,priority=0) {
   const id='mesh:'+url
   return gzip(tasks.has(id) ? Symbol() : id,url,priority)
 }
-export function promoteMesh(url,priority) {
-  const id='mesh:'+url
+export function promote(id,priority) {
   if (tasks.has(id)) request(id,priority)
 }
+export const promoteMesh=(url,priority)=>promote('mesh:'+url,priority)
 export const gpuTexture=(key,priority=0)=>loadPacked(key,priority,unpackMesh)
 // With ?fast=1, WebGPU and a computer. The upload of a picture element decodes it
 // on the spot, in the middle of the compilation. A bitmap is decoded beside the

@@ -4,7 +4,7 @@ import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { wallShader } from './wall-reflections.js';
-import { json, roomFile, unpack, unpackMesh, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
+import { json, roomFile, unpack, unpackMesh, promote, promoteMesh, geometry as decode, finishMap, inView, staticUpload, refine } from './assets.js';
 import { mobile } from './device.js';
 import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
@@ -568,6 +568,9 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   // transfers shared independently of the completed packet cache.
   const cache=new Map(), transfers=new Map();
   let cacheBytes=0;
+  const horizon=key=>structures+'horizon/'+key+'.bin'+(key===blocks.VBL10080[0]?'?v=barber':key===blocks.VBL10086[0]?'?v=beaty':'');
+  const shell=row=>structures+row.uid+'.bin'+({BETY:'?v=beaty',IBLC:'?v=stone',CLCK:'?v=barber'}[row.code] ?? '');
+  const windows=row=>roomCodes[row.code]===row.uid ? roomFile(row.code.toLowerCase()+'/shell.bin') : null;
   async function silhouette(row,priority) {
     const [key,start,end]=blocks[row.uid];
     const hit=cache.get(key);
@@ -578,7 +581,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     }
     let pending=transfers.get(key);
     if (!pending) {
-      pending=unpack(structures+'horizon/'+key+'.bin'+(key===blocks.VBL10080[0]?'?v=barber':key===blocks.VBL10086[0]?'?v=beaty':''),priority)
+      pending=unpack(horizon(key),priority)
         .then(buffer=>{
           cache.set(key,buffer);
           cacheBytes+=buffer.byteLength;
@@ -590,7 +593,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
           return buffer;
         }).finally(()=>transfers.delete(key));
       transfers.set(key,pending);
-    }
+    } else promote(horizon(key),priority);
     return (await pending).slice(start,end);
   }
   // A building casts into a cascade when its box, swept down the light to
@@ -753,11 +756,10 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     }
   }
   async function fullBuffer(row,priority) {
-    const version={BETY:'?v=beaty',IBLC:'?v=stone',CLCK:'?v=barber'}[row.code] ?? '';
     const [buffer,marks]=await Promise.all([
-      unpackMesh(structures+row.uid+'.bin'+version,priority),
-      roomCodes[row.code]===row.uid && !row.room
-        ? unpack(roomFile(row.code.toLowerCase()+'/shell.bin'),priority).catch(error=>{
+      unpackMesh(shell(row),priority),
+      windows(row) && !row.room
+        ? unpack(windows(row),priority).catch(error=>{
           console.warn('Keeping the windows of',row.code,'closed',error);
         }) : null,
     ]);
@@ -767,6 +769,11 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   async function fetchRow(row,full,priority) {
     if (row.mesh && row.full===full) return;
     if (row.pending) {
+      // The view asked for it, and now the area around the visitor waits for
+      // it: from the back of the line to the front. The next request for the
+      // area begins only when this one ends.
+      promoteMesh(shell(row),priority);
+      for (const url of [windows(row),horizon(blocks[row.uid][0])]) promote(url,priority);
       await row.pending;
       if (!row.wanted || row.mesh && row.full===row.fullTarget) return;
     }

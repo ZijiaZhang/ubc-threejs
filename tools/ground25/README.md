@@ -92,6 +92,14 @@ ground of the cells (with the pieces of `laid.bin`) more than on the live site, 
 The checksums of the cells the beach cuts (`shore/ground/faces.json`) are not renewed by flights and walls either:
 `node tools/shore/load/verify.mjs` names the cells whose checksum has to be written anew.
 
+`node tools/ground25/steps/pits.mjs --write`, run in the checkout that has the finished result in `public/`, makes
+`src/step-pits.json` anew: the square metres where the ground lies more than a step below the flights and the laid
+paving. The page uses it for as long as one of these files is on its way: the walker waits in front of such a square
+instead of going down into the hollow (`awaited` in `src/props.js`), and the file goes to the front of the line. Run it
+after every change to flights, laid paving or the ground below them, and then `node tools/new-steps-test.mjs`. The
+files `props/0_900` to `0_949` and `1_900` to `1_949` keep their walking faces on a phone too for as long as they are
+loaded; a new range of files that stands over dug out ground has to be added to `solid` in `src/props.js`.
+
 Beside a flight and behind a wall the ground goes down, and what lay there is laid again at its old height. Paving is
 laid as an object. Lawn, garden beds and earth are not: an object has neither the grass blades nor the colour of the
 lawn beside it. Their pieces go into `ground/cells/laid.bin` (`codec.mjs`, `laid`), a table of the whole campus like the
