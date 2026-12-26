@@ -104,6 +104,28 @@ class LeafLight extends T.PhongLightingModel {
   }
 }
 
+// Upright blades catch a low sun that only grazes the ground, and glow against
+// it. The scan of the lawn below also gets the light of the sky's picture, which
+// a Lambert surface does not: without `SKY` blades stand in the shade like pins.
+const SKY = 1.9
+class BladeLight extends T.PhongLightingModel {
+  constructor(near,tip) {
+    super(false)
+    this.near = near
+    this.tip = tip
+  }
+  direct({lightDirection:L,lightColor,reflectedLight}) {
+    const nl=normalView.dot(L).saturate(), forward=positionViewDirection.dot(L).negate().saturate().pow4()
+    const front=nl.add(nl.oneMinus().pow2().mul(.26).mul(this.near))
+    const light=diffuseColor.rgb.mul(vec3(1.1,1.2,.45).mul(forward.mul(this.tip).mul(.35)).add(front))
+    reflectedLight.directDiffuse.addAssign(light.mul(lightColor).mul(1/Math.PI))
+  }
+  indirect(builder) {
+    const {irradiance,ambientOcclusion,reflectedLight}=builder.context
+    reflectedLight.indirectDiffuse.addAssign(diffuseColor.rgb.mul(irradiance).mul(ambientOcclusion).mul(SKY/Math.PI))
+  }
+}
+
 function sampleColour(m,map,coords,bias,balance=vec3(1),bark=false) {
   const texel = texture(map,coords).bias(bias)
   const rgb = map.premultiplyAlpha ? sRGBTransferEOTF(texel.rgb.div(texel.a.max(.001))) : texel.rgb
@@ -309,11 +331,16 @@ function lawn(m) {
   const spread=attribute('spread','vec2').mul(d.sub(6).mul(.00034).clamp(0,.022))
   const xz=p.xz.add(bendTip).add(spread).mul(smoothstep(0,.42,fade))
   m.positionNode=pose(bend(xz,p.y.add(.008).mul(fade).sub(.008)))
-  const shade=vec3(moisture.mul(.16).add(.90),moisture.mul(-.05).add(1.10),1.05)
-  const blade=attribute('color','vec3').mul(shade).mul(mix(.71,1.13,tip))
+  const shade=vec3(moisture.mul(.16).add(1.08),moisture.mul(-.05).add(1.08),.92)
+  // Near the eye a tuft is dark at its foot and light at its tips. Further away,
+  // where nobody can tell the blades apart, both come close to the scan below.
+  const far=smoothstep(4,14,d), tone=mix(mix(.62,.94,far),mix(1.30,1.06,far),tip)
+  const blade=attribute('color','vec3').mul(shade).mul(tone)
   m.vertexColors=false
-  m.colorNode=vec4(varying(mix(blade,vec3(.085,.133,.026),smoothstep(14,74,d).mul(.81))),1)
+  m.colorNode=vec4(varying(mix(blade,vec3(.112,.135,.032),smoothstep(5,40,d).mul(.85))),1)
   m.normalNode=normalViewGeometry
+  const near=varying(smoothstep(14,40,d).oneMinus()), top=varying(tip.mul(smoothstep(14,40,d).oneMinus()))
+  m.setupLightingModel=()=>new BladeLight(near,top)
 }
 
 function litter(m,source) {
