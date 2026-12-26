@@ -7,6 +7,7 @@ import { levels } from './lod.js'
 import { leafLighting } from './leaf-light.js'
 import { plantBatch, sizePlantBatch } from './trees.js'
 import { sameInstances } from './plant-geometry.js'
+import { contactSpots, SPOTS } from './contact-spots.js'
 import { offer, standIn } from './kinds.js'
 
 const path='./beds/'
@@ -52,8 +53,21 @@ function foliage(map,range,transmission) {
   const m=new T.MeshLambertMaterial({side:T.DoubleSide,map,alphaTest:map ? .23 : 0})
   if (gpuMode) m.userData.bed={range,transmission}
   m.customProgramCacheKey=()=>map?'bed-view':'bed-leaf'
+  // For the numbers in here see `bed` in gpu-plants.js.
   m.onBeforeCompile=shader=>{
-    shader.fragmentShader=leafLighting(shader.fragmentShader,false)
+    shader.vertexShader='varying vec3 vOwn; varying float vInside;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      vec3 root=instanceMatrix[3].xyz;
+      float patch_=.5+.5*sin(root.x*.9+1.3*sin(root.z*.7));
+      vOwn=mix(vec3(.80,.86,.84),vec3(1.18,1.10,.94),mix(fract(dot(root.xz,vec2(5.412,7.831))),patch_,.5))*(1.+.25*position.y);
+      vInside=${map ? 'position.y' : 'mix(.40,1.,smoothstep(.12,.62,length(position*vec3(1.,.8,1.)+vec3(0.,.38,0.))))'};
+    `)
+    shader.fragmentShader='varying vec3 vOwn; varying float vInside;\n'+leafLighting(shader.fragmentShader,false).replace('#include <lights_fragment_end>',`
+      #include <lights_fragment_end>
+      float inside=${map ? 'mix(.45,1.,smoothstep(-.5,.12,vInside))' : 'vInside'};
+      reflectedLight.indirectDiffuse*=inside;
+      reflectedLight.directDiffuse*=.7+.3*inside;
+    `)
     if(map) {
       shader.uniforms.bedRange=range
       shader.uniforms.bedTransmission={value:transmission}
@@ -61,7 +75,7 @@ function foliage(map,range,transmission) {
         '#include <map_fragment>',`
           vec4 tint=texture2D(map,vMapUv);
           tint.rgb/=max(tint.a,.001);
-          diffuseColor.rgb*=tint.rgb*tint.rgb;
+          diffuseColor.rgb*=tint.rgb*tint.rgb*vOwn;
           diffuseColor.a*=tint.a;
           float fade=smoothstep(.84*bedRange,bedRange-1.,length(vViewPosition));
           if(fade>fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))))) discard;
@@ -69,10 +83,19 @@ function foliage(map,range,transmission) {
     } else {
       // Blender's LeafTint alpha controls transmitted sunlight. Stems are
       // opaque and must not be discarded when that channel is zero.
-      shader.vertexShader='attribute vec4 pigment; varying vec4 vPigment;\n'+shader.vertexShader
-        .replace('#include <color_vertex>','vPigment=vec4(pigment.rgb*pigment.rgb,pigment.a);')
-      shader.fragmentShader='varying vec4 vPigment;\n'+shader.fragmentShader
-        .replace('#include <color_fragment>','diffuseColor.rgb*=vPigment.rgb;')
+      shader.vertexShader='attribute vec4 pigment; varying vec4 vPigment; varying vec3 vOut;\n'+shader.vertexShader
+        .replace('#include <color_vertex>',`vPigment=vec4(pigment.rgb*pigment.rgb,pigment.a);
+          // Stems are grey brown. The hearts of flowers let no light through either.
+          float leafy=step(.002,pigment.a);
+          if (leafy<.5 && vPigment.r<.12) vPigment.rgb=vec3(.060,.052,.042)*mix(.55,1.,smoothstep(-.5,0.,position.y));
+        `)
+        .replace('#include <defaultnormal_vertex>',`
+          #include <defaultnormal_vertex>
+          vOut=mat3(viewMatrix)*(mat3(instanceMatrix)*(position+vec3(0.,.35,0.)));
+        `)
+      shader.fragmentShader='varying vec4 vPigment; varying vec3 vOut;\n'+shader.fragmentShader
+        .replace('#include <color_fragment>','diffuseColor.rgb*=vPigment.rgb*mix(vec3(1.),vOwn,step(.002,vPigment.a));')
+        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n normal=normalize(mix(normal,normalize(vOut),.40));')
     }
     shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',`
       leafT=diffuseColor.rgb*${map?'bedTransmission':'vPigment.a'};
@@ -141,7 +164,7 @@ export async function createGardenBeds(scene,camera) {
     return mesh
   }
   for(const m of models) {m.near=[];m.far=[]}
-  const last=new T.Vector3(Infinity,0,0)
+  const last=new T.Vector3(Infinity,0,0), stain=contactSpots(group)
   let roots=[],budget,nearRange,yaw,lens,lastDetail,nextID=0
 
   // Stream by position, never by heading. The small packed rows and shared
@@ -207,11 +230,13 @@ export async function createGardenBeds(scene,camera) {
     yaw=camera.rotation.y
     lens=f
     for(const m of models) m.near.length=m.far.length=0
-    const close=[]
+    const close=[], spots=[]
     for(const root of roots) {
       const {x,z,model:m}=root
       const d=Math.hypot(x-eye.x,z-eye.z)
       if(d>range.value) continue
+      // The packed height lies a hand's breadth below the soil.
+      if(d<SPOTS) spots.push(root.spot??={key:root.id,x,y:root.y+.04,z,size:Math.max(root.words[root.offset+5],root.words[root.offset+7])/18800,turn:root.words[root.offset+4]*Math.PI/32768})
       const front=mobile ? inView(camera,x,z,x,z,2+.14*d) :
         d<=8 || inView(camera,x,z,x,z,4+.18*d)
       // Retain a cheap casting ring behind the viewer on iOS, without
@@ -241,6 +266,7 @@ export async function createGardenBeds(scene,camera) {
       if(root.full) {m.near.push(root);remaining-=extra}
       else m.far.push(root)
     }
+    stain(spots,eye)
     let changed=false
     for(const m of models) {
       if(m.full && upload(m.full,m.near) && m.full.castShadow) changed=true

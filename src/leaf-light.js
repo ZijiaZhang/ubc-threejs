@@ -1,4 +1,7 @@
-import {ShaderChunk} from 'three'
+import {ShaderChunk, Vector3} from 'three'
+
+// Direction to the sun or the moon, kept up to date by trees.js.
+export const toSun=new Vector3(0,1,0)
 
 // A leaf has a reflective surface and a diffusely transmitting blade. Its
 // alpha is geometric coverage only. Both lobes see the same shadowed sun.
@@ -66,4 +69,28 @@ export function leafLighting(source, oak) {
       #endif
       #include <lights_fragment_end>
     `)
+}
+
+// The far picture of a crown in the light of `card` in gpu-plants.js. It has one
+// side that faces the eye, where a crown has leaves on all sides: the sun comes
+// through from behind, and the picture does not lie in its own shadow. `aside` is
+// the vertex shader's name for how far a corner stands beside the trunk.
+export function crownLighting(shader,open,aside) {
+  shader.uniforms.toSun={value:toSun}
+  shader.uniforms.crownSky={value:open}
+  shader.vertexShader='uniform vec3 toSun; varying vec2 vCrown;\n'+shader.vertexShader
+    .replace('#include <shadowmap_vertex>',/* glsl */ `
+      #include <shadowmap_vertex>
+      vCrown=vec2(uv.x*2.-1.,uv.y);
+      #if defined(USE_SHADOWMAP) && NUM_SUN_LIGHT_SHADOWS > 0
+        float crownLow=max(.2,length(toSun.xz));
+        vSunShadowWorldPosition.xyz+=toSun*(max(0.,-dot(${aside},toSun.xz)/crownLow)+min(2.2,.5*length(${aside})))/crownLow;
+      #endif
+    `)
+  shader.fragmentShader='uniform float crownSky; varying vec2 vCrown;\n'+leafLighting(shader.fragmentShader,false)
+    .replace('float back = max(0., -dot(geometryNormal,directLight.direction));','float back = max(0., .25-.75*dot(geometryNormal,directLight.direction));')
+    .replace('vec3(wax)','vec3(min(wax,.004))')
+    .replace('leafRoughness = .57','leafT = diffuseColor.rgb*vec3(1.06,1.14,.60)*mix(.16,.45,smoothstep(.35,.95,max(abs(vCrown.x),vCrown.y)));\n leafRoughness = .57')
+    .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+      reflectedLight.indirectDiffuse*=crownSky*mix(.58,1.06,smoothstep(.08,.72,vCrown.y));`)
 }

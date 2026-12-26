@@ -8,10 +8,11 @@ import { levels } from './lod.js'
 import { fields, restoreMeshes, restoreRows } from './plant-codec.js'
 import { geometry, plantUsage, sameInstances, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
-import { leafLighting } from './leaf-light.js'
+import { crownLighting, leafLighting, toSun } from './leaf-light.js'
 import { oldPlants } from './shore-old-plants.js'
 import { behindCrest, lookAround } from './shore-crest.js'
 import { corners, offer } from './kinds.js'
+import { contactSpots, SPOTS } from './contact-spots.js'
 
 const CELL = 24
 const cellKey = (x, z) => x * 65536 + z
@@ -56,7 +57,13 @@ export function faceCamera(shader) {
     .replace('#include <worldpos_vertex>', '')
   // Resolve the same branch gaps when seen from the sun and the camera.
   shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, -0.58);')
+    '#include <map_fragment>', `
+      vec4 picture = texture2D(map, vMapUv, -0.58);
+      #ifdef BARK
+        // The tint is for the leaves. Bark is all that is redder than green.
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.74, .82, 1.0), smoothstep(.92, 1.08, picture.r / max(.001, picture.g)));
+      #endif
+      diffuseColor *= picture;`)
 }
 
 export function leafDepth(shader) {
@@ -76,7 +83,10 @@ export function leafShader(clock, model) {
     shader.vertexShader = `
       uniform float breezeTime, skyGain;
       uniform vec2 crownSize;
-      varying float vLeafSky;
+      varying float vLeafSky, vLeafSun;
+      #ifndef USE_MAP
+        varying vec3 vOut;
+      #endif
     ` + shader.vertexShader
       .replace('#include <begin_vertex>', `
         #include <begin_vertex>
@@ -88,6 +98,17 @@ export function leafShader(clock, model) {
           float openness = position.y / crownSize.y + 1.65 * radius * radius;
           vLeafSky *= mix(0.58, 1.06, smoothstep(0.45, 1.0, openness));
         }
+        #ifdef USE_MAP
+          // Close to the ground little sky is left.
+          else vLeafSky *= 0.5 + 0.5 * smoothstep(0.0, 0.5, position.y);
+          vLeafSun = 1.0;
+        #else
+          // The shrubs without a picture, see inBush in gpu-plants.js.
+          float inside = mix(0.40, 1.0, smoothstep(0.12, 0.62, length(vec3(position.x * 0.69, position.y * 0.89 - 0.02, position.z * 0.69))));
+          vLeafSky *= inside;
+          vLeafSun = 0.7 + 0.3 * inside;
+          vOut = mat3(viewMatrix) * (mat3(instanceMatrix) * (position - vec3(0.0, 0.14, 0.0)));
+        #endif
         vec3 p = (instanceMatrix * vec4(position, 1.0)).xyz;
         float gust = sin(dot(p.xz, vec2(0.32, 0.24)) + breezeTime * 1.53);
         float flutter = sin(p.y * 3.1 + p.x * 1.84 + breezeTime * 3.1);
@@ -96,7 +117,13 @@ export function leafShader(clock, model) {
       `)
     // Thin leaves scatter light forward when looking towards the sun.
     // Both transmission and the broad surface highlight use shadowed light.
-    shader.fragmentShader = 'varying float vLeafSky;\n' + leafLighting(shader.fragmentShader,false)
+    shader.fragmentShader = 'varying float vLeafSky, vLeafSun;\n#ifndef USE_MAP\n varying vec3 vOut;\n#endif\n' + leafLighting(shader.fragmentShader,false)
+      .replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        #ifndef USE_MAP
+          normal = normalize(mix(normal, normalize(vOut), .40));
+        #endif
+      `)
       .replace('#include <map_fragment>', `
         #ifdef LEAF_COVERAGE
           // Undo the coverage weighting after filtering, then linearize
@@ -111,6 +138,7 @@ export function leafShader(clock, model) {
       .replace('#include <lights_fragment_end>', `
         #include <lights_fragment_end>
         reflectedLight.indirectDiffuse *= vLeafSky*.64;
+        reflectedLight.directDiffuse *= vLeafSun;
       `)
   }
 }
@@ -135,6 +163,16 @@ export function closeMaterial(s, model, textures, clock) {
     m.roughness = 0.9
   }
   return m
+}
+
+// The stems of the shrubs without a picture were painted terracotta. Those of real
+// ones are grey brown, and dull where the soil splashes on them.
+function dullStems(g) {
+  const {color,position}=g.attributes, near=(v,to)=>Math.abs(v-to)<.006
+  for (let i=0;i<color.count;i++) if (near(color.getX(i),.200) && near(color.getY(i),.094) && near(color.getZ(i),.043)) {
+    const k=.55+.45*THREE.MathUtils.smoothstep(position.getY(i),0,.45)
+    color.setXYZ(i,.092*k,.078*k,.060*k)
+  }
 }
 
 // The campus-wide capacity of a species is rarely needed in one view. Keep
@@ -191,12 +229,22 @@ export function billboard(group, model, textures, jacaranda) {
   const m = new THREE.MeshLambertMaterial({
     map: textures.get(sheet), alphaTest: model.kind === 'shrub' ? 0.25 : 0.44, shadowSide: THREE.DoubleSide,
   })
-  m.onBeforeCompile = faceCamera
-  if (sheet === jacaranda.sheet) m.defines = { BROAD_CROWN: 1 }
+  // The sky that reaches the leaves, as for the near model of the same plant.
+  const open = (model.kind === 'tree' ? 1.7 : 1.34) * .64
+  if (gpuMode) m.userData.crown = { open, bark: model.kind === 'tree' }
+  m.onBeforeCompile = shader => {
+    faceCamera(shader)
+    crownLighting(shader, open, 'offset')
+  }
+  if (model.kind === 'tree') m.defines = { BARK: 1 }
+  if (sheet === jacaranda.sheet) m.defines.BROAD_CROWN = 1
+  // The pictures hold the shade between the leaves as well. Lift them to the
+  // green of the near model, or a tree changes its colour on the way to it.
   if (span < 1.8) m.color.setRGB(0.74, 0.94, 0.83)
   else if (span < 3) m.color.setRGB(0.56, 0.73, 0.54)
+  else if (model.name.includes('sapling')) m.color.setRGB(1.3, 1.6, 1.9)
   else if (span < 7) m.color.setRGB(0.75, 0.83, 0.74)
-  else m.color.setRGB(1.16, 1.24, 1.22)
+  else m.color.setRGB(1.58, 2.1, 1.75)
   const mesh = batch(group, model, g, m, model.kind === 'shrub' ? 6000 : 4500, true)
   // A nearby 3D plant leaves the distant batch. Put its same surveyed
   // transform on the sun-only layer so neither cascade draws its full mesh.
@@ -348,6 +396,7 @@ export async function createTrees(scene, renderer, camera) {
   const herbFade = { value: 0 }, shrubFade = { value: 0 }
   const group = new THREE.Group()
   group.name = 'Campus planting'
+  const stain = contactSpots(group), spots = []
   const jacaranda = models.find(m => m.name.includes('jacaranda'))
   for (const model of models) {
     model.near = []
@@ -368,6 +417,7 @@ export async function createTrees(scene, renderer, camera) {
     for (const s of model.meshes) {
       const { buffer, local } = compact ? pendingSurfaces.get(s) : { buffer:data, local:s }
       const g = geometry(buffer, local)
+      if (model.kind === 'shrub' && !s.map) dullStems(g)
       pendingSurfaces.delete(s)
       const material = closeMaterial(s, model, textures, clock)
       if (model.kind === 'herb') fadeAtDistance(material, herbFade)
@@ -583,10 +633,13 @@ export async function createTrees(scene, renderer, camera) {
         0, 0, 0, 1)
       mesh.setMatrixAt(j, pose)
       if (!mesh.instanceColor) continue
-      const shade = 0.81 + 0.2 * Math.abs(Math.sin(x * 5.81 + z * 3.47))
+      // No two plants are alike, and one in eight is olive. A near model and its
+      // far picture take the same colour.
+      const own = Math.abs(Math.sin(x * 12.99 + z * 78.23) * 43758.55) % 1
+      const shade = 0.74 + 0.36 * own, olive = own * 7.3 % 1 > 0.875
       const warmth = 0.11 * Math.cos(x * 7.1 + z * 5.7)
       if (types[i] & 128) tint.setRGB(1, 0.145, 0.09)
-      else tint.setRGB(shade + warmth, shade, shade - warmth)
+      else tint.setRGB((shade + warmth) * (olive ? 1.08 : 1), shade, (shade - warmth) * (olive ? 0.8 : 1))
       mesh.setColorAt(j, tint)
     }
     for (const attr of [mesh.instanceMatrix, mesh.instanceColor]) {
@@ -609,6 +662,7 @@ export async function createTrees(scene, renderer, camera) {
   let previousQuality, previousLens, previousDetail, previousCrest
 
   function update(position, high) {
+    if (sunlight) toSun.copy(sunlight).normalize()
     if (sunlight) shadow.set(-sunlight.x, -sunlight.z).divideScalar(Math.max(0.1, sunlight.y))
     const crest = lookAround(position, shadow)
     const mallDirty = mall.update(position, high)
@@ -657,6 +711,7 @@ export async function createTrees(scene, renderer, camera) {
     function refresh(grid, range, prototypes) {
       const treesOnly = grid === trunks
       const candidates = []
+      if (grid === beds) spots.length = 0
       const active = new Map(), old = previous.get(grid)
       const coverage = { shrub: 0, stone: 0, herb: 0 }
       const hold = treesOnly ? 7 : 3
@@ -722,6 +777,11 @@ export async function createTrees(scene, renderer, camera) {
               priority = d * (0.92 + 0.16 * ((sourceID(i) * 37) % 101) / 100) + Math.max(0, outside)
               coverage[m.kind] += m.midCost
             }
+            if (m.kind === 'shrub' && d < SPOTS) {
+              const k = 9 * i
+              spots.push({ key: sourceID(i), x: roots[3*i], y: roots[3*i+1], z: roots[3*i+2],
+                size: Math.hypot(axes[k], axes[k+3], axes[k+6]) / 2048 * m.size[0] * .72, turn: axes[k] })
+            }
             ranks[i] = priority - (retained ? hold : 0)
             candidates.push(i)
           }
@@ -776,6 +836,7 @@ export async function createTrees(scene, renderer, camera) {
     }
     refresh(trunks, high ? 780 : 580, street)
     refresh(beds, shrubFade.value, understorey)
+    stain(spots, position)
     if (features.plants) refresh(herbs, ranges.herb, groundCover)
     return dirty || mallDirty
   }

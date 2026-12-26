@@ -86,7 +86,7 @@ def main(want):
         p=PHONE[k]; e['phone']=p; e['phoneTone']=ratio(mine*leaf.factor(p),leaf.REF[leaf.OF[p]]); S.append(e)
     m.update(version=1,name='Outer woods',kindsOfTree=S,trees=['woods/trees.bin'],far=['woods/trees-far.bin']); 
     # The woods of the park in measured leaf colours: a leaf throws back a third to a half as much blue and red as green.
-    park=dict(maple_a=[1.28,1.16,1.32],maple_b=[1.28,1.16,1.32],alder=[1.32,1.16,1.32],bush=[1.32,1.16,1.32],cedar_a=[1.2,1.02,.88],cedar_b=[1.2,1.02,.88],fir_a=[1.28,1.06,.75],fir_b=[1.28,1.06,.75],fir_c=[1.28,1.06,.75]); m['tones']={k:leaf.tone(k,v) for k,v in park.items()}; m['lowTone']=leaf.tone('low',[1.38,1.16,1.3])
+    park=dict(maple_a=[1.28,1.16,1.32],maple_b=[1.28,1.16,1.32],alder=[1.32,1.16,1.32],bush=[1.32,1.16,1.32],cedar_a=[1.2,1.02,.88],cedar_b=[1.2,1.02,.88],fir_a=[1.28,1.06,.75],fir_b=[1.28,1.06,.75],fir_c=[1.28,1.06,.75]); m['tones']={k:leaf.tone(k,v) for k,v in park.items()}; m['lowTone']=leaf.tone('low',[1.45,1.16,.9])
     m['trunks']={k:round(v,5) for k,v in RAD.items() if k not in('bush','heap')}
     # the grid's own plants. edge: per 2 m cell sort, how many, least and most height, least and most radius by height
     m['edge']={'12':[['bush',.15,1.5,3.3,.48,.70],['heap',.24,.8,1.7,1.3,2.]],'13':[['bush',.24,1.7,3.8,.48,.70],['heap',.16,.8,1.5,1.3,1.9]],'3':[['heap',.05,.7,1.3,1.3,1.8]]}

@@ -29,9 +29,10 @@ function leafSurface(foliage) {
   return {geo, mat}
 }
 
-function footprint() {
+// Also under the plants of the beds, in a colour of their own (garden-beds.js).
+export function footprint(color = 0x25160d) {
   const geo = new T.PlaneGeometry(1.4,1.25).rotateX(-Math.PI / 2)
-  const mat = new T.MeshBasicMaterial({color:0x25160d, transparent:true, depthWrite:false, opacity:.47})
+  const mat = new T.MeshBasicMaterial({color, transparent:true, depthWrite:false, opacity:.47})
   mat.onBeforeCompile = shader => {
     shader.vertexShader = 'varying vec2 stain;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
