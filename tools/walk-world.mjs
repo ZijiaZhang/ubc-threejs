@@ -85,5 +85,5 @@ export async function walkWorld() {
     const p = Object.assign(new T.Vector3(x,0,z),{yaw:0,travelYaw:0});
     await Promise.all([ground.update(p,false),buildings.update(p,false),props.update(p,false)]);
   }
-  return {camera,ground,props,buildings,trees:{blocked:()=>false},around};
+  return {scene,camera,ground,props,buildings,trees:{blocked:()=>false},around};
 }

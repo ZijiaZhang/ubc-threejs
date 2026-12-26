@@ -14,7 +14,7 @@
     "test:gpu-settings": "node tools/gpu-settings-test.mjs",
     "test:gpu-walk": "node tools/gpu-walk-profile.mjs",
     "test:taa": "node tools/temporal-test.mjs",
-    "test:walk": "node tools/ground-walk-test.mjs && node tools/covered-test.mjs && node tools/rooms-walk-test.mjs",
+    "test:walk": "node tools/ground-walk-test.mjs && node tools/covered-test.mjs && node tools/rooms-walk-test.mjs && node tools/new-steps-test.mjs",
     "test:museum": "node tools/beaty-walk-test.mjs && node tools/museum-test.mjs",
     "test:menu": "node tools/menu-test.mjs",
     "test:presets": "node tools/quality-presets-test.mjs",

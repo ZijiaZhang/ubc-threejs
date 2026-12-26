@@ -57,9 +57,12 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
   let side = 1;
   // The barriers cover what they fence in as well. They let a visitor who
   // landed there walk out.
-  let loose = false, held = false, drop = .54;
+  let loose = false, held = false, drop = .54, climb = .36;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const view = {position, yaw:0, pitch:0, speed:0, surface, museum:false, indoors:false};
+  // New steps that are still on their way: wait in front of the ground dug out
+  // for them. Whoever stands in it already may leave.
+  const early = (x,z) => props.awaited?.(x,z) && !props.awaited(position.x,position.z);
   function floor(x,z,previous) {
     const museum = beatyFloor(x,z,previous,radius);
     if (museum!==undefined) return museum===null ? undefined : {y:museum,surface:'stone',museum:true,indoors:true};
@@ -68,7 +71,7 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     if (room!==undefined) return room===null ? undefined : {y:room,surface:'stone',indoors:true};
     // An outline can follow a roof with open ground below it.
     const outlined = walls(x,z);
-    if (outlined && !covered(x,z) || trees.blocked(x,z)) return;
+    if (outlined && !covered(x,z) || trees.blocked(x,z) || early(x,z)) return;
     const hit = ground.sample(x,z);
     const paving = props.floor(x,z,hit?.y ?? null,previous);
     const base = paving ?? hit?.y;
@@ -98,7 +101,7 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
   function step(x,z,previous) {
     tries++;
     const underfoot = floor(x,z,previous);
-    if (!underfoot || previous!=null && (underfoot.y-previous>.36 || previous-underfoot.y>drop)) return;
+    if (!underfoot || previous!=null && (underfoot.y-previous>climb || previous-underfoot.y>drop)) return;
     return underfoot;
   }
   // Could one have walked up here? Straight out from the spot, every step
@@ -123,7 +126,8 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
   }
   // A spot picked on the map has no height. Paving, decks and steps can lie
   // far above the surveyed terrain, with a hollow below them. Take the
-  // highest of them that carries a visitor, and else the terrain as before.
+  // highest of them that carries a visitor, and else the terrain as before,
+  // but not the hollow below new steps: land() looks beside them.
   function arrive(x,z) {
     const base = ground.sample(x,z)?.y;
     // Without terrain the highest surface counts already.
@@ -135,7 +139,8 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
       // The next one that a visitor at this height would not step up from.
       reach = top-.63;
     }
-    return step(x,z);
+    const underfoot = step(x,z);
+    return underfoot && props.buried?.(x,z,underfoot.y) ? undefined : underfoot;
   }
   function move(x,z,spawn,landing) {
     // Elevated entrances have paving above the surveyed terrain. Use
@@ -166,6 +171,7 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
   function enter(place) {
     loose = false;
     drop = .54;
+    climb = .36;
     if (!land(place)) {
       // The middle of a large fenced yard.
       loose = true;
@@ -219,9 +225,12 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     const n = Math.max(1,Math.ceil(dt*velocity.length()/.095));
     loose = false;
     drop = .54;
+    climb = .36;
     loose = barrier(position.x,position.z,floorY) || held && shutIn();
-    // Still no way out: a ledge, climbed in two steps and too high for one down.
-    if (held && loose && shutIn()) drop = 1.2;
+    // Still no way out: a ledge, climbed in two steps and too high for one down,
+    // or a gap no wider than a finger between two pieces of ground, which took
+    // the visitor in by a drop and lets nobody up by a step.
+    if (held && loose && shutIn()) { drop = 1.2; climb = .54; }
     // Down from a driftwood log. Its far end can be higher than a step.
     else if (shore?.perch(position.x,position.z,floorY)) drop = 1.1;
     held = false;

@@ -4,7 +4,7 @@ import { mapReceivers } from './receiver-light.js';
 import { paverEdges, paverWear } from './paver-edges.js';
 import { paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
-import { geometry, json, unpack, unpackMesh, promoteMesh, finishMap, inView, staticUpload } from './assets.js';
+import { geometry, json, unpack, unpackMesh, promoteMesh, urgentMesh, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
 import { mended, filmed, flying } from './film-mode.js';
 import { packPositions, decodePosition } from './position-pack.js';
@@ -26,6 +26,7 @@ import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 import { campusFlag, removeStaticFlag } from './campus-flag.js';
 import opened from './open-ground.json' with {type:'json'};
+import pits from './step-pits.json' with {type:'json'};
 
 // Each mesh contains its world-space coordinates, sRGB swatch and finish family.
 // Two of the facade scans also cover the smaller concrete slabs and cedar slats.
@@ -248,6 +249,9 @@ const lead = 10; // The walker requests another batch every 8 metres.
 // of these bevels alone expands to 49 MiB, mostly behind the camera.
 const initial = mobile ? [22,17,3] : [32,26,18];
 const walkRadius=17, fittingBytes=24*1024*1024;
+// The new steps, rails, walls and paving (`solid` in createProps) carry a
+// visitor alone, so they are fetched well before he is there.
+const ring=tile=>tile.solid ? 40 : initial[tile.tier];
 
 function rangeFor(tile,high) {
   const {tier,density} = tile;
@@ -472,7 +476,7 @@ function* siteSteps(data,tile,options) {
 const siteGeometry=(data,tile,options)=>whole(siteSteps(data,tile,options));
 
 function* siteParts(data,tile,material,pane,views) {
-  tile.displayOnly=mobile && tile.tier!==2 && tile.d>walkRadius;
+  tile.displayOnly=mobile && tile.tier!==2 && !tile.solid && tile.d>walkRadius;
   const options = {
     restore:async()=>siteGeometry(await unpackMesh(tile.url,2),tile).g,
     changed:()=>{ if (!mobile) tile.cells=null; }
@@ -604,12 +608,12 @@ function collisions(active) {
   // y is the ground below. Treads and decks can stand far above it, so a
   // visitor already on them also reaches surfaces from their own height.
   // Planting never carries anyone up, and low leaves do not catch the feet.
-  function query(x,z,y,block,previous) {
+  function query(x,z,y,block,previous,solid) {
     let floor = y;
     const reach = previous==null ? y : Math.max(previous,y ?? -Infinity);
     const key = Math.floor(x) + 8192*Math.floor(z);
     for (const tile of active) {
-      if (tile.tier===2 || distance(tile,x,z)>.22) continue;
+      if (tile.tier===2 || solid && !tile.solid || distance(tile,x,z)>.22) continue;
       const {cells,p,ink,idx} = localSurfaces(tile);
       const entries = cells.get(key);
       if (!entries) continue;
@@ -647,7 +651,9 @@ function collisions(active) {
   }
   return {
     floor:(x,z,y,previous) => query(x,z,y,false,previous),
-    blocked:(x,z,y) => query(x,z,y,true)
+    blocked:(x,z,y) => query(x,z,y,true),
+    // Is this height below new steps or paving, in the ground dug out for them?
+    buried:(x,z,y) => query(x,z,y,false,Infinity,true)>y+.31
   };
 }
 
@@ -691,12 +697,18 @@ export async function createProps(scene,renderer,reflection,attach) {
   const selected = features.fittings ? rows : rows.filter(([tier])=>tier!==2);
   const parents = selected.map(([tier,i,j,left,top,right,bottom,count]) => {
     const key = tier+'_'+i+'_'+j;
+    // The steps, rails, walls and paving built with the ground of 2025
+    // (tools/ground25). The ground below them was dug out, up to eight metres
+    // deep, so these files alone carry a visitor there. They keep their
+    // walking faces for as long as they are here, however far away they
+    // arrived: 37 bytes a triangle, a few MiB on a phone.
+    const solid = tier!==2 && i>=900 && i<950;
     const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
     parent.parts = parts.map(([left,top,right,bottom],id) => {
       const name='props/'+(cells[key] ? 'cells/'+key+'_'+id : key);
       return {
-      tier,left,top,right,bottom,parent,name,span:tier===2 ? 0 : heights[heightIndex++],
+      tier,left,top,right,bottom,parent,name,solid,span:tier===2 ? 0 : heights[heightIndex++],
       // The packer splits at triangle quantiles. Estimate before the
       // first download, then replace with the actual attribute bytes.
       cost:Math.ceil(count/parts.length)*64,
@@ -707,6 +719,28 @@ export async function createProps(scene,renderer,reflection,attach) {
   });
   if (heightIndex!==heights.length) throw new Error('Prop tiles do not match the shadow height data');
   const resident = new Set(), nearby = new Set();
+  const carries = tile=>tile.tier!==2 && !tile.displayOnly && (tile.solid || tile.d<=32);
+  // Where such a file is still on its way there is only the dug out ground,
+  // and whoever walked on would end up under the steps. walk.js waits in
+  // front of it, and the file goes to the front of the line. step-pits.json
+  // has the squares of a metre where the ground lies more than a step too
+  // low, in rows of z, first x, x behind the last.
+  const pitted = parents.flatMap(parent=>parent.parts).filter(tile=>pits[tile.name.slice(6)]);
+  const inPit = (rows,x,z,beside)=>{
+    for (let i=0;i<rows.length;i+=3) {
+      if (z>rows[i]-beside && z<rows[i]+1+beside && x>rows[i+1]-beside && x<rows[i+2]+beside) return true;
+    }
+    return false;
+  };
+  function awaited(x,z) {
+    let missing=false;
+    for (const tile of pitted) {
+      if (nearby.has(tile) || distance(tile,x,z)>1.5 || !inPit(pits[tile.name.slice(6)],x,z,.35)) continue;
+      hurry(tile);
+      missing=true;
+    }
+    return missing;
+  }
   function reflect(camera,high,gold,defer,warm=false) {
     updateJets(camera,warm);
     updateFlag(camera,warm);
@@ -773,7 +807,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       resident.add(tile);
       if (tile.court) settle();
       if (mobile) tile.lastSeen=performance.now();
-      if (tile.tier!==2 && !tile.displayOnly && tile.d<=32) nearby.add(tile);
+      if (carries(tile)) nearby.add(tile);
       tile.retryAt=0;
       note('tile',since);
       return true;
@@ -807,10 +841,30 @@ export async function createProps(scene,renderer,reflection,attach) {
       scene.add(tile.mesh);
       resident.add(tile);
       if (mobile) tile.lastSeen=performance.now();
-      if (tile.tier!==2 && !tile.displayOnly && tile.d<=32) nearby.add(tile);
+      if (carries(tile)) nearby.add(tile);
       tile.retryAt=0;
       return true;
     } finally {work.end();}
+  }
+
+  // The files of the new steps are small, and nothing else carries or stops
+  // anybody there: they wait behind no building. One that fails is asked for
+  // again after a while, and does not end the walk: a visitor waits in front
+  // of it, see awaited(). He may have come far since the last request for the
+  // area, which decides what is wanted.
+  function hurry(tile) {
+    if (tile.retryAt>performance.now()) return null;
+    tile.parent.wanted=true;
+    tile.hurried ??= load(tile,0).then(added=>{
+      if (added) dirty=true;
+      if (fast && added && tile.mesh && casting(tile)) cast=true;
+      return added;
+    },error=>{
+      console.warn('Could not load the steps. Retrying later.',tile.url,error);
+      tile.retryAt=performance.now()+15000;
+    }).finally(()=>{ tile.hurried=null; });
+    urgentMesh(tile.url);
+    return tile.hurried;
   }
 
   async function update({x,z},high) {
@@ -840,10 +894,11 @@ export async function createProps(scene,renderer,reflection,attach) {
           changed=true;
         }
         if (!tile.mesh) {
-          if (tile.d<=initial[tile.tier] && !aloft) first.push(tile);
+          if (tile.d<=ring(tile) && !aloft) first.push(tile);
           continue;
         }
-        if (tile.d>32 || tile.displayOnly || evict) {
+        if (tile.d>32) tile.cells=null;
+        if (!tile.solid && (tile.d>32 || tile.displayOnly) || evict) {
           nearby.delete(tile);
           tile.cells=null;
           if (tile.collision) {
@@ -859,11 +914,22 @@ export async function createProps(scene,renderer,reflection,attach) {
     }
     // With a film or ?fast=1 the large tile goes before the fittings that stand
     // on it: 200 to 300 kB that no longer wait behind nearer packets of plants.
-    first.sort(mended() ? (a,b) => a.tier-b.tier || a.d-b.d : (a,b) => a.d-b.d || a.tier-b.tier);
+    // The new steps and their rails go before both, see hurry().
+    const nearer=mended() ? (a,b) => a.tier-b.tier || a.d-b.d : (a,b) => a.d-b.d || a.tier-b.tier;
+    first.sort((a,b) => b.solid-a.solid || nearer(a,b));
     if (kept) fetchKept();
     async function worker() {
       while (current===generation && first.length) {
-        if (await load(first.shift(),0)) changed=true;
+        const tile=first.shift();
+        // It may have come meanwhile, for the view. Loaded twice, the first
+        // mesh would stay in the scene for good.
+        if (!tile.mesh && await (tile.solid ? hurry(tile) : load(tile,0))) changed=true;
+        // It came from afar, without faces to walk on, and he is near by now.
+        if (tile.mesh && tile.displayOnly && tile.d<=walkRadius && !film && current===generation) {
+          unload(tile);
+          await load(tile,0);
+          changed=true;
+        }
       }
     }
     try {
@@ -922,7 +988,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       }
       if ((!mobile && tile.mesh) || tile.retryAt>now) continue;
       const d=distance(tile,x,z);
-      const {left,top,right,bottom,tier,parent}=tile;
+      const {left,top,right,bottom,tier,parent}=tile, close=ring(tile);
       const front=d<=parent.metres && inView(camera,left,top,right,bottom);
       let shadow=false;
       if (!front && sun && casts(parent,high)) {
@@ -937,14 +1003,14 @@ export async function createProps(scene,renderer,reflection,attach) {
       // projecting a shadow into the frame. Discard old views on iOS even
       // if the player spins in place and never crosses the next 8 m ring.
       const fine=mobile && tier===2;
-      const wanted=front || shadow || d<=initial[tier]+(fine?0:4) ||
+      const wanted=front || shadow || d<=close+(fine?0:4) ||
         (d<=parent.metres+lead && inView(camera,left,top,right,bottom,fine?1:4));
       if (mobile && tier>0 && wanted) {
         tile.priority=front || shadow ? 1 : 2;
         tile.score=d+(front?0:shadow?15:35)+(tier===2?6:0);
         // Never compete with collision tiles or remove a close detail
         // because another direction was visible in the previous frame.
-        if (d>initial[tier] && tile.d>initial[tier]) {
+        if (d>close && tile.d>close) {
           if (tile.mesh || !turning) fittings.push(tile);
           continue;
         }
@@ -960,7 +1026,7 @@ export async function createProps(scene,renderer,reflection,attach) {
         else if (tier>0) remaining-=tile.cost;
         continue;
       }
-      if (!wanted || (turning && tier>0 && d>initial[tier]+8)) continue;
+      if (!wanted || (turning && tier>0 && d>close+8)) continue;
       tile.priority=front || shadow ? 1 : 2;
       // Bring in silhouettes across the view alongside the closest fittings.
       tile.score=tier===0 ? .18*d : tier===1 ? .58*d+4 : d+8;
@@ -1058,5 +1124,5 @@ export async function createProps(scene,renderer,reflection,attach) {
     return found.sort((a,b)=>a.order-b.order).map(row=>row.url);
   }
 
-  return {update, stream, reflect, keep, along, shaded:()=>shaded, ...collisions(nearby)};
+  return {update, stream, reflect, keep, along, awaited, shaded:()=>shaded, ...collisions(nearby)};
 }
