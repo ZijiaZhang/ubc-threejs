@@ -9,6 +9,7 @@
  "W25-820": {"up": 0.6, "r": 0, "top": "const"},
  "new-A15-1": {"up": 0.6, "r": 0, "top": "const"},
  "W25-1918": {"r": 0, "p": "shrubs", "q": "shrubs", "more": [{"line": [[9.65, -45.45], [16.6, -49.2]], "r": "tube"}]},
+ "new-A22-1": {"kind": "seat", "h": 0.3, "r": 0},
  "W25-1586": {"m": "buff", "cap": 1, "up": 0.5, "r": 0, "top": "step", "estimated by eye": "m, picture of July 2019"},
  "W25-1870": {"m": "old", "up": 0.35, "r": "tube", "q": "ivy"},
  "W25-231": {"m": "old", "r": "tube", "q": "shrubs", "th": 0.3},

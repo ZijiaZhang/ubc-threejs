@@ -21,7 +21,7 @@ LOOK = {
  'UBC-6007': 'lr:p', 'UBC-3805': 'lr:p;l;slabs', 'UBC-7479': 'lr:p;l;pale', 'UBC-3804': 'lr:p;;pale', 'new-A07-1': 'l:p r:w',
  'UBC-5779': 'l:p r:w;l;concrete green', 'UBC-5822': 'lr:p;r;concrete green', 'UBC-5787': 'lr:p', 'UBC-5307': 'lr:p;;pale',
  'UBC-3801': 'lr:p;l r', 'UBC-5785': 'lr:p;;slabs', 'new-A18-1': 'lr:p;r;pale', 'UBC-835': 'l:k r:c.2h.35;.42 .58',
- 'UBC-6871': 'lr:c.12h.2+;l r', 'new-A27-1': 'l:p r:w', 'UBC-5945': 'l:k r:b;l r;old', 'UBC-6844': 'l:p r:w;r;pale',
+ 'UBC-6871': 'lr:c.12h.2+;l r', 'new-A22-2': 'l:w r:p;l;concrete dark', 'new-A27-1': 'l:p r:w', 'UBC-5945': 'l:k r:b;l r;old', 'UBC-6844': 'l:p r:w;r;pale',
  'UBC-4074': 'lr:p;.2 .75;pale dark', 'UBC-955': 'lr:p;l;stripe dark', 'UBC-6395': 'lr:b;.35 .8', 'UBC-3799': 'l:p r:c.25h.35;.97;aggregate',
  'new-A45-1': 'lr:p;l;slabs', 'new-A45-2': 'lr:c.35h.5+;.22 .5 .82;pale', 'new-A45-3': 'l:n r:c.3h.3;.12 .41 .7;pale', 'new-A45-4': 'lr:p;;slabs',
  'new-A45-5': 'lr:p;;slabs', 'UBC-3904': 'l:b r:c.15h.9+;l .5 r', 'new-A47-1': 'l:c.5h.8+ r:p;;pale', 'new-A47-2': 'l:p r:n;;pale',
