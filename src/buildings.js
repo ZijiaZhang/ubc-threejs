@@ -164,11 +164,13 @@ async function facade(renderer, reflection) {
       bool channelPane = kind==8 || kind==10;
       if(channelPane) kind-=8;
       vec3 N = normalize(vFace);
+      bool walked = (kind==0 || kind==4) && N.y>.9 && isPoured(vFinish.rgb);
       vec3 T = abs(N.y) > .88 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
       vec3 B = normalize(cross(N,T));
       vec2 st = vec2(dot(T,vCampus),dot(B,vCampus));
       float distanceM = length(vViewPosition);
-      float vision = 0., code = vRoom;
+      float vision = 0.;
+      float code = vRoom;
       // Three windows of four keep their lamp for the night, see markWindows.
       bool taken = code>15.;
       float roomId = floor((code-9.)/32.), height = clamp((code-17.-32.*roomId)/16.,0.,1.);
@@ -288,9 +290,10 @@ async function facade(renderer, reflection) {
           totalEmissiveRadiance += nightGlass(vCampus,N,normalize(cameraPosition-vCampus),
                                              distanceM,opacity<1.)*(1.-vestibule);
         }
-      } else if(kind==11 && N.y>.88) {
+      } else if((kind==11 && N.y>.88) || walked) {
         weatherPaver(vCampus,vPaverEdge,albedoScans[0],detailScans[0],averages[0],
                      diffuseColor.rgb,normal,roughnessFactor);
+        if (walked) pouredPaving(vFinish.rgb,kind==0,normal,diffuseColor.rgb);
       } else if(kind == 2) {
         metalnessFactor = .54;
         roughnessFactor = .315;

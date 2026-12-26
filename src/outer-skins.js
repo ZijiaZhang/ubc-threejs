@@ -284,7 +284,8 @@ export function dressShader(shader) {
   // Panes without a lamp stay dark here; on campus they glow a little.
   const branch='} else if(kind == 2) {', glow='if (nightMode>0. && !occupied) {', pane='if(kind == 1) {';
   const glass=/\/\*glass\*\/[^]*?\/\*end of glass\*\//;
-  if (![branch,glow,pane,'float joint = max(coverage.x,coverage.y)*mask;'].every(s=>shader.fragmentShader.includes(s)) || !glass.test(shader.fragmentShader)) throw Error('The facade shader has changed');
+  if (![branch,glow,pane,'float joint = max(coverage.x,coverage.y)*mask;','float vision = 0.;','bool walked = ',
+    'float own = float(taken)*(1.-nightMode);'].every(s=>shader.fragmentShader.includes(s)) || !glass.test(shader.fragmentShader)) throw Error('The facade shader has changed');
   shader.fragmentShader=shader.fragmentShader
     .replace('void main() {',`varying float vLook; varying vec4 vShop;\n${skinShader}\n${paneShader}\n${leafShader}\n${shopShader}\nvoid main() {`)
     .replace('float vision = 0.;',`float vision = 0.;
@@ -302,6 +303,8 @@ export function dressShader(shader) {
           vec3(-dot(eye,T),-dot(eye,B),max(dot(eye,N),.12)),distanceM,1.-evening,max(nightMode,.8*evening));
       }`)
     .replace('bool occupied = vFinish.a > 15.;','bool occupied = vFinish.a > 15.5;')
+    // Walks out there are drawn by the ground.
+    .replace('bool walked = ','bool walked = false && ')
     // Its panes that are not dressed have no blinds.
     .replace('float own = float(taken)*(1.-nightMode);','float own = 0.;')
     .replace('diffuseColor.rgb = vFinish.rgb;','diffuseColor.rgb = shop ? vec3(.008) : vFinish.rgb;')

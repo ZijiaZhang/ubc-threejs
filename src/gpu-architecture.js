@@ -187,7 +187,12 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   }
   const metal=is(kind,2), cedar=is(kind,5)
   const water=site ? is(kind,6) : float(0), jet=site ? is(kind,7) : float(0)
-  const paver=site ? is(kind,9).add(is(kind,11)) : is(kind,11).mul(step(.88,n.y))
+  // Modelled roads, walks and treads have no finish of their own: grey faces that look
+  // up, of plain or masonry finish. The wall scan drew the marks of its formwork on
+  // them. White paint, timber and turf keep the plain finish.
+  const palest=max(base.r,max(base.g,base.b)), spread=palest.sub(min(base.r,min(base.g,base.b)))
+  const walked=outer ? float(0) : is(tag,0).add(is(tag,4)).mul(step(.9,n.y),step(palest,.5),step(spread,palest.mul(.42)))
+  const paver=site ? is(kind,9).add(is(kind,11),walked) : is(kind,11).mul(step(.88,n.y)).add(walked)
   const T=n.y.abs().greaterThan(.87).select(vec3(1,0,0),vec3(n.z,0,n.x.negate())).normalize()
   const B=n.cross(T).normalize()
   const P=positionWorld
@@ -353,6 +358,14 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   }
 
   const slab=gpuPaver({paver,base,n,edges,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
+  if (!outer) {
+    // They are poured in one piece and washed by the rain: less dirt than on a slab.
+    // Asphalt is grey all through, its grain comes from the relief of the slab.
+    const tone=vec3(.2126,.7152,.0722), asphalt=walked.mul(is(tag,0),step(spread,.02),step(palest,.25))
+    const worn=slab.color.dot(tone).div(base.dot(tone).max(.001)).sub(1)
+    const tar=worn.mul(.42).add(slab.bump.x.add(slab.bump.z).clamp(-.25,.25).mul(.9),1).mul(smoothstep(.11,.21,palest).mul(-.22).add(1))
+    slab.color=mix(mix(slab.color,base,walked.mul(.38)),base.mul(tar),asphalt)
+  }
   color=mix(color,slab.color,paver)
   bump=mix(bump,slab.bump,paver)
   rough=mix(rough,slab.rough,paver)
@@ -374,6 +387,10 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     // A wall the sun only grazes would shade itself in upright stripes, one
     // for every few texels of the shadow map. Ask for its shadow further out.
     m.receivedShadowPositionNode=positionWorld.add(n.mul(smoothstep(.04,.34,n.dot(sunward)).oneMinus().mul(.11)))
+  } else {
+    // Paving casts a shadow too, and where it slopes the coarse shadow map of a phone
+    // drew it in stripes: ripples on roads and walks. A hand's breadth clears them.
+    m.receivedShadowPositionNode=positionWorld.add(n.mul(paver.mul(.065)))
   }
   m.emissiveNode=emission
   m.roughnessNode=mix(mix(mix(rough,.32,metal),.34,coat),gloss,glass).clamp(.065,1)
