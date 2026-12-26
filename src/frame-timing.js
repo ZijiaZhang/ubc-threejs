@@ -52,7 +52,7 @@ export function frameTiming(gl,gpu,graphics={}) {
   const stalls=[]
   let peak=0
   // The slowest pictures of the stay, and what was made in the walk.
-  let worst=[], made=0, beside=0, shaders=0, again=0
+  let worst=[], made=0, beside=0, shaders=0, again=0, twice=0
   let programs=-1, chars=0, buffers=0, textures=0
   let lastUpdate=0, lastSubmit=0, lastShadow=false, inUpdate=0, card=null, walked=false
   // How long after a picture the page could not start anything else.
@@ -84,7 +84,7 @@ export function frameTiming(gl,gpu,graphics={}) {
   // A new stay: after a loading screen, or when the overlay is switched on.
   function fresh() {
     worst=[]
-    made=beside=shaders=again=0
+    made=beside=shaders=again=twice=0
     clearNotes()
     walked=false
   }
@@ -110,6 +110,7 @@ export function frameTiming(gl,gpu,graphics={}) {
         beside+=notes.beside
         shaders+=grown[0]
         again+=notes.again
+        twice+=notes.twice
       }
       if (interval>1000/30) {
         // The picture that began this interval, and all that came before the next one.
@@ -247,6 +248,13 @@ export function frameTiming(gl,gpu,graphics={}) {
       if (recent.length) list.push('Slowest of the last 5 s',...recent.map(tell))
       if (made || beside || shaders || again) list.push('In the walk · '+made+' pipelines in a frame · '+beside+' beside · '+shaders+' shaders'+
         (again ? ' · '+again+' loads again' : ''))
+      const {ready}=notes, s=ms=>(ms/1000).toFixed(ms<9950 ? 1 : 0)+' s'
+      // With ?fast=1, see gpu-prepare.js: the kinds of content that were drawn once
+      // behind the loading screen, and what the walk made all the same.
+      if (ready) list.push('Shaders · ready '+ready.kinds+' of '+ready.total+' in '+s(ready.ms)+' behind the loading screen · in the walk '+
+        (made+beside)+' made, '+twice+' made again')
+      if (ready?.pipelines) list.push('Pipelines · '+ready.pipelines+' made there, '+(ready.waited/ready.pipelines/1000).toFixed(2)+' s each · slowest '+
+        s(ready.slowest.ms)+' '+ready.slowest.name.slice(0,40)+' · writing them '+s(ready.text))
       return list
     }}
 }

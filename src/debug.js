@@ -12,6 +12,7 @@ import { gpuTime } from './gpu-time.js'
 import { lodLabel } from './lod.js'
 import { currentPreset } from './graphics-presets.js'
 import { fast } from './fast.js'
+import { notes } from './frame-notes.js'
 
 const mib=bytes=>(bytes/1048576).toFixed(1)
 const sum=values=>values.reduce((a,b)=>a+b,0)
@@ -131,6 +132,7 @@ export function monitor(renderer,readMemory,state,camera,display) {
     timing.fresh()
     history.reset()
     stats.hidden=!state.debug
+    notes.watched=state.debug
     button.textContent=state.debug?'On':'Off'
     button.classList.toggle('chosen',state.debug)
     button.setAttribute('aria-pressed',String(state.debug))

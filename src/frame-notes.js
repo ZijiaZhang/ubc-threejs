@@ -7,8 +7,10 @@
 // files that arrived. made, beside: pipelines asked for in the middle of a
 // picture and beside the walk; call: milliseconds inside those calls and in
 // the making of shader modules; last: what the last pipeline was for.
-// again: loads that failed and wait for another try.
-export const notes={tile:0,ground:0,house:0,light:0,lawn:0,bytes:0,made:0,beside:0,call:0,again:0,last:''}
+// again: loads that failed and wait for another try. twice: pipelines that had
+// been made before, counted while the overlay is open (watched).
+// ready: with ?fast=1 what was prepared behind the loading screen, see gpu-prepare.js.
+export const notes={tile:0,ground:0,house:0,light:0,lawn:0,bytes:0,made:0,beside:0,call:0,again:0,twice:0,last:'',watched:false,ready:null}
 export const kinds=['tile','ground','house','light','lawn']
 // False behind a loading screen: slow pictures there are not the walk's.
 export const stay={walking:false}
@@ -19,6 +21,6 @@ export function note(kind,since) {
 // Everything of `kinds` together.
 export const noted=()=>notes.tile+notes.ground+notes.house+notes.light+notes.lawn
 export function clearNotes() {
-  notes.tile=notes.ground=notes.house=notes.light=notes.lawn=notes.bytes=notes.made=notes.beside=notes.call=notes.again=0
+  notes.tile=notes.ground=notes.house=notes.light=notes.lawn=notes.bytes=notes.made=notes.beside=notes.call=notes.again=notes.twice=0
   notes.last=''
 }
