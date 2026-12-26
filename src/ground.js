@@ -122,6 +122,11 @@ export const SLABS = [
   [-16.55,18.25,121.85,198.05],
 ]
 
+// How much lighter the asphalt of the campus is than its scan.
+export const ASPHALT = 1.65
+// One place for a filled trench every so many metres along the Garden axes.
+export const TRENCH = [21, 13]
+
 export async function createGround(scene, renderer) {
   // Lawns round the homes are mown: 1 on the campus, see outer-ground.js.
   let mown = () => 1
@@ -214,7 +219,8 @@ export async function groundMaterial(renderer, oakUniforms) {
     textures[name]={value:packed}
   }
   jobs.push(group('roadMasks',()=>Promise.all([
-    scan('roadCondition', 'Condition.png', false, true),scan('roadRepairs', 'Repairs.png', false, true)
+    scan('roadCondition', 'Condition.png', false, true),scan('roadRepairs', 'Repairs.png', false, true),
+    scan('crowns', 'Crowns.webp', false, true)
   ])))
   jobs.push(group('surfaceDetail',async()=>{
     const [map]=await Promise.all([paverWear(renderer),...paired.map(id=>scan(id+'Detail',id+'-detail.jpg'))])
@@ -225,7 +231,7 @@ export async function groundMaterial(renderer, oakUniforms) {
 
   // The road masks and detail scans each share a sampler, leaving one
   // texture unit for surface illumination on devices with 16 samplers.
-  function combine(layers,withWear=true) {
+  function combine(layers,spare=wear,sharp=spare===wear) {
     const {width, height} = layers[0].image
     const layer = 4 * width * height
     const pixels = new Uint8Array(layer * layers.length)
@@ -237,16 +243,12 @@ export async function groundMaterial(renderer, oakUniforms) {
     ctx.setTransform(1, 0, 0, -1, 0, height)
     // Keep all original detail RGB values and reuse the three spare alpha
     // lanes. The mask follows the same mip chain without another sampler.
-    let damage
-    if (withWear) {
-      ctx.drawImage(wear.image, 0, 0, width, height)
-      damage = ctx.getImageData(0, 0, width, height).data
-    }
+    ctx.drawImage(spare.image, 0, 0, width, height)
+    const damage = ctx.getImageData(0, 0, width, height).data
     layers.forEach(({image}, i) => {
       if (image.width !== width || image.height !== height) throw Error('Ground detail layer dimensions do not match')
       ctx.drawImage(image, 0, 0)
       pixels.set(ctx.getImageData(0, 0, width, height).data, i * layer)
-      if (!damage) return
       for (let c = 0, a = i * layer + 3; c < layer; c += 4, a += 4)
         pixels[a] = damage[c + i]
     })
@@ -254,7 +256,7 @@ export async function groundMaterial(renderer, oakUniforms) {
     canvas.width = canvas.height = 0
     const detail = new THREE.DataArrayTexture(pixels,width,height,layers.length)
     detail.wrapS = detail.wrapT = THREE.RepeatWrapping
-    detail.anisotropy = withWear ? Math.min(16, renderer.capabilities.getMaxAnisotropy()) : 1
+    detail.anisotropy = sharp ? Math.min(16, renderer.capabilities.getMaxAnisotropy()) : 1
     detail.minFilter = THREE.LinearMipmapLinearFilter
     detail.magFilter = THREE.LinearFilter
     detail.generateMipmaps = true
@@ -267,7 +269,10 @@ export async function groundMaterial(renderer, oakUniforms) {
     detail.needsUpdate = true
     return detail
   }
-  textures.roadMasks ??= {value:combine([textures.roadCondition.value,textures.roadRepairs.value],false)}
+  // The crowns come from the list of the trees. The compressed maps of phones with
+  // WebGL are without them: one in the alpha lane means no tree.
+  textures.roadMasks ??= {value:combine([textures.roadCondition.value,textures.roadRepairs.value],textures.crowns.value)}
+  delete textures.crowns
   delete textures.roadCondition
   delete textures.roadRepairs
   const detail=textures.surfaceDetail?.value ?? combine(paired.map(id=>textures[id+'Detail'].value))
@@ -357,7 +362,7 @@ export async function groundMaterial(renderer, oakUniforms) {
       #endif
     `).replace('#include <fog_fragment>', !shoreOn ? '#include <fog_fragment>' : `
       // The sea has its own air: it goes on where the fog of the land ends.
-      vec3 openSea = mix(gl_FragColor.rgb, seaHaze, (1.-${SEA_CLEAR}*exp(-${SEA_AIR}*length(vViewPosition)))*smoothstep(${SEA_FOG},length(vViewPosition)));
+      vec3 openSea = mix(gl_FragColor.rgb, airHaze(), (1.-${SEA_CLEAR}*exp(-${SEA_AIR}*length(vViewPosition)))*smoothstep(${SEA_FOG},length(vViewPosition)));
       #include <fog_fragment>
       gl_FragColor.rgb = mix(gl_FragColor.rgb, openSea, seaCover);
     `)
@@ -438,9 +443,40 @@ float groundNoise(vec2 p) {
 
 ${shoreOn ? seaShader : ''}
 ${beach ? noiseShader+shoreShader(mobile) : ''}
-${garden ? leafShader+gardenShader : ''}
+${beach ? '' : leafShader}${garden ? gardenShader : ''}
+// The map of the roads. Its alpha is one minus the crowns of the trees above.
+vec4 surveyed(vec2 p, vec2 dx, vec2 dy) {
+  vec2 m = vec2(1.,-1.) / 4096., border = .5 / vec2(textureSize(roadMasks,0).xy);
+  return textureGrad(roadMasks, vec3(clamp(p*m+.25,border,1.-border),0.), dx*m, dy*m);
+}
 ${street ? pavingShader : ''}
-${beach || street ? '' : `// Match the fescue exclusions, then break up the boundary at the scale of
+${beach || street ? '' : `// Older and newer asphalt with sealed trenches, see gpu-ground.js.
+float aged(vec2 p, vec2 g, float medium, float grain, float pixel) {
+  const vec2 size = vec2(${TRENCH.map(x=>x.toFixed(1)).join(',')});
+  vec2 cell = floor(g/size), r = groundHash(cell+211.), s = groundHash(cell+53.);
+  vec2 box = abs((fract(g/size)-.5-(s-.5)*.4)*size) - vec2(.8+4.6*s.y, .55+1.5*fract(31.*r.y));
+  float d = max(box.x,box.y) + .07*(medium-.5) + .03*(grain-.5), aa = max(pixel,.006), on = step(r.x,.38);
+  float inside = on*(1.-smoothstep(-aa,aa,d)), tar = on*(1.-smoothstep(.016,.016+aa,abs(d)))*min(1.,.03/aa);
+  return ${ASPHALT.toFixed(3)}*(.82+.36*groundNoise(p/27.)+.16*(groundNoise(p/9.)-.5))
+    * (1.+inside*(.30*fract(47.*r.x)-.32)) * (1.-.5*tar);
+}
+// Leaves lie under the crowns, most of them along the edges where nobody walks,
+// and there the walks are green with moss. It takes a tree: open ground has none.
+void litter(int k, vec2 p, float coarse, float medium, float grain, float bank, float edge, float pixel, float crown,
+    inout vec3 albedo, inout float rough) {
+  if (crown <= .03) return;
+  float walk = k == 12 || k == 16 || k == 17 ? 1. : 0., t, u;
+  float moss = .6*walk*smoothstep(.62,.90,crown*.6+bank*.4+(coarse-.5)*.5);
+  albedo = mix(albedo, vec3(.058,.076,.026)*(.62+.72*grain), moss);
+  rough = mix(rough,.93,moss);
+  float chance = crown*(.30*(1.-smoothstep(.10,.70,edge))+mix(.015,.05,walk))*(1.-smoothstep(.025,.05,pixel));
+  if (chance <= .004) return;
+  chance *= smoothstep(.25,.65,medium*.6+coarse*.4);
+  float a = fallen(p,.118,chance,pixel,t), b = fallen(p*mat2(.8,.6,-.6,.8)+3.7,.087,chance*.8,pixel,u);
+  albedo = mix(albedo,leafColour(t)*(.8+.4*grain),a);
+  albedo = mix(albedo,leafColour(u)*(.8+.4*grain),b);
+}
+// Match the fescue exclusions, then break up the boundary at the scale of
 // individual tufts and wood fragments. Keep contact shading close to bark.
 void oakSoil(vec2 p, vec2 g, vec2 dx, vec2 dy, float grain, float medium,
              inout vec3 albedo, inout float rough, inout vec2 slope) {
@@ -541,7 +577,7 @@ float pavingEdges(vec2 unit, vec2 pitch, vec2 footprint, bool bond, float chip,
   float medium = groundNoise(rotateUV * g * 1.153);
   float age = coarse * .60 + medium * .40;
   float grain = mix(.5, groundNoise(g * 9.481), 1. - smoothstep(.035, .22, pixel));
-  float bank = verge;
+  float bank = verge, edge = 9., crown = 0.;
 ${beach || street ? '' : `  // The mark of the edges is one or nought for every corner of the survey, so
   // it runs across whole triangles. Its slope gives the metres to the edge
   // itself: dirt lies there in a narrow band. Lawns and walks have the measured
@@ -551,7 +587,7 @@ ${beach || street ? '' : `  // The mark of the edges is one or nought for every 
   float away = measured ? .2 * (1. - vMargin) : 1. - verge;
   vec2 turn = vec2(dFdx(away), dFdy(away));
   float rise = length(vec2(turn.x*dy.y - turn.y*dx.y, turn.y*dx.x - turn.x*dy.x)) / max(abs(dx.x*dy.y - dx.y*dy.x), 1e-9);
-  float edge = rise < .02 ? (away < .03 ? .3 : 9.) : measured ? away : away / max(rise, 1e-4);
+  edge = rise < .02 ? (away < .03 ? .3 : 9.) : measured ? away : away / max(rise, 1e-4);
   float soft = .5 * min(1., pixel), reach = .10 + .32*medium + .12*grain;
   bank = (1. - smoothstep(.04 - soft, reach + soft, edge)) * reach / (reach + soft);
   if (rise < .02 && k != 20) margin = 0.;
@@ -676,6 +712,7 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
     bool walk = k == 17 && ((g.y > 27. && g.y < 39.2 && g.x > -75.275 && g.x < -57.38)
       || (g.y > -65.60 && g.y < -62.17 && g.x > -82.56 && g.x < -55.42));
     // Everywhere else the walks are concrete, poured in bays, see SLABS.
+    crown = 1. - surveyed(p, dx, dy).a;
     bool poured = k != 16 && !bond && !walk && !(${onSlabs});
     vec2 pitch = bond ? vec2(.28, .14) : vec2(k == 16 ? 1.8 : walk ? 1.72 : poured ? 1.5 : .6);
     vec2 grid = (bond || walk ? g : g - vec2(12.25, -17.95)) / pitch;
@@ -793,11 +830,8 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
     vec2 ax = rotateUV * dx * .337, ay = rotateUV * dy * .337;
     vec3 altTone = textureGrad(asphaltColor, alt, ax, ay).rgb;
     vec3 altDetail = textureGrad(surfaceDetail, vec3(alt,1.), ax, ay).rgb;
-    vec2 m = vec2(1.,-1.) / 4096.;
     // The survey is clamped, while the repair detail repeats every 24 m.
-    vec2 border=.5/vec2(textureSize(roadMasks,0).xy);
-    vec2 survey=clamp(p*m+.25,border,1.-border);
-    vec3 wear = textureGrad(roadMasks,vec3(survey,0.),dx*m,dy*m).rgb;
+    vec4 wear = surveyed(p, dx, dy);
     vec2 scale = vec2(1.,-1.) / 24.;
     vec3 repair = textureGrad(roadMasks,vec3((garden*p)*scale+vec2(.2,.6),1.),
       (garden*dx)*scale, (garden*dy)*scale).rgb;
@@ -818,7 +852,11 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
       + .17*(wear.r-.4) + .091*(grain-.5) - .11*patchMask.r - .21*low - .12*pits - .064*exposed, .37, .9);
 ${garden && !street && !beach ? `    // The big roads in the woods are old and grey: mown grass without any litter on the map marks them.
     if (vState.y > 0.) albedo = paleRoad(albedo,vState,medium,coarse,finishRoughness);
-` : ''}    if (k >= 21) {
+` : ''}${street || beach ? '' : `    // The asphalt of the campus is grey with age, not black, see aged() of gpu-ground.js.
+    float old = aged(p, g, medium, grain, pixel);
+    crown = 1. - wear.a;
+    albedo *= ${garden ? 'mix(old,1.,smoothstep(.14,.40,vState.y)*(1.-smoothstep(.012,.05,vState.z)))' : 'old'};
+`}    if (k >= 21) {
       vec3 paint = k == 22 ? vec3(.61,.379,.068) : k == 23 ? vec3(.057,.162,.316) : vec3(.58,.568,.52);
       float scuff = smoothstep(.73, .94, grain + .27*(wear.b-.32) + .29*(chip-.5));
       float loss = clamp(.06 + .21*wear.b + .73*scuff + .71*patchMask.g, 0., 1.);
@@ -887,6 +925,7 @@ ${beach || street ? '' : `  } else if (k == 20 && margin > .99) {
     slope = (detail.xy * 2. - 1.) * .63;
     if (k == 20) albedo *= .48;
 ${garden && !street && !beach ? '    albedo = woodPath(albedo,vState,p,coarse,medium,grain,pixel,finishRoughness);\n' : ''}  }
+${beach || street ? '' : '  litter(k,p,coarse,medium,grain,bank,edge,pixel,crown,albedo,finishRoughness);'}
 ${street ? '  if (kind >= 30) paving(kind,vWay,p,verge,vState,dx,dy,coarse,medium,grain,pixel,closeUp,albedo,finishRoughness,slope);' : ''}
 ${garden ? '  if (k < 9) albedo = mix(albedo,vec3(.85,1.,.95)*dot(albedo,vec3(.25,.60,.15)),.6*moonlit*min(1.,9.*(vState.y+vState.z)));' : ''}
 }

@@ -253,7 +253,7 @@ for (const type of ['paving','grit','grass','asphalt']) {
   scan('ground',type+'.jpg')
   scan('ground',type+'-detail.jpg')
 }
-for (const file of ['mulch.jpg','mulch-detail.jpg','Repairs.png','Condition.png']) check('ground/'+file)
+for (const file of ['mulch.jpg','mulch-detail.jpg','Repairs.png','Condition.png','Crowns.webp']) check('ground/'+file)
 for (const type of ['normal','base']) for(let i=0;i<4;i++) scan('finishes',type+i+'.webp')
 for (const type of ['bark','relief']) scan('trees/red-oak',type+'.webp')
 for (const type of ['leaf','leaf-detail']) image('trees/red-oak/'+type+'.webp')
