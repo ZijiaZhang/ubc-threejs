@@ -59,6 +59,8 @@ export const wallShader=/* glsl */ `
     vec2 uv=vec2(atan(R.z,R.x)*.1591549431,asin(clamp(R.y,-1.,1.))*.3183098862)+.5;
     vec3 a=wallRadiance(uv,layer.x);
     if(weight.y>.001) a=mix(a,wallRadiance(uv,layer.y),weight.y/(weight.x+weight.y));
+    // The sun itself comes from the light, not from its picture.
+    a*=min(1.,1.5/max(.001,max(a.r,max(a.g,a.b))));
     return mix(fallback,a,min(1.,weight.x+weight.y));
   }
 `

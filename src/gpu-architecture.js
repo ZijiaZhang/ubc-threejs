@@ -7,8 +7,8 @@ import { gpuLeaf } from './gpu-outer-leaf.js'
 import { gpuShops } from './gpu-outer-shops.js'
 import { gpuPanes } from './gpu-outer-panes.js'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, faceDirection, float, fract, fwidth,
-  interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, screenCoordinate,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, dFdx, dFdy, faceDirection, float, fract, fwidth,
+  interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, property, screenCoordinate,
   sign, sin, smoothstep, step, texture, time,
   varying, vec2, vec3, vec4, specularF90,
 } from 'three/tsl'
@@ -33,6 +33,7 @@ const sunward=uniform(new Vector3(0,1,0)).onRenderUpdate(({scene},self)=>{
   const sun=scene?.children.find(o=>o.isSunLight)
   if (sun) self.value.copy(sun.position).normalize()
 })
+const noCourse=new Vector3()
 const facing=normal=>normal.dot(cameraPosition.sub(positionWorld).normalize()).abs().saturate()
 
 function standard(source) {
@@ -124,6 +125,50 @@ function siteWater(m,raw,water,jet,u,base,n) {
     rough:rough.add(pond.select(flow.mul(.073).sub(.016),0))}
 }
 
+// Behind a closed window of the campus. By day a room is dark, at sunset a lamp is
+// on in one of four, and in any light some have curtains and three of seven kinds
+// of room a blind. After the glass branch of buildings.js, keep them together.
+// own: the colour of the pane itself. taken: a window with a room of its own, not
+// a wall of glass. low: not as high as a glass door. Returns the colour, and how
+// bright the lamp makes it.
+const behindGlass=Fn(([pane,ray,face,distance,room,height,taken,low,own])=>{
+  const back=pane.sub(ray.mul(2.35)).toVar(), shade=pane.sub(ray.mul(.34)).add(vec2(room.mul(2.3),0)).toVar()
+  const wall=back.x.mul(1.46).add(back.y.mul(1.9).sin().mul(.41)).sin().mul(.5).add(.5).toVar()
+  const curtain=smoothstep(.15,.87,shade.x.mul(1.81).add(shade.x.mul(.65).sin().mul(.56)).sin()).mul(mix(.4,1,taken)).toVar()
+  const folds=shade.x.mul(31).add(shade.x.mul(26).sin().mul(.32),shade.y.mul(.15)).sin().mul(.18,smoothstep(16,46,distance).oneMinus(),taken).add(.82).toVar()
+  const phase=fract(room.mul(.391).add(.29)).toVar(), bay=fract(room.mul(.618).add(.24))
+  // A blind hangs close to the glass, down to where its cord was let go.
+  const slats=smoothstep(.62,.95,fract(pane.y.div(.05))).mul(-.34,smoothstep(6,18,distance).oneMinus()).add(1)
+  const down=height.sub(ray.y.mul(.04)).sub(fract(phase.mul(7.3)).oneMinus()), soft=distance.mul(.0008).add(.008)
+  const blind=smoothstep(soft.negate(),soft,down).mul(step(.63,bay),taken,low).toVar()
+  const ceiling=smoothstep(.74,.98,height.sub(ray.y.mul(.61))).mul(taken)
+  const inside=mix(own.mul(.54),vec3(.054,.047,.039),wall).toVar()
+  inside.assign(mix(inside,vec3(.099,.093,.083).mul(folds,fract(phase.mul(3.1)).mul(1.4).add(.8)),curtain.mul(.72)))
+  inside.assign(mix(inside,vec3(.36,.352,.335).mul(slats),blind))
+  const glow=mix(wall.mul(.062).add(.045,ceiling.mul(wall.mul(.117).add(.05))),folds.mul(.030),max(curtain.mul(.94),blind))
+  // Only a pale blind still shows from further off, of the rest the mean light.
+  const seen=smoothstep(.22,.76,face).mul(max(smoothstep(42,95,distance).oneMinus(),blind.mul(smoothstep(190,290,distance).oneMinus()))).toVar()
+  return vec4(mix(own,inside,seen.mul(blind.mul(.25).add(.68))),mix(height.mul(.075).add(.045),glow,seen))
+})
+
+// Walls that have stood outside: rain runs down them, some fields stay damp longer, and
+// their foot is splashed from the ground. The soil of the paving scan drawn out in
+// height, so two reads and no noise of its own. After weatherWall in buildings.js.
+const weatherWall=(map,st,dx,dy,mask,near,pale)=>Fn(()=>{
+  const out=vec3(1).toVar()
+  If(mask.greaterThan(.004),()=>{
+    const long=vec2(2.7,19), wide=vec2(11.3,9.1)
+    const run=texture(map,st.div(long)).grad(dx.div(long),dy.div(long)).g.toVar()
+    const field=texture(map,st.div(wide).add(.37)).grad(dx.div(wide),dy.div(wide)).g.toVar()
+    const wet=smoothstep(.47,.74,run.mul(.66).add(field.mul(.34)))
+    const foot=property('float','wallFoot').mul(run.mul(.9).add(.45))
+    // From far off only the fields are left, the runs would repeat. Paint is cleaner.
+    const dirt=wet.mul(near,.13).add(field.sub(.45).mul(.24),foot).mul(mask,mix(1,.7,pale))
+    out.assign(vec3(1).sub(dirt.mul(vec3(.96,1,1.08))))
+  })
+  return out
+})()
+
 function campus(source,u,site,edges,reflections,outer,solid) {
   const m=standard(source)
   const ink=attribute('finish','vec4'), raw=ink.a.mul(255), tag=raw.round()
@@ -161,7 +206,12 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   }
   const metal=is(kind,2), cedar=is(kind,5)
   const water=site ? is(kind,6) : float(0), jet=site ? is(kind,7) : float(0)
-  const paver=site ? is(kind,9).add(is(kind,11)) : is(kind,11).mul(step(.88,n.y))
+  // Modelled roads, walks and treads have no finish of their own: grey faces that look
+  // up, of plain or masonry finish. The wall scan drew the marks of its formwork on
+  // them. White paint, timber and turf keep the plain finish.
+  const palest=max(base.r,max(base.g,base.b)), spread=palest.sub(min(base.r,min(base.g,base.b)))
+  const walked=outer ? float(0) : is(tag,0).add(is(tag,4)).mul(step(.9,n.y),step(palest,.5),step(spread,palest.mul(.42)))
+  const paver=site ? is(kind,9).add(is(kind,11),walked) : is(kind,11).mul(step(.88,n.y)).add(walked)
   const T=n.y.abs().greaterThan(.87).select(vec3(1,0,0),vec3(n.z,0,n.x.negate())).normalize()
   const B=n.cross(T).normalize()
   const P=positionWorld
@@ -173,7 +223,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   const woodN=site ? u.woodN?.value : u.detailScans?.value[1]
   const woodMean=site ? u.woodMean?.value : u.averages?.value[2]
   const uv=st.div(site ? 2.18 : mix(4,.91,is(kind,7)))
-  const grain=st.div(site ? 1.64 : 1.8)
+  const grain=st.div(site ? 1.64 : 1.8), pane=vec2(T.dot(positionLocal),B.dot(positionLocal))
   let tint=mix(scan(stone,uv,stoneMean),scan(wood,grain,woodMean),cedar)
   let texel=mix(detail(stoneN,uv),detail(woodN,grain),cedar)
   let strength=site ? mix(.61,.23,is(kind,0)) : float(.41)
@@ -199,6 +249,14 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     texel=vec3(texel.xy.sub(.5).mul(turn).add(.5),texel.z)
     strength=mix(strength,.4,is(kind,13))
   }
+  // Houses whose brick courses are modelled, see courses in buildings.js: height of a
+  // course, foot of the first one in the house's own metres, 1. The bricks are the
+  // brown faces of finish 0 and 4, with 2 not the palest of them, which is plaster.
+  // Neither has the marks of a concrete wall or the blocks of the masonry scan.
+  const course=site || outer ? null : ofObject(new Vector3()).onObjectUpdate(({object})=>object.userData.course ?? noCourse)
+  const brown=course ? course.z.min(1).mul(is(tag,0).add(is(tag,4)),step(.06,base.r.sub(base.b)),step(n.y.abs(),.5)).toVar() : float(0)
+  const laid=course ? brown.mul(max(step(course.z,1.5),step(base.b,.11))).toVar() : float(0)
+  if (course) strength=strength.mul(brown.mul(is(tag,4).mul(.2).add(.65)).oneMinus())
   // The scan of all plain surfaces is concrete and has the marks of its formwork: hardly any of it on white paint.
   if (outer) strength=strength.mul(smoothstep(.44,.62,min(base.r,min(base.g,base.b))).mul(is(kind,0),.75).oneMinus())
   // 15 is the paint of a car: no metal, a clear coat that mirrors sky and street.
@@ -210,7 +268,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   let bump=T.mul(texel.r.sub(.5)).add(B.mul(texel.g.sub(.5))).mul(amount)
   let rough=mix(.81,.55,cedar).add(texel.b.sub(.81).mul(amount))
   let metallic=metal.mul(.55).add(glass.mul(.29))
-  let emission=vec3(0)
+  let emission=vec3(0), clear=base.mul(vec3(.50,.61,.65)), turn=vec2(0)
   // 242: a shop window. Its colour is a place in the room behind it, or what
   // is lit from inside and mirrors nothing. No varyings of its own: a pane has
   // the same bytes in all corners, and WebGPU stops at 16.
@@ -239,13 +297,30 @@ function campus(source,u,site,edges,reflections,outer,solid) {
       const edge=smoothstep(vec2(.0040),vec2(.0095).add(aa),d).oneMinus().mul(seam.oneMinus()).mul(sign(fract(cell).sub(.5)))
       bump=bump.add(T.mul(edge.x).add(B.mul(edge.y)).mul(brick,smoothstep(.0012,.005,wide).oneMinus(),.42))
     }
+    if (!outer) {
+      // Upright joints between the modelled courses, mortar in the level ones, which a flat
+      // pier has only from here, and that no two bricks are alike.
+      const height=positionLocal.y.sub(course.y).div(course.x.max(.01)).add(.043).toVar(), row=height.floor()
+      const place=vec2(st.x.div(pitch.x).add(row.mod(2).mul(.5)),row).toVar()
+      const upright=smoothstep(aa.x.negate().add(.0045),aa.x.add(.0045),fract(place.x).sub(.5).abs().negate().add(.5).mul(pitch.x)).oneMinus()
+      color=color.mul(vec3(.27,.36,.42).mul(hash(place.floor()).x.sub(.5)).mul(laid,smoothstep(.014,.039,wide).oneMinus()).add(1))
+      const level=smoothstep(aa.y.negate().add(.0035),aa.y.add(.0035),fract(height).sub(.5).abs().negate().add(.5).mul(course.x)).oneMinus()
+      joint=max(joint,max(upright,level.mul(min(1,float(.0035).div(aa.y)))).mul(laid,kept))
+    }
     color=mix(color,outer ? vec3(.235,.212,.182) : vec3(.29,.264,.224),joint.mul(.76))
+    if (!outer) {
+      // Dark window frames are bronzed metal, not black: a sheen of the sky, no grain of concrete.
+      const dark=is(kind,0).mul(smoothstep(.022,.045,max(base.r,max(base.g,base.b))).oneMinus(),step(n.y.abs(),.5))
+      color=mix(color,max(color,vec3(.034,.035,.036)),dark)
+      rough=mix(rough,.42,dark)
+      bump=bump.mul(dark.oneMinus())
+    }
     // Dusk occupancy is encoded per corner. Resolve the flag before the
     // sill-to-head value interpolates across the window.
     const dusk=varying(is(raw.round().mod(16),1).mul(step(16,raw)))
     const room=raw.sub(9).div(32).floor()
     const lamp=mix(vec3(1,.56,.27),vec3(.93,.88,.84),fract(room.mul(.618).add(.24)))
-    let glow=float(.112)
+    let glow=float(.112), atDusk=lamp.mul(evening,.12)
     if (outer) {
       // About a third of the panes have a lamp, the others stay dark. The room
       // is brighter towards its ceiling, rooms 1, 4 and 6 have
@@ -254,8 +329,26 @@ function campus(source,u,site,edges,reflections,outer,solid) {
       const phase=fract(room.mul(.391).add(.29)), curtained=step(.63,fract(room.mul(.618).add(.24))), blind=curtained.mul(smoothstep(.52,.56,height))
       const folds=st.x.mul(31).add(st.x.mul(26).sin().mul(.32)).sin().mul(.13).mul(smoothstep(12,40,distance).oneMinus()).sub(.13).mul(curtained).add(1)
       glow=mix(height.mul(.115).add(.045),float(.052),blind).mul(phase.mul(.95).add(.5)).mul(folds).mul(taken)
+    } else {
+      const taken=step(16,raw), height=raw.sub(17).sub(room.mul(32)).div(16).clamp().toVar()
+      const own=clear, eye=cameraPosition.sub(P).normalize(), face=n.dot(eye).abs()
+      const view=Fn(()=>{
+        const out=vec4(own,height.mul(.075).add(.045)).toVar()
+        // From sill to head the byte rises by 16. No blind in a glass door.
+        const low=smoothstep(1.9,2.1,fwidth(P.y).mul(16).div(max(fwidth(raw),.00001))).oneMinus().toVar()
+        If(glass.greaterThan(.5).and(n.y.abs().lessThan(.15),distance.lessThan(290)),()=>{
+          out.assign(behindGlass(pane,vec2(T.dot(eye),B.dot(eye)).div(max(face,.22)),face,distance,room,height,taken,low,own))
+        })
+        return out
+      })().toVar()
+      clear=view.rgb
+      // Not all lamps are on yet, and by the light of the evening they are orange.
+      const phase=fract(room.mul(.391).add(.29)), dimmer=evening.sub(phase.mul(.43)).mul(1.8).clamp().mul(phase.mul(.43).add(.72))
+      atDusk=mix(vec3(1,.812,.613),vec3(1,.527,.245),step(3,room)).mul(view.a,dimmer,1.8)
+      // No two windows hang alike, and every pane bulges a little.
+      turn=vec2(fract(room.mul(.618).add(.24)),fract(room.mul(.391).add(.29))).sub(.5).mul(.026).add(vec2(0,height.sub(.5).mul(.012))).mul(taken)
     }
-    emission=lamp.mul(glass).mul(mix(evening.mul(dusk).mul(.12),glow,night))
+    emission=glass.mul(mix(atDusk.mul(dusk),lamp.mul(glow),night))
     if (outer) emission=mix(emission,gpuShops({mask:shop,code:ink.rgb,eye:cameraPosition.sub(P).normalize(),T,B,N:n,distance,day:evening.oneMinus(),night:max(night,evening.mul(.8))}),shop)
     if (outer) {
       // Dressed panes draw their own room, see outer-panes.js.
@@ -302,13 +395,26 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   }
 
   const slab=gpuPaver({paver,base,n,edges,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
+  if (!outer) {
+    // They are poured in one piece and washed by the rain: less dirt than on a slab.
+    // Asphalt is grey all through, its grain comes from the relief of the slab.
+    const tone=vec3(.2126,.7152,.0722), asphalt=walked.mul(is(tag,0),step(spread,.02),step(palest,.25))
+    const worn=slab.color.dot(tone).div(base.dot(tone).max(.001)).sub(1)
+    const tar=worn.mul(.42).add(slab.bump.x.add(slab.bump.z).clamp(-.25,.25).mul(.9),1).mul(smoothstep(.11,.21,palest).mul(-.22).add(1))
+    slab.color=mix(mix(slab.color,base,walked.mul(.38)),base.mul(tar),asphalt)
+  }
   color=mix(color,slab.color,paver)
+  if (!site && !outer && u.paverWear?.value) {
+    const upright=surface.mul(smoothstep(.35,.6,n.y.abs()).oneMinus(),smoothstep(150,290,distance).oneMinus())
+    color=color.mul(weatherWall(u.paverWear.value,st,dFdx(st).toVar(),dFdy(st).toVar(),upright,
+      smoothstep(50,140,distance).oneMinus(),smoothstep(.35,.5,palest)))
+    m.userData.wallFoot=true
+  }
   bump=mix(bump,slab.bump,paver)
   rough=mix(rough,slab.rough,paver)
-  const pane=vec2(T.dot(positionLocal),B.dot(positionLocal))
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
   bump=bump.add(T.mul(warp.x).add(B.mul(warp.y)).mul(glass).mul(.004))
-  color=mix(color,base.mul(vec3(.50,.61,.65)),glass)
+  color=mix(color,clear,glass)
   if (outer) color=mix(color,vec3(.008),shop)
   if (panes) {
     color=mix(color,panes.color,panes.mask)
@@ -324,11 +430,15 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     // A wall the sun only grazes would shade itself in upright stripes, one
     // for every few texels of the shadow map. Ask for its shadow further out.
     m.receivedShadowPositionNode=positionWorld.add(n.mul(smoothstep(.04,.34,n.dot(sunward)).oneMinus().mul(.11)))
+  } else {
+    // Paving casts a shadow too, and where it slopes the coarse shadow map of a phone
+    // drew it in stripes: ripples on roads and walks. A hand's breadth clears them.
+    m.receivedShadowPositionNode=positionWorld.add(n.mul(paver.mul(.065)))
   }
   m.emissiveNode=emission
   m.roughnessNode=mix(mix(mix(rough,.32,metal),.34,coat),gloss,glass).clamp(.065,1)
   m.metalnessNode=metallic
-  if (!outer) reflections?.apply(m,normal,glass,site?water:null,!site)
+  if (!outer) reflections?.apply(m,normal,glass,site?water:null,!site,site ? null : {N:n,side:T,up:B,turn,distance,evening,night})
   // With ?fast=1 the shadow shader of such a material leaves its colour out,
   // see gpu-shadow-plain.js.
   m.userData.plainShadow=!source.transparent && !(source.alphaTest>0)

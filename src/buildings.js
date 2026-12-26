@@ -16,7 +16,7 @@ import { behindCrest, shadesNobody } from './shore-crest.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels, setAside } from './glazing.js';
 import { buildingWater } from './building-water.js';
-import { dressShader } from './outer-skins.js';
+import { dressShader, noiseShader } from './outer-skins.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
 import roomCodes from './rooms.json' with {type:'json'};
 import windowFinishes from './window-finishes.json' with {type:'json'};
@@ -101,6 +101,7 @@ async function facade(renderer, reflection) {
   const colors=renderer.backend && pairedScans(base[1],base[3]);
   const material = new T.MeshStandardMaterial({ side:T.DoubleSide, roughness:.79 });
   material.userData.atlasLight = true;
+  material.userData.wallFoot = true;
   material.onBeforeCompile = function(shader) {
     this.defaultAttributeValues={...this.defaultAttributeValues,paverEdge:[0,0,0,0],positionBits:[0]};
     Object.assign(shader.uniforms, {
@@ -111,9 +112,9 @@ async function facade(renderer, reflection) {
       ...reflection.uniforms,
       ...reflection.walls?.uniforms,
       evening:reflection.evening, nightMode:reflection.night ?? {value:0},
-      barber:{value:!!this.userData.barber},
+      barber:{value:!!this.userData.barber}, course:{value:this.userData.course ?? new T.Vector3()},
     });
-    const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish, vPaverEdge;\n';
+    const vary = 'varying vec3 vCampus, vFace, vLocal; varying vec4 vFinish, vPaverEdge; varying float vRoom;\n';
     shader.vertexShader = vary + 'attribute vec4 finish, paverEdge; uniform float nightMode;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
@@ -122,7 +123,9 @@ async function facade(renderer, reflection) {
       vLocal = transformed;
       vFace = normal;
       // Decode the night-only flag before the sill and head values interpolate.
+      // vRoom keeps it at any hour: a dark room has curtains and blinds too.
       float tag = floor(finish.a*255.+.5);
+      vRoom = tag>15. && mod(tag,16.)==2. ? tag-1. : tag;
       if (tag>15. && mod(tag,16.)==2.) tag = nightMode>0. ? tag-1. : 1.;
       if ((tag==8. || tag==10.) && nightMode>0.) tag = 1.;
       vFinish = vec4(pow(finish.rgb, vec3(2.2)),tag);`);
@@ -136,9 +139,22 @@ async function facade(renderer, reflection) {
       ${reflection.walls ? wallShader : ''}
       uniform float evening, nightMode;
       uniform bool barber;
+      uniform vec3 course;
       ${entranceLight}
       ${vestibuleLight}
       ${nightGlazing}
+      ${noiseShader}
+      // What stands opposite a pane of the campus that no stored view reaches, a row
+      // of trees 24 m from the wall and ground before them. See gpu-reflections.js.
+      vec3 opposite(vec3 P,vec3 N,vec3 side,vec3 R,vec3 sky,float evening,float pixel) {
+        float away=24./max(abs(dot(R,N)),.09), feet=min(cameraPosition.y-1.65,P.y-1.);
+        vec2 q=vec2(dot(side,P)+dot(R,side)*away+N.x*37.,P.y-feet+R.y*away);
+        float blur=pixel*away*.35;
+        vec2 clumps=mix(skinNoise(q*vec2(.45,.6)),vec2(.5),smoothstep(.8,3.,blur)), leaves=mix(skinNoise(q*1.7),vec2(.5),smoothstep(.2,.8,blur));
+        float top=2.5+11.*skinNoise(vec2(q.x*.11,N.z*2.+3.5)).x+(clumps.x-.5)*2.6+(leaves.x-.5)*1.2;
+        vec3 low=mix(mix(vec3(.022,.030,.014),vec3(.105,.125,.060),(.4+.9*clumps.y)*leaves.y),vec3(.19,.195,.17),1.-smoothstep(0.,blur+.5,q.y));
+        return mix(low*mix(vec3(1.),vec3(.52,.40,.31),smoothstep(0.,.5,evening)),sky,smoothstep(top-.2-blur,top+.2+blur,q.y));
+      }
       float cell(vec2 a) {
         vec3 p = fract(a.xyx * vec3(.1031,.1030,.0973));
         p += dot(p,p.yzx + 33.33);
@@ -150,11 +166,19 @@ async function facade(renderer, reflection) {
       bool channelPane = kind==8 || kind==10;
       if(channelPane) kind-=8;
       vec3 N = normalize(vFace);
+      bool walked = (kind==0 || kind==4) && N.y>.9 && isPoured(vFinish.rgb);
       vec3 T = abs(N.y) > .88 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
       vec3 B = normalize(cross(N,T));
       vec2 st = vec2(dot(T,vCampus),dot(B,vCampus));
       float distanceM = length(vViewPosition);
       float vision = 0.;
+      float code = vRoom, footShare = 0.;
+      // Three windows of four keep their lamp for the night, see markWindows.
+      bool taken = code>15.;
+      float roomId = floor((code-9.)/32.), height = clamp((code-17.-32.*roomId)/16.,0.,1.);
+      // From sill to head the byte rises by 16. No blind in a glass door.
+      float low = 1.-smoothstep(1.9,2.1,fwidth(vCampus.y)*16./max(fwidth(code),.00001));
+      vec2 turn = taken ? (vec2(fract(roomId*.618+.24),fract(roomId*.391+.29))-.5)*.026+vec2(0.,.012*(height-.5)) : vec2(0.);
       diffuseColor.rgb = vFinish.rgb;
       if(kind == 1) {
         // Glazing spans both small individual lights and continuous walls.
@@ -166,22 +190,34 @@ async function facade(renderer, reflection) {
         diffuseColor.rgb *= vec3(.55,.65,.68);
         normal = normalize(normal + mat3(viewMatrix)*(T*warp.x+B*warp.y)*.004);
         float vestibule = 0.;
-        if(opacity==1. && abs(N.y)<.15 && (distanceM<95. || (nightMode>0. && occupied))) {
+        if(opacity==1. && abs(N.y)<.15 && (distanceM<290. || occupied)) {
           // Project through the glass to a recessed shade and a deeper wall.
           // Broad, low-contrast folds avoid imposing synthetic window divisions.
+          // gpu-architecture.js has the same in behindGlass, keep them together.
           vec3 eye = normalize(cameraPosition-vCampus);
           float facing = abs(dot(N,eye));
           vec2 ray = vec2(dot(T,eye),dot(B,eye))/max(facing,.22);
           vec2 back = pane - ray*2.35;
-          vec2 shade = pane - ray*.34;
+          float own = float(taken)*(1.-nightMode);
+          vec2 shade = pane - ray*.34 + vec2(2.3*roomId*own,0.);
           float wall = .5+.5*sin(back.x*1.46+.41*sin(back.y*1.9));
-          float curtain = smoothstep(.15,.87,sin(shade.x*1.81+.56*sin(shade.x*.65)));
+          float curtain = smoothstep(.15,.87,sin(shade.x*1.81+.56*sin(shade.x*.65)))*(taken ? 1. : .4);
           float folds = .82+.18*sin(31.*shade.x+.32*sin(26.*shade.x)+.15*shade.y)
-                            *(1.-smoothstep(16.,46.,distanceM));
+                            *(1.-smoothstep(16.,46.,distanceM))*float(taken);
+          // Three of seven kinds of room have a blind close to the glass, down
+          // to where its cord was let go.
+          float phase = fract(roomId*.391+.29);
+          float slats = 1.-.34*smoothstep(.62,.95,fract(pane.y/.05))*(1.-smoothstep(6.,18.,distanceM));
+          float soft = .008+.0008*distanceM;
+          float blind = own*low*step(.63,fract(roomId*.618+.24))*
+                        smoothstep(-soft,soft,height-.04*ray.y-1.+fract(phase*7.3));
           vec3 room = mix(diffuseColor.rgb*.54,vec3(.054,.047,.039),wall);
-          room = mix(room,vec3(.099,.093,.083)*folds,curtain*.72);
+          room = mix(room,vec3(.099,.093,.083)*folds*(taken ? .8+1.4*fract(phase*3.1) : 1.),curtain*.72);
+          room = mix(room,vec3(.36,.352,.335)*slats,blind);
           float transmission = smoothstep(.22,.76,facing)*(1.-smoothstep(42.,95.,distanceM));
-          diffuseColor.rgb = mix(diffuseColor.rgb,room,.68*transmission);
+          // Only a pale blind still shows from further off.
+          float seen = max(transmission,smoothstep(.22,.76,facing)*blind*(1.-smoothstep(190.,290.,distanceM)));
+          diffuseColor.rgb = mix(diffuseColor.rgb,room,(.68+.25*blind)*seen);
           if (barber && distanceM<95.) {
             // The west door has a solid wooden back only centimetres
             // behind its panes. Project the lobby inside the frame.
@@ -217,10 +253,7 @@ async function facade(renderer, reflection) {
           if (occupied && evening>0.) {
             // Each pane carries one room choice plus its sill-to-head height.
             // Project the ceiling behind the glass, keeping blinds in front.
-            float roomId = floor((vFinish.a-9.)/32.);
-            float height = (vFinish.a-17.-32.*roomId)/16.;
             float ceiling = smoothstep(.74,.98,height-.61*ray.y);
-            float phase = fract(roomId*.391+.29);
             if (nightMode>0.) {
               // Keep the same room colours on the skyline. At street level
               // trace the eye ray to the ceiling and the back of the room.
@@ -250,8 +283,8 @@ async function facade(renderer, reflection) {
               float dimmer = clamp((evening-phase*.43)*1.8,0.,1.)*(.72+phase*.43);
               vec3 lamp = mix(vec3(1.,.812,.613),vec3(1.,.527,.245),step(3.,roomId));
               float interior = .045+.062*wall + ceiling*(.05+.117*wall);
-              float light = mix(interior,.024*folds,curtain*.94);
-              totalEmissiveRadiance += lamp*light*dimmer*transmission;
+              float light = mix(interior,.030*folds,max(curtain*.94,blind));
+              totalEmissiveRadiance += lamp*mix(.045+.075*height,light,seen)*dimmer*1.8;
             }
           }
         }
@@ -259,9 +292,10 @@ async function facade(renderer, reflection) {
           totalEmissiveRadiance += nightGlass(vCampus,N,normalize(cameraPosition-vCampus),
                                              distanceM,opacity<1.)*(1.-vestibule);
         }
-      } else if(kind==11 && N.y>.88) {
+      } else if((kind==11 && N.y>.88) || walked) {
         weatherPaver(vCampus,vPaverEdge,albedoScans[0],detailScans[0],averages[0],
                      diffuseColor.rgb,normal,roughnessFactor);
+        if (walked) pouredPaving(vFinish.rgb,kind==0,normal,diffuseColor.rgb);
       } else if(kind == 2) {
         metalnessFactor = .54;
         roughnessFactor = .315;
@@ -287,6 +321,10 @@ async function facade(renderer, reflection) {
         detail.rg = .5+(detail.rg-.5)*turn;
         if(block) tint *= vec3(.994,.983,.975);
         float amount = layer==0 ? .41 : kind==13 ? .4 : layer==1 ? .81 : .66;
+        // The brown faces of a house whose courses are modelled, see courses.
+        bool brown = course.z>.5 && (kind==0 || kind==4) && vFinish.r-vFinish.b>.06 && abs(N.y)<.5;
+        bool laid = brown && (course.z<1.5 || vFinish.b<.11);
+        if(brown) amount *= kind==4 ? .15 : .35;
         // Close raking light picks up pores below the scale of the main scan.
         if(distanceM<26. && kind!=3) {
           float fine = 1.-smoothstep(8.,26.,distanceM);
@@ -318,22 +356,54 @@ async function facade(renderer, reflection) {
           diffuseColor.rgb *= 1.-.16*length(bevel)*mask;
           diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.29,.264,.224),joint*.76);
         }
-        normal = normalize(normal + mat3(viewMatrix) * (T*(detail.r-.5)+B*(detail.g-.5))*amount*proximity);
+        if(laid) {
+          // Upright joints between the modelled courses, mortar in the level ones, which a flat
+          // pier has only from here, and that no two bricks are alike.
+          float aa = max(.5*fwidth(st.x),.0001), ab = max(.5*fwidth(vLocal.y),.0001), wide = max(aa,ab);
+          float course1 = (vLocal.y-course.y)/course.x+.043, row = floor(course1);
+          vec2 place = vec2(st.x/.228+.5*mod(row,2.),row);
+          float upright = 1.-smoothstep(.0045-aa,.0045+aa,(.5-abs(fract(place.x)-.5))*.228);
+          float level = min(1.,.0035/ab)*(1.-smoothstep(.0035-ab,.0035+ab,(.5-abs(fract(course1)-.5))*course.x));
+          float joint = max(upright,level)*(1.-smoothstep(.01,.04,wide));
+          diffuseColor.rgb *= 1.+vec3(.27,.36,.42)*(cell(floor(place))-.5)*(1.-smoothstep(.014,.039,wide));
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.29,.264,.224),joint*.76);
+        }
+        // Dark window frames are bronzed metal, not black, and have no grain of concrete.
+        float dark = kind==0 && abs(N.y)<.5 ? 1.-smoothstep(.022,.045,max(vFinish.r,max(vFinish.g,vFinish.b))) : 0.;
+        diffuseColor.rgb = mix(diffuseColor.rgb,max(diffuseColor.rgb,vec3(.034,.035,.036)),dark);
+        normal = normalize(normal + mat3(viewMatrix) * (T*(detail.r-.5)+B*(detail.g-.5))*amount*proximity*(1.-dark));
         // Linear B shares the normal's UVs and mip chain. Preserve satin
         // timber by centring the raw wood scan (mean .891) on its finish.
         float scanned = layer==2 ? .55 + (detail.b-.891) : detail.b;
         roughnessFactor = mix(clamp(scanned,.32,1.), layer==2 ? .55 : .81,
                               smoothstep(35.,138.,distanceM));
+        roughnessFactor = mix(roughnessFactor,.42,dark);
+        // Walls that have stood outside, see weatherWall in gpu-architecture.js.
+        float outside = (1.-smoothstep(.35,.6,abs(N.y)))*(1.-smoothstep(150.,290.,distanceM));
+        if(outside>.004) {
+          const vec2 far=vec2(2.7,19.), wide=vec2(11.3,9.1);
+          vec2 dx=dFdx(st), dy=dFdy(st);
+          float run=textureGrad(paverWear,st/far,dx/far,dy/far).g;
+          float field=textureGrad(paverWear,st/wide+.37,dx/wide,dy/wide).g;
+          float wet=smoothstep(.47,.74,.66*run+.34*field);
+          // From far off only the fields are left, the runs would repeat. Paint is cleaner.
+          outside *= mix(1.,.7,smoothstep(.35,.5,max(vFinish.r,max(vFinish.g,vFinish.b))));
+          diffuseColor.rgb *= 1.-outside*(.13*wet*(1.-smoothstep(50.,140.,distanceM))+.24*(field-.45))*vec3(.96,1.,1.08);
+          // The dirt at the foot comes with the height of the ground, in irradiance.js.
+          footShare = outside*(.45+.9*run);
+        }
       }
     `).replace('#include <opaque_fragment>', `
       if (evening>0.) {
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vCampus,(vec4(normal,0.)*viewMatrix).xyz);
       }
       /*glass*/
+      // A closed window by day or at sunset always mirrors something.
+      bool closed = kind==1 && !channelPane && opacity>=1. && nightMode==0.;
       if((kind==1 ${reflection.walls?'|| channelPane':''}) &&
-         (hasReflection>0. || nightMode>0. || opacity<1. ${reflection.walls?'|| wallCount>0':''})){
+         (closed || hasReflection>0. || nightMode>0. || opacity<1. ${reflection.walls?'|| wallCount>0':''})){
         vec3 V = normalize(vViewPosition);
-        vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
+        vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normalize(normal+mat3(viewMatrix)*(T*turn.x+B*turn.y))),viewMatrix);
         // When the cubemap is disabled or being captured, use the same
         // night horizon and dark ground as the sky, including on mobile.
         vec3 reflected;
@@ -343,9 +413,20 @@ async function facade(renderer, reflection) {
                               evening),smoothstep(-.16,.23,R.y));
         float fresnel = pow(max(0.,1.-abs(dot(V,normal))),4.);
         if (nightMode==0. && opacity>=1.) reflected=outgoingLight;
+        #ifdef USE_ENVMAP
+        if (closed) {
+          // The sky as it is drawn, not dimmed as it is for light.
+          vec3 above = radiance*mix(2.6,3.7,min(1.,evening*2.));
+          above *= min(1.,.95/max(.001,max(above.r,max(above.g,above.b))));
+          above = mix(above,vec3(dot(above,vec3(.3,.6,.1))),.25);
+          reflected = opposite(vCampus,N,T,R,above,evening,.0016*distanceM);
+          outgoingLight -= reflectedLight.indirectSpecular;
+        }
+        #endif
         reflected=localEnvironment(R,9.5*roughnessFactor,reflected);
         ${reflection.walls?'reflected=wallEnvironment(R,vCampus,vCampus-vLocal,N,reflected);':''}
         float amount = channelPane ? .06+.14*fresnel : mix(.18,.067,vision)+.54*fresnel;
+        if (closed) amount = mix(.14+.86*pow(max(0.,1.-abs(dot(V,normal))),3.2),amount,vision);
         outgoingLight = mix(outgoingLight,reflected,amount);
         if(opacity<1.) diffuseColor.a = mix(opacity,.85,fresnel);
       }
@@ -426,6 +507,11 @@ function entrancePaving(g, uid) {
   paverEdges(g);
 }
 
+// The brick courses of these houses are modelled: height of one, and the foot of the
+// first in the house's own metres. The shader adds the upright joints between them.
+// 2: the palest brown of the house is plaster.
+const courses = Object.fromEntries(Object.entries(windowFinishes.courses).map(([code,[pitch,foot,kind=1]])=>[code,new T.Vector3(pitch,foot,kind)]));
+
 function meshFor(row, buffer, material, full, siteMaterial) {
   const geometry = decode(buffer);
   const marks = full && row.room?.slice();
@@ -471,6 +557,7 @@ function meshFor(row, buffer, material, full, siteMaterial) {
     mesh.intersectsFrustum=row.intersects;
   }
   mesh.name = row.code;
+  if (courses[row.code]) mesh.userData.course = courses[row.code];
   mesh.position.fromArray(row.origin);
   mesh.castShadow = mesh.receiveShadow = true;
   if (water) {
@@ -675,13 +762,14 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       });
     }
     const chart = walls.faces[row.uid];
-    if (chart) {
-      // Only the chart transforms vary by building. Share the shader and
-      // textures, and keep the proxy mesh on the campus field at long range.
+    if (chart || courses[row.code]) {
+      // Only the chart transforms and the brick courses vary by building. Share the
+      // shader and textures, and keep the proxy mesh on the campus field at long range.
       row.lit = material.clone();
       row.lit.onBeforeCompile = material.onBeforeCompile;
       row.lit.userData.barber = row.code==='IBLC';
-      row.lit.userData.facadeLight = chart.map(rect=>new T.Vector4(...rect));
+      row.lit.userData.course = courses[row.code];
+      if (chart) row.lit.userData.facadeLight = chart.map(rect=>new T.Vector4(...rect));
     }
   }
   const seen=mobile ? {also:2} : {};

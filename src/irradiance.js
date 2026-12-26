@@ -83,7 +83,7 @@ export function irradiance(scene, lighting, renderer) {
     const paged = vertexLight && m.userData.paged===true;
     const charted = !vertexLight && atlas && (ground || m.userData.atlasLight===true);
     if (charted) m.defaultAttributeValues={...m.defaultAttributeValues,atlasUV:[0,0,0]};
-    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'')+(vertexLight?paged?'-page':sealed?'-room':'-vertex':charted?'-atlas':'');
+    m.customProgramCacheKey = () => key+'-irradiance'+(paving?'-paving':ground?'-ground':wall?'-wall':'')+(m.userData.wallFoot===true?'-foot':'')+(vertexLight?paged?'-page':sealed?'-room':'-vertex':charted?'-atlas':'');
     m.onBeforeCompile = function(shader, renderer) {
       compile.call(this,shader,renderer);
       Object.assign(shader.uniforms,uniforms);
@@ -241,6 +241,13 @@ export function irradiance(scene, lighting, renderer) {
           reflectedLight.indirectDiffuse *= access;
           reflectedLight.indirectSpecular *= ${sealed?'access':'mix(1.,access,.48)'};
           reflectedLight.indirectDiffuse += material.diffuseColor*campusBounce*indirect;
+          ${m.userData.wallFoot===true && !vertexLight ? `
+          // A wall is splashed from the ground, see weatherWall in gpu-architecture.js.
+          float near = max(0.,p.y-(lower.a*127.5-8.));
+          vec3 clean = 1.-footShare*(.20*exp(-2.*near)+.05*(1.-smoothstep(.5,2.2,near)))*vec3(.96,1.,1.08);
+          reflectedLight.directDiffuse *= clean;
+          reflectedLight.indirectDiffuse *= clean;
+          ` : ''}
           if (afterDark>.5 && length(vViewPosition)<340.) {
             vec3 lens;
             vec3 energy=streetLight(p,n,material.diffuseColor,lens);

@@ -1,8 +1,8 @@
 import { Color, DataArrayTexture, Vector4 } from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, diffuseColor, dot, faceDirection,
-  float, floor, int, materialAO, materialEmissive, min, mix, normalWorld,
-  normalWorldGeometry, positionWorld, select, smoothstep, texture,
+  float, floor, int, materialAO, materialEmissive, max, min, mix, normalWorld,
+  normalWorldGeometry, positionWorld, property, select, smoothstep, texture,
   varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { uniform, uniformArray, ofObject } from './gpu-uniform.js'
@@ -184,6 +184,8 @@ export function gpuField(scene,renderer) {
     const surface=!data.vertexLight && atlas?.(material,source)
     // Red, green and blue hold indirect irradiance; alpha attenuates the
     // environment only. Share the result between the AO and emission nodes.
+    // How near the ground a wall of the campus is, for its dirt: see weatherWall.
+    const foot=material.userData.wallFoot && building && !data.vertexLight ? property('float','wallFoot') : null
     const irradiance=Fn(builder=>{
       // Plain walls of a room read theirs from pages, see gpu-rooms.js.
       if (material.pageLight) return vec4(material.pageLight.rgb.mul(bounce,amount),mix(1,material.pageLight.a,amount))
@@ -210,6 +212,8 @@ export function gpuField(scene,renderer) {
         lower.assign(mix(read(low,base+1),lower,coverage))
       })
       const above=p.y.sub(lower.a.mul(127.5).sub(8))
+      // The height of the ground is kept in steps of half a metre.
+      if (foot) foot.assign(max(above,0).div(-.5).exp().mul(.20).add(fade(.5,2.2,above).mul(.05)))
       const reach=fade(2,17,above).mul(smoothstep(0,.005,margin(min(cell,cell.oneMinus()))))
       const access=mix(1,upper.a.mul(.84).add(.16),reach).toVar()
       const indirect=mix(lower.rgb.pow2(),upper.rgb.pow2(),n.y.mul(.5).add(.5)).mul(.5,reach).toVar()
@@ -246,6 +250,13 @@ export function gpuField(scene,renderer) {
       }
       return vec4(indirect.mul(bounce,amount),mix(1,access,amount))
     })().toVar()
+    if (foot) {
+      const skin=material.colorNode
+      material.colorNode=Fn(()=>{
+        irradiance.toStack()
+        return skin
+      })()
+    }
     const priorAO=material.aoNode ?? (material.aoMap?materialAO:null)
     material.aoNode=priorAO?priorAO.mul(irradiance.a):irradiance.a
     const prior=material.emissiveNode ?? (material.emissive?materialEmissive:vec3(0))
