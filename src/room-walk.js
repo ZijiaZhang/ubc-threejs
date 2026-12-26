@@ -80,10 +80,16 @@ export function decks({origin,walk}) {
     const from=previous==null ? 0 : previous-origin[1]
     // Someone on a terrace above the room is not in it.
     if (from>top) return
-    let door
-    for (const d of doors) if (d.at(u,v) && (!door || Math.abs(d.z-from)<Math.abs(door.z-from))) door=d
+    // Where two passages of one level overlap, as at the open corner of a porch,
+    // the side of one is not a wall for who walks through the other.
+    let door, free=false
+    for (const d of doors) if (d.at(u,v)) {
+      const gain=door ? Math.abs(door.z-from)-Math.abs(d.z-from) : 1
+      if (gain>.05) { door=d; free=d.free(u,v,radius) }
+      else if (gain>-.05) free||=d.free(u,v,radius)
+    }
     if (!door && !zones.some(zone=>holds(zone,u,v,-.35))) return
-    if (door ? !door.free(u,v,radius) : !zones.some(zone=>holds(zone,u,v,radius))) return null
+    if (door ? !free : !zones.some(zone=>holds(zone,u,v,radius))) return null
     const cell=cells.get(key(u,v))
     let y=door ? door.z : -Infinity
     for (const [points,h,[a,b]] of cell?.floors ?? []) {
