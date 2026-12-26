@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
-import {KNEE,MEAN,eyes,frame,adaptEyes,inside,respond,unopened} from '../src/eyes.js'
+import {KNEE,LIFT,MEAN,TOE,eyes,frame,adaptEyes,inside,respond,unopened} from '../src/eyes.js'
 import {lightingViews} from '../src/lighting-views.js'
 
 for (const key of ['sun','gold','night']) {
@@ -47,7 +47,8 @@ assert(Math.abs(eyes.gain-1)<1e-6,'The museum keeps its own exposure')
 // The meter of the finished frame undoes what the eye did.
 for (const [y,gain,awake,open] of [[.02,1.3,0,1],[.004,30,1,1],[.3,8,.5,1],[.05,2.1,1,1.52]]) {
   const least=Math.min(gain,open), bend=KNEE*open, knee=bend+(1/gain-bend)*awake
-  assert(Math.abs(unopened(y*(least+(gain-least)*knee/(y+knee)),gain,awake,open)/y-1)<1e-6)
+  const seen=y*(least+(gain-least)*knee/(y+knee)), lifted=seen*(1+LIFT*awake*TOE/(seen+TOE))
+  assert(Math.abs(unopened(lifted,gain,awake,open)/y-1)<1e-6)
 }
 
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})

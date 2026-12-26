@@ -87,8 +87,10 @@ export function readRoom(places,key) {
 // What a renderer whose shaders have no meter reads from the finished frame, see
 // frame-meter.js, which sets live
 export const frame={gain:1,awake:0,live:false}
-// The luminance before openEye, from the one after it
-export function unopened(y,gain,awake,open) {
+// The luminance before openEye, from the one after it. LIFT goes first: what it
+// raises would pass for light, and a room would stay darker than with a meter.
+export function unopened(lifted,gain,awake,open) {
+  const a=TOE*(1+LIFT*awake)-lifted, y=(Math.sqrt(a*a+4*lifted*TOE)-a)/2
   const bend=KNEE*open, knee=bend+(ROOM/gain-bend)*awake, least=Math.min(gain,open), b=y-gain*knee
   return (b+Math.sqrt(b*b+4*least*y*knee))/(2*least)
 }
