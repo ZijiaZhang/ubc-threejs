@@ -69,6 +69,14 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
       }
     }
   }
+  // One that cannot be sampled must not cost the others their shaders.
+  function attempt(mesh,todo,listed) {
+    try {
+      take(mesh,todo,listed)
+    } catch (error) {
+      console.warn('?fast=1: no sample of '+(mesh.name || 'a mesh'),error)
+    }
+  }
   // From the nearest starting place, what can be met first comes first.
   function rows(keys) {
     const {x,z}=camera.position, far=list.places.map(([a,b])=>Math.hypot(a-x,b-z)), place=far.indexOf(Math.min(...far))
@@ -80,7 +88,7 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
   async function collect(keys,all) {
     const todo=new Map()
     let since=performance.now()
-    scene.traverse(mesh=>take(mesh,todo))
+    scene.traverse(mesh=>attempt(mesh,todo))
     for (const key of keys) {
       let made
       try {
@@ -91,7 +99,7 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
       const first=all || open.has(key)
       if (made) open.delete(key)
       else open.add(key)
-      for (const mesh of made ?? []) if (first || !mesh.userData.once) take(mesh,todo,true)
+      for (const mesh of made ?? []) if (first || !mesh.userData.once) attempt(mesh,todo,true)
       if (performance.now()-since<40) continue
       await breath()
       since=performance.now()
