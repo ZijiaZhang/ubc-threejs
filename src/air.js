@@ -5,21 +5,23 @@
 // woods stay woods, nothing lay between a wood close by and one far off.
 //
 // Now the colour goes with the direction: bright towards the sun and darker away
-// from it, as the sky low over the horizon is. And a thin haze lies over everything,
-// which counts from about 200 m on and leaves the first hundred clear. gpu-air.js holds the same for the node renderers.
+// from it, as the sky low over the horizon is. And a thin haze lies over everything
+// from 120 m on. Closer than that it would only take the depth out of the shade.
+// gpu-air.js holds the same for the node renderers.
 import { Color, Vector3 } from 'three'
 import { seaHaze } from './far-sea.js'
 
 // haze: the colour of the air, away and toward: by how much it differs with the
 // back to the sun and against it, after the sky as light.js draws it 1 to 8
-// degrees over the horizon. thin: haze per metre from EVEN on.
+// degrees over the horizon. thin: haze per metre far out.
 const LOOK={
-  sun:  {haze:0xb8d1dd,away:[1,.84,.95],toward:[1.30,1.14,1.14],thin:.0002},
-  gold: {haze:0xeabda1,away:[.74,.67,.58],toward:[1.38,1.06,.68],thin:.00025},
+  sun:  {haze:0xb8d1dd,away:[1,.84,.95],toward:[1.30,1.14,1.14],thin:.00022},
+  gold: {haze:0xeabda1,away:[.74,.67,.58],toward:[1.38,1.06,.68],thin:.0003},
   night:{haze:0x243651,away:[1,1,1],toward:[1,1,1],thin:.00015},
 }
-// Haze per metre grows up to this distance and is even beyond it.
-export const EVEN=200
+// Up to CLEAR metres there is no haze. From there it grows softly: after another
+// EVEN metres each metre adds three quarters of `thin`, in the end all of it.
+export const CLEAR=120, EVEN=200
 
 // What the shaders read. sun: towards it.
 export const air={sun:new Vector3(0,1,0),away:new Vector3(1,1,1),toward:new Vector3(1,1,1),thin:0}
@@ -68,7 +70,7 @@ export const airChunks={
       vec3 airHaze() { return airShown(airHaze(vAirRay,fogNear.yzw,fogFar.z)); }
       // cover: how much of the fog at the end of the campus counts
       vec3 throughAir(vec3 color,float depth,float cover) {
-        float d=length(vAirRay);
+        float d=max(length(vAirRay)-${CLEAR}.,0.);
         color=mix(color,fogColor*airShown(airTint(vAirRay,fogNear.yzw,fogFar.z)),cover*smoothstep(fogNear.x,fogFar.x,depth));
         return mix(airHaze(),color,exp(-fogFar.y*d*d/(d+${EVEN}.)));
       }
