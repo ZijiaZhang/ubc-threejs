@@ -16,7 +16,8 @@ import { smallTextures } from './detail-size.js'
 //   strips of the tile: first, height, how many; depth of the joints
 //   metal, sheen of cloth, mirrors its room, difference between pieces
 // A negative first joint staggers the pieces at random. Where strips are given,
-// every piece shows one of them, so that neighbouring boards differ.
+// every piece shows one of them, so that neighbouring boards differ. Without
+// strips the first number is the shift of every other course.
 const CONCRETE=0, FLOOR=1, WOOD=2, GYPSUM=3, CLOTH=4, CARPET=5, WEAR=6, CHIPS=7
 const kinds={
   paint:   [.5,.5,GYPSUM,.05,    .35,.46,.12,.03,   0,0,0,0,             .015,.22,.35,.5,  0,0,0,.001,          0,0,.18,.02],
@@ -28,6 +29,8 @@ const kinds={
   concrete:[2.71,2.71,CONCRETE,.42,1.,.72,.5,.08,   2.44,1.22,.004,.45,  .07,.15,.4,1,     0,0,0,.002,          0,0,.5,.14],
   cast:    [2.71,2.71,CONCRETE,.66,1.,.72,.5,.08,   1.22,2.44,.004,.45,  .07,.15,.4,1,     0,0,0,.002,          0,0,.5,.14],
   block:   [.5,.5,CHIPS,.40,     1.6,.84,.3,.05,    .4,.1,.008,.55,      .05,.12,.5,1,     0,0,0,.004,          0,0,.45,.13],
+  // The brick of the campus once more, see buildings.js, with its pale mortar
+  brick:   [.5,.5,CHIPS,.30,     1.2,.84,.3,.05,    .228,.079,.009,-.3,  .05,.08,.4,1,     .5,0,0,.004,         0,0,.40,.34],
   tile:    [.5,.5,GYPSUM,.05,    .1,.16,.2,.04,     .6,.3,.004,.45,      .03,.2,.4,0,      0,0,0,.0015,         0,0,1,.07],
   glulam:  [3.2,1.28,WOOD,.62,   .35,.40,.2,.05,    -1.7,.042,.0006,.30, .03,.2,.3,.7,     0,.03125,8,.0006,    0,0,1,.34],
   boards:  [3.2,1.28,WOOD,.60,   .35,.34,.2,.05,    -2.6,.13,.0012,.45,  .03,.2,.25,.7,    .25,.125,2,.001,     0,0,1,.26],
@@ -43,16 +46,23 @@ const kinds={
   marble:  [1.6,1.6,CHIPS,2.2,   0,.15,.10,.04,     0,0,0,0,             .05,.45,.3,0,     0,0,0,.001,          0,0,1,0],
   rubber:  [.5,.5,CHIPS,.62,     .03,.27,.12,.02,   0,0,0,0,             .035,.40,.30,0,   0,0,0,.001,          0,0,.9,0],
   timber:  [3.2,1.28,WOOD,.85,   1.1,.78,.3,.12,    0,0,0,0,             .12,.10,.35,1,    0,0,0,.002,          0,0,.35,.22],
+  // Slats on edge in front of a dark ground, drawn on one flat face. As solids
+  // they flickered in stripes from the next room on. A joint deeper than 5 cm
+  // is such a gap: its sides and its ground are found along the ray.
+  laths:   [3.2,1.28,WOOD,.55,   .3,.50,.2,.05,     0,.152,.054,.93,     .02,.05,.1,.6,    .5,.125,4,.07,       0,0,.8,.30],
+  battens: [3.2,1.28,WOOD,.50,   .3,.55,.2,.05,     0,.2,.15,.95,        .02,.05,.1,.6,    .5,.125,4,.12,       0,0,.6,.26],
+  palings: [3.2,1.28,WOOD,.50,   .3,.50,.2,.05,     0,.125,.081,.95,     .02,.10,.2,.6,    .5,.125,4,.055,      0,0,.6,.26],
 }
 export const ROW=6      // numbers of a kind, in fours
 // On white walls the reflection is hardly seen and costs a phone two reads.
-const dull=new Set(['plaster','block','concrete','cast','fabric','carpet','ribbed','timber'])
+const dull=new Set(['plaster','block','brick','concrete','cast','fabric','carpet','ribbed','timber'])
 // Buildings whose finishes shine less than elsewhere: roughness and how much
 // they mirror. The panorama of a room knows nothing of what stands in the way,
 // so a window showed on every oiled panel and as white wedges on dark slate.
 const calmer={
   ALRD:{veneer:[.6,.12],terrazzo:mobile ? [.55,.45] : [.22,1]},
   GWHB:{veneer:[.5,.4]},
+  ANGU:{veneer:[.6,.2]},
 }
 
 export function skinRows(names,code) {
@@ -157,6 +167,7 @@ export const skinShader=/* glsl */ `
     if (random&&pitch.x<99.) pitch.x*=.6+.8*own;
     vec2 cell=g/pitch+vec2(C.x==0.?.5:0.,0.);
     if (random) cell.x+=skinHash(vec2(line,7.+third));
+    else if (E.z<.5) cell.x+=E.x*mod(line,2.);
     // Fingers join the ends of two lamellas, as long as one can tell them apart.
     if (wood&&pitch.y<.05) cell.x+=(abs(fract(g.y/.0062)-.5)-.25)*.026/pitch.x*(1.-smoothstep(.0015,.004,foot.y));
     float pick=skinHash(vec2(line+3.*third,floor(cell.x)+31.+64.*piece*(C.x==0.||random?1.:0.)));
@@ -167,7 +178,9 @@ export const skinShader=/* glsl */ `
     if (C.x==0.) seam.x=0.;
     // A joint has rounded edges. Up close they tilt, from afar they cancel out,
     // or the light that they mirror would show as rings.
-    vec2 bevel=C.z>0.?-sign(part)*(1.-smoothstep(vec2(.5*C.z),vec2(.5*C.z+E.w)+foot,d))*min(vec2(1.),E.w/(E.w+foot))*.6*resolve*step(vec2(1.e-6),seam):vec2(0.);
+    bool deep=E.w>.05;
+    float round_=deep?.002:E.w;
+    vec2 bevel=C.z>0.?-sign(part)*(1.-smoothstep(vec2(.5*C.z),vec2(.5*C.z+round_)+foot,d))*min(vec2(1.),round_/(round_+foot))*.6*resolve*step(vec2(1.e-6),seam):vec2(0.);
     if (panel>0.) {
       float edge=abs(fract(g.y/panel)-.5);
       seam.y=max(seam.y,skinLine(vec2((.5-edge)*panel),aa.yy,.004).x*1.5);
@@ -175,7 +188,7 @@ export const skinShader=/* glsl */ `
     // One looks into a gap between slats only from below. At a flat angle the
     // side of the next slat closes it.
     float flat_=abs(dot(eye,across))/max(abs(dot(eye,cross(along,across))),.05);
-    float sides=E.w>.01?min(.92,flat_*1.1*(1.-exp(-.9/max(flat_,.02)))):0.;
+    float sides=E.w>.01&&!deep?min(.92,flat_*1.1*(1.-exp(-.9/max(flat_,.02)))):0.;
     seam=min(seam,vec2(1.));
     float joint=(1.-(1.-seam.x)*(1.-seam.y))*(1.-sides);
     vec2 uv,shift=vec2(7.31,3.77)*(random||slab||narrow?pick:0.)+vec2(.37,.61)*third;
@@ -240,7 +253,17 @@ export const skinShader=/* glsl */ `
     rough=clamp(B.y+(near.a-.5)*B.z*2.+joint*.25+patch_*D.x*.6+dust*B.w*.4+scratch*.2
       +walked*(.05+.06*patch_)*step(B.y,.5)-hand*.12+rubbed*.08,.08,1.);
     if (F.x>.5) rough=clamp(rough+.025*patch_+.015*dust,.12,.8);
-    color*=tint*(1.-joint*C.w);
+    float dark=C.w;
+    if (deep) {
+      // How far in the ray meets the side of the next slat, as a share of the
+      // depth, 1 on the ground. Light falls off quickly in there. From afar the
+      // mean over the width of the gap.
+      float reach_=flat_*E.w/C.z,q=(.5-sign(dot(eye,across))*sign(part.y)*d.y/C.z)/max(reach_,1.e-3);
+      q=clamp(q,0.,1.);
+      dark*=mix(reach_>1.?1./reach_-1./(3.*reach_*reach_):1.-reach_/3.,q*(2.-q),1.-smoothstep(.2,.7,foot.y/C.z));
+      dark=mix(.42,1.,dark);
+    }
+    color*=tint*(1.-joint*dark);
     skinF0=mix(vec3(.04),min(color*1.6,vec3(.92)),metal);
     skinSheen=color*F.y;
     color*=1.-.70*metal;
