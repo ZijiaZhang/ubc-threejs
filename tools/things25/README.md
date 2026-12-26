@@ -42,6 +42,8 @@ Its parts:
 - `look.py` takes live and new pictures at 24 places and puts the air photo beside them; these sheets
   never go into a commit. It needs the browser tests of `tools/ground25`. `run.py --report` writes only
   `report.md` again: numbers from the run, and `notes.md`, which is written by hand.
+- What goes away sinks into the ground, 6 m or, if it is higher, its own height and a metre more (street lamps, flagpoles).
+  `check.py` tells under `shows` what of it still stands out.
 - To take a thing back, delete its line in `list.json` and run again.
 - New files are `props/<0|1|2>_<950..979>_<n>.bin`, squares of 256, 128 and 128 m for the page's three distances.
 - `site25.py` reads the site, `kinds.py` and `MODELS.md` are the meshes, `walk.mjs` steers the page's walker.

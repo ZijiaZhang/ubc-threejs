@@ -1161,7 +1161,7 @@ def water(M, kind, L, W, count, v, seed, posts, path, radius):
 
 GALVANISED, BROWN, SILVER = (150, 154, 155, 2), (108, 101, 92, 2), (178, 181, 182, 2)
 LAMPS_INK = dict(grey=GALVANISED, brown=BROWN, dark=BODY, black=BLACK)
-YELLOWISH = (174, 148, 88, 4)
+YELLOWISH = (174, 148, 88, 0)              # paint, not stone
 
 
 def faces(M, p, ink):

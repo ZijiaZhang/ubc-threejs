@@ -3,7 +3,7 @@
     python check.py <public in> <overlay out> [--base <complete public>] [--work <folder>] [--walk]
 
 Every thing: feet at most 1 cm in the air and at most 3 cm in the ground, within 0.3 m of its measured
-place, clear of buildings, trees, doors, lanes, other things. --walk: the page's walker goes along the
+place, clear of buildings, trees, doors, lanes, other things; what went away is wholly below the ground. --walk: the page's walker goes along the
 mapped ways that pass within 4 m, before and after, and only the differences are told; `beside` is
 how far to the side it gets past (two processes). The report goes to <overlay out>/../things25-check.json."""
 import argparse
@@ -68,15 +68,27 @@ def things(S, log_, work):
             t = get(path)
             for s, m in zip(q[::2], q[1::2]):
                 skip[path][s:s+m] = True
-                if n['what'] != 'hide':
-                    for x, z in t.xyz[s:s+m][::max(m//6, 1), [0, 2]]:
-                        A.add(x, z, 4.)
+                for x, z in t.xyz[s:s+m][::max(m//6, 1), [0, 2]]:
+                    A.add(x, z, 4.)
     for path in skip:
         if COLUMN <= int(Path(path).name.split('_')[1].split('.')[0]) < COLUMN+30 and not skip[path].all():
             raise SystemExit(f'{path} has corners that belong to nothing')
     W = World(S, A, skip, work, log)
     P = Places(W)
     rows, bad = [], collections.defaultdict(list)
+    for n in log_['placed']:
+        if n['what'] == 'hide':                                 # but the street names that went along to a new post
+            r, h = L[n['id']], -99.
+            for path, q in r['corners'].items():
+                gone, on = np.zeros(tile[path].n, bool), r.get('carry', {}).get(path, [])
+                for v, l in ((True, q), (False, on)):
+                    for s, k in zip(l[::2], l[1::2]):
+                        gone[s:s+k] = v
+                p = tile[path].xyz[gone]
+                if len(p):
+                    h = max(h, float(np.nanmax(p[:, 1]-W.surface(p[:, 0], p[:, 2])[0])))
+            if h > -.2:
+                bad['shows'].append(dict(id=n['id'], cls=n['cls'], x=n['x'], z=n['z'], above=round(h, 2)))
     for n in N:
         p, tri, m = [], [], 0
         for path, q in n['files'].items():

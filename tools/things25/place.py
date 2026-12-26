@@ -12,7 +12,7 @@ lamps, their shadow layers and the barriers, and its things25.json; things that 
 the layers and barriers that were made for them later.
 New things: meshes of kinds.py. Things of the model move as they are, with the share of baked light of
 their corners. A new lamp may take the row of the one in whose place it
-stands, and the street names that hung there. Things that go sink 6 m into the ground: the numbers of corners stay, and without
+stands, and the street names that hung there. Things that go sink into the ground, 6 m or their own height and a metre more: the numbers of corners stay, and without
 their line in list.json they are back."""
 import argparse
 import collections
@@ -21,7 +21,7 @@ import time
 import kinds
 from site25 import *
 
-DOWN = 6.                                  # so far hidden things go down
+DOWN = 6.                                  # at least so far hidden things go down
 SINK = .025                                # so far a level thing may sit in rising ground
 NUDGE = [(0., 0.)]+[(r*math.cos(a), r*math.sin(a)) for r in (.1, .18, .25) for a in np.arange(8)*math.pi/4]
 BLOCK, COLUMN = (256., 128., 128.), 950        # squares for the three distances
@@ -283,12 +283,12 @@ class Moves:
             self.mask.setdefault(path, np.zeros(self.T[path]['t'].n, bool))[i] = True
         return out
 
-    def hide(self, c):
+    def hide(self, c, down=DOWN):
         for path, i in c.items():
             t = self.T[path]
             t['p'] = t['t'].xyz.copy() if t['p'] is None else t['p']
             t['hidden'] = np.zeros(t['t'].n, bool) if t['hidden'] is None else t['hidden']
-            t['p'][i, 1] -= DOWN
+            t['p'][i, 1] -= down
             t['hidden'][i] = True
 
     def carry(self, c, d):
@@ -487,12 +487,13 @@ def main():
             leave(r, r['x'], r['z'], f"stays, because {r['when']} could not be put in its place")
             continue
         p, _, _, tri, _ = M.mesh(c)
-        before.append((outline(p, tri, p[:, 1].min()+2., True), float(W.surface(r['x'], r['z'])[0][0]), r['id']))
-        M.hide(c)
+        g = float(W.surface(r['x'], r['z'])[0][0])
+        before.append((outline(p, tri, p[:, 1].min()+2., True), g, r['id']))
+        M.hide(c, max(DOWN, math.ceil(p[:, 1].max()-g+1)))         # lamps and flagpoles are higher than 6 m
         if 'lamp' in r:
             instead[r['lamp']] = r['when']
         if 'carry' in r:                                        # the street names go along to the new post
-            M.carry(M.pick(dict(r, corners=r['carry'])), stands[r['when']]-[r['x'], float(W.surface(r['x'], r['z'])[0][0])-r['up'], r['z']])
+            M.carry(M.pick(dict(r, corners=r['carry'])), stands[r['when']]-[r['x'], g-r['up'], r['z']])
         note.append(dict(id=r['id'], what='hide', cls=r['cls'], x=r['x'], z=r['z'], walk=r['walk'], corners=int(sum(map(len, c.values())))))
     log('new', len(new), 'left out', len(left))
     live = a.live and Live(Path(a.live), S)
