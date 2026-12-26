@@ -3,7 +3,7 @@ import { DEPTH } from './shore.js'
 import { shoreOn } from './shore-files.js'
 import { seaSurface, seaSilt, shoreFinish, shoreNoise, shorePlace, shoreWay } from './gpu-shore.js'
 import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG, SLABS, ASPHALT, TRENCH } from './ground.js'
-import { seaHaze } from './far-sea.js'
+import { airHaze } from './gpu-air.js'
 import { darkness } from './street-light.js'
 import { garden as gardenLawn, paleRoad, paving, scatter, woodFloor, woodPath } from './gpu-outer-paving.js'
 import {
@@ -631,7 +631,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     if (fogged===plain) return plain
     // The sea has its own air: it goes on where the fog of the land ends.
     const far = length(cameraPosition.sub(positionWorld)), [from,to] = SEA_FOG.split(',').map(Number)
-    const open = mix(output.rgb,uniform(seaHaze),exp(far.mul(-SEA_AIR)).mul(-SEA_CLEAR).add(1).mul(smoothstep(from,to,far)))
+    const open = mix(output.rgb,airHaze,exp(far.mul(-SEA_AIR)).mul(-SEA_CLEAR).add(1).mul(smoothstep(from,to,far)))
     return vec4(mix(fogged.rgb,open,sea),plain.a)
   }
   return mat

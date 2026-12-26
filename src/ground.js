@@ -362,7 +362,7 @@ export async function groundMaterial(renderer, oakUniforms) {
       #endif
     `).replace('#include <fog_fragment>', !shoreOn ? '#include <fog_fragment>' : `
       // The sea has its own air: it goes on where the fog of the land ends.
-      vec3 openSea = mix(gl_FragColor.rgb, seaHaze, (1.-${SEA_CLEAR}*exp(-${SEA_AIR}*length(vViewPosition)))*smoothstep(${SEA_FOG},length(vViewPosition)));
+      vec3 openSea = mix(gl_FragColor.rgb, airHaze(), (1.-${SEA_CLEAR}*exp(-${SEA_AIR}*length(vViewPosition)))*smoothstep(${SEA_FOG},length(vViewPosition)));
       #include <fog_fragment>
       gl_FragColor.rgb = mix(gl_FragColor.rgb, openSea, seaCover);
     `)
