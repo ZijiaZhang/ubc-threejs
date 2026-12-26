@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CAMPUS = next((p for q in ROOT.parents if (p := q/'ubc-blender/UBC_Campus').is_dir()), ROOT.parent/'ubc-blender/UBC_Campus')
 SHELL = CAMPUS/'Build/Post/GroundShell'
 sys.path[:0] = [str(CAMPUS/'Scripts'), str(ROOT/'tools/campus')]
-BASE = 'a7b7f323'       # the release with the ground of 2025 and twelve open floors
+BASE = '3701a555'       # corrected street on the release with twelve open floors
 SCENE = 'ca19ff81'      # test-results/gpu-bake/scene was made from these tiles
 TURN = [1, -1, 1]       # x, y, z of the web to east, north, height and back
 

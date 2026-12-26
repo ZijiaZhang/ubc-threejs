@@ -28,6 +28,12 @@ const closed={
   ALRD:[],
   ORCH:[],
   GWHB:[],
+  BUCH:['Skylit corridor'],
+  PCE:['studio','porch'],
+  SHRM:['1001','1005'],
+  ANGU:[],
+  PHRM:['west atrium','east atrium'],
+  LSC:[],
 };
 const folder=(process.argv[2] ?? 'public/rooms')+'/';
 const tested=Object.entries(codes).filter(([code])=>process.argv.length<4 || process.argv.slice(3).includes(code));
