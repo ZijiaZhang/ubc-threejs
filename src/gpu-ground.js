@@ -2,7 +2,7 @@ import { MeshStandardNodeMaterial, PhysicalLightingModel } from 'three/webgpu'
 import { DEPTH } from './shore.js'
 import { shoreOn } from './shore-files.js'
 import { seaSurface, seaSilt, shoreFinish, shoreNoise, shorePlace, shoreWay } from './gpu-shore.js'
-import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG } from './ground.js'
+import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG, SLABS } from './ground.js'
 import { seaHaze } from './far-sea.js'
 import { darkness } from './street-light.js'
 import { garden as gardenLawn, paleRoad, paving, woodFloor, woodPath } from './gpu-outer-paving.js'
@@ -159,7 +159,10 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
     .and(between(g.y,26.77,104).or(between(g.y,-94.55,-65.60)))
   const walk = k.equal(17).and(between(g.y,27,39.2).and(between(g.x,-75.275,-57.38))
     .or(between(g.y,-65.6,-62.17).and(between(g.x,-82.56,-55.42))))
-  const pitch = select(bond,vec2(.28,.14),vec2(select(k.equal(16),1.8,select(walk,1.72,.6))))
+  // Everywhere else the walks are concrete, poured in bays, see SLABS.
+  const slabs = SLABS.map(([x0,x1,y0,y1])=>abs(g.sub(vec2((x0+x1)/2,(y0+y1)/2))).lessThan(vec2((x1-x0)/2,(y1-y0)/2)).all())
+  const poured = k.equal(16).or(bond).or(walk).or(slabs.reduce((a,b)=>a.or(b))).not().toVar()
+  const pitch = select(bond,vec2(.28,.14),vec2(select(k.equal(16),1.8,select(walk,1.72,select(poured,1.5,.6)))))
   const grid = select(bond.or(walk),g,g.sub(vec2(12.25,-17.95))).div(pitch).toVar()
   If(bond,()=>{grid.x.addAssign(floor(grid.y).mul(.5))})
   const tile = floor(grid), unit = fract(grid)
@@ -172,6 +175,12 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
     const uv = local.mul(.812).add(pick)
     color.assign(sample('gritColor',uv,sx.mul(.812),sy.mul(.812)).rgb.mul(vec3(1.04,1.12,1.22)))
     face.assign(detail(2,uv,sx.mul(.812),sy.mul(.812)).rgb)
+  }).ElseIf(poured,()=>{
+    // The scan of the grit runs on under the joints. Stretched across the walk
+    // its relief is the mark of the broom that finished the wet surface.
+    const broom = vec2(.35,2.2)
+    color.assign(mix(vec3(.30,.285,.25),sample('gritColor',g.mul(.541).add(pick),gx.mul(.541),gy.mul(.541)).rgb.mul(vec3(1.04,1.12,1.22)),.35))
+    face.assign(detail(2,g.mul(broom).add(pick),gx.mul(broom),gy.mul(broom)).rgb)
   }).Else(()=>{
     const uv = floor(pick.mul(6)).add(.053,local.mul(.894)).div(6)
     color.assign(sample('pavingColor',uv,sx.mul(.149),sy.mul(.149)).rgb.mul(vec3(1.095,1.16,1.30)))
@@ -182,7 +191,10 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
   const fines = sample('gritColor',uv,ax,ay).g.sub(.199)
   const aggregate = detail(2,uv,ax,ay)
   const wearUV = g.div(5.83), wx = gx.div(5.83), wy = gy.div(5.83)
-  const wear = (layer,offset=vec2(0))=>detail(layer,wearUV.add(offset),wx,wy).a
+  // Chips and cracks end at a joint: every slab takes its own piece of the scan,
+  // which would repeat every 5.83 m. The short bricks keep the one address.
+  const shift = select(bond,vec2(0),pick)
+  const wear = (layer,offset=vec2(0))=>detail(layer,wearUV.add(shift,offset),wx,wy).a
   const sand = vec3(.5,.5,.769).toVar()
   const loss = float(0).toVar(), fracture = float(0).toVar(), fissure = vec2(0).toVar()
   If(closeUp.greaterThan(0),()=>{
@@ -198,22 +210,23 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
   })
   const grainSlope = slopeOf(sand).mul(closeUp)
   const pebble = smoothstep(.042,.142,fines.add(sand.z.sub(.769).mul(.35))).mul(closeUp)
-  const sediment = smoothstep(.33,.8,wear(1).add(age.sub(.5).mul(.28)).sub(fines.mul(.27)))
+  const silt = detail(1,wearUV,wx,wy).a.mul(.6).add(detail(1,rotate(g).div(21.6),rotate(gx).div(21.6),rotate(gy).div(21.6)).a.mul(.4))
+  const sediment = smoothstep(.33,.8,silt.add(age.sub(.5).mul(.28)).sub(fines.mul(.27)))
   const rake = garden(toEye).div(max(eyeLift,.12)).mul(closeUp)
   const chip = clamp(fines.mul(-.011).add(grain.sub(.5).mul(.0016),dot(grainSlope,grainSlope).mul(.0012)),-.0012,.0023)
   const {joint,rim,deposit,damage,wall} = pavingEdges(unit,pitch,abs(gx).add(abs(gy)),bond,chip,loss,rake)
   const near = fade(.065,.55,pixel.div(pitch.y))
   const stain = smoothstep(.46,.81,age.add(grain.sub(.5).mul(.21)).sub(fines.mul(.36)))
   const traffic = select(bond,fade(.78,3.85,abs(g.x.add(79.63))),.39)
-  const stone = hash(tile.add(vec2(47,-61))).sub(.5)
+  const stone = hash(tile.add(vec2(47,-61))).sub(.5).mul(select(poured,.11,1))
   const polish = traffic.mul(deposit.oneMinus(),bank.oneMinus(),
     closeUp.mul(stone.x.mul(.31).add(grain.sub(.5).mul(.22))).add(1))
   const lip = min(1,length(rim).mul(1.5))
   const tracked = smoothstep(.68,.985,margin.add(grain.sub(.5).mul(.16))).mul(sediment.mul(.52).add(.42))
   const damp = max(deposit,damage).mul(smoothstep(.36,.97,stain.mul(.6).add(sediment.mul(.6),bank.mul(.54))))
-  const dirt = stain.mul(.33).add(deposit.mul(grain.mul(.29).add(.18)),bank.mul(.55),sediment.mul(.65)).saturate()
-  color.mulAssign(batch.x.sub(.5).mul(.34,near).add(1,medium.sub(.5).mul(.21),clamp(fines.mul(1.56),-.25,.25)))
-  color.mulAssign(vec3(.15,.042,-.072).mul(batch.y.sub(.5),near).add(1))
+  const dirt = stain.mul(.5).add(deposit.mul(grain.mul(.29).add(.18)),bank.mul(.55),sediment.mul(.65)).saturate()
+  color.mulAssign(batch.x.sub(.5).mul(select(bond,.34,select(poured,.07,.16)),near).add(1,medium.sub(.5).mul(.21),clamp(fines.mul(1.56),-.25,.25)))
+  color.mulAssign(vec3(.15,.042,-.072).mul(batch.y.sub(.5).mul(select(poured,.25,1)),near).add(1))
   color.mulAssign(mix(vec3(1),vec3(.49,.43,.36),dirt.mul(polish.mul(.38).oneMinus())))
   color.mulAssign(select(bond,vec3(.76,.62,.54),vec3(.94)))
   color.mulAssign(pebble.mul(.085).add(1,lip.mul(.065)))
