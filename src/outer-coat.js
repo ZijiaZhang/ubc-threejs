@@ -6,6 +6,8 @@ import * as T from 'three'
 import { leafLighting } from './leaf-light.js'
 import { plantUsage } from './plant-geometry.js'
 import { inView } from './assets.js'
+import { mobile } from './device.js'
+import { offer, standIn } from './kinds.js'
 
 const LEAF=9, CELL=4
 // Metres to the last leaf on a face and on an edge, sprays to the square metre.
@@ -62,13 +64,10 @@ function spray(kind) {
 // Dry bunches of seeds hang in patches a bush wide, a few leaves among green ones.
 const dry=({x,y,z,warm})=>Math.sin(x*.83+2.1*Math.sin(z*.37))*Math.sin(z*.71+1.7*Math.sin(x*.29))*Math.sin(y*1.3+x*.4)>.34 ? warm>.45 : warm>.965
 
-export function createOuterCoat(scene,ctx) {
-  const group=new T.Group(), coats=new Map(), eye=new T.Vector3(Infinity), look=new T.Quaternion()
-  group.name='Outer hedge leaves'
-  scene.add(group)
-  // Leaves let the sun through and are matt at a flat angle, where a plain
-  // material turns white. userData.foliage gives the node renderers the same
-  // light from gpu-plants.js.
+// Leaves let the sun through and are matt at a flat angle, where a plain
+// material turns white. userData.foliage gives the node renderers the same
+// light from gpu-plants.js.
+function leafSkin() {
   const material=new T.MeshLambertMaterial({side:T.DoubleSide,vertexColors:true})
   material.name='Outer hedge leaves'
   material.userData.vertexLight=true
@@ -79,6 +78,17 @@ export function createOuterCoat(scene,ctx) {
     shader.fragmentShader=leafLighting(shader.fragmentShader,false).replace('+vec3(wax)','+vec3(min(wax,.03))')
   }
   material.customProgramCacheKey=()=>'outer-leaves'
+  return material
+}
+// With ?fast=1, see kinds.js. A phone has no such leaves.
+offer('hedge-leaves',()=>mobile ? [] : [standIn('Outer hedge leaves',leafSkin(),{position:'f32x3',normal:'i8x4n',color:'f32x3'},
+  {each:{bakedLight:'u8x4n'},instances:true,colors:true})],{once:true})
+
+export function createOuterCoat(scene,ctx) {
+  const group=new T.Group(), coats=new Map(), eye=new T.Vector3(Infinity), look=new T.Quaternion()
+  group.name='Outer hedge leaves'
+  scene.add(group)
+  const material=leafSkin()
   let kinds, sky, stale=false
   const linear=new Float32Array(256).map((_,i)=>(i/255)**2.2)
 

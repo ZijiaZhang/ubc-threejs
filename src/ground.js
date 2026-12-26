@@ -17,6 +17,7 @@ import { shoreOn } from './shore-files.js'
 import { outerOn } from './outer-files.js'
 import { darkness } from './street-light.js'
 import { gardenShader, leafShader, pavingShader } from './outer-paving.js'
+import { offer, standIn } from './kinds.js'
 
 // The avenue widens and curves at its south end. Index actual trunks in
 // two-metre squares in the Garden frame, with a 2.1 m root-zone overlap.
@@ -110,7 +111,10 @@ export async function createGround(scene, renderer) {
     features.grass ? createTurf(scene) : {clear(){},update(){}},
     createFallback(scene, surface),
   ])
-  const strip = shoreOn ? shoreGround(scene, shoreMaterial(material)) : null
+  const beach = shoreOn ? shoreMaterial(material) : null, strip = beach && shoreGround(scene, beach)
+  const plain = {position:'f32x3',normal:'i8x3n',finish:'u8x2'}, cell = {...plain,grassMargin:'f32x1'}, seen = mobile ? {also:2} : {}
+  offer('terrain', kind => [standIn('Ground '+kind, material, kind==='state' ? {...cell,state:'u8x4n'} : cell, {lit:true,...seen})])
+  if (beach) offer('shore-ground', () => [standIn('Shore ground', beach, {...plain,shore:'u8x4n',bakedLight:'u8x4n',shade:'u8x4n'})])
   if (shoreOn) farSea(scene, material)
   const growth = (x,z)=>oaks.growth(x,z)*mown(x,z)
   growth.mown = (x,z)=>1-mown(x,z)

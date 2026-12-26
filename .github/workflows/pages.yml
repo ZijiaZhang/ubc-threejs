@@ -42,6 +42,7 @@ jobs:
         run: |
           test -s dist/index.html
           node tools/verify-site.mjs
+          node tools/shader-kinds.mjs check
           test "$(du -sb dist | cut -f1)" -lt 1000000000
       - uses: actions/upload-pages-artifact@v4
         with:

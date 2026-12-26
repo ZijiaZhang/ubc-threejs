@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { offer, standIn } from './kinds.js'
 
 const grass = hit => hit?.kind === 5 || hit?.kind === 2
 const TAU = Math.PI * 2
@@ -82,6 +83,7 @@ function rootGeometry(site, sampleGround) {
 }
 
 export function createRoots(scene, bark, relief, sites) {
+  offer('oak-roots', () => [standIn('Oak roots ', material, {position:'f32x3',color:'f32x3',uv:'f32x2',normal:'f32x3'}, {casts:true})])
   const material = new T.MeshStandardMaterial({
     map: bark, normalMap: relief, normalScale: new T.Vector2(.85, .85),
     roughness: .93, vertexColors: true, shadowSide: T.DoubleSide,

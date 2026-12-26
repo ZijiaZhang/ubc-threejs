@@ -6,6 +6,7 @@ import { gpuMode } from '../src/gpu-mode.js'
 import { levels } from '../src/lod.js'
 import { dryGrass } from '../src/shore-reliefs.js'
 import { note } from '../src/frame-notes.js'
+import { dress, offer } from '../src/kinds.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -124,6 +125,12 @@ export async function createTurf(scene) {
   const nursery = await new GLTFLoader().loadAsync('./ground/Fescue.glb')
   const patchesByQuality = [0, 1].map(q => patches.map(p => makePatch(nursery.scene, p, q)))
   const material = grassMaterial()
+  // With ?fast=1, see kinds.js: tufts with a tint of their own and without.
+  offer('lawn', () => [false, true].map(tinted => {
+    const mesh = new THREE.InstancedMesh(patchesByQuality[0][0].geometry, material, 1)
+    if (tinted) mesh.setColorAt(0, new THREE.Color())
+    return dress(mesh, { name:'Lawn' })
+  }))
   const cells = new Map()
   const up = new THREE.Vector3(0, 1, 0)
   const normal = new THREE.Vector3()

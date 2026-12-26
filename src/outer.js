@@ -6,9 +6,10 @@ import * as codec from './shore-codec.js'
 import { outerOn, outerIndex, outerLoad, outerUrl } from './outer-files.js'
 import { outerWalk } from './outer-walk.js'
 import { createOuterTiles } from './outer-tiles.js'
-import { createOuterProps } from './outer-props.js'
-import { createOuterGround } from './outer-ground.js'
+import { createOuterProps, SHINE, lanternKinds } from './outer-props.js'
+import { createOuterGround, streetKind } from './outer-ground.js'
 import { createOuterWoods } from './outer-woods.js'
+import { offer } from './kinds.js'
 
 const REACH=900
 const PARTS={tiles:createOuterTiles,props:createOuterProps,ground:createOuterGround,woods:createOuterWoods}
@@ -24,6 +25,9 @@ export function createOuter(scene,state,{ground,trees,buildings,camera,renderer,
   const none={modules:{},walk,update:async()=>{},stream:()=>false,setSky(){},count:()=>({}),
     floor:()=>undefined,blocked:()=>false,surface:()=>undefined}
   if (!outerOn) return none
+  offer('outer-street',()=>[streetKind(ground)])
+  // By day the lanterns are dark. Asked again when the sky changes.
+  offer('lantern',()=>SHINE[state.light] ? lanternKinds() : undefined,{once:true})
   let index, ctx, zone
 
   function warn(name,error) {

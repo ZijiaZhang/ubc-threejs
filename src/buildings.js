@@ -20,6 +20,7 @@ import { dressShader } from './outer-skins.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
 import roomCodes from './rooms.json' with {type:'json'};
 import windowFinishes from './window-finishes.json' with {type:'json'};
+import { offer, standIn } from './kinds.js';
 
 const finishes = './finishes/';
 const structures = './buildings/';
@@ -548,6 +549,8 @@ function stairPatch(rows,x,z,level) {
   return {x,z,level,patch};
 }
 
+const shell={position:'f32x3',finish:'u8x4n',normal:'i8x3n'};
+
 export async function createBuildings(scene, renderer, reflection, camera) {
   const [rows, material, walls, blocks] = await Promise.all([
     json(structures+'index.json?v=barber'), facade(renderer,reflection), json(finishes+'walls.json'),
@@ -678,6 +681,16 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       row.lit.userData.facadeLight = chart.map(rect=>new T.Vector4(...rect));
     }
   }
+  const seen=mobile ? {also:2} : {};
+  offer('facade',kind=>{
+    const layout=kind==='paver' ? {...shell,paverEdge:'u16x4'} : shell;
+    const list=[standIn('Facade '+kind,material,layout,{casts:true,lit:true,...seen})];
+    // The silhouette that throws the shadow of a full facade, see place().
+    if (mobile && features.shadows && kind!=='paver') list.push(standIn('Facade shadow',material,layout,{casts:true,receives:false,layer:1}));
+    return list;
+  });
+  offer('pane',opacity=>panes.has(Number(opacity)) ? [standIn('Pane '+opacity,panes.get(Number(opacity)),shell,{lit:true,...seen})] : []);
+  offer('outer-house',()=>[standIn('Outer house',outerMaterial,{position:'f32x3',normal:'i8x4n',finish:'u8x4n',bakedLight:'u8x4n'},{casts:true})]);
   function disposeMesh(mesh) {
     scene.remove(mesh);
     mesh.traverse(part=>{

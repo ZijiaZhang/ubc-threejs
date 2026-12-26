@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { dress, offer } from './kinds.js'
 
 // A curled lamina, with the photographed leaf's midrib on the centre fold.
 // The shadow is a soft footprint on the tangent plane below it.
@@ -46,6 +47,17 @@ function footprint() {
 export function createLitter(scene, foliage, sites) {
   const active = new Map()
   const leaf = leafSurface(foliage), shadow = footprint()
+  // With ?fast=1, see kinds.js. The renderer knows the leaves by their group.
+  offer('oak-litter', () => {
+    const group = new T.Group()
+    group.name = 'Main Mall · fallen leaves'
+    for (const {geo,mat} of [leaf,shadow]) {
+      const mesh = new T.InstancedMesh(geo,mat,1), lit = mat===leaf.mat
+      if (lit) mesh.setColorAt(0,new T.Color())
+      group.add(dress(mesh,{name:'Fallen leaves',receives:lit}))
+    }
+    return [...group.children]
+  })
   // Use identical sites on revisiting a tree. Form small windrows at the path
   // edges and leave the busy centre clear. Plant once, independent of the eye.
   function scatter(tree, sample) {

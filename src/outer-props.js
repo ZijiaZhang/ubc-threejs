@@ -4,9 +4,24 @@
 import * as T from 'three'
 import { instancer } from './shore-things.js'
 import { createOuterCoat } from './outer-coat.js'
+import { dress, standIn } from './kinds.js'
 
 // Radiance of a lantern pane at noon it does not have; at dusk and at night.
-const SHINE={gold:[2.6,1.75,.92],night:[4.6,3.0,1.45]}
+export const SHINE={gold:[2.6,1.75,.92],night:[4.6,3.0,1.45]}
+
+const lampGlass=()=>new T.MeshBasicMaterial()
+const lampHaze=map=>new T.MeshBasicMaterial({map,transparent:true,blending:T.AdditiveBlending,depthWrite:false,fog:false})
+function hazeMap(data,size) {
+  const map=new T.DataTexture(data,size,size)
+  map.minFilter=map.magFilter=T.LinearFilter
+  map.needsUpdate=true
+  return map
+}
+// With ?fast=1, see kinds.js: both before any lantern is there.
+export const lanternKinds=()=>[
+  standIn('Lantern glass',lampGlass(),{position:'f32x3'},{instances:true,receives:false}),
+  dress(new T.InstancedMesh(new T.PlaneGeometry(1,1),lampHaze(hazeMap(new Uint8Array(4),1)),1),{name:'Lantern haze',receives:false}),
+]
 
 // The lit panes of all lanterns, and a small haze round each that is near.
 function lanternGlow(scene,{rows,glass,glow}) {
@@ -28,7 +43,7 @@ function lanternGlow(scene,{rows,glass,glow}) {
   const g=new T.BufferGeometry()
   g.setAttribute('position',new T.BufferAttribute(new Float32Array(position),3))
   g.setIndex(index)
-  const pane=new T.InstancedMesh(g,new T.MeshBasicMaterial(),places.length), m=new T.Matrix4()
+  const pane=new T.InstancedMesh(g,lampGlass(),places.length), m=new T.Matrix4()
   places.forEach((p,k)=>pane.setMatrixAt(k,m.makeRotationFromQuaternion(p.turn).setPosition(p.x,p.y,p.z)))
   pane.computeBoundingSphere()
   const size=64, data=new Uint8Array(4*size*size)
@@ -36,12 +51,7 @@ function lanternGlow(scene,{rows,glass,glow}) {
     const r=Math.min(1,Math.hypot(u-31.5,v-31.5)/31.5), e=255*(.30*Math.exp(-4.6*r)+.35*Math.exp(-60*r*r))*(1-r)
     data.set([e,e,e,255],4*(v*size+u))
   }
-  const map=new T.DataTexture(data,size,size)
-  map.minFilter=map.magFilter=T.LinearFilter
-  map.needsUpdate=true
-  const most=48
-  const haze=new T.InstancedMesh(new T.PlaneGeometry(1,1),
-    new T.MeshBasicMaterial({map,transparent:true,blending:T.AdditiveBlending,depthWrite:false,fog:false}),most)
+  const most=48, haze=new T.InstancedMesh(new T.PlaneGeometry(1,1),lampHaze(hazeMap(data,size)),most)
   haze.frustumCulled=false
   haze.count=0
   group.add(pane,haze)

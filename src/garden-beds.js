@@ -7,6 +7,7 @@ import { levels } from './lod.js'
 import { leafLighting } from './leaf-light.js'
 import { plantBatch, sizePlantBatch } from './trees.js'
 import { sameInstances } from './plant-geometry.js'
+import { offer, standIn } from './kinds.js'
 
 const path='./beds/'
 const baseBudget=mobile ? 100000 : 1050000
@@ -81,6 +82,14 @@ function foliage(map,range,transmission) {
   return m
 }
 
+function filtered(map) {
+  map.magFilter=T.LinearFilter
+  map.minFilter=T.LinearMipmapLinearFilter
+  map.generateMipmaps=true
+  map.needsUpdate=true
+  return map
+}
+
 const matrix=new T.Matrix4()
 const sourceID=root=>root.id
 function upload(mesh,list) {
@@ -108,6 +117,17 @@ export async function createGardenBeds(scene,camera) {
   group.name='GardenBeds'
   scene.add(group)
   const leaves=features.plants ? foliage(null,range) : null
+  // With ?fast=1, see kinds.js. The shader of a card holds how much light the
+  // leaves of its model let through, so there is one kind for each such number.
+  offer('bed',()=>leaves ? [standIn('Garden bed',leaves,{position:'i16x3n',normal:'i8x3n',pigment:'u8x4n'},{instances:true,casts:!mobile})] : [])
+  offer('bed-card',through=>{
+    const model=models.find(m=>m.transmission.toFixed(4)===through)
+    if(!model) return []
+    const material=foliage(filtered(new T.DataTexture(new Uint8Array(12),1,3)),range,model.transmission)
+    const card={position:'f32x3',normal:'f32x3',uv:'f32x2'}, list=[standIn('Garden card',material,card,{instances:true,casts:true})]
+    if(mobile && features.plants && features.shadows) list.push(standIn('Garden card • sun',material,card,{instances:true,casts:true,receives:false,layer:1}))
+    return list
+  },{once:true})
   const resources=new Map()
   function once(file,decode) {
     if(!resources.has(file)) resources.set(file,unpack(path+file+'.bin').then(decode)
@@ -161,11 +181,7 @@ export async function createGardenBeds(scene,camera) {
       })),
       ...Array.from(far,id=>once('v'+id,data=>{
         const m=models[id]
-        const map=new T.DataTexture(new Uint8Array(data),size,3*size)
-        map.magFilter=T.LinearFilter
-        map.minFilter=T.LinearMipmapLinearFilter
-        map.generateMipmaps=true
-        map.needsUpdate=true
+        const map=filtered(new T.DataTexture(new Uint8Array(data),size,3*size))
         m.view=batch(m,projections(m.span),foliage(map,range,m.transmission),false)
         // Reuse the three surveyed projections for the high-detail plants'
         // shadows. Far plants already draw these same six triangles once.

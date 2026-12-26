@@ -13,6 +13,7 @@ import { levels } from './lod.js';
 import { fast, tilePairs, solidTiles } from './fast.js';
 import { note, notes } from './frame-notes.js';
 import { pace, gate } from './arrival.js';
+import { offer, standIn } from './kinds.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
 import { tagEntrances, entranceLight } from './entrances.js';
@@ -513,7 +514,7 @@ function* siteParts(data,tile,material,pane,views) {
   mesh.matrixAutoUpdate = false;
   return mesh;
 }
-const siteMesh=(data,tile,material,pane,views)=>whole(siteParts(data,tile,material,pane,views));
+export const siteMesh=(data,tile,material,pane,views)=>whole(siteParts(data,tile,material,pane,views));
 
 // The demo film keeps a court of loose pavers back until all its files are
 // there, see keep() in createProps. The triangles that lie wholly inside the
@@ -651,6 +652,10 @@ function collisions(active) {
 }
 
 
+// The three vertex layouts a tile can have, by the names of shader-kinds.json.
+const plainTile={position:'f32x3',finish:'u8x4n',normal:'i8x3n',siteRange:'u8x1'}
+const layouts={plain:plainTile,paver:{...plainTile,paverEdge:'u16x4'},receiver:{...plainTile,paverEdge:'u16x4',receiverUV:'u16x3n'}}
+
 export async function createProps(scene,renderer,reflection,attach) {
   const views=mobile ? mobilePropViews(scene.children.find(o=>o.isSunLight)) : null;
   const shoots=shootMaterial();
@@ -673,6 +678,11 @@ export async function createProps(scene,renderer,reflection,attach) {
   // A streamed tile can be reflected before the next scene-wide bind.
   attach(material);
   attach(pane);
+  offer('site',kind=>layouts[kind] && [standIn('Street '+kind,material,layouts[kind],{casts:true,lit:true})]);
+  // A clear pane draws nothing into the shadow map, see onBeforeShadow in
+  // siteParts(), but three.js asks for its pipeline there all the same.
+  offer('site-pane',kind=>layouts[kind] && [standIn('Street pane '+kind,pane,layouts[kind],{casts:true,lit:true})]);
+  offer('shoots',()=>[standIn('Clipped shrub shoots',shoots,{position:'f32x3',color:'f32x3',normal:'f32x3'},{instances:true,colors:true})]);
   // The parent fixes the fade distance and streaming envelope. Mobile
   // drawing and shadowing can further reject individual portions inside it.
   let heightIndex=0;

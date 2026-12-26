@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { offer } from './kinds.js'
 
 // Crescent Road, Garden frame in Flag_Plaza.py. Leave the stone base, pole,
 // halyard and finial in the standard street packets.
@@ -26,6 +27,11 @@ export function removeStaticFlag(g,tile) {
   return true
 }
 
+const woven=map=>{
+  map.colorSpace=T.SRGBColorSpace
+  map.anisotropy=4
+  return map
+}
 function pattern() {
   const canvas=document.createElement('canvas')
   canvas.width=1024
@@ -51,10 +57,7 @@ function pattern() {
   ctx.setLineDash([2,1])
   ctx.strokeStyle='rgba(255,246,207,.52)'
   ctx.strokeRect(10.5,6.5,1006,499)
-  const map=new T.CanvasTexture(canvas)
-  map.colorSpace=T.SRGBColorSpace
-  map.anisotropy=4
-  return map
+  return woven(new T.CanvasTexture(canvas))
 }
 
 // Integrate the tangent along each row so a gust cannot stretch the maple
@@ -81,12 +84,11 @@ export function flutter(g,t) {
   g.computeVertexNormals()
 }
 
-function makeFlag() {
+function makeFlag(map=pattern()) {
   const g=new T.PlaneGeometry(width,height,cols,rows)
   g.attributes.position.setUsage(T.DynamicDrawUsage)
   g.attributes.normal.setUsage(T.DynamicDrawUsage)
   g.boundingSphere=new T.Sphere(new T.Vector3(2.2,-1.3,0),3.9)
-  const map=pattern()
   const cloth=new T.MeshStandardMaterial({
     map,side:T.DoubleSide,roughness:.92,metalness:0,envMapIntensity:.45,
     emissiveMap:map,emissive:0xffffff,emissiveIntensity:.035
@@ -99,6 +101,9 @@ function makeFlag() {
   flag.receiveShadow=true
   return flag
 }
+
+// With ?fast=1, see kinds.js: a flag without its picture.
+offer('flag',()=>[makeFlag(woven(new T.Texture()))],{once:true})
 
 export function campusFlag(scene) {
   let flag

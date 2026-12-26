@@ -5,16 +5,19 @@
 // models, pictures and batches, so a second place costs no second set of draws.
 import * as T from 'three'
 import { json, texture, unpack } from './assets.js'
-import { outerIndex, outerLoad, outerUrl } from './outer-files.js'
+import { outerIndex, outerLoad, outerOn, outerUrl } from './outer-files.js'
 import { clearings } from './outer-clear.js'
 import { shoreIndex, shoreOn } from './shore-files.js'
 import { gpuMode } from './gpu-mode.js'
 import { fast } from './fast.js'
 import { levels as detail } from './lod.js'
 import { plantUsage } from './plant-geometry.js'
+import { offer, standIn } from './kinds.js'
 
 const TREES=0x32544853, CANOPY=0x31435853, FLORA=0x31464853, LIGHT=0x314c4853, EDGE=0x31454853, WAYS=0x31574653
 const TILE=128, BIN=32, STRIDE=28, PATCH=16
+// Seven fours of numbers make a row of a batch.
+const ROW=['root','pose','more','low','mid','top','sunny']
 // Metres from the root. mesh: the last metre of each level, 0 leaves it out.
 const REACH={
   desktop:{mesh:[17,46,92],caster:56,shade:235,brush:[31,41],low:[8.5,28,74],patch:75},
@@ -172,7 +175,7 @@ class Batch {
     g.setIndex(this.source.index)
     this.data=new T.InstancedInterleavedBuffer(new Float32Array(STRIDE*size),STRIDE,1)
     this.data.setUsage(plantUsage)
-    ;['root','pose','more','low','mid','top','sunny'].forEach((key,k)=>
+    ROW.forEach((key,k)=>
       g.setAttribute(key,new T.InterleavedBufferAttribute(this.data,4,4*k)))
     g.boundingSphere=new T.Sphere(new T.Vector3(),1e6)
     const mesh=this.mesh=new T.Mesh(g,this.material)
@@ -231,6 +234,72 @@ async function library() {
   }
   return {shore:{manifest:shore.woods,url,load:async(file,priority)=>unpack(await url(file),priority)},
     outer:outer?.woods && {manifest:outer.woods,url:outerUrl,load:outerLoad}}
+}
+
+const sunOf=scene=>scene.children.find(o=>o.isSunLight) ?? scene.children.find(o=>o.isDirectionalLight)
+// What the forest is made of, from the two manifests: its forms, its sorts, and
+// the numbers of all sorts for the shaders.
+function census(lib,mobile) {
+  const {manifest}=lib.shore, outer=lib.outer?.manifest, {models}=manifest
+  const byName=new Map(models.plants.map(p=>[p.name,p])), forms=[], sorts=[]
+  const add=(name,plant,card)=>forms.push({name,height:plant?.height ?? 1.6,radius:plant?.radius ?? 2.6,card})-1
+  for (const name of manifest.forms) sorts.push({name,form:add(name,byName.get(name)),card:models.cards[name],atlas:0})
+  const heap=sorts.pop()
+  if (outer) for (const p of outer.models.plants) add(p.name,p)
+  for (const k of outer?.kindsOfTree ?? []) if (k.leaf) {
+    // The new pictures stay away from a phone: a tree of the beaches in its colour stands for it.
+    const form=forms.findIndex(f=>f.name===k.form), of=outer.models.plants.find(p=>p.name===k.form)
+    if (mobile) {
+      const other=byName.get(k.phone), c=models.cards[k.phone], sx=of.radius/other.radius, sy=of.height/other.height
+      sorts.push({...k,form,atlas:0,tone:k.phoneTone,card:{...c,half:c.half*sx,low:c.low*sy,top:c.top*sy}})
+    } else sorts.push({...k,form,atlas:1,card:outer.models.cards[k.picture]})
+  }
+  // The trees of the beaches as they stand in the park: same shape, own colour.
+  for (const [name,leaf] of Object.entries(outer?.tones ?? {}))
+    sorts.push({name:PARK+name,form:forms.findIndex(f=>f.name===name),leaf:[...leaf,.5],tone:leaf,card:models.cards[name],atlas:0})
+  sorts.push(heap)
+  // Many sorts share a picture. A phone has room for few numbers in a shader.
+  const cards=[...new Set(sorts.map(s=>s.card.cells))]
+  return {byName,forms,sorts,looks:{cells:cards.flatMap(sides),spans:sorts.map(({card:c})=>new T.Vector4(c.half,c.low,c.top,c.cells.length+8*cards.indexOf(c.cells))),
+    leafTones:sorts.map(s=>color(s.leaf)),barkTones:sorts.map(s=>color(s.bark)),cardTones:sorts.map(s=>color(s.tone)),
+    lowTone:outer?.lowTone,nightRange:manifest.nightRange ?? 1}}
+}
+// Four sides of a far picture in the 2048 x 1024 of its sheet.
+const sides=cells=>[0,1,2,3].map(k=>{
+  const [a,b,w,q]=cells[k%cells.length]
+  return new T.Vector4(a/2048,b/1024,w/2048,q/1024)
+})
+// The last number marks lone trees of streets and gardens, half of it those of the park.
+const color=v=>new T.Vector4(...(v ?? [1,1,1]).slice(0,3),v ? v[3] ?? 1 : 0)
+
+// With ?fast=1: how the forest looks, from its manifests alone, see kinds.js.
+// Its files may never be needed on this visit.
+export function offerForest(scene,{mobile,state}) {
+  const picture=colour=>{
+    const t=new T.Texture()
+    t.flipY=false
+    if (colour) t.colorSpace=T.SRGBColorSpace
+    return t
+  }
+  let made
+  async function make() {
+    const lib=await library(), {looks}=census(lib,mobile), reach=REACH[mobile ? 'phone' : 'desktop']
+    const {woodsSkins}=await import('./gpu-shore-woods.js')
+    const skin=woodsSkins({...looks,leaves:picture(true),sun:sunOf(scene),state,mobile,sheet:2048})
+    const plant={position:'f32x3',normal:'i8x4n',uv:'u16x2n',leaf:'u8x4n'}, quad={position:'f32x3',normal:'i8x4n',uv:'f32x2'}
+    const list=[0,1,2].filter(k=>!mobile || k).map(k=>standIn('Tree '+k,skin.plant(k),plant,{row:ROW}))
+    for (const k of [0,1,2]) if (reach.low[k]) list.push(standIn('Low plant '+k,skin.low(k),plant,{row:ROW}))
+    if (reach.caster) list.push(standIn('Tree • sun',skin.caster,plant,{row:ROW,casts:true,receives:false,layer:1}))
+    // The second sheet is that of the street trees, for computers alone.
+    for (let k=0;k<(mobile || !lib.outer ? 1 : 2);k++) {
+      const {card,sunCard}=skin.cards({pictures:picture(true),normals:picture(false),size:[2048,1024]})
+      list.push(standIn('Trees • distance',card,quad,{row:ROW,receives:!mobile}),
+        standIn('Trees • sun',sunCard,quad,{row:ROW,casts:true,receives:false,layer:1}))
+    }
+    list.push(standIn('Woods canopy',skin.canopy,{position:'f32x3',shade:'f32x1',normal:'f32x3'},{receives:false}))
+    return list
+  }
+  if (shoreOn || outerOn) offer('forest',()=>made??=make().catch(error=>{ made=null; throw error }))
 }
 
 const forests=new WeakMap()
@@ -418,13 +487,6 @@ function createForest(scene,ctx) {
     return t
   }
 
-  // Four sides of a far picture in the 2048 x 1024 of its sheet.
-  const sides=cells=>[0,1,2,3].map(k=>{
-    const [a,b,w,q]=cells[k%cells.length]
-    return new T.Vector4(a/2048,b/1024,w/2048,q/1024)
-  })
-  // The last number marks lone trees of streets and gardens, half of it those of the park.
-  const color=v=>new T.Vector4(...(v ?? [1,1,1]).slice(0,3),v ? v[3] ?? 1 : 0)
   // The old renderer lights every material it finds in the scene.
   function carry(materials) {
     if (!gpuMode) for (const m of new Set(materials)) {
@@ -453,35 +515,14 @@ function createForest(scene,ctx) {
 
   async function open() {
     lib=await library()
-    const {manifest,url,load}=lib.shore, outer=lib.outer?.manifest, pick=files=>files[mobile ? 1 : 0]
+    const {manifest,url,load}=lib.shore, pick=files=>files[mobile ? 1 : 0]
     const {models,textures}=manifest, mats=import(gpuMode ? './gpu-shore-woods.js' : './shore-woods-gl.js')
     const [buffer,leaves,pictures,normals,make]=await Promise.all([
       load(models.file,0),map(url,pick(textures.leaves),true),map(url,pick(textures.cards),true),map(url,pick(textures.normals),false),mats])
-    const byName=new Map(models.plants.map(p=>[p.name,p])), forms_=[], sorts_=[]
-    const add=(name,plant,card)=>forms_.push({name,height:plant?.height ?? 1.6,radius:plant?.radius ?? 2.6,card})-1
-    for (const name of manifest.forms) sorts_.push({name,form:add(name,byName.get(name)),card:models.cards[name],atlas:0})
-    const heap=sorts_.pop()
-    if (outer) for (const p of outer.models.plants) add(p.name,p)
-    for (const k of outer?.kindsOfTree ?? []) if (k.leaf) {
-      // The new pictures stay away from a phone: a tree of the beaches in its colour stands for it.
-      const form=forms_.findIndex(f=>f.name===k.form), of=outer.models.plants.find(p=>p.name===k.form)
-      if (mobile) {
-        const other=byName.get(k.phone), c=models.cards[k.phone], sx=of.radius/other.radius, sy=of.height/other.height
-        sorts_.push({...k,form,atlas:0,tone:k.phoneTone,card:{...c,half:c.half*sx,low:c.low*sy,top:c.top*sy}})
-      } else sorts_.push({...k,form,atlas:1,card:outer.models.cards[k.picture]})
-    }
-    // The trees of the beaches as they stand in the park: same shape, own colour.
-    for (const [name,leaf] of Object.entries(outer?.tones ?? {}))
-      sorts_.push({name:PARK+name,form:forms_.findIndex(f=>f.name===name),leaf:[...leaf,.5],tone:leaf,card:models.cards[name],atlas:0})
-    sorts_.push(heap)
-    // Many sorts share a picture. A phone has room for few numbers in a shader.
-    const cards=[...new Set(sorts_.map(s=>s.card.cells))]
-    const sun=scene.children.find(o=>o.isSunLight) ?? scene.children.find(o=>o.isDirectionalLight)
-    skin=make.woodsSkins({leaves,cells:cards.flatMap(sides),spans:sorts_.map(({card:c})=>new T.Vector4(c.half,c.low,c.top,c.cells.length+8*cards.indexOf(c.cells))),
-      leafTones:sorts_.map(s=>color(s.leaf)),barkTones:sorts_.map(s=>color(s.bark)),cardTones:sorts_.map(s=>color(s.tone)),
-      sun,state,mobile,lowTone:outer?.lowTone,nightRange:manifest.nightRange ?? 1,sheet:leaves.image.width*2048/leaves.image.width})
-    forms=forms_
-    sorts=sorts_
+    const {byName,looks,...all}=census(lib,mobile), sun=sunOf(scene)
+    skin=make.woodsSkins({...looks,leaves,sun,state,mobile,sheet:leaves.image.width*2048/leaves.image.width})
+    forms=all.forms
+    sorts=all.sorts
     // Depth cameras look at layer 1 as well: whole trees for the shadow only.
     if (sun?.shadow) for (const c of [sun.shadow.camera,sun.shadow.getCamera?.(0),sun.shadow.getCamera?.(1)]) if (c?.layers.mask) c.layers.enable(1)
     quad=new T.BufferGeometry()

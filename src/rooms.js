@@ -14,6 +14,8 @@ import { roomTraces } from './room-traces.js'
 import { roomViews, roomViewShader } from './room-views.js'
 import { floorMirror, mirrorShader, smoothFloors } from './room-mirror.js'
 import { pageBegin, pageShader, pageVertex, roomPages, unpackViews } from './room-light.js'
+import { offer, standIn } from './kinds.js'
+import { gate } from './arrival.js'
 import codes from './rooms.json' with {type:'json'}
 
 // Ground floors behind the glass of ordinary buildings, one package each from
@@ -219,6 +221,39 @@ function glances({roomBoxes:{value:boxes},roomFrame:{value:frame}},bytes,width,p
 
 const shadeMaterial=new T.MeshBasicMaterial({name:'Room shade'})
 
+// With ?fast=1, see kinds.js: every kind of face in a ground floor, before any
+// is loaded. All have the same meshes. The pictures are empty and of the same
+// sort as the real ones, whose numbers and sizes stand in no shader. skylight:
+// the row of the gloss among the kinds of face, which does.
+function standInRoom(shared,skylight) {
+  const array=(layers,format,min,wrap)=>{
+    const map=new T.DataArrayTexture(new Uint8Array((format===T.RGFormat ? 2 : 4)*layers),1,1,layers)
+    map.format=format
+    map.unpackAlignment=1
+    map.magFilter=T.LinearFilter
+    map.minFilter=min
+    map.generateMipmaps=min!==T.LinearFilter
+    if (wrap) map.wrapS=map.wrapT=T.RepeatWrapping
+    map.needsUpdate=true
+    return {value:map}
+  }
+  const rows=skinRows(['gloss']), four=()=>({value:new T.Vector4(0,0,1,1)})
+  const uniforms={...shared,...roomViews({walk:{spaces:[{box:[0,0,0,1,1,1],eye:[0,0,0]}],turn:0},view:[2,1]},new Uint8Array(32)),
+    roomUse:array(1,T.RGFormat,T.LinearFilter),roomPaths:four(),roomLevels:four(),skinTable:{value:skinTable(rows)},skinRows:{value:rows},
+    skinMap:array(1,T.RGBAFormat,T.LinearMipmapLinearFilter,true),skinFine:array(1,T.RGBAFormat,T.LinearMipmapLinearFilter,true),
+    pageMap:array(4,T.RGBAFormat,T.LinearFilter),pageKey:{value:0},floorPlane:{value:new T.Vector4()},skylight:{value:skylight}}
+  const plain={position:'f32x3',normal:'i8x3n',finish:'u8x4n',grain:'u8x4n'}
+  const paged={...plain,pagePlace:'u16x4n',pageGain:'u8x4n'}, baked={...plain,bakedLight:'u8x4n'}
+  const make=(type,layout)=>{
+    const glass=type==='Glass', m=glass || type==='Lamp' ? fixture(type,uniforms) : surface(type,uniforms,layout===paged)
+    m.name='Room '+type
+    return standIn('Room '+type,m,layout,{casts:!glass && !mobile,receives:!glass})
+  }
+  const list=[make('Surface',paged),make('Alloy',paged),make('Surface',baked),make('Alloy',baked),make('Lamp',baked),make('Glass',plain)]
+  if (mobile && features.shadows) list.push(standIn('Room shade',shadeMaterial,{position:'f32x3'},{casts:true,receives:false,layer:1}))
+  return {list,uniforms}
+}
+
 export function createRooms(scene,state,reflection,buildings,camera,renderer) {
   const mirror=reflection.floor && floorMirror(scene,camera,reflection.floor)
   const shared={...reflection.uniforms,...mirror?.uniforms,sunset:{value:0},night:{value:0},lamps:{value:1},lens:{value:1},roomKey:{value:0}}
@@ -239,6 +274,10 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     mirror?.renew()
   }
   setSky(state.light)
+  offer('room',skylight=>{
+    const {list,uniforms}=standInRoom(shared,Number(skylight))
+    return [...list,...mirror?.kinds(uniforms) ?? []]
+  },{once:true})
 
   async function relight(room) {
     try {
@@ -365,6 +404,9 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
       aim(shade)
       group.add(shade)
     }
+    // Its materials are new, and three.js writes a shader for each of them. With
+    // ?fast=1 that happens in one picture for each and not in one for all.
+    await Promise.all(group.children.map(mesh=>gate(mesh)))
     room.group=group
     room.plane=plane
     room.look=glances(views,panoramas,view[0],index.outlook,sight)

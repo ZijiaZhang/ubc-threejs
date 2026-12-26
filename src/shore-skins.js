@@ -14,6 +14,7 @@ import * as T from 'three'
 import { mobile } from './device.js'
 import { seaHaze } from './far-sea.js'
 import { greySheet, noiseMap, noiseShader } from './shore-reliefs.js'
+import { offer, standIn } from './kinds.js'
 
 export const SKINS = ['driftwood','bark','cut end','squared timber','angular rubble','rounded stone',
   'board-marked concrete','painted concrete','rusted steel','painted metal','plain','rope','canvas',
@@ -130,6 +131,23 @@ void thingFace() {
   thingGlow = kind==14 ? vInk*7.*max(1.-smoothstep(.05,.15,seaHaze.g),.33*smoothstep(1.2,1.8,seaHaze.r/seaHaze.b)) : vec3(0.);
 }
 `
+
+// With ?fast=1, see kinds.js: loose things as shore-things.js makes them, and on
+// the beaches the built ones of shore-built.js, among them the towers with their
+// painting and the ships.
+offer('things',where=>{
+  const body={position:'f32x3',normal:'i8x4n',ink:'u8x4n'}, worn={...body,uv:'f32x2'}, light={bakedLight:'u8x4n'}
+  const loose=thingsMaterial({instanced:true}), each={...light,tint:'u8x4n'}
+  const list=[body,worn].map(layout=>standIn('Shore things',loose,layout,{each,instances:true,casts:true}))
+  if (where!=='shore') return list
+  const picture=new T.Texture()
+  picture.colorSpace=T.SRGBColorSpace
+  picture.flipY=false
+  const built=thingsMaterial()
+  return [...list,...[body,worn].map(layout=>standIn('Shore built',built,{...layout,...light},{casts:true})),
+    standIn('Shore built with a picture',thingsMaterial({picture}),{...worn,...light},{casts:true}),
+    standIn('Shore ship',thingsMaterial({far:true}),{...body,...light},{receives:false})]
+})
 
 const things = picture => head+/* glsl */ `
 precision highp sampler2DArray;

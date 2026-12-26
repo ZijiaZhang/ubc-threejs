@@ -4,6 +4,7 @@ import { renderCapture } from './atlas-light.js'
 import { skinRows } from './room-skins.js'
 import { roomViewShader } from './room-views.js'
 import { reflectCamera, cropCamera, clipCamera } from './mirror-camera.js'
+import { dress } from './kinds.js'
 
 // A polished floor under the visitor mirrors the room itself: the columns, the
 // windows and the lamps start at the foot of each object and get softer with
@@ -14,7 +15,7 @@ import { reflectCamera, cropCamera, clipCamera } from './mirror-camera.js'
 // Everything else that shines keeps the panoramas of room-views.js.
 
 // Objects that the mirror draws
-const MIRROR=5
+export const MIRROR=5
 // Smoother than this, and level within a deck of the walk
 const SMOOTH=.35, CELL=2, REACH=60
 // The mirror is a wide strip, half as fine as the picture
@@ -215,6 +216,8 @@ export function floorMirror(scene,camera,pass) {
   }
   const api={uniforms:{floorMap:map,floorView:matrix},enabled:true,reflect,dispose,
     renew() { relit=true },
+    // With ?fast=1, see kinds.js: what only the mirror draws, for a room with these uniforms.
+    kinds:uniforms=>[dress(new T.Mesh(outside.geometry,pass.backdrop({...uniforms,floorEye:from})),{name:outside.name,receives:false,layer:MIRROR})],
     release(old) { if (old===room) dispose() }}
   return api
 }

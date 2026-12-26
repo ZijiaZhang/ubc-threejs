@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { inView } from './assets.js'
 import { mobile } from './device.js'
+import { offer } from './kinds.js'
 
 const tau=2*Math.PI, g=9.81
 const {sin,cos,sqrt}=Math
@@ -375,6 +376,9 @@ function create(pool) {
   }
   return {group,animate,dispose}
 }
+
+// With ?fast=1, see kinds.js: the parts of the one pool that has all of them.
+offer('fountain',()=>[...create(buck).group.children],{once:true})
 
 export function fountainJets(scene) {
   const live=new Map()

@@ -7,6 +7,8 @@ import { features } from './features.js'
 import { levels } from './lod.js'
 import { registerAtlas } from './atlas-uv.js'
 import { atlasVersion } from './ios-atlas-cells.js'
+import { offer, standIn } from './kinds.js'
+import { gate } from './arrival.js'
 
 const root='./beaty/'
 const pivot=new T.Vector3(193.6621117,93.106,379.1004846)
@@ -379,6 +381,17 @@ export function createBeaty(scene,state,reflection) {
     selectLight?.(key)
   }
   setSky(state.light)
+  // With ?fast=1, see kinds.js. The number of lamps stands in the shaders.
+  offer('museum',lamps=>{
+    const lights=lighting(Array.from({length:Number(lamps)},()=>[0,-1e4,0,0,1]))
+    const plain={position:'f32x3',normal:'i8x3n',finish:'u8x4n'}, bone=material('Bone',shared,lights)
+    bone.userData.vertexLight=!!features.atlas
+    return [
+      ...['Surface','Alloy','Lamp'].map(type=>standIn('Museum '+type,material(type,shared,lights),plain,{casts:true,lit:true})),
+      standIn('Museum bones',bone,features.atlas ? {...plain,bakedLight:'u8x4n'} : plain,{casts:true}),
+      standIn('Museum glass',material('Glass',shared,lights),plain,{receives:false}),
+    ]
+  },{once:true})
   function release() {
     group.visible=false
     for(const child of group.children) {
@@ -435,6 +448,8 @@ export function createBeaty(scene,state,reflection) {
       mesh.renderOrder=record.name==='Glazing'?2:0
       group.add(mesh)
     }
+    // As in rooms.js: with ?fast=1 one shader is written a picture.
+    await Promise.all(group.children.map(mesh=>gate(mesh,{lit:!!mesh.geometry.attributes.finish})))
     group.visible=true
     proxy.visible=false
   }

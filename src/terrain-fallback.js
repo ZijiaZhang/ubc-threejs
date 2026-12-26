@@ -3,6 +3,7 @@ import { unpack } from './assets.js'
 import { mobile } from './device.js'
 import { openBase } from './open-ground.js'
 import { shoreOn, shoreLoad } from './shore-files.js'
+import { offer, standIn } from './kinds.js'
 
 const WIDTH = 256, STEP = 8, N = WIDTH / STEP
 // Shared corners, 4 m centres, then one material per triangle clockwise.
@@ -148,6 +149,7 @@ export async function createFallback(scene, material) {
   surface.polygonOffset = true
   surface.polygonOffsetFactor = 1
   surface.polygonOffsetUnits = 80
+  offer('base', () => [standIn('Base', surface, {position:'f32x3',normal:'i8x3n',finish:'u8x2'})])
 
   // Reuse a sector's worth of scratch space. Split shared vertices only
   // where neighbouring triangles need different ground materials.

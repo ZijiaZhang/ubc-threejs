@@ -11,6 +11,7 @@ import { createMallOaks } from './oaks.js'
 import { leafLighting } from './leaf-light.js'
 import { oldPlants } from './shore-old-plants.js'
 import { behindCrest, lookAround } from './shore-crest.js'
+import { corners, offer } from './kinds.js'
 
 const CELL = 24
 const cellKey = (x, z) => x * 65536 + z
@@ -326,9 +327,7 @@ export async function createTrees(scene, renderer, camera) {
   }
   const leaves = new Set(models.filter(m => m.kind === 'tree')
     .flatMap(m => m.meshes.filter(s => s.cut).map(s => s.map)))
-  async function loadTexture(file, priority) {
-    const image = manifest.aliases?.[file] ?? file
-    const map = await once(image, () => texture('./trees/' + image.replace(/\.png$/, '.webp'), priority))
+  function sampled(map, file) {
     // Several leaf textures have white padding. Store premultiplied sRGB
     // so the transparent pixels can't bleach the generated mip levels.
     map.premultiplyAlpha = leaves.has(file)
@@ -336,7 +335,12 @@ export async function createTrees(scene, renderer, camera) {
     map.flipY = false // the original UVs are in Godot's top-left space
     map.wrapS = map.wrapT = THREE.RepeatWrapping
     map.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy())
-    letGo(map)
+    return map
+  }
+  async function loadTexture(file, priority) {
+    const image = manifest.aliases?.[file] ?? file
+    const map = await once(image, () => texture('./trees/' + image.replace(/\.png$/, '.webp'), priority))
+    letGo(sampled(map, file))
     textures.set(file, map)
   }
 
@@ -391,6 +395,27 @@ export async function createTrees(scene, renderer, camera) {
     model.far = billboard(group, model, textures, jacaranda)
     if (model.kind === 'shrub' && model.far) fadeAtDistance(model.far.material, shrubFade, model.size[0])
   }
+  // With ?fast=1, see kinds.js: the surfaces of a model and its card before they
+  // are loaded, with empty pictures of the same sort. One that is loaded stands
+  // in the scene, seen or not.
+  const nowhere = { add() {} }, empty = { get: file => textures.get(file) ?? (file ? sampled(new THREE.Texture(), file) : undefined) }
+  const surface = { position:'f32x3', normal:'i8x3n', color:'u8x3n', uv:'f32x2' }
+  offer('plant', name => {
+    const model = models.find(m => m.name === name), list = []
+    if (!model) return list
+    if ((features.plants || model.kind === 'stone') && !model.near.length && !model.leaves.length) for (const s of model.meshes) {
+      const material = closeMaterial(s, model, empty, clock)
+      if (model.kind === 'herb') fadeAtDistance(material, herbFade)
+      list.push(batch(nowhere, model, corners(surface), material, 1, false))
+    }
+    if (model.sheet && !model.far) {
+      const own = {...model}, far = billboard(nowhere, own, empty, jacaranda)
+      if (model.kind === 'shrub') fadeAtDistance(far.material, shrubFade, model.size[0])
+      list.push(far)
+      if (own.shadow) list.push(own.shadow)
+    }
+    return list
+  }, {once:true})
   scene.add(group)
 
   let layout, rows, types, roots, axes, ranks, lodScale, ids

@@ -7,7 +7,7 @@ import { shoreOn, shoreIndex, shoreLoad, shoreUrl, shoreCoast } from './shore-fi
 import { shoreWalk } from './shore-walk.js'
 import { createShoreThings } from './shore-things.js'
 import { createShoreBuilt } from './shore-built.js'
-import { createShoreWoods } from './shore-woods.js'
+import { createShoreWoods, offerForest } from './shore-woods.js'
 import { crestHeights } from './shore-crest.js'
 
 const TILE=codec.TILE
@@ -26,6 +26,7 @@ export function createShore(scene,state,{ground,trees,camera,renderer}) {
   const walk=shoreWalk(), parts=new Map(), warned=new Set()
   const none={modules:{},walk,update:async()=>{},stream:()=>false,setSky(){},
     floor:()=>undefined,blocked:()=>false,surface:()=>undefined,perch:()=>false,sea:()=>undefined}
+  offerForest(scene,{mobile,state})
   if (!shoreOn) return none
   crestHeights((x,z)=>ground.shore?.height?.(x,z))
   let index, ctx

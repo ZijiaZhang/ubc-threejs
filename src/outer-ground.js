@@ -6,6 +6,7 @@
 import { BufferAttribute, BufferGeometry, Mesh, Sphere, Vector3 } from 'three'
 import { mobile } from './device.js'
 import { streetMaterial } from './ground.js'
+import { standIn } from './kinds.js'
 
 const MAGIC=0x3152474F, CELL=64
 // Metres to a near cell and how much further it stays; metres to the curbs,
@@ -381,8 +382,14 @@ function raster(buffer,verges=[],shore=[]) {
   }
 }
 
+let streets
+const skinOf=ground=>streets??=streetMaterial(ground.material)
+// With ?fast=1, see kinds.js: a street before any of them is there.
+export const streetKind=ground=>standIn('Outer street',skinOf(ground),
+  {position:'f32x3',normal:'i8x4n',finish:'u8x2',way:'f32x2',state:'u8x4n',bakedLight:'u8x4n'})
+
 export function createOuterGround(scene,ctx) {
-  const {ground,load,manifest}=ctx, material=streetMaterial(ground.material)
+  const {ground,load,manifest}=ctx, material=skinOf(ground)
   const near=new Map(), far=[]
   let sky='sun', lawns=null, light=null, started=null, eye=null, dirty=false, running=0
   const away=(b,x,z)=>Math.hypot(Math.max(0,b[0]-x,x-b[2]),Math.max(0,b[1]-z,z-b[3]))
