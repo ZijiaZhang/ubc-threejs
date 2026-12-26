@@ -35,7 +35,7 @@ import { gpuPost } from './gpu-post.js'
 import { openEye } from './gpu-effects.js'
 import { sunFilter } from './gpu-penumbra.js'
 import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
-import { adaptEyes, eyes, SHORT } from './eyes.js'
+import { adaptEyes, eyes, opening, SHORT } from './eyes.js'
 import { fast, keepFast, leavesLast, tilePairs, solidTiles } from './fast.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
@@ -189,11 +189,12 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // All campus texture loaders use the same small capabilities interface.
   renderer.capabilities={getMaxAnisotropy:()=>Math.min(16,renderer.getMaxAnisotropy())}
   // Without the meter the eye opens inside the display curve: gain, how much
-  // blue it adds, and how far it is used to the dark, see coolWhite of eyes.js.
-  const bare=uniform(new T.Vector3(1,0,0))
+  // blue it adds, how far it is used to the dark, and how far it opens for what
+  // is bright, see coolWhite and openEye of eyes.js.
+  const bare=uniform(new T.Vector4(1,0,0,1))
   renderer.library.addToneMapping(Fn(([color,exposure])=>{
-    const {x:gain,y:cool,z:awake}=bare
-    return acesFilmicToneMapping(openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),awake),exposure)
+    const {x:gain,y:cool,z:awake,w:open}=bare
+    return acesFilmicToneMapping(openEye(color,gain,vec3(cool.mul(-.42).add(1),cool.mul(.08).add(1),cool.add(1)),awake,open),exposure)
   }),T.CustomToneMapping)
   renderer.toneMapping=T.CustomToneMapping
   renderer.shadowMap.enabled=features.shadows
@@ -280,7 +281,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     const metered=display.effects.exposure
     const base=sun.userData.night ? 1.72 : sun.userData.gold?1.08:1.04
     renderer.toneMappingExposure=base
-    bare.value.set(metered ? 1 : eyes.gain,eyes.cool,metered ? 0 : eyes.awake)
+    bare.value.set(metered ? 1 : eyes.gain,eyes.cool,metered ? 0 : eyes.awake,opening.value)
   }
   function resize() {
     if (!innerWidth || !innerHeight) return

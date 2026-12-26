@@ -6,7 +6,7 @@ import { mobileAir } from './mobile-air.js'
 import { mobileAO } from './mobile-ao.js'
 import { mobileBloom } from './mobile-bloom.js'
 import { features } from './features.js'
-import { inside } from './eyes.js'
+import { inside, opening } from './eyes.js'
 
 // Measure contrast after approximate tone compression. Only the final sample
 // gets the renderer's actual display curve and sRGB conversion.
@@ -26,7 +26,7 @@ function composite(aa,air,ao,bloom,exposure) {
   const uniforms=T.UniformsUtils.clone(FXAAShader.uniforms)
   const depth=air || ao
   if (depth) uniforms.sceneDepth={value:null}
-  if (exposure) uniforms.reading=exposure.reading
+  if (exposure) Object.assign(uniforms,{reading:exposure.reading,opening})
   if (exposure || ao) uniforms.inside=inside
   for (const pass of [air,ao,bloom]) if (pass) Object.assign(uniforms,pass.uniforms)
   return new FullScreenQuad(new T.ShaderMaterial({
@@ -34,9 +34,10 @@ function composite(aa,air,ao,bloom,exposure) {
     fragmentShader:/* glsl */ `
       ${exposure || ao?'uniform float inside;':''}
       ${exposure?`uniform sampler2D reading;
+      uniform float opening;
       vec3 metered(vec3 color) {
         vec4 eye=texture2D(reading,vec2(.5));
-        return openEye(color,eye);
+        return openEye(color,eye,opening);
       }`:''}
       ${aa==='fxaa'?fxaa(exposure):'varying vec2 vUv; uniform sampler2D tDiffuse;'}
       ${depth?'uniform highp sampler2D sceneDepth;':''}
@@ -108,9 +109,7 @@ export function mobilePost(renderer,scene,camera,sun,floating) {
       if (fog) air??=mobileAir(camera,sun)
       if (active.ao) ao??=mobileAO(camera)
       if (active.bloom) bloom??=mobileBloom()
-      // Without TAA alpha is opacity, not depth. Use the same metering
-      // weights for every AA choice so toggling AA doesn't change exposure.
-      if (active.exposure) exposure??=exposureMeter({depthInAlpha:false})
+      if (active.exposure) exposure??=exposureMeter()
       if (aa==='taa') {
         if (!history) history=new TemporalHistory(camera,{},temporalLayers(air,ao))
         else if (layersChanged) history.setLayers(temporalLayers(air,ao))

@@ -7,7 +7,7 @@ import { features } from './features.js'
 import { fast } from './fast.js'
 import { levels } from './lod.js'
 import { flying } from './film-mode.js'
-import { lux, readRoom } from './eyes.js'
+import { lux, readRoom, weigh } from './eyes.js'
 import { decks } from './room-walk.js'
 import { skinMaps, skinRows, skinShader, skinTable } from './room-skins.js'
 import { roomTraces } from './room-traces.js'
@@ -119,7 +119,7 @@ function surface(type,shared,paged) {
 // Where the meters look: 16 by 9 places of the frame, -1 to 1, and their weight
 const places=Array.from({length:144},(_,k)=>{
   const i=k%16, j=Math.floor(k/16), a=(i+.5+.32*Math.sin(4.47*j))/16, b=(j+.5+.32*Math.sin(4.47*i))/9
-  return [2*a-1,2*b-1,Math.exp(-5*((a-.5)**2+(b-.5)**2))]
+  return [2*a-1,2*b-1,weigh(a,b)]
 })
 const quartic=Float32Array.from({length:256},(_,i)=>(i/255)**4)
 const luma=(r,g,b)=>.2126*r+.7152*g+.0722*b

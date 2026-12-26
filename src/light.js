@@ -7,7 +7,7 @@ import { displayMode, shadowSize, sizeFor } from './display.js';
 import { mobile } from './device.js';
 import { features, bakedReflections } from './features.js';
 import { json, unpack } from './assets.js';
-import { adaptEyes, eyes, eyeShader, frame, SHORT } from './eyes.js';
+import { adaptEyes, eyes, eyeShader, frame, opening, SHORT } from './eyes.js';
 import { frameMeter } from './frame-meter.js';
 import { twilight } from './night-sky.js';
 import { streetLighting } from './street-light.js';
@@ -19,14 +19,16 @@ import { triangleBudget } from './triangle-budget.js';
 import { wallReflections } from './wall-reflections.js';
 
 // Without the meter the eye opens inside the display curve, which every material
-// has. Three gives that one uniform, so it carries four numbers here: exposure,
-// gain, how far the eye is used to the dark, and how much blue it adds.
+// has. Three gives that one uniform, so it carries five numbers here: exposure,
+// gain, how far the eye is used to the dark, and in the last one how far it opens
+// for what is bright, in hundredths, with nine tenths of the blue it adds behind
+// the point.
 const curve=T.ShaderChunk.tonemapping_pars_fragment;
 T.ShaderChunk.tonemapping_pars_fragment=curve.replaceAll('toneMappingExposure','toneMappingExposure.x')
   .replace('uniform float toneMappingExposure.x;','uniform vec4 toneMappingExposure;\n'+eyeShader+`
     vec3 openRoom(vec3 color) {
       vec4 t=toneMappingExposure;
-      return t.z>0. || t.y!=1. ? openEye(color,t.y,coolWhite(t.w),t.z) : color;
+      return t.z>0. || t.y!=1. ? openEye(color,t.y,coolWhite(fract(t.w)/.9),t.z,.01*floor(t.w)) : color;
     }
   `)
   .replace('color *= toneMappingExposure.x / 0.6;','color = openRoom(color) * toneMappingExposure.x / 0.6;');
@@ -205,7 +207,7 @@ export function daylight(scene, camera, renderer) {
     const base=sun.userData.night ? 1.72 : sun.userData.gold ? 1.08 : 1.04;
     const {gain,cool,awake}=eyes, own=!metering();
     // A number to everyone but the uniform above
-    renderer.toneMappingExposure=Object.assign(new Number(base),{x:base,y:own ? gain : 1,z:own ? awake : 0,w:cool});
+    renderer.toneMappingExposure=Object.assign(new Number(base),{x:base,y:own ? gain : 1,z:own ? awake : 0,w:Math.round(100*opening.value)+.9*cool});
   }
   function configurePost() {
     expose();
