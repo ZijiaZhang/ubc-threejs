@@ -83,6 +83,25 @@ with that reason. `log.json` has `ground_bent` and `eased_over` (m) for every be
 of everything, then the flights and walls of A to H one area after the other on the same result. The results of single
 areas cannot be laid over one another, each writes the lists of files and the tables of the whole campus anew.
 
+### One thing on the finished site
+
+A few flights or walls can be added, taken away or changed without building the campus again. All else stays byte for
+byte, also the small things that were laid over the steps later.
+
+- New: `bash tools/ground25/steps/one.sh A OUT <public folder of the site> <id> [<id> ..]`, about 20 seconds.
+- Away, or in another look: build the area twice on the ground of the last whole build (`SKIP=run bash
+  tools/ground25/area.sh`, with a copy of `OUT/run` of that build), once with the tools as published and once with the
+  change. Then `node tools/ground25/steps/carry.mjs OUT1 OUT2 <public folder of the site> <overlay> x0,z0,x1,z1` lays the
+  difference inside the box into the files of the site.
+
+Both write an overlay and never into the site. Take one place after the other, each on the result of the one before,
+because every result holds the lists of files of the whole campus. Afterwards run `steps/pits.mjs --write` and
+`tools/new-steps-test.mjs`. `steps/ground.py` renews `decisions/built.json` for the next whole build.
+
+`steps/added.json` holds what was found after the measured list, in the same form; every step reads it as a part of that
+list. Places, plan sizes and levels come from the photo and the survey of 2025 there too. What was only seen by eye,
+such as the number of risers or a rail, is named in `estimated by eye`.
+
 `node tools/ground25/steps/standin.mjs OUT/public <live public> --write` comes last, after the small things. The 8 m
 stand-in ground (both `base.bin`), which the page draws 0.4 m lower while a sector is not complete, is written by
 `run.py` only: flights and walls lower the ground again after it, and the old ground would stand in the new steps as a

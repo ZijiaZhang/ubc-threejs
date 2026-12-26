@@ -1231,7 +1231,7 @@ def main():
             for m in w.get('notes', []):
                 print(w['id'], w['part'], m)
         return
-    work, ids = Path(o.work), set(o.ids.split(',')) if o.ids else None
+    work, ids = Path(o.work), set(o.ids.split(',') if o.ids else LOCAL.get('only') or ()) or None
     P = [w for w in pieces() if w['area'] == o.area and (ids is None or w['id'] in ids)]
     G, T = Ground(work), Tiles()
     if o.prep:

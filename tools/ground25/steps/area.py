@@ -47,21 +47,27 @@ def clear(*folders):
             shutil.rmtree(f)
 
 
-def begin(area, out):
+def needed(area):
+    """the ground that is read, and the files of the site there with all lists"""
     from common import lists
-    clear(out/'site', out/'steps', out/'built', out/'public', out/'src')
-    (out/'built').mkdir()
-    (out/'steps').mkdir()
-    (out/'steps'/'begin').write_text(str(time.time()))
     b = next(q['box'] for q in json.loads((DATA/'blocks.json').read_text(encoding='utf8')) if q['name'] == area)
     F = [q for q in measured() if q['area'] == area]
     p = np.array([c[:2] for q in F for k in ('foot', 'top', 'line') for c in q.get(k) or ()], 'f8')
     # the ground is needed only as far as there is something to build
     box = [max(b[0]-30, p[:, 0].min()-40), max(b[1]-30, p[:, 1].min()-40), min(b[2]+30, p[:, 0].max()+40), min(b[3]+30, p[:, 1].max()+40)]
+    return box, {f['path'] for k in lists((box[0]-70, box[1]-70, box[2]+70, box[3]+70)).values() for f in k} | set(INDEX)
+
+
+def begin(area, out):
+    clear(out/'site', out/'steps', out/'built', out/'public', out/'src')
+    (out/'built').mkdir()
+    (out/'steps').mkdir()
+    (out/'steps'/'begin').write_text(str(time.time()))
+    box, names = needed(area)
     (out/'steps'/'box').write_text(','.join(str(round(v)) for v in box))
     live, new, site = Path(LOCAL['present']), out/'run'/'public', out/'site'
-    names = {f['path'] for k in lists((box[0]-70, box[1]-70, box[2]+70, box[3]+70)).values() for f in k} | set(INDEX)
     own = {f.relative_to(new).as_posix() for f in new.rglob('*') if f.is_file()}
+    names |= {f for f in ('ground/cells/laid.bin',) if (live/f).exists()}     # the finished site has it already
     names |= {f for f in own if not (live/f).exists()}          # new files of the areas built before (whole.sh)
     links([(new/f if f in own else live/f, site/f) for f in sorted(names)])
     print(f'{len(names)} files, {len(names & own)} of them from the run')

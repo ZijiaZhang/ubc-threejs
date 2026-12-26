@@ -1,6 +1,6 @@
 """The measured flights of steps as place files, one per area: places/<A..H>.json.
     python measured.py            all areas, prints what was joined and left out
-Reads result.json of the photo measurement (local.json "measured")
+Reads result.json of the photo measurement (local.json "measured") and added.json,
 and takes the records with use "build with these values". What the descriptions say about sides,
 hand rails and stone is written down once in LOOK below, in short codes, because it is free text.
 
@@ -11,8 +11,6 @@ many the count may differ), ramp (treads slope), sides [left, right], rails, loo
 import re
 import shapely as sh
 from lib import *
-
-SOURCE = Path(LOCAL['measured'])
 
 # id: 'sides ; rails ; look'. Sides: <side>:<what>, side = l r (left, right when climbing) or a compass
 # letter. What: p planting or lawn up to the steps, k flush kerb, b building, w wall of the wall list,
@@ -205,7 +203,7 @@ def same(a, b):
 
 
 def main():
-    Q = {(q['place'], q['id']): q for q in json.loads(SOURCE.read_text(encoding='utf8')) if q['kind'] == 'steps' and q['use'].startswith('build')}
+    Q = {(q['place'], q['id']): q for q in listed() if q['kind'] == 'steps' and q['use'].startswith('build')}
     by = {}
     for (p, i), q in Q.items():
         by.setdefault(i, q)
@@ -287,7 +285,7 @@ def main():
             keep.append(f)
     # a wall of the list that runs along a side is built with the walls: no cheek there
     import shapely as sh
-    walls = [q for q in json.loads(SOURCE.read_text(encoding='utf8')) if q['is'] == 'wall' and q['use'].startswith('build') and len(q.get('line') or []) > 1]
+    walls = [q for q in listed() if q['is'] == 'wall' and q['use'].startswith('build') and len(q.get('line') or []) > 1]
     band = sh.union_all([sh.LineString(arr([c[:2] for c in q['line']])).buffer(.6) for q in walls])
     for f in keep:
         for s in (0, 1):
