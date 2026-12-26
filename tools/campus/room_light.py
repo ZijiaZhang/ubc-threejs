@@ -49,9 +49,9 @@ def place(walk, points):
     return np.asarray(points, 'f8') @ axes(walk)
 
 
-# Yards below a storey that juts out, as u, v and height of an eye: no sky above
-# them, and the walls there would stay black.
-YARDS = {'ANGU': [(u, v, h) for u in (-12, -8, -4) for v in (21, 23) for h in (-.8, -4)]}
+# Yards below a storey that juts out and corners far from the rooms, as u, v and height
+# of an eye: no other eye stands there, and the walls would stay black.
+YARDS = {'ANGU': [(u, v, h) for u in (-12, -8, -4) for v in (21, 23) for h in (-.8, -4)]+[(u, v, 1.6) for u in (15, 19) for v in (-51, -47)]}
 
 
 def eyes(tracer, walk, stand, code=None):
