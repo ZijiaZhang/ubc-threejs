@@ -7,6 +7,7 @@ import { skinNodes } from './gpu-room-skins.js'
 import { roomNodes } from './gpu-room-views.js'
 import { floorNodes } from './gpu-room-mirror.js'
 import { pageNodes } from './gpu-room-light.js'
+import { given } from './gpu-uniform.js'
 
 // The room itself is what shows in its floors and handrails, not the sky.
 class RoomLighting extends InteriorLighting {
@@ -43,7 +44,8 @@ function surface(source,type,standard) {
     const color=sRGBTransferEOTF(ink.rgb).toVar(), rise=vec3(0).toVar(), n=attribute('normal','vec3').normalize().toVar()
     const at=room.axes(positionLocal).toVar(), wall=room.axes(n).toVar(), span=fwidth(positionLocal).length()
     const eye=room.axes(cameraPosition.sub(positionWorld).normalize()).toVar()
-    skin(at,wall,eye,alloy,color,rise,rough,gloss,relief)
+    // Metal fittings and the rest share one shader with ?fast=1.
+    skin(at,wall,eye,given(+alloy),color,rise,rough,gloss,relief)
     facing.assign(n.sub(room.world(rise)).normalize().mul(faceDirection))
     relief.mulAssign(smoothstep(.003,.012,span).oneMinus())
     if (page) {

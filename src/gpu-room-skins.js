@@ -134,7 +134,8 @@ export function skinNodes(source) {
     const s=near.gb.sub(.5).mul(B.x).add(bevel).toVar()
     rise.assign(along.mul(s.x).add(across.mul(s.y)))
     relief.assign(D.w)
-    const metal=F.x.max(alloy ? smoothstep(.10,.26,bright).mul(step(A.z.sub(3).abs(),.5),.7) : 0).toVar()
+    const fitting=()=>smoothstep(.10,.26,bright).mul(step(A.z.sub(3).abs(),.5),.7)
+    const metal=F.x.max(alloy.isNode ? fitting().mul(alloy) : alloy ? fitting() : 0).toVar()
     rough.assign(B.y.add(near.a.sub(.5).mul(B.z,2),joint.mul(.25),patch.mul(D.x,.6),dust.mul(B.w,.4),scratch.mul(.2),
       walked.mul(patch.mul(.06).add(.05),step(B.y,.5)),hand.mul(-.12),rubbed.mul(.08)).clamp(.08,1))
     If(F.x.greaterThan(.5),()=>{rough.assign(rough.add(patch.mul(.025),dust.mul(.015)).clamp(.12,.8))})
