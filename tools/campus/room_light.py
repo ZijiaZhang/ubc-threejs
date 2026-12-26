@@ -51,14 +51,19 @@ def place(walk, points):
 
 def eyes(tracer, walk, stand):
     """Where visitors look from: everywhere they can stand, and the streets
-    around, unless those lie under a roof."""
+    around, unless those lie under a roof. Courts and sunken yards between the
+    wings count as streets."""
     inside = np.asarray(stand, 'f8')
     # Every second place is enough, they lie .8 m apart.
     inside = inside[(np.rint(inside[:, 0]/.8)+np.rint(inside[:, 1]/.8)) % 2 == 0]+[0, 0, 1.6]
     lo, hi = inside[:, :2].min(0), inside[:, :2].max(0)
-    ring = np.stack(np.meshgrid(*(np.arange(l-16, h+16, 2.5) for l, h in zip(lo, hi))), -1).reshape(-1, 2)
-    ring = ring[((ring < lo-3) | (ring > hi+3)).any(1)]
-    out = place(walk, np.concatenate([np.column_stack((ring, np.full(len(ring), h))) for h in (1.6, 4.)]))
+    grid = np.stack(np.meshgrid(*(np.arange(l-16, h+16, 2.5) for l, h in zip(lo, hi))), -1).reshape(-1, 2)
+    ring = ((grid < lo-3) | (grid > hi+3)).any(1)
+    yard = grid[~ring & (cKDTree(inside[:, :2]).query(grid)[0] > 1.5)]
+    out = np.concatenate([np.column_stack((q, np.full(len(q), h))) for q in (grid[ring], yard) for h in (1.6, 4.)])
+    depth = tracer.hit(place(walk, out[len(out)-len(yard):]), np.tile([0, -1., 0], (len(yard), 1)))[0]
+    low = (depth > 6) & (depth < 14)
+    out = place(walk, np.concatenate((out, np.column_stack((yard[low], 5.6-depth[low])))))
     sky = tracer.hit(out, np.tile([0, 1., 0], (len(out), 1)))[1] < 0
     return place(walk, inside), out[sky]
 

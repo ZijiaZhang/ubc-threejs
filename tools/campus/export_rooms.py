@@ -605,6 +605,7 @@ def main():
     parser.add_argument('--out', type=Path)
     parser.add_argument('--samples', type=int, default=SAMPLES, help='paths per texel, fewer for a quick look')
     parser.add_argument('--pages', action='store_true', help='only the light of the flat faces, in a finished folder')
+    parser.add_argument('--most', type=int, help='pages of light at most, fewer make coarser texels and a smaller package')
     parser.add_argument('--cpu', action='store_true', help='Embree even if there is a GPU')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else None)
     out = args.out.resolve() if args.out else ROOT/'public/rooms'/args.code.lower()
@@ -621,6 +622,7 @@ def main():
         global room_light, room_trace
         import room_light
         import room_trace
+        room_light.MOST = args.most or room_light.MOST
         bake(args.code, args.bake, out, args.samples, args.pages, False if args.cpu else None)
         return
     if not args.python:
@@ -628,7 +630,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='rooms-') as tmp:
         extract(args.code, Path(tmp))
         subprocess.run([str(args.python), '-B', '-X', 'utf8', str(Path(__file__).resolve()), '--code', args.code, '--bake', tmp, '--out', str(out), '--samples', str(args.samples)]+
-                       ['--shade']*args.shade+['--outlook']*args.outlook+['--pages']*args.pages+['--cpu']*args.cpu, check=True)
+                       ['--shade']*args.shade+['--outlook']*args.outlook+['--pages']*args.pages+['--cpu']*args.cpu+(['--most', str(args.most)] if args.most else []), check=True)
 
 
 if __name__ == '__main__':

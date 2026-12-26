@@ -24,6 +24,7 @@ import numpy as np
 FAR = 115.          # beyond that a ray has left for the sky, as in atlas_trace.py
 CONTACT = .75       # metres within which neighbours dim the reflections
 STEEP = .06         # smallest cosine used for the tilt of the light
+BELOW = -.2         # a ray that falls faster than this and meets nothing is below the ground
 CHANNELS = 26       # sky, 3 x rgb, lamps rgb, 4 x 2 tilts, contact, 1/distance, 3 suns
 SKY, SUN, LAMP, TILT, NEAR, SPREAD, LIT = 0, 1, 10, 13, 21, 22, 23
 LUMA = np.float32([.2126, .7152, .0722])
@@ -393,6 +394,8 @@ def _kernels(wp):
                 if depth == 0:
                     if ray[1] > 0.0:
                         out.up = 1
+                    elif ray[1] < BELOW:
+                        out.up = -1
                 elif ray[1] > 0.0 and not hit.result:
                     out.e0 += wp.cw_mul(through, s.sky0)
                     out.e1 += wp.cw_mul(through, s.sky1)
@@ -520,7 +523,9 @@ def _kernels(wp):
             el += path.lamp
             v = wp.vec4(wp.dot(path.e0, luma), wp.dot(path.e1, luma), wp.dot(path.e2, luma), wp.dot(path.lamp, luma))
             if path.face < 0:
-                sky += 1.0
+                # The ground is open below the rooms, but no sky shines from there.
+                if path.up >= 0:
+                    sky += 1.0
                 if path.up == 1:
                     v = v+wp.vec4(wp.dot(s.sky0, luma), wp.dot(s.sky1, luma), wp.dot(s.sky2, luma), 0.0)
             if s.cached == 0:
@@ -609,8 +614,9 @@ def _kernels(wp):
     @wp.kernel(enable_backward=False)
     def buried(s: Scene, frame: wp.array2d(dtype=wp.vec3), chart: wp.array(dtype=wp.int32), texel: wp.array(dtype=wp.vec2),
                mask: wp.array(dtype=wp.int32), cover: float, share: float, rays: int, out: wp.array(dtype=wp.int32)):
-        """Clear the points that lie inside a wall or an object, or are covered
-        within a short distance on all sides."""
+        """Clear the points that lie inside a wall or an object, are covered
+        within a short distance on all sides or lie below a floor, where a wall
+        goes on and the ground is open."""
         tid = wp.tid()
         rng = wp.rand_init(11, tid)
         c = chart[tid]
@@ -627,6 +633,7 @@ def _kernels(wp):
                 continue
             inside = int(0)
             shut = int(0)
+            lost = int(0)
             for i in range(rays):
                 z = 2.0*(float(i)+wp.randf(rng))/float(rays)-1.0
                 phi = wp.randf(rng)*6.2831853
@@ -638,7 +645,9 @@ def _kernels(wp):
                         inside += 1
                     if hit.t < cover:
                         shut += 1
-            if inside*10 < rays*7 and float(shut) < float(rays)*share:
+                elif d[1] < BELOW and not wp.mesh_query_ray_anyhit(s.mesh, p, d, FAR):
+                    lost += 1
+            if inside*10 < rays*7 and float(shut) < float(rays)*share and lost*8 < rays:
                 left = left | (1 << k)
         out[tid] = left
 
@@ -1165,9 +1174,9 @@ class CpuTracer:
 
     def _follow(self, p, ray, first, rng):
         """follow() above for many paths: sun to night, lamps, distance and face
-        of the first ray, and which left upwards."""
+        of the first ray, and which left upwards, 1, or fell below the ground, -1."""
         day, lamp = np.zeros((len(p), 3, 3), 'f4'), np.zeros((len(p), 3), 'f4')
-        dist, seen, up = np.full(len(p), 1e6, 'f4'), np.full(len(p), -1), np.zeros(len(p), bool)
+        dist, seen, up = np.full(len(p), 1e6, 'f4'), np.full(len(p), -1), np.zeros(len(p), 'i1')
         ids, through = np.arange(len(p)), np.ones((len(p), 3), 'f4')
         for depth in range(self.bounces+1):
             face, t, _ = self._hit(p, ray)
@@ -1176,7 +1185,7 @@ class CpuTracer:
                 sky = (face < 0) & (ray[:, 1] > 0)
                 day[ids[sky]] += through[sky, None]*self.sky
             else:
-                up[~hit & (ray[:, 1] > 0)] = True
+                up[~hit] = np.sign(ray[~hit, 1])*((ray[~hit, 1] > 0) | (ray[~hit, 1] < BELOW))
                 dist[hit], seen[hit] = t[hit], face[hit]
             ids, through, p, ray, face, t = (q[hit] for q in (ids, through, p, ray, face, t))
             color, normal = self.color[face], self.normal[face]
@@ -1250,9 +1259,9 @@ class CpuTracer:
             day, lamp, dist, seen, up = self._follow(p, (n*wn[:, None]+t1*w1[:, None]+t2*w2[:, None]).astype('f4'), FAR, rng)
             miss = seen < 0
             sums = np.zeros((len(k), CHANNELS), 'f4')
-            sums[:, SKY], sums[:, SUN:LAMP], sums[:, LAMP:TILT] = miss, day.reshape(-1, 9), lamp
+            sums[:, SKY], sums[:, SUN:LAMP], sums[:, LAMP:TILT] = miss & (up >= 0), day.reshape(-1, 9), lamp
             grey = np.column_stack((day @ LUMA, lamp @ LUMA))
-            toward = grey+np.column_stack(((miss & up)[:, None]*(self.sky @ LUMA), 0*miss))
+            toward = grey+np.column_stack(((miss & (up > 0))[:, None]*(self.sky @ LUMA), 0*miss))
             steep = np.maximum(wn, STEEP)[:, None]
             sums[:, TILT:NEAR:2], sums[:, TILT+1:NEAR:2] = toward*w1[:, None]/steep, toward*w2[:, None]/steep
             sums[:, NEAR], sums[:, SPREAD] = np.maximum(0, 1-dist/CONTACT), 1/np.maximum(dist, .01)
@@ -1303,10 +1312,13 @@ class CpuTracer:
             z, a = 2*(np.arange(rays)+rng.random((len(k), rays)))/rays-1, 2*np.pi*rng.random((len(k), rays))
             ring = np.sqrt(np.maximum(0, 1-z*z))
             d = _unit(n[:, None]*1.0001+np.stack((np.cos(a)*ring, z, np.sin(a)*ring), -1)).reshape(-1, 3)
-            face, t, _ = self._hit(np.repeat(p, rays, 0), d, 6.)
+            start = np.repeat(p, rays, 0)
+            face, t, _ = self._hit(start, d, 6.)
+            lost = (face < 0) & (d[:, 1] < BELOW)
+            lost[lost] = self._free(start[lost], d[lost], FAR)
             inside = ((face >= 0) & (_dot(self.normal[face], d) > 0)).reshape(-1, rays).sum(1)
             shut = ((face >= 0) & (t < cover)).reshape(-1, rays).sum(1)
-            good = (inside*10 < rays*7) & (shut < rays*share)
+            good = (inside*10 < rays*7) & (shut < rays*share) & (lost.reshape(-1, rays).sum(1)*8 < rays)
             out[part] = np.bincount(k[good], 1 << bit[good], part.stop-part.start)
         self._run(work, len(chart), 1024)
         return out
