@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import { features } from './features.js';
-import { AIM, BRIGHT, DEEP, DIM, FOLLOW, LAMP, MEAN, SLOW, adaptation, haste, inside, makeup, opening, share } from './eyes.js';
+import { AIM, BINS, CLOSES, FALL, GREY, LAMP, LEAST, LOW, MOST, NEAR, OPENS, PLACES, SPAN, STEP, compensation, haste, inside, limits, share } from './eyes.js';
 
 function target(w=1,h=1) {
   return new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false});
@@ -158,35 +158,45 @@ const temporal = rays + /* glsl */`
 const meter = /* glsl */`
   uniform sampler2D image, lastReading;
   uniform float dt, valid, share, haste;
-  uniform vec2 makeup;
-  uniform vec4 adaptation;
+  uniform vec4 compensation, limits;
   const vec3 k=vec3(.2126,.7152,.0722);
-  // The colour at one place of the frame, and how much it counts
-  vec4 glance(int i,int j) {
-    vec2 at=vec2(float(i),float(j));
-    vec2 coord=(at+.5+.32*sin(at.yx*4.47))/vec2(24.,14.);
+  // The colour at one of the places of eyes.js, and how much it counts
+  vec4 glance(int i) {
+    vec2 coord=fract(.5+float(i)*vec2(${STEP}));
     vec4 p=textureLod(image,coord,0.);
     if (any(isnan(p.rgb)) || any(isinf(p.rgb))) return vec4(0.);
     // weigh() of eyes.js
     vec2 off=coord-vec2(.5,${AIM});
-    return vec4(p.rgb,exp(-5.*dot(off,off)));
+    return vec4(p.rgb,exp(-${FALL.toFixed(3)}*dot(off,off)));
   }
   void main(){
-    float energy=0., total=0.;
-    for(int j=0;j<14;j++) for(int i=0;i<24;i++){
-      vec4 p=glance(i,j);
-      energy+=p.a*log2(clamp(dot(p.rgb,k),${DIM},${BRIGHT}));
+    // average() of eyes.js
+    float bins[${BINS}], total=0., below=0., sum=0.;
+    for (int k=0;k<${BINS};k++) bins[k]=0.;
+    for (int i=0;i<${PLACES};i++) {
+      vec4 p=glance(i);
+      float at=clamp((log2(max(dot(p.rgb,k),1.e-6))+${(-LOW).toFixed(1)})*${(BINS/SPAN).toFixed(6)}-.5,0.,${BINS-1.001});
+      int n=int(at);
+      float over=(at-float(n))*p.a;
+      bins[n]+=p.a-over;
+      bins[n+1]+=over;
       total+=p.a;
     }
-    energy/=max(total,1.e-6);
+    for (int k=0;k<${BINS};k++) {
+      float above=below+bins[k];
+      sum+=max(0.,min(above,${MOST}*total)-max(below,${LEAST}*total))*(float(k)+.5);
+      below=above;
+    }
+    float energy=total>0. ? ${LOW.toFixed(1)}+${(SPAN/BINS/(MOST-LEAST)).toFixed(6)}*sum/total : ${GREY.toFixed(4)};
     // respond() of eyes.js
-    float dark=total>0. ? ${MEAN.toFixed(4)}-energy : 0., awake=smoothstep(0.,1.,(dark-adaptation.z)/(adaptation.w-adaptation.z));
-    float target=exp2(clamp(makeup.x+makeup.y*dark+(${DEEP}-makeup.y)*max(0.,dark-adaptation.x),0.,adaptation.y));
+    float dark=${GREY.toFixed(4)}-energy, awake=smoothstep(0.,1.,(dark-limits.z)/(limits.w-limits.z));
+    float target=exp2(clamp(compensation.x+compensation.y*dark+compensation.w*max(0.,dark-compensation.z),limits.x,limits.y));
     // The colour of the light, from what is about as bright as most of the
     // picture. The greyer a thing, the more it tells.
     vec4 seen=vec4(0.);
-    if (awake>0.) for(int j=0;j<14;j++) for(int i=0;i<24;i++){
-      vec4 p=glance(i,j);
+    // A third of the places is enough, and the first ones fill the frame as well.
+    if (awake>0.) for (int i=0;i<${PLACES/3};i++) {
+      vec4 p=glance(i);
       float y=max(dot(p.rgb,k),1.e-6), x=y*exp2(-energy), most=max(p.r,max(p.g,p.b));
       float near=2.*x/(1.+x*x), grey=min(p.r,min(p.g,p.b))/max(most,1.e-6);
       seen+=vec4(p.rgb/y,1.)*p.a*near*near*grey*grey;
@@ -200,7 +210,7 @@ const meter = /* glsl */`
     vec3 now=vec3(white.rb,awake);
     vec4 old=texture2D(lastReading,vec2(.5));
     // pace() of eyes.js, in even steps of stops
-    float stops=log2(target/max(old.r,1.e-3)), pace=(stops<0. ? 2. : 1.)*(${SLOW}+${FOLLOW}*abs(stops))+haste;
+    float stops=log2(target/max(old.r,1.e-3)), pace=(stops<0. ? ${CLOSES.toFixed(2)} : ${OPENS.toFixed(2)})/max(${NEAR.toFixed(2)},abs(stops))+haste;
     gl_FragColor=valid>.5 ? vec4(target*exp2(-stops*exp(-dt*pace)),mix(now,old.gba,exp(-dt*(1.55+haste)))) : vec4(target,now);
   }
 `;
@@ -287,7 +297,7 @@ export class TemporalHistory {
 
 export function exposureMeter() {
   const readings=[target(),target()];
-  const u={image:{value:null},lastReading:{value:null},dt:{value:0},valid:{value:0},share,adaptation,makeup,haste};
+  const u={image:{value:null},lastReading:{value:null},dt:{value:0},valid:{value:0},share,compensation,limits,haste};
   const adapt=program(u,meter), reading={value:null};
   return {
     reading,
@@ -334,9 +344,8 @@ export class Atmosphere extends Pass {
     this.meterEnabled=output.uniforms.meterEnabled={value:false};
     output.uniforms.invSize=u.invSize;
     output.uniforms.inside=inside;
-    output.uniforms.opening=opening;
     output.material.fragmentShader=output.material.fragmentShader
-      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform bool meterEnabled; uniform vec2 invSize, opening; uniform float inside;')
+      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform bool meterEnabled; uniform vec2 invSize; uniform float inside;')
       .replace('// tone mapping', `
         vec3 sides = texture2D(tDiffuse,vUv+vec2(invSize.x,0.)).rgb
           +texture2D(tDiffuse,vUv-vec2(invSize.x,0.)).rgb
@@ -347,7 +356,7 @@ export class Atmosphere extends Pass {
         gl_FragColor.rgb += clamp(delta*.30,-bound,bound);
         vec2 lens=vUv-.5;
         vec4 eye=texture2D(reading,vec2(.5));
-        if (meterEnabled) gl_FragColor.rgb=openEye(gl_FragColor.rgb,eye,opening);
+        if (meterEnabled) gl_FragColor.rgb=openEye(gl_FragColor.rgb,eye);
         // Corners darker than the middle suit the street, not a room.
         gl_FragColor.rgb*=1.-.38*(1.-inside)*dot(lens,lens);
       `);

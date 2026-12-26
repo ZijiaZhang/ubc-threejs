@@ -6,7 +6,7 @@ import { mobileAir } from './mobile-air.js'
 import { mobileAO } from './mobile-ao.js'
 import { mobileBloom } from './mobile-bloom.js'
 import { features } from './features.js'
-import { inside, opening } from './eyes.js'
+import { inside } from './eyes.js'
 
 // Measure contrast after approximate tone compression. Only the final sample
 // gets the renderer's actual display curve and sRGB conversion.
@@ -26,7 +26,7 @@ function composite(aa,air,ao,bloom,exposure) {
   const uniforms=T.UniformsUtils.clone(FXAAShader.uniforms)
   const depth=air || ao
   if (depth) uniforms.sceneDepth={value:null}
-  if (exposure) Object.assign(uniforms,{reading:exposure.reading,opening})
+  if (exposure) uniforms.reading=exposure.reading
   if (exposure || ao) uniforms.inside=inside
   for (const pass of [air,ao,bloom]) if (pass) Object.assign(uniforms,pass.uniforms)
   return new FullScreenQuad(new T.ShaderMaterial({
@@ -34,10 +34,8 @@ function composite(aa,air,ao,bloom,exposure) {
     fragmentShader:/* glsl */ `
       ${exposure || ao?'uniform float inside;':''}
       ${exposure?`uniform sampler2D reading;
-      uniform vec2 opening;
       vec3 metered(vec3 color) {
-        vec4 eye=texture2D(reading,vec2(.5));
-        return openEye(color,eye,opening);
+        return openEye(color,texture2D(reading,vec2(.5)));
       }`:''}
       ${aa==='fxaa'?fxaa(exposure):'varying vec2 vUv; uniform sampler2D tDiffuse;'}
       ${depth?'uniform highp sampler2D sceneDepth;':''}
