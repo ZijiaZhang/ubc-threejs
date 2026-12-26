@@ -531,7 +531,21 @@ float pavingEdges(vec2 unit, vec2 pitch, vec2 footprint, bool bond, float chip,
   float medium = groundNoise(rotateUV * g * 1.153);
   float age = coarse * .60 + medium * .40;
   float grain = mix(.5, groundNoise(g * 9.481), 1. - smoothstep(.035, .22, pixel));
-  float bank = verge * (.27 + grain * .68);
+  float bank = verge;
+${beach || street ? '' : `  // The mark of the edges is one or nought for every corner of the survey, so
+  // it runs across whole triangles. Its slope gives the metres to the edge
+  // itself: dirt lies there in a narrow band. Lawns and walks have the measured
+  // distance, see lawn-edge.js; the coarse mesh has none, its margin is nought.
+  // A face with all its corners on edges tells nothing about the ground between.
+  bool measured = vMargin != 0. && (k <= 8 && k != 1 && k != 6 || k == 12 || k == 16 || k == 17);
+  float away = measured ? .2 * (1. - vMargin) : 1. - verge;
+  vec2 turn = vec2(dFdx(away), dFdy(away));
+  float rise = length(vec2(turn.x*dy.y - turn.y*dx.y, turn.y*dx.x - turn.x*dy.x)) / max(abs(dx.x*dy.y - dx.y*dy.x), 1e-9);
+  float edge = rise < .02 ? (away < .03 ? .3 : 9.) : measured ? away : away / max(rise, 1e-4);
+  float soft = .5 * min(1., pixel), reach = .10 + .32*medium + .12*grain;
+  bank = (1. - smoothstep(.04 - soft, reach + soft, edge)) * reach / (reach + soft);
+  if (rise < .02 && k != 20) margin = 0.;
+`}  bank *= .27 + grain * .68;
   slope = vec2(0.);
   finishRoughness = .88;
 ${beach ? `

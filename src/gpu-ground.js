@@ -426,7 +426,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
   mat.colorNode = Fn(builder=>{
     const finish = attribute('finish','vec2')
     const k = int(finish.x.add(.5)), verge = finish.y.div(255)
-    const margin = hasMargin ? attribute('grassMargin','float').saturate() : float(0)
+    const near = hasMargin && attribute('grassMargin','float')
     const p = positionWorld.xz.mul(vec2(1,-1)).toVar()
     const toEye = cameraPosition.xz.mul(vec2(1,-1)).sub(p)
     const eyeLift = cameraPosition.y.sub(positionWorld.y)
@@ -440,7 +440,24 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     const coarse = noise(g.mul(.219)), medium = noise(rotate(g).mul(1.153))
     const age = coarse.mul(.60).add(medium.mul(.40))
     const grain = mix(.5,noise(g.mul(9.481)),fade(.035,.22,pixel))
-    const bank = verge.mul(grain.mul(.68).add(.27))
+    const bank = verge.toVar(), margin = (hasMargin ? near.saturate() : float(0)).toVar()
+    if (!beach && !street) {
+      // The mark of the edges is one or nought for every corner of the survey, so
+      // it runs across whole triangles. Its slope gives the metres to the edge
+      // itself: dirt lies there in a narrow band. Lawns and walks have the measured
+      // distance, see lawn-edge.js. A face with all its corners on edges tells
+      // nothing about the ground between them.
+      const measured = hasMargin && k.lessThanEqual(8).and(k.notEqual(1)).and(k.notEqual(6)).or(k.equal(12)).or(k.equal(16)).or(k.equal(17))
+      const away = (hasMargin ? select(measured,near.oneMinus().mul(.2),verge.oneMinus()) : verge.oneMinus()).toVar()
+      const ax = away.dFdx(), ay = away.dFdy(), det = max(abs(dx.x.mul(dy.y).sub(dx.y.mul(dy.x))),1e-9)
+      const rise = length(vec2(ax.mul(dy.y).sub(ay.mul(dx.y)),ay.mul(dx.x).sub(ax.mul(dy.x)))).div(det).toVar()
+      const metres = away.div(max(rise,1e-4)), level = rise.lessThan(.02)
+      const edge = select(level,select(away.lessThan(.03),.3,9),hasMargin ? select(measured,away,metres) : metres)
+      const soft = pixel.min(1).mul(.5), reach = medium.mul(.32).add(.10,grain.mul(.12))
+      bank.assign(fade(float(.04).sub(soft),reach.add(soft),edge).mul(reach.div(reach.add(soft))))
+      if (hasMargin) margin.assign(select(level,0,margin))
+    }
+    bank.mulAssign(grain.mul(.68).add(.27))
     const color = vec3(0).toVar(), slope = vec2(0).toVar(), up = float(0).toVar()
     rough.assign(.88)
     sea.assign(0)
@@ -500,7 +517,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     when(k.equal(11).or(k.greaterThanEqual(13).and(k.lessThanEqual(15))).or(k.greaterThanEqual(21)),()=>{
       road(surface)
     })
-    if (!beach) when(k.equal(20).and(margin.greaterThan(.99)),()=>{
+    if (!beach && hasMargin) when(k.equal(20).and(near.greaterThan(.99)),()=>{
       const east = abs(dx.x).add(abs(dy.x)).greaterThan(abs(dx.y).add(abs(dy.y)))
       const uv = vec2(select(east,p.x,p.y),positionWorld.y).mul(.68)
       const sx = vec2(select(east,dx.x,dx.y),xGrad.z).mul(.68)
