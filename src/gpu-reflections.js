@@ -143,7 +143,8 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   }
   let face=0, next=0, wanted=true, ready=false, fade=1, last=0, shot=0
   // `beside` comes with ?fast=1 and WebGPU. Without it the cube counts as made.
-  let made=!beside, making=null, again=false
+  // kept: gpu-prepare.js has made them for the whole visit.
+  let made=!beside, making=null, again=false, kept=false
   let resume=performance.now()+(mobile?1200:0)
   const previous=new T.Quaternion()
   const pool=water && createFountain(scene,renderer,eye=>{
@@ -159,7 +160,7 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
     weight.value=basin.value=0
     if (glass) current.value=prior.value=blank.texture
     mirror.value=black
-    made=!beside
+    made=!beside || kept
     again=!!making
   }
   // The cube needs shaders and pipelines of its own for the whole scene. Have them
@@ -177,6 +178,32 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
       // called with: the cube. The renderer's draw() sets that right before
       // each picture. Here for whatever else comes before the next one.
       if (renderer.getRenderTarget()===target) renderer.setRenderTarget(null)
+    }
+  }
+  // For gpu-prepare.js: a face of the cube and the mirror of the pool, a few
+  // pixels wide, for the pipelines alone. Nobody sees or keeps them.
+  function rehearse() {
+    const rt=renderer.getRenderTarget(), side=renderer.getActiveCubeFace(), mip=renderer.getActiveMipmapLevel()
+    const own=[]
+    try {
+      if (glass) {
+        const small=new T.CubeRenderTarget(8,config)
+        own.push(small)
+        cube.position.copy(camera.position)
+        cube.updateMatrixWorld()
+        renderer.setRenderTarget(small,0)
+        renderer.render(scene,cube.children[0])
+      }
+      if (water) {
+        const small=new T.RenderTarget(8,8,config), eye=camera.clone(false)
+        own.push(small)
+        if (mobile) eye.layers.set(2)
+        renderer.setRenderTarget(small)
+        renderer.render(scene,eye)
+      }
+    } finally {
+      renderer.setRenderTarget(rt,side,mip)
+      for (const target of own) target.dispose()
     }
   }
   function capture(target) {
@@ -270,7 +297,9 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   // preparing, settled: only ?fast=1 has the cube's pipelines made beside the
   // walk. Is that going on, and the promise that ends with it (never rejects).
   // Without the switch: false and null.
-  return {draw,reset,environment,planar,request(){wanted=true},preparing:()=>!!making,settled:()=>making}
+  return {draw,reset,rehearse,environment,planar,request(){wanted=true},preparing:()=>!!making,settled:()=>making,
+    // Its pipelines are there already, see gpu-prepare.js.
+    prepared(){ kept=made=true }}
 }
 
 // beside: have the pipelines of the live cube made beside the walk, see liveProbes().
@@ -371,6 +400,8 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
     },
     update(){},invalidate(){live?.request()},
     // See liveProbes(). Baked reflections have nothing to prepare.
-    preparing:()=>live?.preparing() ?? false,settled:()=>live?.settled() ?? null}
+    preparing:()=>live?.preparing() ?? false,settled:()=>live?.settled() ?? null,
+    // Nothing without live reflections.
+    rehearse:live?.rehearse,prepared:()=>live?.prepared()}
   return state
 }

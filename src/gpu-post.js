@@ -157,6 +157,11 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
     flat=!on
     kept.descriptor=undefined
   }
+  function settle() {
+    if (!next) return
+    swap()
+    changed()
+  }
   function render({pipeline}) {
     if (!fast) {
       if (pipeline) pipeline.render()
@@ -175,16 +180,22 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
     configure,
     async compile() {
       // Behind the loading screen nothing has to wait for a frame.
-      if (next) {
-        swap()
-        changed()
-      }
+      settle()
       // With ?fast=1 a compile beside the walk may have left its target current,
       // see draw() in gpu-renderer.js. This one is for the walker's own view.
       if (fast && renderer.getRenderTarget()) renderer.setRenderTarget(null)
       return shown.view ? shown.view.compileAsync(renderer) : renderer.compileAsync(scene,camera)
     },
     reset:restart,
+    // For gpu-prepare.js. settle: which view it is stands from here on. kind: the
+    // shaders of the scene are written once for each. view: draws the scene
+    // alone, without the effects and the filter behind it.
+    settle,
+    kind:()=>Object.keys(views).find(kind=>views[kind]===shown.view) ?? 'canvas',
+    view() {
+      if (shown.view) shown.view.updateBefore({renderer})
+      else render(shown)
+    },
     draw(){
       const audition=next?.audition
       if (shown.temporal || audition && next.temporal) {

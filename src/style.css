@@ -75,6 +75,10 @@ kbd{display:inline-grid;place-items:center;font:600 12px/1 "Segoe UI",sans-serif
 #track{margin:9px 0 10px;border-radius:6px;height:5px;background:#ffffff25;overflow:hidden}
 #track div{width:0;height:100%;background:var(--mint);transition:width .16s;border-radius:inherit}
 #track[aria-valuenow="0"] div{transition:none}
+#track.alive{position:relative}
+#track.alive::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fffb,transparent);transform:translateX(-100%);animation:alive 1.7s linear infinite}
+@keyframes alive{to{transform:translateX(100%)}}
+@media(prefers-reduced-motion:reduce){#track.alive::after{animation:none}}
 #status,#load-detail{text-align:left;overflow-wrap:anywhere}
 #status{font-size:14px;color:#edf6f6}
 #load-percent{font:600 18px/1 system-ui;color:var(--mint);font-variant-numeric:tabular-nums}

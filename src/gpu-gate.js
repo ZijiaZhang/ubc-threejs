@@ -1,6 +1,5 @@
 import { Group } from 'three/webgpu'
-import { features } from './features.js'
-import { sampleKey, sampler } from './gpu-warmup.js'
+import { litLater, sampleKey, sampler } from './gpu-warmup.js'
 
 // Only with ?fast=1 and WebGPU: the gate of arrival.js. A mesh that arrives in
 // the walk asks here before it joins the scene. For each of its materials with
@@ -43,7 +42,7 @@ const LONGEST=4000, LAST=12000, PICTURES=2
 export function gpuGate(scene,prepare,seen,camera) {
   // kept: the samples that the walker's camera drew. idle: by their keys, those
   // it never drew, until the next mesh of their kind.
-  const spares=new Group(), sample=sampler(spares,seen), live=new Set(), kept=[], idle=new Map()
+  const spares=new Group(), sample=sampler(spares,seen), live=new Set(), kept=new Set(), idle=new Map()
   spares.name='Spare samples'
   scene.add(spares)
   let added=0, round=0, turns=[]
@@ -52,7 +51,7 @@ export function gpuGate(scene,prepare,seen,camera) {
     clearTimeout(record.timer)
     spares.remove(record.proxy)
     record.proxy.userData.spare=null
-    if (record.drawn) kept.push(record.proxy)
+    if (record.drawn) kept.add(record.proxy)
     else {
       // Never drawn by the walker's camera: nothing was made for it.
       if (seen.get(record.key)===record.proxy) seen.delete(record.key)
@@ -65,24 +64,33 @@ export function gpuGate(scene,prepare,seen,camera) {
     else finish(record)
   }
   function add(mesh,material,atlas,casts) {
-    const key=sampleKey(mesh,material,atlas)
+    const key=sampleKey(mesh,material,atlas,casts)
     let proxy=seen.has(key) ? undefined : idle.get(key)
     if (proxy) {
       idle.delete(key)
       proxy.name='Warm '+mesh.name
       seen.set(key,proxy)
       spares.add(proxy)
-    } else proxy=sample(mesh,material,atlas)
-    if (!proxy) return seen.get(key)?.userData.spare?.wait
+    } else {
+      proxy=sample(mesh,material,atlas,casts)
+      if (!proxy) return seen.get(key)?.userData.spare?.wait
+      // A room takes its materials and pictures along when it goes.
+      const mine=proxy
+      material.addEventListener('dispose',function gone() {
+        material.removeEventListener('dispose',gone)
+        if (seen.get(key)===mine) seen.delete(key)
+        kept.delete(mine)
+        idle.delete(key)
+        mine.geometry.dispose()
+      })
+    }
     const record={proxy,key,pending:0,pictures:0,drawn:false,since:performance.now()}
     record.wait=new Promise(resolve=>{record.done=resolve})
     // Then the mesh comes as it always did.
     record.timer=setTimeout(limit,LONGEST,record)
+    // The sampler has given it the shadow and the cameras of the mesh, and
+    // turned off the test of its bounds.
     proxy.userData.spare=record
-    proxy.castShadow=casts
-    // For the cameras that will draw the mesh, wherever they look: the sampler
-    // has turned off the test of the sample's bounds.
-    proxy.layers.mask=mesh.layers.mask
     proxy.onBeforeRender=(renderer,drawn,eye)=>{
       if (eye===camera) record.drawn=true
     }
@@ -111,14 +119,14 @@ export function gpuGate(scene,prepare,seen,camera) {
     // a light map, whose coordinates change its layout when they arrive.
     open(mesh,{casts=mesh.castShadow,lit=false}={}) {
       prepare(mesh)
-      const {attributes}=mesh.geometry, todo=[], waits=[]
-      const later=lit && features.atlas && attributes.finish && !attributes.atlasUV
+      const todo=[], waits=[]
       for (const first of [mesh.material].flat()) for (const material of [first,prepare.twin(first)]) {
         if (!material?.isNodeMaterial) continue
-        for (const atlas of later && /^(GPU site|GPU facade|Campus terrain)/.test(material.name) ? [false,true] : [false]) {
-          const key=sampleKey(mesh,material,atlas)
+        for (const atlas of lit && litLater(mesh.geometry,material) ? [false,true] : [false]) {
+          const key=sampleKey(mesh,material,atlas,casts)
           if (key===undefined) continue
-          const known=seen.get(key)
+          // The sample of a mesh that casts has all that one without a shadow needs.
+          const known=seen.get(key) ?? (casts ? undefined : seen.get(sampleKey(mesh,material,atlas,true)))
           if (!known) todo.push([material,atlas])
           else if (known.userData.spare) waits.push(known.userData.spare.wait)
         }

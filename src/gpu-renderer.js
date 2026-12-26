@@ -11,7 +11,7 @@ import { pipelineSamples } from './gpu-warmup.js'
 import { gpuGate } from './gpu-gate.js'
 import { quickPadding } from './gpu-pad.js'
 import { plainShadows } from './gpu-shadow-plain.js'
-import { keepPipelines } from './gpu-keep.js'
+import { keepPipelines, steadyFunctions, steadyOrder } from './gpu-keep.js'
 import { countPipelines } from './gpu-made.js'
 import { pictured, setGate } from './arrival.js'
 import { engine, WebGPUUnavailable } from './gpu-mode.js'
@@ -167,7 +167,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     throw new Error('Could not start WebGL 2')
   }
   // For the debug overlay: the pipelines that are asked for, see frame-notes.js.
-  countPipelines(renderer.backend)
+  countPipelines(renderer.backend,()=>renderer._pipelines?.caches)
   // With ?fast=1 and WebGPU: fewer questions before each draw call.
   if (fast && native) swiftDraws(renderer)
   // With ?fast=1 and WebGPU: vertex data is widened for the card in less time.
@@ -175,7 +175,11 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // With ?fast=1: the shadow shader of an opaque wall or paving without its colour.
   if (fast) plainShadows(renderer)
   // With ?fast=1 and WebGPU: what was compiled stays for the visit.
-  if (fast && native) keepPipelines(renderer)
+  if (fast && native) {
+    steadyOrder(renderer)
+    steadyFunctions(renderer)
+    keepPipelines(renderer)
+  }
   // With ?fast=1 on a phone: meshes leave script memory once they are uploaded.
   if (fast) releaseUploads(renderer)
   renderer.onDeviceLost=()=>{
@@ -234,6 +238,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
   const sampled=new Map()
   const gate=fast && patience ? gpuGate(scene,prepareMaterial,sampled,camera) : null
   if (gate) setGate(gate.open,gate.release)
+  // And every kind that can arrive is made behind the loading screen.
+  const ahead=gate && (await import('./gpu-prepare.js')).preparation({renderer,scene,camera,sun,patience,prepare:prepareMaterial,sampled,
+    view:post.view,compile:post.compile,mirrors:reflection.rehearse,floor:reflection.floor ? floorPass(gpuMirrorPass(renderer)) : null})
   let scale,display,samples,aa='auto',pixels='auto',range=175,indoor=false,texels=2048,chosen=false
   // Only ever true with ?fast=1: the picture that nobody sees is being drawn, see compile().
   let rehearsal=false
@@ -351,6 +358,21 @@ export async function comparisonView(canvas,scene,camera,lost) {
       reflection.night.value=Number(night)
       invalidate(true)
     },
+    // Before compile(), see gpu-prepare.js. If it fails, everything is made as before.
+    ready:ahead ? async function(reflect,key) {
+      if (!features.prewarm) return
+      await patience.settled()
+      await reflection.settled()
+      horizon.update(camera.position,key)
+      reflect(camera,false,key,true,true)
+      scene.updateMatrixWorld()
+      camera.updateMatrixWorld()
+      post.settle()
+      try {
+        if (await ahead.run([post.kind(),sun.castShadow,features.atlas,features.plants].join('/'))) reflection.prepared()
+      } catch (error) {console.warn('?fast=1: preparing the shaders',error)}
+      invalidate(true)
+    } : null,
     async compile(reflect,key) {
       await patience?.settled()
       // With ?fast=1 the live cube's pipelines may still be on their way, made
@@ -369,7 +391,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       // objects for these alive, even after their last real tile leaves.
       if (native && features.prewarm) {
         samples??=pipelineSamples(scene,solidTiles() ? prepareMaterial.twin : null,sampled)
-        display.prewarmed=samples.children.length
+        display.prewarmed=fast ? sampled.size : samples.children.length
         scene.add(samples)
         try {await post.compile()} finally {scene.remove(samples)}
       } else await post.compile()

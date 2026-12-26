@@ -1,4 +1,5 @@
-import { gpuMode } from './gpu-mode.js'
+import { engine, gpuMode } from './gpu-mode.js'
+import { fast } from './fast.js'
 
 const $=id=>document.getElementById(id)
 // Count the work the walk actually awaits. Streaming after the first frame
@@ -13,6 +14,7 @@ const phases={
   sky:['Updating the sky and lighting'],
   nearby:['Loading the area','Terrain','Buildings','Paths','Trees','Lighting','Gardens','Museum','Interiors','Beaches','Neighbourhood'],
   view:['Setting up the view'],
+  prepare:['Preparing shaders'],
   compile:['Compiling shaders'],
   draw:['Drawing the first frame']
 }
@@ -23,8 +25,11 @@ const plans={
   graphics:['settings','nearby','view'],
   time:['sky','view']
 }
+// Only with ?fast=1 and WebGPU, see gpu-prepare.js. It takes longer than all the
+// rest together, so the bar gives it more than one step.
+const ahead=fast && engine==='webgpu' ? ['prepare'] : []
 let current
-function amount(key) {return Math.max(1,phases[key].length-1)}
+function amount(key) {return key==='prepare' ? 20 : Math.max(1,phases[key].length-1)}
 
 function render(done) {
   const track=$('track'), total=current.total
@@ -72,7 +77,7 @@ function measure(run) {
 
 export function startLoad(kind,title) {
   current?.stop()
-  const plan=[...plans[kind],...(gpuMode?['compile']:[]),'draw']
+  const plan=[...plans[kind],...ahead,...(gpuMode?['compile']:[]),'draw']
   const total=plan.reduce((n,key)=>n+amount(key),0)
   current={plan,total}
   const panel=$('loading')
@@ -91,6 +96,8 @@ export function loadStage(key) {
   current.index=index
   current.done=plan.slice(0,index).reduce((n,id)=>n+amount(id),0)
   current.compiling=''
+  // The browser moves this light along the bar, also while the page is held up.
+  if (ahead.length) $('track').classList.toggle('alive',key==='prepare')
   $('status').textContent=phases[key][0]
   $('load-detail').textContent=''
   render(current.done)
@@ -116,6 +123,14 @@ export function loadGroup(key,tasks) {
   })))
 }
 
+// done of total samples in ms milliseconds, see gpu-prepare.js.
+export function preparing(done,total,ms) {
+  const run=current
+  if (!run || run.plan[run.index]!=='prepare') return
+  const left=done>=total/10 && done<total ? ms/done*(total-done)/1000 : 0
+  $('load-detail').textContent=done+' of '+total+(left>=5 ? ' · about '+Math.ceil(left/5)*5+' s left' : '')
+  render(run.done+Math.floor(amount('prepare')*done/total))
+}
 export function compileProgress({loaded,total}) {
   if (current && current.plan[current.index]==='compile' && total)
     current.compiling=loaded+' / '+total+' compiled'

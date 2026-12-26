@@ -246,6 +246,12 @@ async function setup(options,openMenu) {
     light.adapt(inRoom(),state.light,undefined,rooms.mood(camera,true),view.museum);
     light.invalidate(true);
     if (comparison) {
+      // Only with ?fast=1 and WebGPU: every shader of the campus, see gpu-prepare.js.
+      if (light.ready) {
+        loadStage('prepare')
+        await light.ready(props.reflect,state.light)
+        if (failed) return
+      }
       loadStage('compile')
       await light.compile(props.reflect,state.light)
       if (failed) return

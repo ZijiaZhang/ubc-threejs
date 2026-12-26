@@ -7,13 +7,17 @@
 // of them could be drawn. The function's own picture has gaps.
 export function patientPipelines(backend,scene,camera,ready) {
   const make=backend.createRenderPipeline, jobs=new Set()
-  let tried=null, every=false
+  let tried=null, every=false, asked=null
   backend.createRenderPipeline=function(object,promises) {
     if (tried && !promises && (every || object.scene!==scene)) {
-      const parts=[], made=this.get(object.pipeline)
+      const parts=[], made=this.get(object.pipeline), since=performance.now()
       make.call(this,object,parts)
       made.error=true
-      tried.push(Promise.all(parts).then(()=>{made.error=!made.pipeline}))
+      const over=asked?.(object,performance.now()-since)
+      tried.push(Promise.all(parts).then(()=>{
+        made.error=!made.pipeline
+        over?.()
+      }))
       return
     }
     // With ?fast=1: a sample of the gate (gpu-gate.js) draws nothing, so nothing
@@ -58,10 +62,13 @@ export function patientPipelines(backend,scene,camera,ready) {
     // For a picture that nobody sees: the graphics card gets all new pipelines at
     // once and makes them side by side. Asked for one by one in the middle of a
     // frame they hold up everything behind them. Returns nothing if none was new.
-    rehearse(draw) {
+    // ask: called for each new pipeline with the milliseconds that asking took, may
+    // return a function for the moment it is there.
+    rehearse(draw,ask) {
       const before=tried, parts=tried=[]
       every=true
-      try {draw()} finally {tried=before;every=false}
+      asked=ask
+      try {draw()} finally {tried=before;every=false;asked=null}
       return parts.length ? Promise.all(parts) : null
     },
   }
