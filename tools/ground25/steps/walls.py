@@ -19,7 +19,8 @@ where the ground lay (Fill).
 walls.json: m material, th thickness, up top above the ground behind, h height above the lower
 ground (the rest of the drop is a bank), kind (free, seat, low, tiers, mouth, stones, bed), r railing
 (0 none), p plants behind the top, q plants at the foot, line, more (further pieces with their own
-keys), x the measured extra_lines too, l2 also line2, of: part of another wall."""
+keys), x the measured extra_lines too, l2 also line2, of: part of another wall. "estimated by eye" names what was only
+seen in a street picture; no program reads it."""
 import argparse
 import shapely as sh
 import shapely.ops
@@ -220,9 +221,11 @@ def band(line, a, b):
 
 UP = np.array([0., 1, 0])
 INK = dict(concrete=(0x87, 0x85, 0x7f), white=(0xb4, 0xb2, 0xaa), old=(0x6f, 0x6d, 0x65), dark=(0x4f, 0x4f, 0x4d), board=(0x80, 0x7d, 0x76), ribbed=(0x82, 0x80, 0x7a),
-           brick=(0x6e, 0x4a, 0x3d), stone=(0x6f, 0x6e, 0x6a), pale=(0xa3, 0x9f, 0x94), blocks=(0x86, 0x82, 0x78))
+           brick=(0x6e, 0x4a, 0x3d), stone=(0x6f, 0x6e, 0x6a), pale=(0xa3, 0x9f, 0x94), blocks=(0x86, 0x82, 0x78), buff=(0x8a, 0x7a, 0x62))
+BRICK = ('brick', 'buff')
 # unit length and height, joint, how far it stands out, colours: courses laid over the face
 COURSES = dict(brick=(.2, .066, .011, .004, ((0x86, 0x4e, 0x3c), (0x79, 0x43, 0x34), (0x90, 0x5a, 0x45), (0x6b, 0x3c, 0x31), (0x82, 0x55, 0x47))),
+               buff=(.2, .066, .011, .004, ((0xa8, 0x95, 0x78), (0x9b, 0x88, 0x6c), (0xb3, 0xa1, 0x84), (0x8f, 0x7d, 0x63), (0xa1, 0x8d, 0x72))),   # light buff, tones estimated by eye
                stone=(.42, .19, .014, .02, ((0x80, 0x80, 0x7c), (0x74, 0x74, 0x72), (0x8b, 0x89, 0x83), (0x69, 0x6a, 0x69))),
                pale=(.4, .19, .012, .02, ((0xb4, 0xae, 0xa0), (0xa9, 0xa3, 0x96), (0xbd, 0xb8, 0xab), (0xa0, 0x99, 0x8b))),
                board=(2.4, .14, .005, .003, ((0x82, 0x7f, 0x78), (0x7a, 0x77, 0x70), (0x88, 0x85, 0x7d), (0x7e, 0x7b, 0x73))))
@@ -424,9 +427,9 @@ def upright(T, F, a, b, off, foot, top, mat, rng, front=True, joint=3.2, wear=1.
         y0 = min(foot(a), foot(b))-.06
         for r in range(int((max(top(a), top(b))-y0)/(H+J))+1):
             y = y0+r*(H+J)
-            v = a-(L+J)*(.5*(r % 2)+(rng.uniform(0, .5) if mat != 'brick' else 0))
+            v = a-(L+J)*(.5*(r % 2)+(rng.uniform(0, .5) if mat not in BRICK else 0))
             while v < b:
-                l = L*(1 if mat == 'brick' else rng.uniform(.6, 1.25))
+                l = L*(1 if mat in BRICK else rng.uniform(.6, 1.25))
                 p, q = max(v, a), min(v+l, b)
                 e = [z for z in cuts if p < z < q]
                 if e:
@@ -434,7 +437,7 @@ def upright(T, F, a, b, off, foot, top, mat, rng, front=True, joint=3.2, wear=1.
                 y1 = min(y+H, top((p+q)/2)-.004)
                 if q-p > .02 and y1-y > .02 and y1 > foot((p+q)/2)-.05:
                     n = F.back((p+q)/2)*sign
-                    d = off+sign*(D if mat in ('brick', 'board') else rng.uniform(.004, D))
+                    d = off+sign*(D if mat in (*BRICK, 'board') else rng.uniform(.004, D))
                     low = np.clip((y-foot((p+q)/2))/.5, 0, 1)
                     ink = np.array(pal[rng.integers(len(pal))])*rng.uniform(.93, 1.07)*(.78+.22*low)
                     if mat in ('stone', 'pale'):
@@ -948,7 +951,7 @@ def plan(w, G, old=None):
     for a, b in rest(0, F.length, gaps):
         m = (s >= a-.3) & (s <= b+.3)
         first = len(segs)
-        for g in profile(s[m], y[m], w.get('top'), w.get('m') in ('stone', 'pale', 'brick')):
+        for g in profile(s[m], y[m], w.get('top'), w.get('m') in ('stone', 'pale', *BRICK)):
             f = lambda v: g[2]+(g[3]-g[2])*(v-g[0])/max(g[1]-g[0], 1e-6)
             u, v = max(g[0], a), min(g[1], b)
             if v-u > .05:
