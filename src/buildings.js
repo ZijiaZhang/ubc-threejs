@@ -689,7 +689,8 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     if (mobile && features.shadows && kind!=='paver') list.push(standIn('Facade shadow',material,layout,{casts:true,receives:false,layer:1}));
     return list;
   });
-  offer('pane',opacity=>panes.has(Number(opacity)) ? [standIn('Pane '+opacity,panes.get(Number(opacity)),shell,{lit:true,...seen})] : []);
+  // They share one shader, but three.js writes its text for each material.
+  offer('pane',()=>[...panes].map(([opacity,pane])=>standIn('Pane '+opacity,pane,shell,{lit:true,...seen})));
   offer('outer-house',()=>[standIn('Outer house',outerMaterial,{position:'f32x3',normal:'i8x4n',finish:'u8x4n',bakedLight:'u8x4n'},{casts:true})]);
   function disposeMesh(mesh) {
     scene.remove(mesh);

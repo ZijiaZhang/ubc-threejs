@@ -52,6 +52,15 @@ async function tiles({root,part}) {
   parentPort.postMessage(found)
 }
 
+// What decides the shaders of a plant in closeMaterial() and billboard() of
+// src/trees.js. Height, width and tint are numbers of its material (`given` in
+// src/gpu-uniform.js) and not in the text.
+function plantLook(models) {
+  const leaves=new Set(models.filter(m=>m.kind==='tree').flatMap(m=>m.meshes.filter(s=>s.cut).map(s=>s.map)))
+  return ({name,kind,meshes,sheet,width,height})=>JSON.stringify([kind,width>0 && height>0,!!sheet,!!sheet && name.includes('jacaranda'),
+    [...new Set(meshes.map(({map,cut})=>[!!cut || map.includes('leaves'),!!map,!!cut,leaves.has(map)].map(Number).join('')))].sort()])
+}
+
 async function main() {
   const args=process.argv.slice(2), check=args[0]==='check'
   if (check) args.shift()
@@ -89,10 +98,8 @@ async function main() {
   const outline=({origin:[x,,z],bounds:[x0,,z0,x1,,z1]})=>[x+x0,z+z0,x+x1,z+z1]
   const paved=readFileSync(new URL('../src/buildings.js',import.meta.url),'utf8').match(/const pavingInk = \{([\s\S]*?)\n\};/)[1].match(/VBL\d+(?=:)/g)
   sorted('facade',{plain:buildings.map(outline),paver:buildings.filter(b=>paved.includes(b.uid)).map(outline)})
-  const panes={}
-  for (const b of buildings) for (const opacity of new Set([...(b.glazing ?? []).map(g=>g[0]),...(glazed[b.code] ? [glazed[b.code].opacity] : [])]))
-    (panes[opacity]??=[]).push(outline(b))
-  sorted('pane',panes)
+  // How clear a pane is, is a number of its material and not of the shader.
+  add('pane',buildings.filter(b=>b.glazing?.length || glazed[b.code]).map(outline))
 
   const shore=open('shore/index.json'), outer=open('outer/index.json'), tile=t=>[t[2],t[4],t[5],t[7]]
   const beach=shore.ground.tiles.map(tile), homes=[]
@@ -108,18 +115,23 @@ async function main() {
   add('hedge-leaves',homes)
   add('lantern',homes)
 
-  // Trees stand in lists of their own, all over the campus.
-  const plants=open('trees/cells/index.json')
-  plants.models.forEach((model,i)=>add('plant/'+model.name,plants.cells.filter(c=>c.types.includes(i)).map(c=>[c.x0,c.z0,c.x1,c.z1])))
-  const beds=open('beds/index.json'), plots=[], shine={}
+  // One model stands for all that look alike to a shader. Trees stand in lists
+  // of their own, all over the campus.
+  const plants=open('trees/cells/index.json'), looks=new Map(), look=plantLook(plants.models)
+  plants.models.forEach((model,i)=>{
+    const key=look(model)
+    if (!looks.has(key)) looks.set(key,{name:model.name,types:new Set()})
+    looks.get(key).types.add(i)
+  })
+  for (const {name,types} of looks.values()) add('plant/'+name,plants.cells.filter(c=>c.types.some(i=>types.has(i))).map(c=>[c.x0,c.z0,c.x1,c.z1]))
+  const beds=open('beds/index.json'), plots=[], cards=[]
   for (const [name,x,z] of beds.cells) {
     const raw=gunzipSync(readFileSync(root+'/public/beds/'+name+'.bin')), words=new Uint16Array(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.length))
     plots.push([x,z,x+beds.size,z+beds.size])
-    for (let k=0;k<words.length;k+=8)
-      (shine[beds.models[words[k]].transmission.toFixed(4)]??=[]).push(around(x+(words[k+1]+.5)/1024,z+(words[k+3]+.5)/1024,0))
+    for (let k=0;k<words.length;k+=8) cards.push(around(x+(words[k+1]+.5)/1024,z+(words[k+3]+.5)/1024,0))
   }
   add('bed',plots)
-  sorted('bed-card',shine)
+  add('bed-card',cards)
 
   // The rooms differ in the row that the gloss has among their kinds of face.
   const rooms={}

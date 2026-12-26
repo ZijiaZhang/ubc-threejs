@@ -381,13 +381,14 @@ export function createBeaty(scene,state,reflection) {
     selectLight?.(key)
   }
   setSky(state.light)
-  // With ?fast=1, see kinds.js. The number of lamps stands in the shaders.
+  // With ?fast=1, see kinds.js. The number of lamps stands in the shaders. The
+  // metals have the shader of the other surfaces.
   offer('museum',lamps=>{
     const lights=lighting(Array.from({length:Number(lamps)},()=>[0,-1e4,0,0,1]))
     const plain={position:'f32x3',normal:'i8x3n',finish:'u8x4n'}, bone=material('Bone',shared,lights)
     bone.userData.vertexLight=!!features.atlas
     return [
-      ...['Surface','Alloy','Lamp'].map(type=>standIn('Museum '+type,material(type,shared,lights),plain,{casts:true,lit:true})),
+      ...['Surface','Lamp'].map(type=>standIn('Museum '+type,material(type,shared,lights),plain,{casts:true,lit:true})),
       standIn('Museum bones',bone,features.atlas ? {...plain,bakedLight:'u8x4n'} : plain,{casts:true}),
       standIn('Museum glass',material('Glass',shared,lights),plain,{receives:false}),
     ]

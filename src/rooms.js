@@ -224,7 +224,8 @@ const shadeMaterial=new T.MeshBasicMaterial({name:'Room shade'})
 // With ?fast=1, see kinds.js: every kind of face in a ground floor, before any
 // is loaded. All have the same meshes. The pictures are empty and of the same
 // sort as the real ones, whose numbers and sizes stand in no shader. skylight:
-// the row of the gloss among the kinds of face, which does.
+// the row of the gloss among the kinds of face, which does. The metal fittings
+// have the shader of the other surfaces.
 function standInRoom(shared,skylight) {
   const array=(layers,format,min,wrap)=>{
     const map=new T.DataArrayTexture(new Uint8Array((format===T.RGFormat ? 2 : 4)*layers),1,1,layers)
@@ -249,7 +250,7 @@ function standInRoom(shared,skylight) {
     m.name='Room '+type
     return standIn('Room '+type,m,layout,{casts:!glass && !mobile,receives:!glass})
   }
-  const list=[make('Surface',paged),make('Alloy',paged),make('Surface',baked),make('Alloy',baked),make('Lamp',baked),make('Glass',plain)]
+  const list=[make('Surface',paged),make('Surface',baked),make('Lamp',baked),make('Glass',plain)]
   if (mobile && features.shadows) list.push(standIn('Room shade',shadeMaterial,{position:'f32x3'},{casts:true,receives:false,layer:1}))
   return {list,uniforms}
 }

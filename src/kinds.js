@@ -8,7 +8,7 @@
 // Which kinds there are, and how near each comes to every starting place, stands
 // in shader-kinds.json, made from the campus data by
 // tools/shader-kinds.mjs. A key is the name given to offer(), and behind a
-// slash what the maker is told: "pane/0.27".
+// slash what the maker is told: "site/paver".
 import {
   BufferAttribute, BufferGeometry, Color, InstancedBufferAttribute, InstancedBufferGeometry, InstancedInterleavedBuffer, InstancedMesh,
   InterleavedBufferAttribute, Mesh,

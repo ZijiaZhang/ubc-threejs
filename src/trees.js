@@ -397,7 +397,9 @@ export async function createTrees(scene, renderer, camera) {
   }
   // With ?fast=1, see kinds.js: the surfaces of a model and its card before they
   // are loaded, with empty pictures of the same sort. One that is loaded stands
-  // in the scene, seen or not.
+  // in the scene, seen or not. The list names one model for all that look alike
+  // to a shader: plantLook() in tools/shader-kinds.mjs knows what decides that
+  // in closeMaterial() and billboard().
   const nowhere = { add() {} }, empty = { get: file => textures.get(file) ?? (file ? sampled(new THREE.Texture(), file) : undefined) }
   const surface = { position:'f32x3', normal:'i8x3n', color:'u8x3n', uv:'f32x2' }
   offer('plant', name => {
