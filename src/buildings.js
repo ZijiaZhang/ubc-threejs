@@ -101,6 +101,7 @@ async function facade(renderer, reflection) {
   const colors=renderer.backend && pairedScans(base[1],base[3]);
   const material = new T.MeshStandardMaterial({ side:T.DoubleSide, roughness:.79 });
   material.userData.atlasLight = true;
+  material.userData.wallFoot = true;
   material.onBeforeCompile = function(shader) {
     this.defaultAttributeValues={...this.defaultAttributeValues,paverEdge:[0,0,0,0],positionBits:[0]};
     Object.assign(shader.uniforms, {
@@ -171,7 +172,7 @@ async function facade(renderer, reflection) {
       vec2 st = vec2(dot(T,vCampus),dot(B,vCampus));
       float distanceM = length(vViewPosition);
       float vision = 0.;
-      float code = vRoom;
+      float code = vRoom, footShare = 0.;
       // Three windows of four keep their lamp for the night, see markWindows.
       bool taken = code>15.;
       float roomId = floor((code-9.)/32.), height = clamp((code-17.-32.*roomId)/16.,0.,1.);
@@ -377,6 +378,20 @@ async function facade(renderer, reflection) {
         roughnessFactor = mix(clamp(scanned,.32,1.), layer==2 ? .55 : .81,
                               smoothstep(35.,138.,distanceM));
         roughnessFactor = mix(roughnessFactor,.42,dark);
+        // Walls that have stood outside, see weatherWall in gpu-architecture.js.
+        float outside = (1.-smoothstep(.35,.6,abs(N.y)))*(1.-smoothstep(150.,290.,distanceM));
+        if(outside>.004) {
+          const vec2 far=vec2(2.7,19.), wide=vec2(11.3,9.1);
+          vec2 dx=dFdx(st), dy=dFdy(st);
+          float run=textureGrad(paverWear,st/far,dx/far,dy/far).g;
+          float field=textureGrad(paverWear,st/wide+.37,dx/wide,dy/wide).g;
+          float wet=smoothstep(.47,.74,.66*run+.34*field);
+          // From far off only the fields are left, the runs would repeat. Paint is cleaner.
+          outside *= mix(1.,.7,smoothstep(.35,.5,max(vFinish.r,max(vFinish.g,vFinish.b))));
+          diffuseColor.rgb *= 1.-outside*(.13*wet*(1.-smoothstep(50.,140.,distanceM))+.24*(field-.45))*vec3(.96,1.,1.08);
+          // The dirt at the foot comes with the height of the ground, in irradiance.js.
+          footShare = outside*(.45+.9*run);
+        }
       }
     `).replace('#include <opaque_fragment>', `
       if (evening>0.) {

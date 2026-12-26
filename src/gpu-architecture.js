@@ -7,8 +7,8 @@ import { gpuLeaf } from './gpu-outer-leaf.js'
 import { gpuShops } from './gpu-outer-shops.js'
 import { gpuPanes } from './gpu-outer-panes.js'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, faceDirection, float, fract, fwidth,
-  interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, screenCoordinate,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, dFdx, dFdy, faceDirection, float, fract, fwidth,
+  interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, property, screenCoordinate,
   sign, sin, smoothstep, step, texture, time,
   varying, vec2, vec3, vec4, specularF90,
 } from 'three/tsl'
@@ -150,6 +150,24 @@ const behindGlass=Fn(([pane,ray,face,distance,room,height,taken,low,own])=>{
   const seen=smoothstep(.22,.76,face).mul(max(smoothstep(42,95,distance).oneMinus(),blind.mul(smoothstep(190,290,distance).oneMinus()))).toVar()
   return vec4(mix(own,inside,seen.mul(blind.mul(.25).add(.68))),mix(height.mul(.075).add(.045),glow,seen))
 })
+
+// Walls that have stood outside: rain runs down them, some fields stay damp longer, and
+// their foot is splashed from the ground. The soil of the paving scan drawn out in
+// height, so two reads and no noise of its own. After weatherWall in buildings.js.
+const weatherWall=(map,st,dx,dy,mask,near,pale)=>Fn(()=>{
+  const out=vec3(1).toVar()
+  If(mask.greaterThan(.004),()=>{
+    const long=vec2(2.7,19), wide=vec2(11.3,9.1)
+    const run=texture(map,st.div(long)).grad(dx.div(long),dy.div(long)).g.toVar()
+    const field=texture(map,st.div(wide).add(.37)).grad(dx.div(wide),dy.div(wide)).g.toVar()
+    const wet=smoothstep(.47,.74,run.mul(.66).add(field.mul(.34)))
+    const foot=property('float','wallFoot').mul(run.mul(.9).add(.45))
+    // From far off only the fields are left, the runs would repeat. Paint is cleaner.
+    const dirt=wet.mul(near,.13).add(field.sub(.45).mul(.24),foot).mul(mask,mix(1,.7,pale))
+    out.assign(vec3(1).sub(dirt.mul(vec3(.96,1,1.08))))
+  })
+  return out
+})()
 
 function campus(source,u,site,edges,reflections,outer,solid) {
   const m=standard(source)
@@ -386,6 +404,12 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     slab.color=mix(mix(slab.color,base,walked.mul(.38)),base.mul(tar),asphalt)
   }
   color=mix(color,slab.color,paver)
+  if (!site && !outer && u.paverWear?.value) {
+    const upright=surface.mul(smoothstep(.35,.6,n.y.abs()).oneMinus(),smoothstep(150,290,distance).oneMinus())
+    color=color.mul(weatherWall(u.paverWear.value,st,dFdx(st).toVar(),dFdy(st).toVar(),upright,
+      smoothstep(50,140,distance).oneMinus(),smoothstep(.35,.5,palest)))
+    m.userData.wallFoot=true
+  }
   bump=mix(bump,slab.bump,paver)
   rough=mix(rough,slab.rough,paver)
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
