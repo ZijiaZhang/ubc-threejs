@@ -52,7 +52,7 @@ LAMP_MAX = 2.
 VIEW, VIEW_MAX = 256, 4.    # panoramas: width, brightest stored radiance
 # WebP of the light, and of sky, tilt and contact. At night the lamps outshine
 # what comes in from the street.
-QUALITY = {'sun': (87, 75), 'gold': (84, 75), 'night': (72, 60), 'lamps': (86, 65)}
+QUALITY = {'sun': (87, 75), 'gold': (93, 75), 'night': (72, 60), 'lamps': (86, 65)}
 PANE = 142, 163, 160
 SAMPLES = 1024      # paths per texel, an adapted eye sees the noise of a few hundred
 WARM = 128          # of the first pass, whose noise the second averages
@@ -492,7 +492,7 @@ def bake(code, directory, out, samples, only_pages=False, gpu=None):
         for q in halves[1::2]:
             q[..., ::2] = 128
         for name, sheets, target in (('Light'+key.capitalize(), pair, pages), ('Light'+key.capitalize()+'S', halves, pages['small'])):
-            body = room_light.container(sheets, QUALITY[key])
+            body = room_light.container(sheets, QUALITY[key], charts=True)
             (out/(name+'.bin')).write_bytes(body)
             target['files'][key] = name+'.bin'
             print(name, len(body), 'bytes', flush=True)

@@ -6,7 +6,9 @@ soups are corners of triangles as export_rooms.extract() stores them.
 """
 from concurrent.futures import ThreadPoolExecutor
 import io
+import shutil
 import struct
+import subprocess
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt, uniform_filter
@@ -588,14 +590,29 @@ def stitch(soups, before):
 
 
 # Files ----------------------------------------------------------------------------
-def container(images, quality):
+def container(images, quality, charts=False):
+    """Pictures as WebP. charts: pages of many charts, side by side.
+
+    The smoothing of WebP across the edges of its blocks carried the colour of
+    a bright chart into the dark one beside it, a green streak on a grey wall.
+    Pillow cannot turn it off. ffmpeg can, by the preset for icons, and its
+    files are no larger. Without ffmpeg the pages are made as before."""
     from PIL import Image
+    ffmpeg = charts and shutil.which('ffmpeg')
+    if charts and not ffmpeg:
+        print('No ffmpeg: colours will run between the charts', flush=True)
+
     def one(q):
         k, a = q
+        level = quality[k % len(quality)]
+        if ffmpeg:
+            way = '-f rawvideo -pix_fmt bgra -s %dx%d -i - -c:v libwebp -pix_fmt bgra -lossless 0 -preset icon -compression_level 6 -quality %d -f webp -'
+            body = np.dstack((a[:, :, ::-1], np.full(a.shape[:2], 255, 'u1'))).tobytes()
+            return subprocess.run([ffmpeg, '-v', 'error', *(way % (*a.shape[1::-1], level)).split()], input=body, stdout=subprocess.PIPE, check=True).stdout
         f = io.BytesIO()
-        Image.fromarray(a).save(f, 'WEBP', quality=quality[k % len(quality)], method=6)
+        Image.fromarray(a).save(f, 'WEBP', quality=level, method=6)
         return f.getvalue()
-    with ThreadPoolExecutor(12) as pool:
+    with ThreadPoolExecutor(6) as pool:
         files = list(pool.map(one, enumerate(images)))
     return b'VGL1'+struct.pack('<I', len(files))+struct.pack(f'<{len(files)}I', *map(len, files))+b''.join(files)
 
