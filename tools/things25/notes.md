@@ -28,19 +28,36 @@ Left as it is:
   stands in it. The reported stones lean deeper into each other, or into a thing of the model, than allowed, and
   one moved bench (x 372, z 346) sinks 3.5 cm. Left as they are.
 - Things of the model that could not move ("it stays where it was" in the table above) stand where the photo does not have them.
-- A dark slab, 4.9 m long, in the paving at x -160, z -205 is a bench or a drain: not built. Four metres behind the
-  new phone at x 452, z -79 the model has a blue pole with a sign of its own; both stay.
+- A dark slab, 4.9 m long, in the paving at x -160, z -205 is a bench or a drain: not built.
 
-Not tried: night and other times of day, phones, the new steps and walls (this trial ran on the ground alone).
+Not tried: phones, other times of day (at night only two of the corrected lamps, before and after), the new steps and walls (this trial ran on the ground alone).
+
+## After the closer look (`seen.py`)
+
+172 rows were corrected, 24 things are new, 17 things of the model went away. Each row says in `note` what is
+measured and what is estimated by eye. The list of what was seen but could not be confirmed is not in the data.
+
+- The three seat steps at x 378, z 781 lie on their measured line now, and their tops run even, as the 2025 survey has
+  them (5 cm along the line). The model has a slope there instead of terraces: the outer edge stands about 0.2 m out of
+  the lawn, 0 to 0.35 m at a few places, and at x 382 to 386, z 780 the laid lawn ends in a small step between two of
+  them. Only another ground can change that.
+- Two unchanged things sit too low, because the lawn laid beside new walls was not seen when they were placed: bench
+  A616 (142.9, 517.7), its lowest top 2 cm above the lawn, and seat wall A887 (464.5, 1372.0), 0.39 m too deep.
+- Eight square lamps of the model stood 0.8 to 3.6 m beside the measured foot. New ones stand there, and the street
+  names that hung on three of them went along. Posters on the old posts are gone with these.
+- The lamps that changed have an empty layer in `finishes/lamp-depth.bin`: they shine without shadows until
+  `tools/campus/lamp_depth.py` has run. All other lamps keep theirs.
 
 ## What only a photo on the ground can settle
 
-- Heights of everything: the air photo shows place, length and direction. Seats are 0.41 to 0.45 m, road lamps 7.6
-  or 9 m, flagpoles 5 or 7 m by assumption.
-- What the dark slab and the blue column named above are.
+Of what is not in `seen.py` yet:
+
+- Heights of everything: the air photo shows place, length and direction. Seats are 0.41 to 0.45 m, flagpoles
+  5 or 7 m by assumption.
+- What the dark slab named above is.
 - The type of bike racks (hoops, rails, waves), benches (arms, finish) and posts (band, light in the head, chain
   between them), wherever the list says only "bench", "post" or "rack".
-- Heads of the 90 new street lamps: globe, cap or flat head, number of arms, colour of the pole.
+- Heads of the street lamps without `look`: globe, cap or flat head, number of arms, colour of the pole.
 - Which side of a bench without words about its back is the front, and which way the bus shelters open.
 - Signs: colours, text and maps on boards, bus stops and phones. New ones carry none.
 - 20 works of art: place known, shape unknown.

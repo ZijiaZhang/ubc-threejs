@@ -1,8 +1,9 @@
 """Everything once more on another ground, with one command.
 
-    python run.py <public in> <folder> [--no-look] [--report]
+    python run.py <public in> <folder> [--live <folder>] [--no-look] [--report]
 
-<public in>: the joined ground, steps and walls (complete, or changed files only), read only. Into <folder>:
+<public in>: the joined ground, steps and walls (complete, or changed files only; several folders as "a;b;c", the
+first that has a file wins), read only. --live: what visitors have now, see place.py. Into <folder>:
 public/ (lay it over <public in>), things25.json, things25-check.json, sheets/ (live and new side by side
 beside the air photo, not for a commit) and report.md (--report: only that). About twenty minutes, forty
 on a busy machine."""
@@ -90,6 +91,7 @@ def report(ground, folder, sheets):
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('public'), a.add_argument('out', type=Path), a.add_argument('--no-look', action='store_true')
+    a.add_argument('--live')
     a.add_argument('--report', action='store_true', help='only write report.md again')
     a = a.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -99,7 +101,7 @@ def main():
         print('>', *s, flush=True)
         subprocess.run([sys.executable, str(HERE/s[0]), a.public, *map(str, s[1:])], check=True)
     if not a.report:
-        go('place.py', over)
+        go('place.py', over, *(['--live', a.live] if a.live else []))
         go('check.py', over)
         go('check.py', over, '--walk')
         shutil.rmtree(a.out/'walk', ignore_errors=True)

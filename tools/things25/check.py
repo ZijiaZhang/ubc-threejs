@@ -51,6 +51,7 @@ def main():
 def things(S, log_, work):
     L = {r['id']: r for k in ('move', 'hide') for r in json.loads((HERE/'list.json').read_text(encoding='utf8'))[k]}
     N = [n for n in log_['placed'] if n['what'] != 'hide']
+    upper = {r['id'] for r in json.loads((HERE/'list.json').read_text(encoding='utf8'))['add'] if 'note' in r}
     tile, skip = {}, {}
 
     def get(path):
@@ -86,6 +87,7 @@ def things(S, log_, work):
             tri.append(f[(f >= 0).all(1)]), p.append(t.xyz[i])
             m += len(i)
         p, tri = np.concatenate(p), np.concatenate(tri)
+        W.upper = n['id'] in upper
         size, one = np.ptp(p[:, [0, 2]], axis=0).max(), n['base'][0] == n['base'][1]
         G = ground_of(W, p, n['base'], one)
         g = G(p[:, 0], p[:, 2])
@@ -145,7 +147,7 @@ def walks(public, over, base, log_, w):
     (w/'jobs.json').write_text(json.dumps(jobs))
     log(len(jobs), 'ways', round(sum(np.hypot(*np.diff(np.array(j['pts']), axis=0).T).sum() for j in jobs)/1000, 1), 'km')
     R = {}
-    for name, layers in (('before', [public, base]), ('after', [over, public, base])):
+    for name, layers in (('before', [*public.split(';'), base]), ('after', [over, *public.split(';'), base])):
         run = [subprocess.Popen(['node', '--max-old-space-size=3000', str(HERE/'walk.mjs'), str(w/'jobs.json'), str(w/f'{name}.{k}.json'), str(k), '2', *map(str, layers)], stdin=subprocess.DEVNULL) for k in range(2)]
         if any([r.wait() for r in run]):
             raise SystemExit('walk.mjs failed')

@@ -1,7 +1,7 @@
 """A mesh for every small thing of the list, from the words that describe it.
 
     import kinds
-    t = kinds.make(cls, kind, length, width, count, seed, posts=None, path=None, radius=None)
+    t = kinds.make(cls, kind, length, width, count, seed, posts=None, path=None, radius=None, look=None)
     kinds.place(t, x, z, ground, angle)      # corners in web metres, every post on its own ground
 
 make() returns None where no mesh shall stand; kinds.why(cls, kind) says the reason. Result:
@@ -104,8 +104,10 @@ def local(pts, x, z, angle):
     return np.c_[q[:, 0]*np.cos(a)-q[:, 1]*np.sin(a), q[:, 0]*np.sin(a)+q[:, 1]*np.cos(a)]
 
 
-def told(kind, count, x, z, angle):
-    """posts for make() where the words give the place of every single one, else None"""
+def told(kind, count, x, z, angle, look=None):
+    """posts for make() where the words give the place of every single one, or a chain goes to the next, else None"""
+    if look and look.get('chain'):
+        return local([look['chain']], x, z, angle).tolist()
     p = points(kind or '')
     return local(p, x, z, angle).tolist() if count and count > 1 and len(p) == count else None
 
@@ -271,14 +273,16 @@ def chair(M, x, z, look, ink, legs, v):
     M.merge(C, (x, 0, z), look+90)
 
 
-def hoop(M, x, z, turned, v, square=False, wide=.62, high=.86, r=.024, corner=None, plates=True):
-    """one steel hoop; turned: degrees from the row, 90 stands square to it"""
+def hoop(M, x, z, turned, v, square=False, wide=.62, high=.86, r=.024, corner=None, plates=True, bar=None):
+    """one steel hoop; turned: degrees from the row, 90 stands square to it; bar: height of a level bar in it"""
     H = Mesh()
     c = corner or (.13 if square else wide/2)
     a = np.radians(np.linspace(180, 90, 4 if square else 5))
     left = np.c_[-wide/2+c+c*np.cos(a), high-c+c*np.sin(a)]
     top = np.r_[[[-wide/2, -.12]], left, (left[::-1] if wide-2*c > 1e-3 else left[:-1][::-1])*[-1, 1], [[wide/2, -.12]]]
     H.tube(np.c_[top[:, 0], top[:, 1], np.zeros(len(top))], r, rgb(STEEL, TONE[v]), 6, caps=False)
+    if bar:
+        H.tube([[-wide/2, bar, 0], [wide/2, bar, 0]], r*.8, rgb(STEEL, TONE[v]*.97), 6, caps=False)
     if plates:
         for s in (-1, 1):
             H.turned([(.062, -.02), (.062, .014)], rgb(FLANGE, TONE[v]), 7, (s*wide/2, 0.))
@@ -517,10 +521,10 @@ def ribs(M, lines, w, v):
     return True, {}
 
 
-def double(M, lines, v):
+def double(M, lines, v, ink=None, frame=FRAME):
     """a long bench with a back in the middle and seats on both sides, a frame with arms every 1.9 m"""
     r = np.random.default_rng(v)
-    ink = rgb(CEDAR if v % 2 else WOOD, TONE[v])
+    ink = rgb(CEDAR if v % 2 else WOOD, TONE[v]) if ink is None else ink
     for q in lines:
         p, s = along(q, .64)
         at = lambda t: np.c_[np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])]
@@ -544,7 +548,7 @@ def double(M, lines, v):
             d = unit(at([min(a+.1, s[-1])])[0]-at([max(a-.1, 0)])[0])
             T = np.array([[d[0], 0, -d[1]], [0, 1, 0], [d[1], 0, d[0]]])
             M.next(x, z)
-            put = lambda u, y, w, size: M.box((x-d[1]*w+d[0]*u, y, z+d[0]*w+d[1]*u), size, FRAME, T, skip='')
+            put = lambda u, y, w, size: M.box((x-d[1]*w+d[0]*u, y, z+d[0]*w+d[1]*u), size, frame, T, skip='')
             put(0, .375, 0, (.05, .05, 1.06))
             put(0, .4, 0, (.045, .96, .04))
             for o in (-1, 1):
@@ -1152,6 +1156,577 @@ def water(M, kind, L, W, count, v, seed, posts, path, radius):
     return True, {}
 
 
+# ---- shapes told by numbers: rows of the list with a `look`. They stand where somebody on the ground saw the thing or
+# where its shadow gave the measure (seen.json); q holds the numbers, every one has a value for the case that it is missing
+
+GALVANISED, BROWN, SILVER = (150, 154, 155, 2), (108, 101, 92, 2), (178, 181, 182, 2)
+LAMPS_INK = dict(grey=GALVANISED, brown=BROWN, dark=BODY, black=BLACK)
+YELLOWISH = (174, 148, 88, 4)
+
+
+def faces(M, p, ink):
+    """flat faces of a convex body: rows of corners from ring to ring, both ends closed"""
+    p = np.asarray(p, 'f8')
+    mid = p.reshape(-1, 3).mean(0)
+
+    def face(c, k):
+        c = np.asarray(c)
+        n = np.cross(c[2]-c[0], c[-1]-c[1])
+        c = c if n@(c.mean(0)-mid) > 0 else c[::-1]
+        n = np.cross(c[1]-c[0], c[-1]-c[0])
+        M.add(c, unit(n), k, np.c_[np.zeros(len(c)-2, int), np.arange(1, len(c)-1), np.arange(2, len(c))])
+    for a, b in zip(p[:-1], p[1:]):
+        for j in range(p.shape[1]):
+            e = (j+1) % p.shape[1]
+            up = np.cross(b[j]-a[j], a[e]-a[j])
+            face([a[j], a[e], b[e], b[j]], rgb(ink, 1.05 if abs(up[1]) > .7*np.linalg.norm(up) else .97))
+    face(p[0], ink), face(p[-1], ink)
+
+
+def plate(M, mid, size, ink):
+    """a thin sheet that shows to the front, +z"""
+    (x, y, z), (a, b) = mid, size
+    M.quad([x-a/2, y-b/2, z], [x+a/2, y-b/2, z], [x+a/2, y+b/2, z], [x-a/2, y+b/2, z], ink)
+
+
+def head(M, tip, y, ink, long=.75, wide=.3, turn=0., down=0.):
+    """flat head of a road lamp, its top at y, its end `tip` metres from the post; the glass below. Returns the light"""
+    B = Mesh()
+    rows = [(-long, .055, -.02, -.085), (-long*.72, wide*.42, -.006, -.095), (-long*.3, wide/2, 0., -.085), (-.05, wide*.43, -.012, -.07), (0., wide*.3, -.028, -.058)]
+    faces(B, [[[x, t, -w], [x, t, w], [x, b, w*.86], [x, b, -w*.86]] for x, w, t, b in rows], ink)
+    g, w = long*.52, wide*.62
+    B.box((-long*.43, -.099, 0), (g, .012, w), rgb(ink, .7), skip='tb')
+    B.quad([-long*.43-g/2, -.105, -w/2], [-long*.43+g/2, -.105, -w/2], [-long*.43+g/2, -.105, w/2], [-long*.43-g/2, -.105, w/2], LENS)
+    M.merge(B, (tip*np.cos(np.radians(turn)), y, -tip*np.sin(np.radians(turn))), turn)
+    r = tip-long*.43
+    return [r*np.cos(np.radians(turn)), y-.105, -r*np.sin(np.radians(turn)), .242, 2]
+
+
+def mast(M, high, foot, top, ink, plate_=.17):
+    """a round post that gets thinner upwards, with foot plate, bolts and a small door"""
+    k = high/9.
+    M.turned([(plate_, -.1), (plate_, .025), (foot*1.25, .04), (foot*1.22, .2), (foot, .24)], [(rgb(CONCRETE, .8),)*2, rgb(ink, .85), rgb(ink, .9), rgb(ink, .9)], 12, cap=False)
+    for j in range(4):
+        a = np.pi/4+j*np.pi/2
+        M.box((plate_*.78*np.cos(a), .045, plate_*.78*np.sin(a)), (.035, .05, .035), rgb(ink, .7), skip='b')
+    M.tube([[0, .2, 0], [0, high*.5, 0], [0, high, 0]], foot, ink, 10, caps=False, r2=top)
+    M.box((0, .62*min(k, 1.2), foot-.004), (.09, .2, .016), rgb(ink, .84), skip='bk')
+
+
+def curved(reach, rise, y, n=9):
+    """a quarter of an ellipse from the post at y up to its highest place `reach` away"""
+    a = np.linspace(0, np.pi/2, n)
+    return np.c_[reach*(1-np.cos(a)), y+rise*np.sin(a), np.zeros(n)]
+
+
+def traffic(M, x, y, look, lens=3, ink=(28, 30, 32, 0)):
+    """a signal head: lenses in a dark case, looking to `look`"""
+    B = Mesh()
+    B.box((0, 0, 0), (.32, .33*lens, .16), ink, skip='')
+    for j, c in enumerate(((132, 34, 30, 0), (140, 104, 36, 0), (36, 98, 70, 0))[:lens]):
+        t, v = np.arange(10)*np.pi/5, .33*((lens-1)/2-j)
+        B.add(np.c_[.1*np.cos(t), v+.1*np.sin(t), np.full(10, .083)], [0, 0, 1], c, np.c_[np.zeros(8, int), np.arange(1, 9), np.arange(2, 10)])
+        q = np.radians(np.linspace(8, 172, 6))                  # a hood over every lens
+        a = np.array([[[.125*np.cos(e), v+.125*np.sin(e), z] for e in q] for z in (.08, .2)])
+        sheet(B, a, rgb(ink, 1.15))
+    M.merge(B, (x[0], y, x[1]), look+90)
+
+
+def road_lamp(M, q, L, W, count, v, seed, posts, path, radius):
+    high, reach, rise = q.get('high', 9.5), q.get('reach', 3.), q.get('rise', 2.5)
+    ink = rgb(LAMPS_INK[q.get('tone', 'grey')], TONE[v])
+    top, long = .052, .75
+    join = high-.045-rise
+    if q.get('foot'):                                           # a light square foot
+        M.prism(rounded(.62, .62, .03, 1), -.15, .06, rgb(PALE, .95), rgb(PALE, 1.05), .01)
+    mast(M, join, .105 if high > 10.5 else .095, top+.012, ink)
+    c = curved(reach-long+.05, rise, join)
+    M.tube(c, top+.012, ink, 8, caps=False, r2=.034)
+    M.tube([[0, join-.09, 0], [0, join+.03, 0]], top+.026, rgb(ink, .9), 10, caps=False)
+    lamps = [head(M, reach, high, rgb(ink, .96), long)]
+    if 'rod' in q:                                              # a camera or an aerial on a thin rod above the bend
+        x, y = c[4][0], c[4][1]
+        M.tube([[x, y, 0], [x, y+q['rod'], 0]], .014, rgb(ink, .85), 5, caps=False)
+        M.box((x, y+q['rod'], 0), (.2, .12, .11), rgb(WHITE, .95), skip='')
+        M.box((x+.105, y+q['rod'], 0), (.012, .08, .08), (30, 32, 36, 0), skip='l')
+    if q.get('box'):
+        M.box((0, q['box'], .15), (.24, .34, .17), rgb(ink, .92), skip='')
+        M.box((0, q['box']+.12, .07), (.05, .03, .06), rgb(ink, .8), skip='fk')
+    if q.get('board'):                                          # a small sign that shows to both sides
+        y, w, h = q['board']
+        M.box((0, y, .095), (w, h, .012), rgb(SILVER, .9), skip='fk')
+        plate(M, (0, y, .102), (w, h), WHITE)
+        plate(M, (0, y+h*.2, .104), (w*.72, h*.32), (62, 66, 70, 0))
+        plate(M, (0, y-h*.24, .104), (w*.6, h*.12), (62, 66, 70, 0))
+        M.box((0, y, .07), (.05, h*.8, .05), rgb(ink, .8), skip='fk')
+    if q.get('blades'):                                         # two blades with street names, below them a small board
+        for y, a, c in ((3.05, 60, BLUE), (2.8, -30, rgb(PALE, 1.1, 0))):
+            B = Mesh()
+            B.box((.44, 0, 0), (.78, .2, .012), c, skip='')
+            for s in (-1, 1):
+                B.box((.46, 0, s*.0075), (.5, .055, .003), WHITE if c is BLUE else (60, 66, 72, 0), skip='b')
+            M.merge(B, (0, y, 0), a)
+        M.box((0, 2.3, .1), (.42, .55, .014), (46, 50, 54, 0), skip='')
+        plate(M, (0, 2.2, .109), (.34, .16), (198, 112, 40, 0))
+        plate(M, (0, 2.44, .109), (.34, .05), WHITE)
+    for arm in q.get('arms', []):                               # straight arms with signals or a sign
+        a = arm['turn']
+        B = Mesh()
+        l, y = arm['long'], arm['high']
+        B.tube([[0, y-.32, 0], [l*.35, y-.08, 0], [l, y, 0]], .058, ink, 8, r2=.034)
+        B.tube([[0, y-.42, 0], [0, y-.2, 0]], .085, rgb(ink, .88), 10, caps=False)
+        for x in arm.get('heads', []):                          # they look back along the road, square to the arm
+            traffic(B, (min(x, l-.12), -.16), y-.12, 90)
+            B.box((min(x, l-.12), y-.1, -.06), (.05, .2, .08), rgb(ink, .8), skip='fk')
+        if arm.get('sign'):
+            w, h = arm['sign']
+            B.box((l-w/2-.1, y-.05, .07), (w, h, .014), rgb(SILVER, .85), skip='f')
+            plate(B, (l-w/2-.1, y-.05, .078), (w, h), WHITE)
+            plate(B, (l-w/2-.1, y-.05, .08), (w*.88, h*.84), (32, 92, 66, 0))
+            plate(B, (l-w/2-.1, y+.03, .082), (w*.66, h*.14), WHITE)
+            plate(B, (l-w/2-.1, y-.16, .082), (w*.5, h*.12), WHITE)
+        M.merge(B, (0, 0, 0), a)
+    for y, a in q.get('low', []):                               # signal heads on the post
+        r = np.radians(a)
+        traffic(M, (.23*np.cos(r), -.23*np.sin(r)), y, a, 3)
+        M.box((.12*np.cos(r), y, -.12*np.sin(r)), (.12, .05, .12), rgb(ink, .8), skip='')
+    return True, dict(lamps=[[round(float(e), 3) for e in l] for l in lamps])
+
+
+def square_lamp(M, q, L, W, count, v, seed, posts, path, radius):
+    """the lamps of University Square: four spots in a cluster, a thin rod above them, one domed head lower down
+    on a curved arm (to +x), a banner below it"""
+    spots, dome, reach, high = q.get('spots', 10.), q.get('dome', 6.9), q.get('reach', 1.4), q.get('high', 11.2)
+    ink = rgb(BLACK, TONE[v]*1.04)
+    M.turned([(.2, -.1), (.2, .03), (.15, .06), (.128, .3), (.118, 2.3), (.135, 2.34), (.135, 2.4), (.085, 2.5)],
+             [(rgb(CONCRETE, .8),)*2, FLANGE, ink, ink, rgb(ink, 1.1), rgb(ink, 1.1), rgb(ink, 1.1)], 12, cap=False)
+    M.tube([[0, 2.45, 0], [0, 6., 0], [0, spots+.1, 0]], .082, ink, 10, r2=.055)
+    M.tube([[0, spots+.05, 0], [0, high, 0]], .016, rgb(ink, 1.1), 6)
+    M.turned([(.062, spots-.32), (.075, spots-.3), (.075, spots+.1), (.03, spots+.16)], rgb(ink, .92), 10, cap=False)
+    for j in range(4):                                          # spots: short barrels that look down and out
+        a = np.radians(45+90*j)
+        o, u = np.array([np.cos(a), 0, -np.sin(a)]), np.array([0, 1., 0])
+        d = unit(.62*o-u)
+        c = .27*o+[0, spots-.02-.1*(j % 2), 0]
+        M.tube([[0, spots-.1-.1*(j % 2), 0], .2*o+[0, spots-.02-.1*(j % 2), 0]], .018, ink, 5, caps=False)
+        M.tube([c-d*.13, c-d*.1, c+d*.11], .06, rgb(ink, .85), 9, r2=.098)
+        e = np.cross(d, u)
+        e /= np.linalg.norm(e)
+        f, t = np.cross(e, d), np.arange(9)*2*np.pi/9
+        M.add(c+d*.112+.082*(np.cos(t)[:, None]*e+np.sin(t)[:, None]*f), d, LENS, np.c_[np.zeros(7, int), np.arange(1, 8), np.arange(2, 9)])
+    # the domed head
+    y = dome
+    M.tube([[0, y-.62, 0], [.16, y-.2, 0], [.5, y+.08, 0], [reach-.32, y+.14, 0], [reach-.04, y+.1, 0], [reach, y+.02, 0]], .026, ink, 7, caps=False)
+    M.tube([[0, y-.72, 0], [0, y-.52, 0]], .085, rgb(ink, .9), 10, caps=False)
+    M.turned([(.25, y-.12), (.262, y-.1), (.235, y-.03), (.15, y+.035), (.05, y+.06)], ink, 14, (reach, 0.))
+    M.turned([(.0, y-.105), (.225, y-.105), (.25, y-.12)], [LENS, rgb(ink, .8)], 14, (reach, 0.), cap=False)
+    # rods and the cloth between them, plain bands of colour
+    lo, hi = q.get('banner', (4.3, 5.4))
+    s = q.get('side', -1)
+    for h in (lo, hi):
+        M.tube([[0, h, 0], [s*.62, h, 0]], .012, rgb(SILVER, .9), 5)
+        M.tube([[0, h-.05, 0], [0, h+.05, 0]], .088, rgb(ink, .9), 10, caps=False)
+    a, b = np.linspace(0, 1, 5), np.linspace(0, 1, 10)
+    p = np.array([[[s*(.1+.48*i), hi-.02-(hi-lo-.04)*j, .02*np.sin(3*i+4*j)*i] for i in a] for j in b])
+    band = lambda j: (43, 121, 138, 0) if .66 < j < .86 else NAVY
+    c = np.array([[rgb(band(j), 1.05 if k % 2 else 1.) for k, i in enumerate(a)] for j in b])
+    sheet(M, p if s > 0 else p[:, ::-1], c)
+    return True, dict(lamps=[[0., round(spots-.13, 3), 0., .4, 2], [reach, round(y-.105, 3), 0., .242, 2]])
+
+
+def disc_lamp(M, q, L, W, count, v, seed, posts, path, radius):
+    """a post with a flat round head; foot: a yellow block on a car park, or a pale round one"""
+    high, disc = q.get('high', 4.), q.get('disc', .7)
+    ink = rgb(LAMPS_INK[q.get('tone', 'grey')], TONE[v]*.92)
+    big = high > 6.5
+    r, y = .062 if not big else .075, 0.
+    if q.get('foot') == 'yellow':
+        y = q.get('block', .7)
+        M.prism(rounded(.78, .78, .06, 1), -.2, y, YELLOWISH, rgb(YELLOWISH, 1.06), .03, rgb(YELLOWISH, .7))
+    elif q.get('foot') == 'round':
+        M.turned([(.4, -.15), (.4, .035), (.37, .05)], [rgb(PALE, .85), rgb(PALE, 1.)], 16)
+        y = .05
+    M.turned([(r*2.1, y-.06), (r*2.1, y+.025), (r*1.35, y+.04), (r*1.3, y+(.7 if not big else .3)), (r, y+(.76 if not big else .34))], [rgb(ink, .85)]*2+[ink, rgb(ink, 1.05)], 10, cap=False)
+    M.tube([[0, y+.3, 0], [0, high-.16, 0]], r, ink, 9, caps=False, r2=r*.78)
+    a, k = disc/2, 1.6 if big else 1.
+    M.turned([(r*.8, high-.3*k), (r*1.25, high-.27*k), (r*1.25, high-.13)], rgb(ink, .9), 10, cap=False)
+    # the head from below: a dark rim, the glass, the collar; then the flat top
+    M.turned([(r*1.25, high-.13), (a*.62, high-.125), (a*.94, high-.1), (a, high-.085), (a, high-.055), (a*.9, high-.025), (a*.3, high)],
+             [LENS, rgb(ink, .72), rgb(ink, .8), rgb(ink, 1.05), rgb(ink, 1.02), rgb(ink, 1.08)], 18)
+    if q.get('second'):                                         # a small second light just below, on a short arm
+        h = high-.72
+        M.tube([[0, h, 0], [.3, h+.02, 0]], .018, ink, 5, caps=False)
+        M.box((.34, h, 0), (.26, .08, .2), rgb(ink, .85), skip='b')
+        M.quad([.23, h-.041, -.08], [.45, h-.041, -.08], [.45, h-.041, .08], [.23, h-.041, .08], LENS)
+    return True, dict(lamps=[[0, round(high-.128, 3), 0, .242 if a > .3 else .2, 1]], round=not q.get('second') and q.get('foot') != 'yellow')
+
+
+def tall_mast(M, q, L, W, count, v, seed, posts, path, radius):
+    """the high mast of a car park: flat heads in a cross"""
+    high, reach = q.get('high', 14.5), q.get('reach', .9)
+    ink = rgb(GALVANISED, TONE[v])
+    M.prism(rounded(.8, .8, .06, 1), -.2, .55, rgb(CONCRETE, .95), CONCRETE, .03, rgb(CONCRETE, .7))
+    B = Mesh()
+    mast(B, high-.55, .125, .06, ink, .2)
+    M.merge(B, (0, .55, 0))
+    out = []
+    M.turned([(.1, high-.22), (.1, high-.02), (.04, high+.03)], rgb(ink, .9), 10)
+    for a in (0, 90, 180, 270):
+        c, s = np.cos(np.radians(a)), -np.sin(np.radians(a))
+        M.tube([[0, high-.1, 0], [.34*c, high-.08, .34*s]], .03, ink, 6, caps=False)
+        out.append(head(M, reach, high-.02, rgb(ink, .95), .62, .36, a))
+    return True, dict(lamps=[[round(float(e), 3) for e in l] for l in out])
+
+
+def tall_phone(M, q, L, W, count, v, seed, posts, path, radius):
+    """an emergency phone with a slim column and a small lamp on a straight thin rod"""
+    column, high = q.get('column', 3.2), q.get('high', 4.1)
+    m = lib('phone')
+    p, w = m['p'], q.get('thick', .23)/.332
+    f = p[m['i']][:, :, 1].max(1) < 2.56                        # the column without its crook
+    p[:, 0] *= w
+    p[:, 2] *= w
+    y = p[:, 1]
+    p[:, 1] = np.where(y > 1.6, y+(column-2.53)*np.clip((y-1.6)/.35, 0, 1), y)
+    M.put(dict(m, i=m['i'][f], t=m['t'][f]))
+    M.tube([[0, column-.05, 0], [0, high-.02, 0]], .017, BLUE, 6, caps=False)
+    y = high-.06
+    M.turned([(.02, y-.1), (.045, y-.09), (.05, y-.03), (.105, y-.02), (.11, y), (.07, y+.035), (.02, y+.06)], [rgb(STEEL, .9), LENS, rgb(STEEL, .85), STEEL, STEEL, rgb(STEEL, 1.06)], 12)
+    return True, dict(lamps=[[0, round(y-.05, 3), 0, .1, 0]])
+
+
+def pylon(M, q, L, W, count, v, seed, posts, path, radius):
+    """an upright slab that tells the way, the top slanted; plain bars stand for the words"""
+    w, d, h = L or .9, W or .2, q.get('high', 2.5)
+    s, ink = q.get('slant', .12), NAVY
+    if q.get('foot') == 'pale':
+        M.prism(rounded(w+.4, d+.42, .02, 1), -.12, .03, rgb(PALE, .95), rgb(PALE, 1.05), .008)
+    M.box((0, .06, 0), (w-.05, .32, d-.05), rgb(SILVER, .85), skip='bt')
+    a, b = w/2, d/2
+    P = np.array([[[-a, .2, z], [a, .2, z], [a, h-s-.05, z], [-a, h-.05, z]] for z in (-b, b)])
+    faces(M, P, rgb(ink, TONE[v]))
+    T = np.array([[[-a-.012, h-.05, z], [a+.012, h-s-.05, z], [a+.012, h-s, z], [-a-.012, h, z]] for z in (-b-.012, b+.012)])
+    faces(M, T, rgb(SILVER, 1.08))
+    r = np.random.default_rng(seed)
+    for o in (-1, 1):
+        B = Mesh()
+        x0 = -a+.1*w+.02
+        plate(B, (0, h-s-.36, b+.003), (w*.8, .2), rgb(BLUE, 1.))
+        for j in range(5):
+            y, l = h-s-.66-.19*j, w*r.uniform(.42, .66)
+            plate(B, (x0+.05, y, b+.004), (.07, .07), WHITE)
+            plate(B, (x0+.13+l/2, y, b+.004), (l, .045), WHITE)
+        M.merge(B, (0, 0, 0), 0 if o > 0 else 180)
+    return True, {}
+
+
+def info_board(M, q, L, W, count, v, seed, posts, path, radius):
+    """a board with a plan of the grounds below a flat glass roof, open to the front. The plan is a drawing of
+    nothing in particular"""
+    L, W, h = L or 4.2, W or 1.4, q.get('high', 2.9)
+    long, y0, y1 = q.get('panel', (3.2, .7, 2.))
+    metal, back = rgb(GALVANISED, .8), -W/2+.36
+    for x in (-long/2-.1, long/2+.1):
+        M.box((x, h/2-.06, back), (.09, h+.02, .09), metal, skip='bt')
+        M.box((x, .01, back), (.24, .05, .24), rgb(metal, .85), skip='b')
+        M.box((x, h-.13, 0), (.06, .09, W-.08), metal, skip='')
+    for z in (-W/2+.05, W/2-.05):
+        M.box((0, h-.1, z), (L-.06, .06, .05), metal, skip='')
+    for x in np.linspace(-L/2+.04, L/2-.04, 6):
+        M.box((x, h-.055, 0), (.045, .05, W-.04), rgb(metal, 1.08), skip='b')
+    glass = (126, 146, 138, 129)
+    M.quad([-L/2, h-.02, W/2], [L/2, h-.02, W/2], [L/2, h, -W/2], [-L/2, h, -W/2], glass)
+    M.quad([-L/2, h, -W/2], [L/2, h, -W/2], [L/2, h-.02, W/2], [-L/2, h-.02, W/2], glass)
+    M.box((0, (y0+y1)/2, back), (long, y1-y0, .1), (40, 44, 48, 0), skip='')
+    z = back+.052
+    plate(M, (0, y1-.09, z), (long-.08, .13), BLUE)
+    plate(M, (0, (y0+y1)/2-.08, z), (long-.08, y1-y0-.24), (30, 34, 34, 0))
+    # the plan: patches of green, pale lines and blocks on black, and lists beside them
+    r, a, b, c, d = np.random.default_rng(5), -long/2+.12, long/2-1., y0+.1, y1-.24
+    green = ((74, 108, 66, 0), (92, 126, 78, 0), (62, 92, 62, 0))
+    for k in range(13):
+        w, e = r.uniform(.18, .42), r.uniform(.12, .3)
+        x, y = r.uniform(a+w/2, b-w/2), r.uniform(c+e/2, d-e/2)
+        n = 6
+        t = np.arange(n)*2*np.pi/n+r.uniform(0, 1)
+        f = r.uniform(.75, 1., n)
+        M.add(np.c_[x+w/2*f*np.cos(t), y+e/2*f*np.sin(t), np.full(n, z+.001+.0004*k)], [0, 0, 1], green[k % 3], np.c_[np.zeros(n-2, int), np.arange(1, n-1), np.arange(2, n)])
+    for k in range(26):
+        plate(M, (r.uniform(a+.1, b-.1), r.uniform(c+.06, d-.06), z+.008), (r.uniform(.03, .1), r.uniform(.025, .07)), rgb((172, 168, 152, 0), r.uniform(.85, 1.05)))
+    for k in range(4):
+        y = c+(k+.5)*(d-c)/4+r.normal(0, .03)
+        plate(M, ((a+b)/2, y, z+.0065), (b-a, .013), (150, 150, 140, 0))
+        x = a+(k+.5)*(b-a)/4+r.normal(0, .05)
+        plate(M, (x, (c+d)/2, z+.0065), (.013, d-c), (150, 150, 140, 0))
+    for j in range(2):
+        for k in range(12):
+            l = r.uniform(.2, .34)
+            plate(M, (b+.1+.42*j+l/2, d-.05-.075*k, z+.002), (l, .022), rgb(WHITE, .9))
+    return True, {}
+
+
+def letter_box(M, q, L, W, count, v, seed, posts, path, radius):
+    """a street letter box: square, the top flat and sloping to the front, red with a pattern of small letters,
+    the lower third dark grey"""
+    w, d, h, low = L or .55, W or .55, q.get('high', 1.25), .42
+    red, grey_ = rgb((158, 34, 36, 0), TONE[v]), (62, 65, 68, 0)
+    a, b, f = w/2, d/2, h-.13
+    M.box((0, .02, 0), (w-.06, .12, d-.06), rgb(grey_, .7), skip='bt')
+    M.box((0, (.06+low)/2, 0), (w, low-.06, d), grey_, skip='t')
+    faces(M, [[[-a, low, b], [a, low, b], [a, f, b], [-a, f, b]], [[-a, low, -b], [a, low, -b], [a, h, -b], [-a, h, -b]]], red)
+    s = np.array([0, h-f, -d])
+    n = unit(np.array([0, d, h-f]))
+    on = lambda x, t, o=.004: (np.array([x, f, b])+t*s+o*n)     # places on the sloping top
+    M.add([on(-.2, .14), on(.2, .14), on(.2, .5), on(-.2, .5)], n, rgb(red, .82), [[0, 1, 2], [0, 2, 3]])
+    M.add([on(-.17, .2, .008), on(.17, .2, .008), on(.17, .27, .008), on(-.17, .27, .008)], n, (24, 26, 28, 0), [[0, 1, 2], [0, 2, 3]])
+    r, inks = np.random.default_rng(seed), ((196, 194, 188, 0), (40, 62, 118, 0), (108, 20, 24, 0), (196, 194, 188, 0))
+    for o in range(4):                                          # rows of strokes, no word can be read
+        B = Mesh()
+        y, k = low+.05, 0
+        while y < f-.05:
+            x = -a+.035+r.uniform(0, .02)
+            while x < a-.06:
+                l = r.uniform(.018, .034)
+                if r.random() < .82:
+                    plate(B, (x+l/2, y, b+.0025), (l, .03), rgb(inks[int(r.integers(0, 4))], r.uniform(.85, 1.)))
+                x += l+.014
+            y, k = y+.05, k+1
+        if o == 0:
+            plate(B, (.0, f-.2, b+.005), (.24, .16), rgb((40, 62, 118, 0), 1.1))
+            plate(B, (.0, f-.2, b+.007), (.18, .03), WHITE)
+        M.merge(B, (0, 0, 0), 90*o)
+    return True, {}
+
+
+WALKS = ([(.05*np.cos(a), .85+.05*np.sin(a)) for a in np.arange(8)*np.pi/4], [(-.05, .78), (.05, .76), (.07, .44), (-.03, .44)], [(-.02, .46), (.06, .46), (.17, .06), (.1, .05)],
+         [(-.04, .46), (.05, .46), (-.12, .04), (-.19, .07)], [(.04, .76), (.05, .67), (.2, .48), (.17, .45)], [(-.04, .76), (-.04, .66), (-.2, .5), (-.18, .46)])
+
+
+def told_post(M, q, L, W, count, v, seed, posts, path, radius):
+    """one post by its numbers: thick, high, square or round, tone, and what is on it"""
+    r, h, k = q.get('thick', .16)/2, q.get('high', .9), TONE[v]
+    c = rgb(dict(dark=BODY, brown=(52, 47, 43, 0), light=(92, 93, 91, 0), blue=(46, 54, 66, 2))[q.get('tone', 'dark')], k)
+    P, rim = Mesh(), rgb(c, 1.22)
+    if q.get('square'):
+        s, t = np.sqrt(2), dict(sides=4, start=np.pi/4, flat=True)
+        P.turned([(r*s*1.3, -.1), (r*s*1.3, .012), (r*s, .02)], rgb(c, .85), cap=False, **t)
+        P.turned([(r*s, 0.), (r*s, .08), (r*s, h-.01), (r*s-.012, h)], [(rgb(c, .8), c), c, rim], **t)
+        if q.get('strip'):                                      # a pale strip on the front and on the back
+            for o in (1, -1):
+                P.box((0, h*.66, o*(r+.002)), (r*.55, h*.34, .004), BAND, skip='kb' if o > 0 else 'fb')
+        if q.get('lock'):                                       # a ring for the padlock
+            a = np.arange(9)*2*np.pi/8
+            P.tube(np.c_[np.full(9, r+.006), h-.17+.034*np.sin(a), .034*np.cos(a)], .007, STEEL, 5, caps=False)
+            P.box((r+.004, h-.13, 0), (.016, .03, .03), rgb(STEEL, .85), skip='l')
+    else:
+        n = 14 if r > .07 else 11
+        body = [(r+.015, -.1), (r+.015, .012), (r, .02)]
+        ink = [rgb(c, .8), rgb(c, .85)]
+        bands = sorted(q.get('bands', []))
+        for y in bands:
+            body += [(r, y-.028), (r+.002, y-.028), (r+.002, y+.028), (r, y+.028)]
+            ink += [c, BAND, BAND, BAND]
+        for y in sorted(q.get('rings', [])):                    # fine grooves
+            body += [(r, y-.006), (r-.007, y-.004), (r-.007, y+.004), (r, y+.006)]
+            ink += [c, rgb(c, .6), rgb(c, .5), rgb(c, .7)]
+        body += [(r, h-.03), (r*.93, h-.008), (r*.72, h)]
+        ink += [c, rim, rim]
+        P.turned(body, ink, n, cap=not q.get('pale'))
+        if q.get('pale'):                                       # the top lighter than the post
+            P.turned([(0., h+.002), (r*.72, h)], rgb(PALE, 1.18, 0), n, cap=False)
+        if q.get('sleeve'):                                     # white, with somebody walking on two sides
+            y0, y1, R = h-.03-q['sleeve'], h-.03, r+.004
+            P.turned([(R-.004, y0), (R, y0), (R, y1), (R-.004, y1)], (214, 214, 208, 0), n)
+            for o in (0, np.pi):
+                for w in WALKS:
+                    w = np.array(w)*q['sleeve']*.94
+                    a = o+w[:, 0]/R
+                    p = np.c_[(R+.0025)*np.sin(a), y0+.006+w[:, 1], (R+.0025)*np.cos(a)]
+                    P.add(p, np.c_[np.sin(a), np.zeros(len(a)), np.cos(a)], (24, 25, 27, 0), np.c_[np.zeros(len(w)-2, int), np.arange(1, len(w)-1), np.arange(2, len(w))])
+    M.merge(P, (0, 0, 0), 0, LEAN[v] if not q.get('chain') else (0., 0.))
+    if q.get('chain') and posts:                                # hangs to the next post (posts[0]), each end on its own ground
+        d = np.array(posts[0][:2], 'f8')
+        l = np.hypot(*d)
+        o, y = d/l, h-.16
+        t = np.linspace(0, 1, 10)
+        x = np.interp(t, [0, 1], [r+.004, l-r-.034])
+        p = np.c_[x*o[0], y-.25*(1-(2*t-1)**2), x*o[1]]
+        B = Mesh()
+        B.tube(p, .011, (34, 35, 37, 2), 5, caps=False)
+        m = B.joined()
+        near = np.repeat(t < .5, 5)
+        M.add(m['p'], m['n'], m['c'], m['i'], np.ones(len(m['i']), 'u1'), np.where(near[:, None], [0., 0.], d))     # it stops who walks
+        for s in (0, 1):
+            M.add(*_ring(d*s+o*(r+.004)*(1-2*s) if s == 0 else o*(l-r-.03), y), line=d*s)
+    return True, dict(round=not (q.get('square') or q.get('chain') or q.get('sleeve')))
+
+
+def _ring(at, y):
+    """an eye for the chain"""
+    B = Mesh()
+    B.box((at[0], y, at[1]), (.03, .045, .03), (52, 54, 56, 2), skip='')
+    m = B.joined()
+    return m['p'], m['n'], m['c'], m['i'], m['t']
+
+
+def slats(M, x0, x1, y, wide, ink, v, n=6, thick=.05, seed=0, under=True):
+    """narrow boards along the seat with gaps between them, on battens"""
+    r = np.random.default_rng(17+v+seed)
+    w = wide/n
+    if under:
+        for x in np.linspace(x0+.12, x1-.12, max(int(round((x1-x0)/.8)), 1)+1):
+            M.box((x, y+.012, 0), (.05, .03, wide-.05), rgb(SHADE, .8), skip='bt')
+    for j in range(n):
+        c = rgb(ink, TONE[v]*r.normal(1., .06))
+        M.box(((x0+x1)/2, y+.022+thick/2, (j-(n-1)/2)*w), (x1-x0, thick, w-.014), rgb(c, .86), skip='b', top=c, front=rgb(c, 1.1) if j == n-1 else None)
+
+
+def padded_wall(M, q, L, W, count, v, seed, posts, path, radius):
+    """a low seat wall of concrete with loose pads of dark slats on it; pads: from, to along the wall"""
+    w, h = W or .5, q.get('high', .45)
+    wall(M, [(-L/2, 0.), (L/2, 0.)], w, h, CONCRETE if not q.get('light') else PALE, v, every=max(L, 2.2))
+    M.at.append((0., 0.))
+    M.piece += 1
+    for k, (a, b) in enumerate(q.get('pads', [(-L/2+.1, L/2-.1)])):
+        M.at[M.piece] = ((a+b)/2, 0.)
+        slats(M, a, b, h, w-.03, rgb(WOOD, .72), v, max(int(round(w/.085)), 4), .045, k)
+        if k+1 < len(q.get('pads', [0])):
+            M.piece += 1
+            M.at.append((0., 0.))
+    return True, {}
+
+
+def slatted_wall(M, q, L, W, count, v, seed, posts, path, radius):
+    """a concrete seat wall whose top is covered with narrow slats in sections, thin strips of steel between them,
+    a plain block at both ends"""
+    w, h, end = W or .7, q.get('high', .45), q.get('end', .55)
+    n = max(int(round((L-2*end)/q.get('every', 1.55))), 1)
+    cut = np.r_[-L/2, np.linspace(-L/2+end, L/2-end, n+1), L/2]
+    for j, (a, b) in enumerate(zip(cut[:-1], cut[1:])):
+        M.next((a+b)/2, 0.)
+        last = j in (0, n+1)
+        block(M, b-a-(.006 if last else 0.), w, h if last else h-.062, CONCRETE, (v+j) % 4 if last else v, .012 if last else .004, ((a+b)/2, 0.), .2)
+        if not last:
+            slats(M, a+.012, b-.012, h-.074, w-.02, WARM[:3]+(5,), (v+j) % 4, 9, .05, j, False)
+            if j > 1:
+                M.box((a, h-.028, 0), (.016, .062, w), rgb(STEEL, .95), skip='b')
+    return True, {}
+
+
+def loop_bench(M, q, L, W, count, v, seed, posts, path, radius):
+    """a slab of pale concrete on a darker base that stands back, bent loops of steel on its front edge"""
+    w, h = W or .5, q.get('high', .46)
+    block(M, L-.16, w-.14, h-.13, rgb(CONCRETE, .8), v, 0.)
+    M.prism(rounded(L, w, .015, 1), h-.13, h, rgb(PALE, TONE[v]*.94), rgb(PALE, TONE[v]), .012)
+    M.quad([-L/2, h-.13, -w/2], [L/2, h-.13, -w/2], [L/2, h-.13, w/2], [-L/2, h-.13, w/2], rgb(PALE, .55))
+    for x in np.linspace(-L/2+.35, L/2-.35, 3):
+        for s in (-1, 1):
+            z = s*(w/2-.02)
+            M.tube([[x, h-.05, z+s*.018], [x, h+.02, z+s*.02], [x, h+.028, z-s*.02], [x, h-.004, z-s*.06]], .009, STEEL, 5, caps=False)
+    return True, {}
+
+
+def plank_bench(M, q, L, W, count, v, seed, posts, path, radius):
+    w, h = W or .4, q.get('high', .4)
+    ink = rgb(WOOD, TONE[v]*.8)
+    for x in (-1, 1):
+        M.box((x*(L/2-.42), (h-.08)/2-.05, 0), (.14, h+.02, w-.08), rgb(ink, .8), skip='bt')
+    M.prism(rounded(L, w, .012, 1), h-.085, h, rgb(ink, .92), ink, .01)
+    M.quad([-L/2, h-.085, -w/2], [L/2, h-.085, -w/2], [L/2, h-.085, w/2], [-L/2, h-.085, w/2], rgb(ink, .5))
+    return True, {}
+
+
+def grey_double(M, q, L, W, count, v, seed, posts, path, radius):
+    return double(M, line(L, path, radius), v, rgb(WOOD, TONE[v]*1.28), rgb(SILVER, .92))
+
+
+def step_wall(M, q, L, W, count, v, seed, posts, path, radius):
+    """curved seat steps in a slope: low towards the hill, the top even along the line"""
+    for p in line(L, path, radius):
+        wall(M, p, W or .7, q.get('high', .27), PALE, v)
+    return True, dict(even=4.5)
+
+
+def kerb_ring(M, q, L, W, count, v, seed, posts, path, radius):
+    """a line of low rough blocks along the edge of a lawn"""
+    r, w, h = np.random.default_rng(seed), W or .2, q.get('high', .13)
+    for p in line(L, path, radius):
+        p, s = along(p, .3)
+        n = max(int(round(s[-1]/q.get('every', .6))), 1)
+        cut = np.linspace(0, s[-1], n+1)
+        for a, b in zip(cut[:-1], cut[1:]):
+            t = np.array([a+.012, (a+b)/2, b-.012])
+            g, m, k = h*r.choice((.9, 1., 1.1)), w*r.choice((.92, 1., 1.06))/2, r.choice((.92, 1., 1.07))
+            c = np.c_[np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])]
+            M.next(*c[1])
+            i = rgb(GRANITE, k*1.12)
+            M.sweep(c[[0, 2]], [(-m, -.15), (-m, g-.025), (-m+.025, g), (m-.025, g), (m, g-.025), (m, -.15)],
+                    [(rgb(i, .75), rgb(i, .95)), (i, rgb(i, 1.1)), (rgb(i, 1.08),)*2, (rgb(i, 1.1), i), (rgb(i, .95), rgb(i, .75))])
+    return True, {}
+
+
+def barred_hoops(M, q, L, W, count, v, seed, posts, path, radius):
+    """a row of hoops square to the row, each with one level bar"""
+    n, w, h = int(count or 1), q.get('wide', .5), q.get('high', .86)
+    for j, x in enumerate(np.linspace(-L/2, L/2, n) if n > 1 else [0.]):
+        M.next(x, 0.)
+        hoop(M, x, 0., 90, 3 if j == int(seed) % (n+3) else v % 3, False, w, h, bar=q.get('bar', .57))
+    return True, {}
+
+
+def metal_cafe(M, q, L, W, count, v, seed, posts, path, radius):
+    """a small round table of light metal with chairs of the same"""
+    r = np.random.default_rng(v)
+    table(M, .38, .74, rgb(SILVER, 1.04), rgb(SILVER, .8))
+    n = q.get('chairs', 4)
+    for j in range(n):
+        a, d = 360*j/n+r.normal(0, 9)+45*(v % 2), r.uniform(.6, .78)
+        chair(M, d*np.cos(np.radians(a)), -d*np.sin(np.radians(a)), a+180+r.normal(0, 7), rgb(SILVER, r.normal(1, .03)), rgb(SILVER, .86), v)
+    return True, {}
+
+
+def station(M, q, L, W, count, v, seed, posts, path, radius):
+    """a long grey box for sorted waste, upright slots as a pattern, green labels"""
+    L, w, h = L or 2., W or .7, q.get('high', 1.15)
+    ink = rgb((92, 98, 104, 2), TONE[v])
+    M.box((0, .02, 0), (L-.1, .16, w-.1), rgb(ink, .6), skip='bt')
+    M.box((0, (.08+h-.1)/2, 0), (L, h-.18, w), ink, skip='t')
+    a, z = np.linspace(-1, 1, 7), w/2+.02
+    P = np.array([[[x, h-.1+.1*(1-t*t), z*t] for t in a] for x in (-L/2-.015, L/2+.015)])
+    sheet(M, P[::-1], rgb(ink, 1.12))
+    for x, s in ((-L/2-.012, -1), (L/2+.012, 1)):
+        M.add([[x, p[1], p[2]] for p in P[0]], [s, 0, 0], rgb(ink, .95), np.c_[np.zeros(5, int), np.arange(1, 6), np.arange(2, 7)])
+    n = max(int(round(L/.62)), 2)
+    for o in (0, 180):
+        B = Mesh()
+        for j in range(n):
+            x, e = (j-(n-1)/2)*L/n, L/n
+            B.box((x+e/2, h/2, w/2+.001), (.012, h-.24, .006), rgb(ink, .6), skip='b') if j < n-1 else None
+            plate(B, (x, h-.24, w/2+.003), (e-.12, .13), (58, 118, 62, 0))
+            plate(B, (x, h-.24, w/2+.005), (e*.5, .035), WHITE)
+            plate(B, (x, h-.4, w/2+.003), (e*.52, .11), (20, 22, 24, 0))
+            for u in range(3):
+                for t in np.linspace(-.38, .38, 6):
+                    plate(B, (x+t*(e-.08), .2+.15*u, w/2+.003), (.022, .1), (34, 37, 40, 0))
+        M.merge(B, (0, 0, 0), o)
+    for s in (90, 270):
+        B = Mesh()
+        plate(B, (0, h-.3, L/2+.003), (w*.62, .3), (58, 118, 62, 0))
+        plate(B, (0, h-.27, L/2+.005), (w*.44, .06), WHITE)
+        for u in range(3):
+            for t in np.linspace(-.38, .38, 5):
+                plate(B, (t*(w-.1), .2+.15*u, L/2+.003), (.022, .1), (34, 37, 40, 0))
+        M.merge(B, (0, 0, 0), s)
+    return True, {}
+
+
+SHAPES = {
+    'road lamp': road_lamp, 'square lamp': square_lamp, 'disc lamp': disc_lamp, 'mast': tall_mast, 'phone': tall_phone, 'pylon': pylon, 'info board': info_board,
+    'letter box': letter_box, 'post': told_post, 'padded wall': padded_wall, 'slatted wall': slatted_wall, 'loop bench': loop_bench, 'plank bench': plank_bench, 'grey double bench': grey_double,
+    'seat step': step_wall, 'kerb ring': kerb_ring, 'barred hoops': barred_hoops, 'metal cafe': metal_cafe, 'station': station,
+}
+
+
 CLASSES = {
     'bench': bench, 'seat wall': seatwall, 'bike rack': rack, 'bollards': bollards, 'picnic table': picnic, 'seating group': seating,
     'planter': planter, 'big stones': stones, 'hydrant': hydrant, 'post box': postbox, 'flagpole': flagpole, 'guide post or board': guide,
@@ -1172,9 +1747,10 @@ def why(cls, kind):
         return 'water in the ground, not a thing that is put down'
 
 
-def make(cls, kind, length, width, count, seed, posts=None, path=None, radius=None):
+def make(cls, kind, length, width, count, seed, posts=None, path=None, radius=None, look=None):
     """posts: [[x, z] ..] of posts, stones, hoops or boxes, path: [[x, z] ..] (or several such lines) along a
-    wall, both in the frame of the thing; radius: of a curved wall, its centre in front (negative: behind)"""
+    wall, both in the frame of the thing; radius: of a curved wall, its centre in front (negative: behind);
+    look: dict with the name of a shape (SHAPES) and its numbers, in place of what the words say"""
     text = (kind or '').lower()
     if why(cls, text):
         return None
@@ -1184,7 +1760,8 @@ def make(cls, kind, length, width, count, seed, posts=None, path=None, radius=No
         length = .6 if 'stool' in text else 1.85
     if cls in ('seat wall', 'bike rack') and not length:
         length = 2.
-    r = CLASSES[cls](M, text, length, width, count, v, int(seed), posts, path, radius)
+    r = (SHAPES[look['shape']](M, look, length, width, count, v, int(seed), posts, path, radius) if look else
+         CLASSES[cls](M, text, length, width, count, v, int(seed), posts, path, radius))
     if r is None:
         return None
     m = M.joined()
@@ -1204,7 +1781,7 @@ def make(cls, kind, length, width, count, seed, posts=None, path=None, radius=No
     ring = lambda g: np.round(sh.get_coordinates(g.exterior if g.geom_type == 'Polygon' else g.buffer(.02).exterior)[:-1], 3).tolist()
     solid, extra = r
     return dict(vertices=p, normals=n, colours=c, indices=i, levels=t, footprint=ring(sh.union_all(feet).convex_hull), footprints=[ring(g) for g in feet],
-                solid=bool(solid), height=round(float(p[:, 1].max()), 3), piece=k, at=np.array(M.at), line=ln, plants=extra.get('plants', []), lamps=extra.get('lamps', []), variant=v, round=bool(extra.get('round')))
+                solid=bool(solid), height=round(float(p[:, 1].max()), 3), piece=k, at=np.array(M.at), line=ln, plants=extra.get('plants', []), lamps=extra.get('lamps', []), variant=v, round=bool(extra.get('round')), even=extra.get('even'))
 
 
 def place(t, x, z, ground, angle=0.):

@@ -50,7 +50,7 @@ class Area:
 
 class Site:
     def __init__(self, *layers):
-        self.layers = [Path(p) for p in layers if p]
+        self.layers = [Path(q) for p in layers if p for q in str(p).split(';')]        # one text may name several, best first
         self._tiles = {}
 
     def base(self, rel):
@@ -93,6 +93,20 @@ def in_ground(site, area):
                 T.append(t[on]), K.append(q[on])
                 a, b = a+r['nv'], b+r['m']
     return np.concatenate(T), np.concatenate(K)
+
+
+def laid_again(site):
+    """lawn and earth that the page lays over the ground beside new steps and walls (src/open-ground.js), as triangles"""
+    try:
+        raw = site.load('ground/cells/laid.bin').raw
+    except FileNotFoundError:                                   # a site without new steps and walls
+        return np.zeros((0, 3, 3))
+    T, i = [], 0
+    while i < len(raw):
+        rows, n = struct.unpack_from('<II', raw, i+4)
+        T.append(np.frombuffer(raw, '<f4', 9*n, i+12+20*rows).reshape(-1, 3, 3))
+        i += 12+20*rows+36*n
+    return np.concatenate(T).astype('f8')
 
 
 class Rays:
@@ -259,14 +273,17 @@ class World:
         self.covered = decode_covered(site)
         q = codec.Plants(site.load('trees/cells/trunks.bin').raw)
         self.trunk = q.xyz.astype('f8')
-        self.g, self.f = Rays(self.ground), Rays(self.faces)
+        self.g, self.f, self.laid, self.upper = Rays(self.ground), Rays(self.faces), Rays(laid_again(site)), False
         self.near = Bins(np.concatenate([self.solid, self.house]))
         self.roofs = Rays(self.house)
 
     def surface(self, x, z):
-        """what one stands on: the ground, or paving up to 15 cm above it; kind of the ground"""
+        """what one stands on: the ground, or paving up to 15 cm above it; kind of the ground. upper: with the lawn that
+        is laid over it beside new steps, up to 0.6 m higher. The first things of 2025 were placed without it"""
         x, z = np.atleast_1d(np.asarray(x, 'f8')), np.atleast_1d(np.asarray(z, 'f8'))
         i, y = self.g.down(x, z, 400.)
+        if self.upper:
+            y = np.fmax(y, self.laid.down(x, z, 400.)[1])
         h = self.f.down(x, z, np.nan_to_num(y, nan=-50.)+.15)[1]
         return np.where(np.isfinite(h) & (h > y), h, y), np.where(i >= 0, self.kind[i], 255)
 

@@ -5,13 +5,36 @@
 
     import kinds
     angle = kinds.turn(kind, angle)                 # back, front or arm where the words say so
-    t = kinds.make(cls, kind, length, width, count, seed, posts=None, path=None, radius=None)
+    t = kinds.make(cls, kind, length, width, count, seed, posts=None, path=None, radius=None, look=None)
     q = kinds.place(t, x, z, ground, angle)         # ground(x, z): levels for arrays of places
 
 - Own frame: metres, x along the long side, front to +z, ground at y = 0. A bench has its back at -z,
   the arm of a lamp or phone points to +x. `posts` and `path` are given in this frame
   (`kinds.local(points, x, z, angle)`); `kinds.told(kind, count, x, z, angle)` gives the posts where the
   words name the place of every one.
+- `look` tells the shape by numbers instead of words, metres and degrees; `SHAPES` has a function for each.
+  The main numbers:
+
+  | shape | numbers (default) |
+  |---|---|
+  | `road lamp` | `high`, `reach`, `rise` of the curved arm; `tone` grey or brown; `rod`, `box` and `blades` for signs, `arms` and `low` for signal heads, `board` |
+  | `square lamp` | `high`, height of the four `spots`, `dome` and `reach` of the single head, `banner` from and to |
+  | `disc lamp` | `high`, `disc` across; `foot` yellow or round, `second` light, `tone` |
+  | `mast` | `high`, `reach` of the four heads |
+  | `phone` | `high` with the rod, `column` |
+  | `pylon` | `high`, `foot` |
+  | `info board` | `high`, `panel` width, lower and upper edge; the plan on it is a free drawing, no map |
+  | `letter box`, `station` | `high` |
+  | `post` | `thick`, `high`, `tone`; `square`, `bands` and `rings` at heights, `strip`, `lock`, `sleeve`, `chain` to a place |
+  | `padded wall` | `high`, `pads` from and to |
+  | `slatted wall`, `loop bench`, `plank bench` | `high` |
+  | `seat step`, `kerb ring` | `high`; `every` block of the ring |
+  | `barred hoops` | `wide`, `high`, height of the `bar` |
+  | `grey double bench`, `metal cafe` | none |
+
+  A shape may give `even`, metres: its base follows the ground smoothed over that length, so the top runs over hollows
+  (`seat step`).
+  No shape carries words that can be read, brand names or logos.
 - `levels` is the mesh of the page a triangle belongs to: 0 far, 1 fittings, 2 fine. Only 0 and 1 stop
   the walker and throw a shadow, so whoever writes the files needs one file per level.
 - Every post, hoop, stone and block is a `piece` with a ground height of its own; walls follow the ground.

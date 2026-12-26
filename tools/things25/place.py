@@ -1,15 +1,18 @@
 """Puts the things of list.json where the 2025 photo has them.
 
-    python place.py <public in> <overlay out> [--main] [--base <complete public>] [--work <folder>]
+    python place.py <public in> <overlay out> [--main] [--base <complete public>] [--work <folder>] [--live <folder>]
 
-<public in> may hold changed files only; what it lacks comes from --base (default: "present" in
+<public in> may hold changed files only (several folders as "a;b;c", the first that has a file wins); what it lacks comes from --base (default: "present" in
 tools/ground25/local.json). Nothing there is written. The overlay gets the changed object files, new
 ones (columns 950 to 979 of props/index.json), rows for lamps and for the plants of planters, the walking
 barriers of what went away and the index files; <overlay out>/../things25.json says what stands where and what was left out and why.
 Every height comes from <public in>. --main: only things along the main walks. --work: keeps the
-triangles read from <public in> for the next run with the same input.
+triangles read from <public in> for the next run with the same input. --live: what visitors have now, public/ with the
+lamps, their shadow layers and the barriers, and its things25.json; things that did not change since then keep
+the layers and barriers that were made for them later.
 New things: meshes of kinds.py. Things of the model move as they are, with the share of baked light of
-their corners. Things that go sink 6 m into the ground: the numbers of corners stay, and without
+their corners. A new lamp may take the row of the one in whose place it
+stands, and the street names that hung there. Things that go sink 6 m into the ground: the numbers of corners stay, and without
 their line in list.json they are back."""
 import argparse
 import collections
@@ -191,13 +194,14 @@ def stand(t, x, z, angle, W):
     up, down = np.where(np.isfinite(up), up, g), np.where(np.isfinite(down), down, g)
     if sweep:
         d = np.hypot(*(w[:, None]-w[None]).transpose(2, 0, 1))
-        if (np.abs(g[:, None]-g[None])[(d > 0) & (d < .9)] > .22).any() or (up-down).max() > .3:
+        if not t['even'] and ((np.abs(g[:, None]-g[None])[(d > 0) & (d < .9)] > .22).any() or (up-down).max() > .3):
             return EDGE
-        s = np.where(d < 3.5, np.exp(-(d/1.1)**2), 0)
-        g = (s@g)/s.sum(1)
+        far = t['even'] or 1.1                                  # an even thing passes over hollows
+        s = np.where(d < 3.2*far, np.exp(-(d/far)**2), 0)
+        g = (s@(np.maximum(g, up-SINK) if t['even'] else g))/s.sum(1)
     elif (up-down > (.12+.4*wide if t['cls'] == 'big stones' else np.maximum(.075, .06+.14*wide))).any():
         return EDGE
-    base = np.maximum(g, up-SINK)
+    base = g if t['even'] else np.maximum(g, up-SINK)
     tree = sh.STRtree(sh.points(w))
     out = kinds.place(t, x, z, lambda a, b: base[tree.nearest(sh.points(a, b))], angle)
     out['base'], out['slope'] = np.rint(base*8192)[at]/8192, 0.
@@ -287,6 +291,12 @@ class Moves:
             t['p'][i, 1] -= DOWN
             t['hidden'][i] = True
 
+    def carry(self, c, d):
+        for path, i in c.items():
+            t = self.T[path]
+            t['p'][i] = np.rint((t['t'].xyz[i]+d)*8192)/8192
+            t['hidden'][i] = False
+
     def mesh(self, c):
         T = self.T
         p, n, ink = (np.concatenate([getattr(T[f]['t'], k)[i] for f, i in c.items()]) for k in ('xyz', 'ns', 'rgba'))
@@ -362,7 +372,7 @@ class Old:
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('public'), a.add_argument('out')
-    a.add_argument('--main', action='store_true'), a.add_argument('--base'), a.add_argument('--work')
+    a.add_argument('--main', action='store_true'), a.add_argument('--base'), a.add_argument('--work'), a.add_argument('--live')
     a = a.parse_args()
     S = Site(a.public, a.base or json.loads((TOOL/'local.json').read_text(encoding='utf8'))['present'])
     L = json.loads((HERE/'list.json').read_text(encoding='utf8'))
@@ -376,7 +386,7 @@ def main():
     def said(r, q, what, want, **k):
         b = q['base']
         note.append(dict(id=r['id'], what=what, cls=r['cls'], x=round(float(q['at'][0]), 3), z=round(float(q['at'][1]), 3), want=want, nudge=round(math.hypot(*q['d']), 2),
-                         base=[round(float(np.min(b)), 3), round(float(np.max(b)), 3)], down=round(q['down'], 3), walk=r['walk'], **({'road': True} if r.get('road') else {}), **k))
+                         base=[round(float(np.min(b)), 3), round(float(np.max(b)), 3)], down=round(q['down'], 3), walk=r['walk'], **{q: r[q] for q in ('road', 'look') if r.get(q)}, **k))
     ready = dict(move=[], hide=[])
     for k in ready:
         for r in L[k]:
@@ -385,6 +395,8 @@ def main():
                 leave(r, *(r['at'] if k == 'move' else (r['x'], r['z'])), 'the object file has other corners now, make the list again')
             else:
                 ready[k].append((r, c))
+                if 'carry' in r:
+                    M.pick(dict(r, corners=r['carry']))
     A, before = Area(), []
     for r in L['hide']:
         A.add(r['x'], r['z'], 6.)
@@ -396,7 +408,7 @@ def main():
     W = World(S, A, M.mask, a.work, log)
     P, side = Places(W), Sides(W, S.json('places.json'))
     log('read')
-    new, lamps, moved_lamps, copies, plants = [], [], {}, [], []
+    new, lamps, moved_lamps, copies, plants, stands, instead = [], [], {}, [], [], {}, {}
     for r, c in ready['move']:
         t = Old(r, M.mesh(c), W, P)
         q = t.lay(r['to'], r['turn'])
@@ -426,8 +438,9 @@ def main():
         if why:
             leave(r, r['x'], r['z'], why)
             continue
-        turn = side.angle(r, seed)
-        path, posts = r.get('path'), kinds.told(r['kind'], r['count'], r['x'], r['z'], turn)
+        W.upper = 'note' in r
+        turn = r['facing'] if 'facing' in r else side.angle(r, seed)
+        path, posts = r.get('path'), kinds.told(r['kind'], r['count'], r['x'], r['z'], turn, r.get('look'))
         if path and r['cls'] == 'bike rack':                    # hoops along a bent row
             line = sh.LineString(path)
             path, posts = None, [line.interpolate(k, normalized=True).coords[0] for k in np.linspace(0, 1, r['count'])]
@@ -435,7 +448,7 @@ def main():
         if path:                                                # one line, or the parts of a line
             path = [turned(np.array(q)-[r['x'], r['z']], -turn).tolist() for q in (path if np.ndim(path[0]) > 1 else [path])]
             path = path if len(path) > 1 else path[0]
-        t = kinds.make(r['cls'], r['kind'], r['length'], r['width'], r['count'], seed, posts=posts, path=path)
+        t = kinds.make(r['cls'], r['kind'], r['length'], r['width'], r['count'], seed, posts=posts, path=path, look=r.get('look'))
         t['cls'] = r['cls']
         big = np.ptp(t['vertices'][:, [0, 2]], axis=0).max() > 3.2
         first = tri = shape = None
@@ -465,24 +478,58 @@ def main():
             P.stones.add(r['id'])
         new.append(dict(id=r['id'], cls=r['cls'], variant=t['variant'], **{k: q[k] for k in ('vertices', 'normals', 'colours', 'indices', 'levels')}))
         plants += q['plants']
-        lamps += [[x1, y, z1, round(y-float(b.min()), 3), rad, kind] for x1, y, z1, rad, kind in q['lamps']]
+        lamps += [(r['id'], [x1, y, z1, round(y-float(b.min()), 3), rad, kind]) for x1, y, z1, rad, kind in q['lamps']]
+        stands[r['id']] = np.array([x, float(b.max()), z])
         said(r, dict(q, at=(x, z), d=d), 'add', [r['x'], r['z']], kind=r['kind'], angle=round(turn % 360, 1), slope=round(q['slope'], 3))
-    placed = {n['id'] for n in note}
+    W.upper, placed = False, {n['id'] for n in note}
     for r, c in ready['hide']:
         if r.get('when') and r['when'] not in placed:
             leave(r, r['x'], r['z'], f"stays, because {r['when']} could not be put in its place")
             continue
         p, _, _, tri, _ = M.mesh(c)
-        before.append((outline(p, tri, p[:, 1].min()+2., True), float(W.surface(r['x'], r['z'])[0][0])))
+        before.append((outline(p, tri, p[:, 1].min()+2., True), float(W.surface(r['x'], r['z'])[0][0]), r['id']))
         M.hide(c)
+        if 'lamp' in r:
+            instead[r['lamp']] = r['when']
+        if 'carry' in r:                                        # the street names go along to the new post
+            M.carry(M.pick(dict(r, corners=r['carry'])), stands[r['when']]-[r['x'], float(W.surface(r['x'], r['z'])[0][0])-r['up'], r['z']])
         note.append(dict(id=r['id'], what='hide', cls=r['cls'], x=r['x'], z=r['z'], walk=r['walk'], corners=int(sum(map(len, c.values())))))
     log('new', len(new), 'left out', len(left))
-    Out(S, Path(a.out), M.T, W, P).all(new, lamps, moved_lamps, plants, before, note, left, a.main)
+    live = a.live and Live(Path(a.live), S)
+    Out(S, Path(a.out), M.T, W, P, live).all(new, lamps, moved_lamps, instead, plants, before, note, left, a.main)
+
+
+class Live:
+    """what visitors have now, made by an earlier run and by the tools that came after it"""
+
+    def __init__(self, folder, S):
+        self.S = Site(folder/'public', *S.layers)
+        self.placed = {n['id']: n for n in json.loads((folder/'things25.json').read_text(encoding='utf8'))['placed']}
+
+    def changed(self, note):
+        """outlines and ground of what stood there and went away or looks otherwise now, and the numbers of what goes only now"""
+        key, now = (lambda n: json.dumps({k: v for k, v in n.items() if k not in ('files', 'down')}, sort_keys=True)), {n['id']: n for n in note}
+        out, tile = [], {}
+        for k, n in self.placed.items():
+            if n['what'] == 'hide' or k in now and key(now[k]) == key(n):
+                continue
+            if n['what'] == 'move':                             # its corners are no longer in the list; so far these were posts only
+                out.append((sh.Point(n['x'], n['z']).buffer(.15), n['base'][0]))
+                continue
+            p, tri, m = [], [], 0
+            for path, (s, e) in n['files'].items():
+                t = tile[path] = tile.get(path) or codec.Tile(self.S.load(path).raw)
+                f = t.index[(t.index[:, 0] >= s) & (t.index[:, 0] < s+e)]
+                p.append(t.xyz[s:s+e]), tri.append(f-s+m)
+                m += e
+            p, tri = np.concatenate(p), np.concatenate(tri)
+            out.append((outline(p, tri, n['base'][1]+2., True), n['base'][0]))
+        return out, {k for k, n in now.items() if n['what'] == 'hide' and k not in self.placed}
 
 
 class Out:
-    def __init__(self, S, out, T, W, P):
-        self.S, self.out, self.T, self.W, self.P, self.files = S, out, T, W, P, {}
+    def __init__(self, S, out, T, W, P, live=None):
+        self.S, self.out, self.T, self.W, self.P, self.live, self.files = S, out, T, W, P, live, {}
         self.side = out.parent/'things25.json'
 
     def put(self, path, data):
@@ -492,15 +539,18 @@ class Out:
         (self.out/path).write_bytes(data)
         self.files[path] = len(data)
 
-    def all(self, new, lamps, moved_lamps, plants, before, note, left, main_):
+    def all(self, new, lamps, moved_lamps, instead, plants, before, note, left, main_):
         if self.side.is_file():                                 # what the last run wrote
             for f in json.loads(self.side.read_text(encoding='utf8')).get('files', {}):
                 (self.out/f).unlink(missing_ok=True)
         was, where, total = self.things(new)
         if lamps or moved_lamps:
-            self.lamps(lamps, moved_lamps)
+            self.lamps(lamps, moved_lamps, instead)
         gone, add = self.plants(plants)
-        free = self.barriers(before)
+        if self.live:
+            was_, gone_ = self.live.changed(note)
+            before = was_+[q[:2] for q in before if q[2:] and q[2] in gone_]
+        free = self.barriers([q[:2] for q in before])
         for n in note:
             if n['id'] in where:
                 n['files'] = where[n['id']]
@@ -568,15 +618,27 @@ class Out:
         self.put('props/index.json', rows), self.put('props/cells/index.json', cells), self.put('props/cells/heights.json', spans)
         return was, where, total
 
-    def lamps(self, lamps, moved_lamps):
+    def lamps(self, lamps, moved_lamps, instead):
         """rows and shadow layers of the lamps. Nothing is baked here: a new lamp gets an empty layer (nothing in
-        the way of its light), a moved one keeps its own; tools/campus/lamp_depth.py makes them right"""
+        the way of its light), a moved one keeps its own, and a row that visitors have already the layer it has there;
+        tools/campus/lamp_depth.py makes them right. instead: {row of the model: the new lamp that takes it}"""
         L, f = self.S.json('finishes/street-lamps.json'), self.S.load('finishes/lamp-depth.bin')
         for i, (d, dy) in moved_lamps.items():
             L[i][:3] = [round(v+float(e), 3) for v, e in zip(L[i], (d[0], dy, d[1]))]
-        self.put('finishes/street-lamps.json', L+lamps)
-        if lamps:
-            self.put('finishes/lamp-depth.bin', gzip.compress(f.raw+b'\xff'*(len(f.raw)//len(L)*len(lamps)), 9, mtime=0))
+        size, layer = len(f.raw)//len(L), [f.raw[k:k+len(f.raw)//len(L)] for k in range(0, len(f.raw), len(f.raw)//len(L))]
+        rest = list(lamps)
+        for i, who in instead.items():
+            q = next(q for q in rest if q[0] == who)
+            rest.remove(q)
+            L[i], layer[i] = q[1], b'\xff'*size
+        L, layer = L+[q for _, q in rest], layer+[b'\xff'*size]*len(rest)
+        if self.live:
+            old, g = self.live.S.json('finishes/street-lamps.json'), self.live.S.load('finishes/lamp-depth.bin').raw
+            at = {json.dumps(q): k*size for k, q in enumerate(old)}
+            layer = [g[at[json.dumps(q)]:at[json.dumps(q)]+size] if json.dumps(q) in at else b for q, b in zip(L, layer)]
+        self.put('finishes/street-lamps.json', L)
+        if lamps or self.live:
+            self.put('finishes/lamp-depth.bin', gzip.compress(b''.join(layer), 9, mtime=0))
 
     def plants(self, plants):
         """plants of the model where a solid thing comes go down; plants of the planters come"""
@@ -617,7 +679,7 @@ class Out:
     def barriers(self, before):
         """barriers.bin (src/covered.js) also lists things that stood near buildings. Where one went away its
         cells open, if nothing else stands within 24 cm; the numbers of cells and levels stay"""
-        f = self.S.load('ground/barriers.bin')
+        f = (self.live.S if self.live else self.S).load('ground/barriers.bin')
         raw = bytearray(f.raw)
         n, total = struct.unpack_from('<2I', raw)
         i, j, low, m = np.frombuffer(f.raw, '<i2', 4*n, 8).reshape(4, n).astype(int)
