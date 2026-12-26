@@ -112,6 +112,8 @@ async function main() {
   const beach=shore.ground.tiles.map(tile), homes=[]
   for (let k=0;k<outer.near.length;k+=9) homes.push(outer.near.slice(k+5,k+9))
   for (const key of ['terrain/plain','terrain/state','base','lawn']) add(key,[])
+  // Buildings change everywhere, see src/crossing.js.
+  add('shield',[])
   add('shore-ground',beach)
   // The far streets are there from everywhere.
   add('outer-street',[])

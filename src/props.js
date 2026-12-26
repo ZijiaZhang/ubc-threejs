@@ -26,6 +26,7 @@ import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 import { campusFlag, removeStaticFlag } from './campus-flag.js';
 import { createSmallThings } from './small-things.js';
+import { crossings } from './crossing.js';
 import opened from './open-ground.json' with {type:'json'};
 import pits from './step-pits.json' with {type:'json'};
 
@@ -790,6 +791,7 @@ export async function createProps(scene,renderer,reflection,attach) {
   }
   function reflect(camera,high,gold,defer,warm=false) {
     small.frame(camera,warm);
+    crossings(camera,warm);
     updateJets(camera,warm);
     updateFlag(camera,warm);
     // A prefetched or retained tile can sit entirely beyond the last visible
