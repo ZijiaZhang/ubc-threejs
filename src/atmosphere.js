@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import { features } from './features.js';
-import { AIM, BRIGHT, DIM, FOLLOW, LAMP, MEAN, MORE, SLOW, adaptation, haste, inside, makeup, opening, share } from './eyes.js';
+import { AIM, BRIGHT, DEEP, DIM, FOLLOW, LAMP, MEAN, SLOW, adaptation, haste, inside, makeup, opening, share } from './eyes.js';
 
 function target(w=1,h=1) {
   return new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false});
@@ -181,7 +181,7 @@ const meter = /* glsl */`
     energy/=max(total,1.e-6);
     // respond() of eyes.js
     float dark=total>0. ? ${MEAN.toFixed(4)}-energy : 0., awake=smoothstep(0.,1.,(dark-adaptation.z)/(adaptation.w-adaptation.z));
-    float target=exp2(clamp(makeup.x+makeup.y*dark+${MORE}*max(0.,dark-adaptation.x),0.,adaptation.y));
+    float target=exp2(clamp(makeup.x+makeup.y*dark+(${DEEP}-makeup.y)*max(0.,dark-adaptation.x),0.,adaptation.y));
     // The colour of the light, from what is about as bright as most of the
     // picture. The greyer a thing, the more it tells.
     vec4 seen=vec4(0.);
@@ -336,7 +336,7 @@ export class Atmosphere extends Pass {
     output.uniforms.inside=inside;
     output.uniforms.opening=opening;
     output.material.fragmentShader=output.material.fragmentShader
-      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform bool meterEnabled; uniform vec2 invSize; uniform float inside, opening;')
+      .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, reading; uniform bool meterEnabled; uniform vec2 invSize, opening; uniform float inside;')
       .replace('// tone mapping', `
         vec3 sides = texture2D(tDiffuse,vUv+vec2(invSize.x,0.)).rgb
           +texture2D(tDiffuse,vUv-vec2(invSize.x,0.)).rgb

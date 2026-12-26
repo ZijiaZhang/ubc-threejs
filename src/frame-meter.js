@@ -23,7 +23,7 @@ export function frameMeter(renderer) {
   const gl=renderer.getContext()
   let buffer=null, fence=null, bytes=null, width=0, due=0, broken=false
   // What the eye did to the frame that is on its way
-  let exposure=1, gain=1, awake=0, open=1
+  let exposure=1, gain=1, awake=0, open=opening.value
   function drop() {
     if (fence) gl.deleteSync(fence)
     fence=null

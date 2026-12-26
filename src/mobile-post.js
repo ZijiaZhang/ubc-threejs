@@ -34,7 +34,7 @@ function composite(aa,air,ao,bloom,exposure) {
     fragmentShader:/* glsl */ `
       ${exposure || ao?'uniform float inside;':''}
       ${exposure?`uniform sampler2D reading;
-      uniform float opening;
+      uniform vec2 opening;
       vec3 metered(vec3 color) {
         vec4 eye=texture2D(reading,vec2(.5));
         return openEye(color,eye,opening);

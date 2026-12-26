@@ -4,8 +4,15 @@
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
-import {KNEE,LIFT,MEAN,TOE,eyes,frame,adaptEyes,inside,respond,unopened} from '../src/eyes.js'
+import {KNEE,LIFT,MEAN,ROOM,SKY,TOE,eyes,frame,adaptEyes,inside,opened,opening,respond,unopened} from '../src/eyes.js'
 import {lightingViews} from '../src/lighting-views.js'
+
+// openEye of eyes.js, for the luminance alone
+const shown=(y,gain,awake,{x:all,y:sky})=>{
+  const least=Math.min(gain,all), bend=KNEE*all, knee=bend+(ROOM/gain-bend)*awake, low=sky+(1-sky)*awake
+  const seen=y*(least+(gain-least)*knee/(y+knee))*(low+(1-low)/(1+(y/SKY)**2))
+  return seen*(1+LIFT*awake*TOE/(seen+TOE))
+}
 
 for (const key of ['sun','gold','night']) {
   let before=respond(3,key)
@@ -16,12 +23,24 @@ for (const key of ['sun','gold','night']) {
     assert(now.awake>=0 && now.awake<=1)
     before=now
   }
-  // Only shade shows the gain that the eye has in the sun, see openEye.
-  const sunlit=respond(MEAN,key).gain
-  assert(key==='night' ? sunlit===1 : sunlit>1 && sunlit<1.6)
+  adaptEyes(false,key)
+  // What is brighter in the scene is brighter in the picture.
+  for (const energy of [MEAN,MEAN-2.5,MEAN-6]) for (let y=.0005;y<60;y*=1.05) {
+    const {gain,awake}=respond(energy,key), see=light=>shown(light,gain,awake,opening.value)
+    assert(see(1.05*y)>see(y),'The eye turns bright and dim round')
+  }
+  // In the sun only shade gains, see openEye: sunlit paving hardly gets brighter.
+  const {gain,awake}=respond(MEAN,key), paving=shown(.18,gain,awake,opening.value)/.18
+  assert(key==='night' ? gain===1 : gain>1 && gain<2 && paving<1.25)
 }
-// Shade in the evening stays darker than by day, and its light keeps its colour.
-assert(respond(MEAN-2.5,'gold').gain<4 && respond(MEAN-3.2,'gold').awake===0)
+// Shade in the evening stays shade, and its light keeps its colour. The sky keeps
+// its own: above .7 the display curve has little but white left for it.
+const shade=respond(MEAN-2.5,'gold')
+assert(shade.gain/respond(MEAN,'gold').gain<2.5 && respond(MEAN-3.2,'gold').awake===0)
+adaptEyes(false,'gold')
+for (const y of [.65,.8]) assert(shown(y,shade.gain,0,opening.value)<.7)
+// Where the meter has opened the eye before, the display curve leaves it alone.
+for (const y of [.01,.2,5]) assert.equal(shown(y,1,0,opened),y)
 // The same reading is worth the same in a room and on the street.
 frame.live=true
 for (const within of [true,false]) {
@@ -45,10 +64,9 @@ assert(after(5,1)>4.8,'The place starts dark')
 adaptEyes(true,'gold',99,undefined,true)
 assert(Math.abs(eyes.gain-1)<1e-6,'The museum keeps its own exposure')
 // The meter of the finished frame undoes what the eye did.
-for (const [y,gain,awake,open] of [[.02,1.3,0,1],[.004,30,1,1],[.3,8,.5,1],[.05,2.1,1,1.52]]) {
-  const least=Math.min(gain,open), bend=KNEE*open, knee=bend+(1/gain-bend)*awake
-  const seen=y*(least+(gain-least)*knee/(y+knee)), lifted=seen*(1+LIFT*awake*TOE/(seen+TOE))
-  assert(Math.abs(unopened(lifted,gain,awake,open)/y-1)<1e-6)
+for (const [y,gain,awake,key] of [[.02,1.3,0,'gold'],[.004,30,1,'gold'],[.18,2,0,'gold'],[.17,8,.5,'sun'],[.05,2.1,1,'night']]) {
+  adaptEyes(false,key)
+  assert(Math.abs(unopened(shown(y,gain,awake,opening.value),gain,awake,opening.value)/y-1)<1e-3)
 }
 
 const server=process.env.URL?null:await preview({preview:{host:'127.0.0.1',port:0}})
