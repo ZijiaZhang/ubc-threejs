@@ -65,6 +65,30 @@ export function laidIndex(bytes) {
   return cells
 }
 
+// The laid pieces of a cell without what lies in the outlines. A bank beside a
+// new wall may reach through the facade: lawn stood in two rooms.
+function trim({rows,xyz},pieces,boxes) {
+  const less=rows.slice(), kept=[]
+  for (let g=0,p=0;g<rows.length;g+=5) {
+    let count=0
+    for (const end=p+9*(rows[g+4]&0xffffff);p<end;p+=9) {
+      const poly=[p,p+3,p+6].map(i=>[xyz[i],-xyz[i+2],xyz[i+1]])
+      const near=pieces.filter((_,i)=>{
+        const [x0,y0,x1,y1]=boxes[i]
+        return poly.some(q=>q[0]>x0) && poly.some(q=>q[0]<x1) && poly.some(q=>q[1]>y0) && poly.some(q=>q[1]<y1)
+      })
+      const parts=near.length ? subtract(poly,near) : [poly]
+      if (parts.length===1 && parts[0]===poly) {
+        kept.push(...xyz.subarray(p,p+9))
+        count++
+      } else for (const part of parts) for (let k=1;k+1<part.length;k++,count++)
+        for (const [x,y,h] of [part[0],part[k],part[k+1]]) kept.push(x,h,-y)
+    }
+    less[g+4]=(rows[g+4]&0xff000000 | count)>>>0
+  }
+  return {rows:less,xyz:new Float32Array(kept)}
+}
+
 // With ?fast=1: the box of an opening, found once.
 const outlines=new Map()
 function outline(q) {
@@ -108,6 +132,7 @@ export function openGround(data,name,table=openings.cells,laid) {
     // Laid pieces are put in also where no opening is within reach.
     if (!pieces.length && !laid) return null
   } else boxes=pieces.map(q=>[Math.min(...q.map(p=>p[0])),Math.min(...q.map(p=>p[1])),Math.max(...q.map(p=>p[0])),Math.max(...q.map(p=>p[1]))])
+  if (laid && pieces.length) laid=trim(laid,pieces,boxes)
   const left=Math.min(...boxes.map(b=>b[0])), bottom=Math.min(...boxes.map(b=>b[1])), right=Math.max(...boxes.map(b=>b[2])), top=Math.max(...boxes.map(b=>b[3]))
   const beyond=(a,b,c)=>{
     const x=xyz[3*a], y=xyz[3*b], z=xyz[3*c], s=-xyz[3*a+2], t=-xyz[3*b+2], u=-xyz[3*c+2]
