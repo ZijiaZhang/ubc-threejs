@@ -35,7 +35,9 @@ export function gpuMirrorPass(renderer) {
         // street would shine in below a wall. Carry the foot of the wall down.
         const gap=float(2.5).div(lens.y.mul(size.y)).add(sine(d).max(0).mul(.02).div(lift)).toVar()
         const above=st.sub(vec2(0,lens.y.mul(gap,up.y.sign(),.5))).toVar(), near=closeness(above).toVar()
-        If(near.greaterThan(closeness(st)).and(sine(slope(above)).sub(lift.mul(near)).lessThan(gap.mul(2))),()=>{
+        // A pixel on the edge has the depth of the wall and the street in its colour.
+        const under=min(closeness(st),closeness(st.add(vec2(0,float(1.5).div(size.y).mul(up.y.sign())))))
+        If(near.greaterThan(under).and(sine(slope(above)).sub(lift.mul(near)).lessThan(gap.mul(2))),()=>{
           st.assign(above)
           d.assign(slope(st))
         })

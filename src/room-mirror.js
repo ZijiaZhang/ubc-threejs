@@ -250,7 +250,9 @@ const blur=/* glsl */`
       float gap=2.5/(lens.y*size.y)+.02*max(sine(d),0.)/lift,near;
       vec2 above=p+vec2(0.,.5*lens.y*gap*sign(up.y));
       near=closeness(above);
-      if (near>closeness(p) && sine(slope(above))-lift*near<2.*gap) d=slope(p=above);
+      // A pixel on the edge has the depth of the wall and the street in its colour.
+      float under=min(closeness(p),closeness(p-vec2(0.,1.5/size.y*sign(up.y))));
+      if (near>under && sine(slope(above))-lift*near<2.*gap) d=slope(p=above);
     #endif
     float len=sqrt(dot(d,d)+1.),climb=max(dot(up,vec3(d,-1.)),.001);
     // From the eye to the floor, and the angle at which it arrives there
