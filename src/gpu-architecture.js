@@ -12,7 +12,7 @@ import {
   sign, sin, smoothstep, step, texture, time,
   varying, vec2, vec3, vec4, specularF90,
 } from 'three/tsl'
-import { uniform, ofObject } from './gpu-uniform.js'
+import { uniform, ofObject, given } from './gpu-uniform.js'
 
 // The two legacy material factories close over the campus scans and their
 // live lighting controls. Read their bindings once, without compiling GLSL
@@ -153,7 +153,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   }
   if (source.transparent) {
     m.colorNode=site ? vec3(.033,.073,.08) : base.mul(vec3(.55,.65,.68))
-    m.opacityNode=mix(source.opacity,.85,grazing)
+    m.opacityNode=mix(given(source.opacity),.85,grazing)
     m.roughness=.072
     m.emissiveNode=vec3(.027,.032,.04).mul(night)
     reflections?.apply(m,n,float(1),null,!site)

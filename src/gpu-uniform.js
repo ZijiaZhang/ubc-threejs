@@ -23,3 +23,7 @@ export const uniform=fast ? (...args)=>ours(single(...args)) : single
 export const uniformArray=fast ? (...args)=>ours(list(...args)) : list
 // three's own group for a uniform is the one per object.
 export const ofObject=single
+// A number that differs between the materials of one kind, a height or how clear
+// a pane is. Written into the shader it gave each material a shader and a
+// pipeline of its own. With ?fast=1 it is a uniform and they share one.
+export const given=fast ? single : value=>value

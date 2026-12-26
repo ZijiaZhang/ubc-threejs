@@ -3,7 +3,7 @@ import {
   Fn, If, Loop, attribute, cameraPosition, diffuseColor, faceDirection, float, int, ivec2, mix, positionLocal,
   positionWorld, reflect, smoothstep, sRGBTransferEOTF, texture, varying, vec2, vec3, vec4,
 } from 'three/tsl'
-import { uniform, uniformArray } from './gpu-uniform.js'
+import { uniform, uniformArray, given } from './gpu-uniform.js'
 import { SKYLIGHT } from './beaty.js'
 
 // The blue whale's fine pores are anchored in the exhibit's local coordinates.
@@ -87,9 +87,9 @@ function exhibit(source,type,standard,lights) {
   m.emissiveNode=Fn(()=>{
     const n=attribute('normal','vec3').normalize().mul(faceDirection)
     const v=cameraPosition.sub(positionWorld).normalize()
-    const {diffuse,spec}=lights(point,n,v,alloy?55:22)
+    const {diffuse,spec}=lights(point,n,v,given(alloy?55:22))
     const warm=vec3(1,.755,.562).mul(night.mul(.32).oneMinus())
-    const lit=diffuseColor.rgb.mul(diffuse,1-m.metalness).add(spec.mul(alloy?.34:.047))
+    const lit=diffuseColor.rgb.mul(diffuse,given(1-m.metalness)).add(spec.mul(given(alloy?.34:.047)))
     return warm.mul(lit,access)
   })()
   return m

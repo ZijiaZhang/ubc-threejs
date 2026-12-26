@@ -6,7 +6,8 @@ import {
   screenCoordinate, select, smoothstep, sRGBTransferEOTF, texture, time, uv, varying,
   vec2, vec3, vec4,
 } from 'three/tsl'
-import { uniform, ofObject } from './gpu-uniform.js'
+import { uniform, ofObject, given } from './gpu-uniform.js'
+import { fast } from './fast.js'
 import { levels } from './lod.js'
 
 // NodeMaterial evaluates positionNode after applying instanceMatrix. Build from
@@ -98,7 +99,7 @@ function sampleColour(m,map,coords,bias,balance=vec3(1)) {
   const rgb = map.premultiplyAlpha ? sRGBTransferEOTF(texel.rgb.div(texel.a.max(.001))) : texel.rgb
   // Keep .map unset. Three's shadow override multiplies map.a and colorNode.a
   // otherwise, which would sample the wrong atlas cell and cut out twice.
-  m.colorNode = vec4(rgb.mul(vec3(m.color.r,m.color.g,m.color.b)).mul(balance),texel.a)
+  m.colorNode = vec4(rgb.mul(fast ? given(m.color.clone()) : vec3(m.color.r,m.color.g,m.color.b)).mul(balance),texel.a)
 }
 
 function card(m,source,oak) {
@@ -186,7 +187,7 @@ function street(m,source,isCard) {
   const {fade,foliage} = source.userData
   if (fade) {
     const scale=bx.length().max(by.length())
-    const reach=rangeValue(fade.range).mul(fade.span ? scale.mul(fade.span*.62).clamp(.56,1) : 1)
+    const reach=rangeValue(fade.range).mul(fade.span ? scale.mul(given(fade.span*.62)).clamp(.56,1) : 1)
     const d=cameraPosition.xz.sub(root.xz).length()
     m.maskNode=noise.greaterThanEqual(varying(smoothstep(reach.mul(.80),reach.sub(1.3),d)))
     // Shadow cameras are not the walking camera.
@@ -203,9 +204,10 @@ function street(m,source,isCard) {
   m.positionNode=pose(p.add(vec3(.018,0,.008).mul(sway)))
   m.castShadowPositionNode=pose(p)
   const {kind,width,height,wax}=foliage
-  let sky=float(kind==='tree' ? 1.7 : 1.34).mul(.64)
+  const open=kind==='tree' ? 1.7 : 1.34
+  let sky=fast ? given(open*.64) : float(open).mul(.64)
   if (width>0 && height>0) {
-    const openness=p.y.div(height).add(p.xz.dot(p.xz).mul(1.65/(width*width)))
+    const openness=p.y.div(given(height)).add(p.xz.dot(p.xz).mul(given(1.65/(width*width))))
     sky=sky.mul(mix(.58,1.06,smoothstep(.45,1,openness)))
   }
   const gain=varying(sky)
@@ -221,7 +223,7 @@ function bed(m,source) {
     const reach=rangeValue(range)
     m.maskNode=noise.greaterThanEqual(smoothstep(reach.mul(.84),reach.sub(1),positionView.length()))
     m.maskShadowNode=float(1).greaterThan(0)
-    pass=float(transmission)
+    pass=fast ? given(transmission) : float(transmission)
   } else {
     const pigment=attribute('pigment','vec4')
     m.colorNode=vec4(varying(pigment.rgb.pow2()),1)
