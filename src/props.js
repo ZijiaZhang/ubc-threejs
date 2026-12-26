@@ -25,6 +25,7 @@ import { roundCrowns } from './round-crowns.js';
 import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 import { campusFlag, removeStaticFlag } from './campus-flag.js';
+import { createSmallThings } from './small-things.js';
 import opened from './open-ground.json' with {type:'json'};
 import pits from './step-pits.json' with {type:'json'};
 
@@ -44,8 +45,10 @@ async function siteMaterial(renderer, reflection, fountain) {
   material.userData.atlasLight = true;
   material.defaultAttributeValues = {paverEdge:[0,0,0,0],positionBits:[0]};
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
-  material.onBeforeCompile = shader => {
+  const steady=new THREE.Vector2(0,1);
+  material.onBeforeCompile = function(shader) {
     Object.assign(shader.uniforms, fountain.uniforms, {
+      siteFade:{value:this.userData.fade ?? steady},
       stone, wood, stoneN, woodN, paverWear:{value:wear}, seconds:now, siteDetail, evening:reflection.evening,
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       ...reflection.uniforms
@@ -71,6 +74,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       uniform sampler2D stone, wood, stoneN, woodN;
       uniform highp sampler2DArray siteDetail;
       uniform float evening;
+      uniform vec2 siteFade;
       ${entranceLight}
       ${nightGlazing}
       uniform vec3 stoneMean, woodMean;
@@ -83,10 +87,11 @@ async function siteMaterial(renderer, reflection, fountain) {
       #include <clipping_planes_fragment>
       // Each tile is an additive layer. Fade only its outermost sliver in
       // horizontal metres, so the whole 96 m cell never blinks in at once.
-      float outer = smoothstep(vSiteRange*.88,vSiteRange,length(vSite.xz-cameraPosition.xz));
-      if (outer>0.) {
+      // siteFade: two levels of a small thing share the pixels, see small-things.js.
+      float outer = max(siteFade.x,smoothstep(vSiteRange*.88,vSiteRange,length(vSite.xz-cameraPosition.xz)));
+      if (outer>0. || siteFade.y<0.) {
         float coverage = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        if (coverage<outer) discard;
+        if ((coverage<outer)==(siteFade.y>0.)) discard;
       }
       `).replace('#include <normal_fragment_maps>', `
       int tag = int(round(vSurface.w));
@@ -391,6 +396,19 @@ function mobilePropViews(sun) {
       if (group===groups[groups.length-1]) geometry.groups=main;
     };
   }
+  // The same test for the casters of small-things.js, a square of the map at
+  // once. Low ones are only in the near half of the map.
+  function square(mesh,box,tall) {
+    if (!sun?.castShadow) return;
+    const nearFrustum=sun.shadow.getFrustum(0),farFrustum=sun.shadow.getFrustum(1);
+    mesh.intersectsFrustum=frustum=>{
+      if (!frustum.intersectsBox(box)) return false;
+      const outer=frustum===farFrustum;
+      if (!outer && frustum!==nearFrustum) return true;
+      const dir=sun.position;
+      return (tall || !outer) && projects(box,(outer?slices.far:slices.close).planes,dir,(box.max.y-box.min.y+2)/Math.max(.1,dir.y));
+    };
+  }
   // Whether the sun's map, as it was last drawn, holds any part of this tile:
   // the very test of the two shadow passes, asked outside of them.
   function casting(mesh) {
@@ -401,7 +419,7 @@ function mobilePropViews(sun) {
         (shadow.getCamera(1).layers.mask!==0 && mesh.intersectsFrustum(shadow.getFrustum(1)));
     } finally {g.groups=kept;}
   }
-  return {fit,attach,casting};
+  return {fit,attach,casting,square};
 }
 
 function configure(tile,high) {
@@ -423,11 +441,25 @@ function whole(steps) {
   return step.value;
 }
 
+// The small things went out of the tiles after the light was baked
+// (tools/lod-small/pack.mjs). The light map still counts their corners: one bit
+// for each corner of the tile it was made for, from [all, first, how many, ...].
+function thinned([count,...runs]) {
+  const removed = new Uint8Array(Math.ceil(count/8));
+  for (let k=0; k<runs.length; k+=2) {
+    for (let i=runs[k],end=i+runs[k+1]; i<end; i++) removed[i>>3] |= 1<<(i&7);
+  }
+  return removed;
+}
+
 // The passes over a tile's corners, with a place to rest between them. Only
 // arrive() below rests there (?fast=1); everyone else runs them in one go.
 function* siteSteps(data,tile,options) {
   const g = geometry(data);
-  if (options) options.count = g.attributes.position.count;
+  if (options) {
+    options.count = tile.thin?.[0] ?? g.attributes.position.count;
+    if (tile.thin) options.removed = thinned(tile.thin);
+  }
   // Paving intervals refer to original exported vertices. Apply them before
   // removing old spray, cloth and crown vertices from the same packet.
   const ranges=tile.paving;
@@ -445,9 +477,13 @@ function* siteSteps(data,tile,options) {
   if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
   roundCrowns(g,options && (map=>{
     // Keep one bit per original corner, not the entire temporary Int32 map.
-    const removed = options.removed = new Uint8Array(Math.ceil(options.count/8));
-    for (let i=0; i<options.count; i++) if (map[i]<0) removed[i>>3] |= 1<<(i&7);
+    const removed = options.removed ??= new Uint8Array(Math.ceil(options.count/8));
+    for (let i=0,j=0; i<options.count; i++) {
+      const bit = 1<<(i&7);
+      if (!(removed[i>>3]&bit) && map[j++]<0) removed[i>>3] |= bit;
+    }
   }),flagRemoved || sprayRemoved);
+  if (options?.removed) g.userData.crownStart ??= g.attributes.position.count;
   yield;
   const shrubs=plantSurfaces(g);
   yield;
@@ -579,9 +615,9 @@ function walkFaces(g) {
 // Bin just the meshes around the walker. Desktop shares render buffers.
 function localSurfaces(tile) {
   if (tile.cells) return tile.cells;
-  const {attributes,index} = tile.mesh.geometry;
-  const p = tile.collision?.p ?? attributes.position.array;
-  const ink = tile.collision?.tags ?? attributes.finish.array, idx = tile.collision ? null : index.array;
+  const {collision,mesh} = tile, {attributes,index} = mesh?.geometry ?? {};
+  const p = collision?.p ?? attributes.position.array;
+  const ink = collision?.tags ?? attributes.finish.array, idx = collision ? null : index.array;
   const length=idx ? idx.length : p.length/3;
   const cells = new Map();
   for (let i=0; i<length; i+=3) {
@@ -671,10 +707,15 @@ export async function createProps(scene,renderer,reflection,attach) {
   const fountain = createFountain(scene,renderer);
   const updateJets = fountainJets(scene);
   const updateFlag = campusFlag(scene);
-  const [rows, cells, heights, material, paving] = await Promise.all([
+  const [rows, cells, heights, material, paving, thin] = await Promise.all([
     json('./props/index.json?v=street'), json('./props/cells/index.json?v=street'), json('./props/cells/heights.json?v=street'),
     siteMaterial(renderer,reflection,fountain),
-    unpack('./props/paving.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer)))
+    unpack('./props/paving.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))),
+    // Without it only the baked light of those tiles is missing.
+    unpack('./props/thinned.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))).catch(error=>{
+      console.warn('No list of thinned tiles',error);
+      return {tiles:{}};
+    })
   ]);
   const pane = material.clone();
   pane.onBeforeCompile = material.onBeforeCompile;
@@ -707,20 +748,24 @@ export async function createProps(scene,renderer,reflection,attach) {
     const solid = tier!==2 && i>=900 && i<950;
     const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
-    parent.parts = parts.map(([left,top,right,bottom],id) => {
-      const name='props/'+(cells[key] ? 'cells/'+key+'_'+id : key);
+    parent.parts = parts.flatMap(([left,top,right,bottom],id) => {
+      const short=cells[key] ? key+'_'+id : key, span=tier===2 ? 0 : heights[heightIndex++];
+      const name='props/'+(cells[key] ? 'cells/'+short : short), without=thin.tiles[short];
+      // A part whose things all went to small-things.js. The others keep their numbers.
+      if (right===left) return [];
       return {
-      tier,left,top,right,bottom,parent,name,solid,span:tier===2 ? 0 : heights[heightIndex++],
+      tier,left,top,right,bottom,parent,name,solid,span,
       // The packer splits at triangle quantiles. Estimate before the
       // first download, then replace with the actual attribute bytes.
       cost:Math.ceil(count/parts.length)*64,
-      paving:paving[cells[key] ? key+'_'+id : key],
-      url:'./'+name+'.bin?v=street'+(opened.tiles[name] ? '-'+opened.tiles[name] : '')
+      paving:paving[short], thin:without,
+      url:'./'+name+'.bin?v=street'+(opened.tiles[name] ? '-'+opened.tiles[name] : '')+(without ? '-'+thin.version : '')
     }});
     return parent;
   });
   if (heightIndex!==heights.length) throw new Error('Prop tiles do not match the shadow height data');
   const resident = new Set(), nearby = new Set();
+  const small = createSmallThings(scene,{material,pane,attach,casters:views?.square,nearby});
   const carries = tile=>tile.tier!==2 && !tile.displayOnly && (tile.solid || tile.d<=32);
   // Where such a file is still on its way there is only the dug out ground,
   // and whoever walked on would end up under the steps. walk.js waits in
@@ -744,6 +789,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     return missing;
   }
   function reflect(camera,high,gold,defer,warm=false) {
+    small.frame(camera,warm);
     updateJets(camera,warm);
     updateFlag(camera,warm);
     // A prefetched or retained tile can sit entirely beyond the last visible
@@ -870,6 +916,7 @@ export async function createProps(scene,renderer,reflection,attach) {
   }
 
   async function update({x,z},high) {
+    const things = small.update({x,z},high);
     const current = ++generation;
     quality=high;
     updating=true;
@@ -935,7 +982,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       }
     }
     try {
-      await Promise.all(Array.from({length:Math.min(mobile ? 2 : 5,first.length)},worker));
+      await Promise.all([things,...Array.from({length:Math.min(mobile ? 2 : 5,first.length)},worker)]);
       return changed;
     } finally {
       if (current===generation) updating=false;
@@ -970,6 +1017,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     dirty=false;
     shaded=cast;
     cast=false;
+    if (small.casting()) changed=shaded=true;
     if (updating || quality!==high) return changed;
     const {x,z}=camera.position;
     const sun=scene.children.find(o=>o.isSunLight && o.castShadow)?.position;
@@ -1126,5 +1174,5 @@ export async function createProps(scene,renderer,reflection,attach) {
     return found.sort((a,b)=>a.order-b.order).map(row=>row.url);
   }
 
-  return {update, stream, reflect, keep, along, awaited, shaded:()=>shaded, ...collisions(nearby)};
+  return {update, stream, reflect, keep, along, awaited, small, shaded:()=>shaded, ...collisions(nearby)};
 }

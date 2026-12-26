@@ -1,4 +1,4 @@
-import { MeshStandardNodeMaterial, Vector3 } from 'three/webgpu'
+import { MeshStandardNodeMaterial, Vector2, Vector3 } from 'three/webgpu'
 import { gpuPaver } from './gpu-ground.js'
 import { gpuMuseum } from './gpu-museum.js'
 import { gpuRooms } from './gpu-rooms.js'
@@ -33,7 +33,7 @@ const sunward=uniform(new Vector3(0,1,0)).onRenderUpdate(({scene},self)=>{
   const sun=scene?.children.find(o=>o.isSunLight)
   if (sun) self.value.copy(sun.position).normalize()
 })
-const noCourse=new Vector3()
+const noCourse=new Vector3(), steady=new Vector2(0,1)
 const facing=normal=>normal.dot(cameraPosition.sub(positionWorld).normalize()).abs().saturate()
 
 function standard(source) {
@@ -194,7 +194,11 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     // The noise is never below zero, so nothing is discarded inside 88 % of the
     // reach. "solid" is the same material for a tile that lies wholly in there,
     // without the test (?fast=1, see solidTiles in fast.js).
-    if (!solid) m.maskNode=interleavedGradientNoise(screenCoordinate.xy).greaterThanEqual(cutoff)
+    // fade: two levels of a small thing share the pixels, see small-things.js.
+    if (!solid) {
+      const fade=ofObject(new Vector2(0,1)).onObjectUpdate(({object})=>object.userData.fade ?? steady)
+      m.maskNode=interleavedGradientNoise(screenCoordinate.xy).sub(max(cutoff,fade.x)).mul(fade.y).greaterThanEqual(0)
+    }
     // Shadow passes bind the cascade camera, hundreds of metres from the
     // walker. Reusing the view fade there makes nearby roofs stop casting
     // as the view turns. props.js already limits opaque shadow casters.

@@ -1,0 +1,133 @@
+# Small things: from the models to the site
+
+Racks, bollards, benches, lamps, bins and signs are one model for each kind, with up to four levels, stored once and
+placed many times. `pack.mjs` turns models and places into the files of the site and takes the old things out of the
+street tiles; `src/small-things.js` draws them.
+
+    node tools/lod-small/pack.mjs <models and lists> <result> [--public <folder>] [--commit <name>] [--cache <folder>]
+
+The input folder holds models/<kind>.bin, kinds.json (or one models/<kind>.json for each), places.json and take.npz.
+The result is laid over public/; afterwards `node tools/shader-kinds.mjs` and `node tools/verify-site.mjs public`.
+
+The page copies the wanted level of every thing near the visitor into one shared buffer in the format of the street
+tiles, drawn by the material of the street tiles. So:
+
+- light, finishes, evening, night and shadow are those of the tiles. Nothing to match, no new shader.
+- a level costs its triangles and its corners. Share corners wherever the normal is the same, split them at hard edges
+  only. Good: corners <= 0.7 x triangles in L0, <= 1 x triangles in L1.
+- draws do not grow with the number of kinds: 150 kinds are as good as 20.
+- a level changes by a cross-fade of half a second in a fixed pattern of pixels. What would show is a difference of
+  OUTLINE or of mean COLOUR between two levels, not a difference of triangles.
+
+## 1. Frame
+
+Metres. x along the long side, front to +z, y up, ground at y = 0 in the middle. (As in tools/things25/MODELS.md. From
+Blender, z up: web = (x, z, -y).) Feet may reach below 0 (up to 0.15 m), so that they do not float on a slope.
+Triangles counter-clockwise seen from outside. The material is two-sided, but shade is better with right normals.
+
+## 2. models/<kind>.bin        (kind: letters a-z, digits, hyphen)
+
+little endian:
+
+    u32  0x314b4d53  ("SMK1")
+    u32  number of levels, 1 to 4 (L0, L1, L2, L3)
+    then for each level
+      u32  n corners      u32  m = 3 x triangles
+      f32  position [n][3]
+      i8   normal   [n][4]     round(127*n), fourth byte: with which colour of "paint" the corner is painted, 1, 2, 3, else 0
+      u8   finish   [n][4]     r g b sRGB as in the tiles, then the finish byte
+      u32  index    [m]
+
+Finish byte (all the street tiles know, src/props.js):
+
+    0 plain paint, plastic, render (faint concrete grain close up)    2 metal, sheen of the sky
+    4 stone, concrete, masonry scan        5 timber scan              9 loose paver (only faces that look up)
+    8 leaves, no scan                      1 dark glass of a lamp head or shelter, opaque
+    64 lens of a lamp: glows at dusk and at night                     129 clear pane (own pass, only L0 and L1; count it dear)
+
+The colour is that of the swatch in the tiles (sRGB bytes, no gamma). Metal looks darker than its swatch: take the
+colours of the old thing, not of a photo.
+
+## 3. kinds.json
+
+    {"kinds":[
+      {"id":"loop-rack",
+       "phone":[12,45,120,230], "desktop":[20,80,200,400],     metres to which L0, L1, L2, L3 reach
+       "walk":1,                level that stops the walker (default the second, 1). -1: nothing stops him
+       "shadow":[1,2],          levels that may throw the shadow (default L1 near, L2 further on). []: no shadow
+       "paint":[[43,101,158]]   optional, up to three: colours of the model that a place may replace, see the fourth byte of the normal
+      }, ...]}
+
+phone / desktop may be missing: the packer then takes them from the size (see 5). A last level ends where the thing is about
+three pixels high.
+
+Without kinds.json the packer reads models/<kind>.json, one entry each.
+
+## 4. places.json
+
+    {"places":[
+      {"kind":"loop-rack", "x":-193.02, "y":92.41, "z":-228.31,      web metres, foot of the thing (y = where y=0 stands)
+       "yaw":119.0,                    degrees counter-clockwise from east, seen from above; the model's +x looks there
+       "up":[0.01,0.9998,0.02],        optional: leaning with the slope (unit vector), default upright
+       "scale":[1,1,1],                optional, factors along the model's own axes (kept to 1/4096)
+       "paint":[[132,44,38]],          optional, in the order of the kind's "paint". Taken as a factor of light: corner * wanted / own
+       "take":[ ... ]                  what goes away from the street tiles for it, see below
+      }, ...],
+     "take":[ ... ]                    the same for things that only go away
+    }
+
+What goes away: best as one table, `take.npz` beside places.json (np.savez or savez_compressed), one row per triangle of
+the published tiles, in any order:
+
+    tiles   (k)  str   paths as in public/: "props/2_1_3.bin", "props/cells/1_0_6_1.bin"
+    tile    (n)  uint  row of `tiles`
+    face    (n)  uint  number of the triangle in that file as published (commit 5766ad28)
+    thing   (n)  int   row of "places" for which it goes, or -1: it goes away for good
+    corners (k)  uint  number of corners of each file, to be sure that it is the same file
+
+With a `thing` whose model is missing the triangles stay and the place is not written: no thing stands double, none goes
+missing. So a table can hold everything, and the models can come one after the other.
+
+Or in places.json, for few things: "take": [ any of ]
+
+    {"tile":"props/cells/2_-3_5_1.bin","faces":[[120,2652],[5064,7596]]}      half open ranges of triangles
+    {"tile":"props/cells/2_-3_5_1.bin","box":[x0,y0,z0,x1,y1,z1],"ink":[[r,g,b,f],...]}   triangles whose middle lies in the
+                                       box; ink optional: only with these colours
+    {"o":1234}  {"o":1234,"box":[...]}     an object of props-cache/site.json, found in the tiles by its corners (1/8192 m).
+                                       Not for what tools/things25 has moved or sunk.
+
+## 5. How different two levels may be
+
+One pixel is 0.0011 m per metre of distance on a phone, 0.0008 on a computer.
+
+    change      phone   computer   largest error of the outline   colour, mean over the thing seen from the side
+    L0 -> L1    12 m    20 m       13 mm                          within 3 of 255
+    L1 -> L2    45 m    80 m       50 mm                          within 4 of 255
+    L2 -> L3    120 m   200 m      130 mm                         within 6 of 255
+
+A thing smaller or finer than that may change earlier: give the distances in kinds.json (error / 0.0011 and error / 0.0008).
+Height, width and the place of the feet are the same in all levels. Tubes: L0 12 to 16 sides, L1 6 to 8, L2 3 or 4 with the
+same width seen (a square tube turned by 45 degrees is 1.41 wide: use 0.85 x the radius to the corners). Mesh, spokes, grates: from L2 on
+bars that are fewer and thicker so that the same share of the picture is covered, in a colour between bar and what is behind.
+
+## 6. Sizes
+
+All L2 and L3 together are loaded at the start (about 100 kinds x 150 triangles: 100 kB). L0 and L1 of a kind are one file, asked for
+when the first of its things comes within the reach of L1. Under 100 kB packed for each is good: 8,000 triangles are about 60.
+
+## 7. What the page reads
+
+All packed with gzip but the first; code: `src/small-codec.js`.
+
+    props/small/index.json    {"kinds":[{id, own, count, first, reach:[phone, computer], walk, shadow, paint, box, radius, panes}]}
+                              own: levels in <kind>.bin; count: levels in far.bin from number first on
+    props/small/<kind>.bin    the first levels (L0, L1), asked for near the first thing of the kind
+    props/small/far.bin       the other levels of all kinds, loaded at the start
+    props/small/places.bin    columns: kind u16, at 3 x i32 (1/4096 m), turn u16, lean 2 x i16, scale 3 x u16 (1/4096), paint 9 x u8
+    props/thinned.bin         {"version", "tiles":{"1_0_6_1":[corners before, first gone, how many, first gone, ...]}}
+                              the baked light and the edges of the paving still count the corners as they were
+
+A site without small things has {"kinds":[]} and {"version":"","tiles":{}} there.
+
+The distances of index.json belong to the usual setting, "low" on a phone and "high" on a computer; the other settings
+stretch them (stretch() in small-things.js). A coarser level comes 7 % later than the finer one goes.

@@ -11,6 +11,7 @@ import { edgeIndex } from '../src/lawn-edge.js'
 import { oakParts } from '../src/oak-codec.js'
 import { GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES } from '../src/field-pages.js'
 import { suggested } from '../src/destinations.js'
+import { decodeLevels, decodePlaces } from '../src/small-codec.js'
 
 const root=process.argv[2] || 'dist'
 const files=new Set()
@@ -175,6 +176,43 @@ for (const [tier,x,y] of read('props/index.json')) {
   if (tier<2) casters+=cells[key]?.length??1
 }
 assert.equal(read('props/cells/heights.json').length,casters)
+// The small things (tools/lod-small/pack.mjs): every level of every model, every place.
+const small=read('props/small/index.json').kinds
+if (small.length) {
+  const packed=path=>{
+    check(path)
+    const b=gunzipSync(readFileSync(root+'/'+path))
+    return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)
+  }
+  const far=decodeLevels(packed('props/small/far.bin')), {n,kind,at}=decodePlaces(packed('props/small/places.bin'))
+  let first=0
+  for (const {id,own,count,first:start,reach,box} of small) {
+    assert.equal(start,first,id)
+    first+=count
+    assert(count>0 && reach.every(list=>list.length===own+count && list.every((d,i)=>!i || d>list[i-1])),id)
+    const levels=[...own ? decodeLevels(packed('props/small/'+id+'.bin')) : [],...far.slice(start,start+count)]
+    assert.equal(levels.length,own+count,id)
+    for (const {n,m,index,position} of levels) {
+      assert(m>0 && m%3===0 && index.every(v=>v<n),id)
+      for (let i=0;i<3*n;i++) assert(position[i]>=box[i%3]-.01 && position[i]<=box[3+i%3]+.01,id)
+    }
+  }
+  assert.equal(far.length,first)
+  assert(n>0 && kind.every(k=>k<small.length) && at.every(v=>Math.abs(v)<5000*4096))
+}
+const thinned=JSON.parse(gunzipSync(readFileSync(root+'/props/thinned.bin'))).tiles
+for (const [id,[all,...runs]] of Object.entries(thinned)) {
+  const path='props/'+(id.split('_').length===4?'cells/':'')+id+'.bin'
+  check(path)
+  let gone=0, end=0
+  for (let j=0;j<runs.length;j+=2) {
+    assert(runs[j]>=end && runs[j+1]>0,path)
+    end=runs[j]+runs[j+1]
+    gone+=runs[j+1]
+  }
+  assert(end<=all,path)
+  assert.equal(gunzipSync(readFileSync(root+'/'+path)).readUInt32LE(),all-gone,path)
+}
 const edgeBytes=gunzipSync(readFileSync(root+'/ground/cells/lawn-edge.bin'))
 const edges=edgeIndex(edgeBytes.buffer.slice(edgeBytes.byteOffset,edgeBytes.byteOffset+edgeBytes.byteLength))
 for (const [name,tiles] of read('ground/cells/index.json')) {

@@ -16,9 +16,10 @@
 // was offered for the family. near: in tens of metres, rounded up, in the order
 // of `places`. In which passes a kind is drawn, and with which light, is known to
 // the page and not to this list.
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads'
+import { decodePlaces } from '../src/small-codec.js'
 
 const PARTS=3, OUT=new URL('../src/shader-kinds.json',import.meta.url)
 const read=file=>JSON.parse(readFileSync(file,'utf8'))
@@ -90,6 +91,12 @@ async function main() {
     site[name].push(box)
     // The edges of the paving do not reach the shader of a pane.
     if (pane) clear[name==='receiver' ? name : 'plain'].push(box)
+  }
+  // The small things have the layout of a plain tile, and some of them a clear pane.
+  const things=root+'/public/props/small/', small=existsSync(things+'index.json') ? open('props/small/index.json').kinds : []
+  if (small.some(kind=>kind.panes)) {
+    const raw=gunzipSync(readFileSync(things+'places.bin')), {n,kind,at}=decodePlaces(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.length))
+    for (let i=0;i<n;i++) if (small[kind[i]].panes) clear.plain.push(around(at[3*i]/4096,at[3*i+2]/4096,small[kind[i]].radius))
   }
   sorted('site',site)
   sorted('site-pane',clear)
