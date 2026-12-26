@@ -36,6 +36,9 @@ const indoors=(geometry,{name})=>/^(GPU Room|Floor mirror)/.test(name) || name==
 // what an iPhone should need, mean that something is stuck. Then the walk
 // begins, and what is missing is made in it, as it was before.
 const QUIET=30000, MOST=480000
+// How long a kind may load what it needs for its stand-ins. One that is later is
+// left to the walk, and asked again at the next loading screen.
+const PATIENT=10000
 // Milliseconds after which the screen should show progress again, and the most
 // samples in one step.
 const STEP=700, MANY=16
@@ -92,7 +95,7 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
     for (const key of keys) {
       let made
       try {
-        made=await standIns(key)
+        made=await soon(standIns(key),key)
       } catch (error) {
         console.warn('?fast=1: no sample of '+key,error)
       }
@@ -237,6 +240,17 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
     if (s.once && s!==anchor) drop(s)
   }
   return {run}
+}
+
+function soon(job,key) {
+  let timer
+  const late=new Promise(resolve=>{
+    timer=setTimeout(()=>{
+      console.warn('?fast=1: no sample of '+key+' in '+PATIENT/1000+' s')
+      resolve()
+    },PATIENT)
+  })
+  return Promise.race([job,late]).finally(()=>clearTimeout(timer))
 }
 
 // The screen shows what was written, and the browser does what else is waiting.
