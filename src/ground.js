@@ -101,6 +101,17 @@ function oakBeds() {
 // and how much of the sea shows through the fog that hides the streaming edge.
 export const SEA_MIRROR = '.85', SEA_CLEAR = '.84', SEA_AIR = '.00006', SEA_FOG = '48., 1500.'
 
+// Where the walks really are laid with small slabs, on the air photo of 2025:
+// west, east, south and north end in metres of the Garden frame. In this order
+// both walks of Main Mall, Memorial Road, the court of the library, the row
+// south of it, University Boulevard, East Mall, the square before the Nest, the
+// flagpole and its road, the ends of the Mall and a court of Buchanan.
+export const SLABS = [
+  [-92.9,-86.3,-905,207], [-72.8,-66.2,-905,207], [-215,108,62,92], [-93,-35,-62.5,27.5],
+  [-215,108,-106,-92.5], [-262,108,-297,-262], [97.5,108,-305,92], [108,178,-305,-142],
+  [-112,-50,207,262], [-50,116,243.5,258], [-93,-66,-905,-888], [-93,-57,-828,-808], [-20,13,122,197],
+]
+
 export async function createGround(scene, renderer) {
   // Lawns round the homes are mown: 1 on the campus, see outer-ground.js.
   let mown = () => 1
@@ -380,6 +391,8 @@ export function streetMaterial(material) {
   return street
 }
 
+const onSlabs = SLABS.map(([x0,x1,y0,y1]) => `all(lessThan(abs(g-vec2(${((x0+x1)/2).toFixed(3)},${((y0+y1)/2).toFixed(3)})),vec2(${((x1-x0)/2).toFixed(3)},${((y1-y0)/2).toFixed(3)})))`).join(' || ')
+
 // East/north metres in the project's Garden frame. Transform derivatives
 // before selecting an individual stone, so crossing a seam keeps the correct
 // mip level even in a grazing view. Detail scans hold GL normal XY + roughness.
@@ -518,7 +531,21 @@ float pavingEdges(vec2 unit, vec2 pitch, vec2 footprint, bool bond, float chip,
   float medium = groundNoise(rotateUV * g * 1.153);
   float age = coarse * .60 + medium * .40;
   float grain = mix(.5, groundNoise(g * 9.481), 1. - smoothstep(.035, .22, pixel));
-  float bank = verge * (.27 + grain * .68);
+  float bank = verge;
+${beach || street ? '' : `  // The mark of the edges is one or nought for every corner of the survey, so
+  // it runs across whole triangles. Its slope gives the metres to the edge
+  // itself: dirt lies there in a narrow band. Lawns and walks have the measured
+  // distance, see lawn-edge.js; the coarse mesh has none, its margin is nought.
+  // A face with all its corners on edges tells nothing about the ground between.
+  bool measured = vMargin != 0. && (k <= 8 && k != 1 && k != 6 || k == 12 || k == 16 || k == 17);
+  float away = measured ? .2 * (1. - vMargin) : 1. - verge;
+  vec2 turn = vec2(dFdx(away), dFdy(away));
+  float rise = length(vec2(turn.x*dy.y - turn.y*dx.y, turn.y*dx.x - turn.x*dy.x)) / max(abs(dx.x*dy.y - dx.y*dy.x), 1e-9);
+  float edge = rise < .02 ? (away < .03 ? .3 : 9.) : measured ? away : away / max(rise, 1e-4);
+  float soft = .5 * min(1., pixel), reach = .10 + .32*medium + .12*grain;
+  bank = (1. - smoothstep(.04 - soft, reach + soft, edge)) * reach / (reach + soft);
+  if (rise < .02 && k != 20) margin = 0.;
+`}  bank *= .27 + grain * .68;
   slope = vec2(0.);
   finishRoughness = .88;
 ${beach ? `
@@ -554,8 +581,12 @@ ${garden ? '    if (k == 1) albedo = woodFloor(albedo,vState,p,coarse,medium,gra
     vec2 uv = p * scale;
     vec2 alt = rotateUV * p * .324 + .317;
     float weight = smoothstep(.2, .8, age) * .67;
-    vec3 t = textureGrad(grassColor, uv, dx * scale, dy * scale).rgb;
-    vec3 b = textureGrad(grassColor, alt, rotateUV * dx * .324, rotateUV * dy * .324).rgb;
+    // Among the tufts one looks down into their shade, not at a photograph of
+    // grass: blur the scan there and darken it. Mown lawns have no tufts.
+    float tall = ${beach || street ? '0.' : `k == 5 ? (1. - smoothstep(5., 15., distance(cameraPosition.xz * vec2(1., -1.), p))) * (1. - bank)${garden ? ' * (1. - clamp(8. * (vState.y + vState.z + vState.w), 0., 1.))' : ''} : 0.`};
+    float blur = 1. + .8 * tall;
+    vec3 t = textureGrad(grassColor, uv, dx * scale * blur, dy * scale * blur).rgb;
+    vec3 b = textureGrad(grassColor, alt, rotateUV * dx * .324 * blur, rotateUV * dy * .324 * blur).rgb;
     vec3 detail = textureGrad(surfaceDetail, vec3(uv,0.), dx * scale, dy * scale).rgb;
     vec3 tint = k == 8 ? vec3(.15, .52, .47) : vec3(.263, .56, .246);
     if (k == 0 || k == 3) tint = vec3(.39, .49, .27);
@@ -578,6 +609,7 @@ ${beach ? '    if (k == 5) tint = vec3(.30, .50, .20);\n' : ''}    float dry = s
     }
     albedo = blades * tint * moisture * (.82 + grain * .35);
     albedo = mix(albedo, vec3(.071, .042, .019), bank * .71);
+    albedo *= mix(vec3(1.), vec3(.62, .66, .56), tall);
     slope = bladeSlope * (.55 + .16 * closeUp);
     finishRoughness = mix(.89, bladeRoughness, .46 + .22 * closeUp);
 ${beach ? `    // By the sea the grass dries out in patches of a few metres.
@@ -633,7 +665,9 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
       ((g.y > 26.77 && g.y < 104.) || (g.y > -94.55 && g.y < -65.60));
     bool walk = k == 17 && ((g.y > 27. && g.y < 39.2 && g.x > -75.275 && g.x < -57.38)
       || (g.y > -65.60 && g.y < -62.17 && g.x > -82.56 && g.x < -55.42));
-    vec2 pitch = bond ? vec2(.28, .14) : vec2(k == 16 ? 1.8 : walk ? 1.72 : .6);
+    // Everywhere else the walks are concrete, poured in bays, see SLABS.
+    bool poured = k != 16 && !bond && !walk && !(${onSlabs});
+    vec2 pitch = bond ? vec2(.28, .14) : vec2(k == 16 ? 1.8 : walk ? 1.72 : poured ? 1.5 : .6);
     vec2 grid = (bond || walk ? g : g - vec2(12.25, -17.95)) / pitch;
     if (bond) grid.x += .5 * floor(grid.y);
     vec2 unit = fract(grid);
@@ -650,6 +684,12 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
       vec2 uv = local * .812 + pick;
       albedo = textureGrad(gritColor, uv, sx * .812, sy * .812).rgb * vec3(1.04, 1.12, 1.22);
       detail = textureGrad(surfaceDetail, vec3(uv,2.), sx * .812, sy * .812).rgb;
+    } else if (poured) {
+      // The scan of the grit runs on under the joints. Stretched across the walk
+      // its relief is the mark of the broom that finished the wet surface.
+      const vec2 broom = vec2(.35, 2.2);
+      albedo = mix(vec3(.30,.285,.25), textureGrad(gritColor, g*.541+pick, gx*.541, gy*.541).rgb * vec3(1.04, 1.12, 1.22), .35);
+      detail = textureGrad(surfaceDetail, vec3(g*broom+pick,2.), gx*broom, gy*broom).rgb;
     } else {
       vec2 uv = (floor(pick * 6.) + .053 + .894 * local) / 6.;
       albedo = textureGrad(pavingColor, uv, sx * .149, sy * .149).rgb * vec3(1.095, 1.16, 1.30);
@@ -674,7 +714,11 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
     // UV in surveyed metres, independent of the 36 scan variants. Blend
     // the periodic field with larger-scale noise for local variation.
     vec2 wearUV = g / 5.83, wx = gx / 5.83, wy = gy / 5.83;
-    float silt = textureGrad(surfaceDetail, vec3(wearUV,1.), wx, wy).a;
+    // Chips and cracks end at a joint: every slab takes its own piece of the scan,
+    // which would repeat every 5.83 m. The short bricks keep the one address.
+    float silt = .6 * textureGrad(surfaceDetail, vec3(wearUV,1.), wx, wy).a
+               + .4 * textureGrad(surfaceDetail, vec3(rotateUV * g / 21.6,1.), rotateUV * gx / 21.6, rotateUV * gy / 21.6).a;
+    if (!bond) wearUV += pick;
     float fracture = 0., loss = 0.;
     vec2 fissure = vec2(0.);
     if (closeUp > 0.) {
@@ -701,16 +745,16 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
     float nearView = 1. - smoothstep(.065, .55, pixel / pitch.y);
     float stain = smoothstep(.46, .81, age + .21 * (grain-.5) - .36 * fines);
     float traffic = bond ? 1. - smoothstep(.78, 3.85, abs(g.x + 79.63)) : .39;
-    vec2 stone = groundHash(floor(grid) + vec2(47., -61.)) - .5;
+    vec2 stone = (groundHash(floor(grid) + vec2(47., -61.)) - .5) * (poured ? .11 : 1.);
     float polishedFace = traffic * (1. - deposit) * (1. - bank);
     float polish = polishedFace * (1. + closeUp * (.31 * stone.x + .22 * (grain - .5)));
     float lip = min(1., length(rim) * 1.5);
     // Dampness is confined to the spots where silt collects in the joint.
     float tracked = smoothstep(.68,.985,margin + .16*(grain-.5)) * (.42 + .52*sediment);
     float damp = max(deposit,damage) * smoothstep(.36, .97, .6*stain + .6*sediment + bank*.54);
-    float dirt = clamp(.33*stain + deposit*(.18 + .29*grain) + .55*bank + .65*sediment, 0., 1.);
-    albedo *= 1. + (batch.x-.5) * .34 * nearView + .21*(medium-.5) + clamp(fines*1.56, -.25, .25);
-    albedo *= 1. + vec3(.15,.042,-.072) * (batch.y - .5) * nearView;
+    float dirt = clamp(.5*stain + deposit*(.18 + .29*grain) + .55*bank + .65*sediment, 0., 1.);
+    albedo *= 1. + (batch.x-.5) * (bond ? .34 : poured ? .07 : .16) * nearView + .21*(medium-.5) + clamp(fines*1.56, -.25, .25);
+    albedo *= 1. + vec3(.15,.042,-.072) * (batch.y - .5) * (poured ? .25 : 1.) * nearView;
     albedo *= mix(vec3(1.), vec3(.49,.43,.36), dirt * (1. - .38*polish));
     albedo *= bond ? vec3(.76,.62,.54) : vec3(.94);
     albedo *= 1. + .085 * pebble + .065 * lip;

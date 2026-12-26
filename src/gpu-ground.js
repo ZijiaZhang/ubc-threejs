@@ -2,7 +2,7 @@ import { MeshStandardNodeMaterial, PhysicalLightingModel } from 'three/webgpu'
 import { DEPTH } from './shore.js'
 import { shoreOn } from './shore-files.js'
 import { seaSurface, seaSilt, shoreFinish, shoreNoise, shorePlace, shoreWay } from './gpu-shore.js'
-import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG } from './ground.js'
+import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG, SLABS } from './ground.js'
 import { seaHaze } from './far-sea.js'
 import { darkness } from './street-light.js'
 import { garden as gardenLawn, paleRoad, paving, woodFloor, woodPath } from './gpu-outer-paving.js'
@@ -159,7 +159,10 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
     .and(between(g.y,26.77,104).or(between(g.y,-94.55,-65.60)))
   const walk = k.equal(17).and(between(g.y,27,39.2).and(between(g.x,-75.275,-57.38))
     .or(between(g.y,-65.6,-62.17).and(between(g.x,-82.56,-55.42))))
-  const pitch = select(bond,vec2(.28,.14),vec2(select(k.equal(16),1.8,select(walk,1.72,.6))))
+  // Everywhere else the walks are concrete, poured in bays, see SLABS.
+  const slabs = SLABS.map(([x0,x1,y0,y1])=>abs(g.sub(vec2((x0+x1)/2,(y0+y1)/2))).lessThan(vec2((x1-x0)/2,(y1-y0)/2)).all())
+  const poured = k.equal(16).or(bond).or(walk).or(slabs.reduce((a,b)=>a.or(b))).not().toVar()
+  const pitch = select(bond,vec2(.28,.14),vec2(select(k.equal(16),1.8,select(walk,1.72,select(poured,1.5,.6)))))
   const grid = select(bond.or(walk),g,g.sub(vec2(12.25,-17.95))).div(pitch).toVar()
   If(bond,()=>{grid.x.addAssign(floor(grid.y).mul(.5))})
   const tile = floor(grid), unit = fract(grid)
@@ -172,6 +175,12 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
     const uv = local.mul(.812).add(pick)
     color.assign(sample('gritColor',uv,sx.mul(.812),sy.mul(.812)).rgb.mul(vec3(1.04,1.12,1.22)))
     face.assign(detail(2,uv,sx.mul(.812),sy.mul(.812)).rgb)
+  }).ElseIf(poured,()=>{
+    // The scan of the grit runs on under the joints. Stretched across the walk
+    // its relief is the mark of the broom that finished the wet surface.
+    const broom = vec2(.35,2.2)
+    color.assign(mix(vec3(.30,.285,.25),sample('gritColor',g.mul(.541).add(pick),gx.mul(.541),gy.mul(.541)).rgb.mul(vec3(1.04,1.12,1.22)),.35))
+    face.assign(detail(2,g.mul(broom).add(pick),gx.mul(broom),gy.mul(broom)).rgb)
   }).Else(()=>{
     const uv = floor(pick.mul(6)).add(.053,local.mul(.894)).div(6)
     color.assign(sample('pavingColor',uv,sx.mul(.149),sy.mul(.149)).rgb.mul(vec3(1.095,1.16,1.30)))
@@ -182,7 +191,10 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
   const fines = sample('gritColor',uv,ax,ay).g.sub(.199)
   const aggregate = detail(2,uv,ax,ay)
   const wearUV = g.div(5.83), wx = gx.div(5.83), wy = gy.div(5.83)
-  const wear = (layer,offset=vec2(0))=>detail(layer,wearUV.add(offset),wx,wy).a
+  // Chips and cracks end at a joint: every slab takes its own piece of the scan,
+  // which would repeat every 5.83 m. The short bricks keep the one address.
+  const shift = select(bond,vec2(0),pick)
+  const wear = (layer,offset=vec2(0))=>detail(layer,wearUV.add(shift,offset),wx,wy).a
   const sand = vec3(.5,.5,.769).toVar()
   const loss = float(0).toVar(), fracture = float(0).toVar(), fissure = vec2(0).toVar()
   If(closeUp.greaterThan(0),()=>{
@@ -198,22 +210,23 @@ function pave({k,g,gx,gy,coarse,medium,age,grain,bank,margin,pixel,closeUp,toEye
   })
   const grainSlope = slopeOf(sand).mul(closeUp)
   const pebble = smoothstep(.042,.142,fines.add(sand.z.sub(.769).mul(.35))).mul(closeUp)
-  const sediment = smoothstep(.33,.8,wear(1).add(age.sub(.5).mul(.28)).sub(fines.mul(.27)))
+  const silt = detail(1,wearUV,wx,wy).a.mul(.6).add(detail(1,rotate(g).div(21.6),rotate(gx).div(21.6),rotate(gy).div(21.6)).a.mul(.4))
+  const sediment = smoothstep(.33,.8,silt.add(age.sub(.5).mul(.28)).sub(fines.mul(.27)))
   const rake = garden(toEye).div(max(eyeLift,.12)).mul(closeUp)
   const chip = clamp(fines.mul(-.011).add(grain.sub(.5).mul(.0016),dot(grainSlope,grainSlope).mul(.0012)),-.0012,.0023)
   const {joint,rim,deposit,damage,wall} = pavingEdges(unit,pitch,abs(gx).add(abs(gy)),bond,chip,loss,rake)
   const near = fade(.065,.55,pixel.div(pitch.y))
   const stain = smoothstep(.46,.81,age.add(grain.sub(.5).mul(.21)).sub(fines.mul(.36)))
   const traffic = select(bond,fade(.78,3.85,abs(g.x.add(79.63))),.39)
-  const stone = hash(tile.add(vec2(47,-61))).sub(.5)
+  const stone = hash(tile.add(vec2(47,-61))).sub(.5).mul(select(poured,.11,1))
   const polish = traffic.mul(deposit.oneMinus(),bank.oneMinus(),
     closeUp.mul(stone.x.mul(.31).add(grain.sub(.5).mul(.22))).add(1))
   const lip = min(1,length(rim).mul(1.5))
   const tracked = smoothstep(.68,.985,margin.add(grain.sub(.5).mul(.16))).mul(sediment.mul(.52).add(.42))
   const damp = max(deposit,damage).mul(smoothstep(.36,.97,stain.mul(.6).add(sediment.mul(.6),bank.mul(.54))))
-  const dirt = stain.mul(.33).add(deposit.mul(grain.mul(.29).add(.18)),bank.mul(.55),sediment.mul(.65)).saturate()
-  color.mulAssign(batch.x.sub(.5).mul(.34,near).add(1,medium.sub(.5).mul(.21),clamp(fines.mul(1.56),-.25,.25)))
-  color.mulAssign(vec3(.15,.042,-.072).mul(batch.y.sub(.5),near).add(1))
+  const dirt = stain.mul(.5).add(deposit.mul(grain.mul(.29).add(.18)),bank.mul(.55),sediment.mul(.65)).saturate()
+  color.mulAssign(batch.x.sub(.5).mul(select(bond,.34,select(poured,.07,.16)),near).add(1,medium.sub(.5).mul(.21),clamp(fines.mul(1.56),-.25,.25)))
+  color.mulAssign(vec3(.15,.042,-.072).mul(batch.y.sub(.5).mul(select(poured,.25,1)),near).add(1))
   color.mulAssign(mix(vec3(1),vec3(.49,.43,.36),dirt.mul(polish.mul(.38).oneMinus())))
   color.mulAssign(select(bond,vec3(.76,.62,.54),vec3(.94)))
   color.mulAssign(pebble.mul(.085).add(1,lip.mul(.065)))
@@ -238,8 +251,13 @@ function lawn(surface) {
   const uv = p.mul(scale), alt = rotate(p).mul(.324).add(.317)
   const ax = rotate(dx).mul(.324), ay = rotate(dy).mul(.324)
   const weight = smoothstep(.2,.8,age).mul(.67)
-  const blades = mix(sample('grassColor',uv,dx.mul(scale),dy.mul(scale)).rgb,
-    sample('grassColor',alt,ax,ay).rgb,weight)
+  // Among the tufts one looks down into their shade, not at a photograph of
+  // grass: blur the scan there and darken it. Mown lawns have no tufts.
+  const tall = beach || street ? null : select(k.equal(5),fade(5,15,length(surface.toEye)).mul(bank.oneMinus()),0).toVar()
+  if (tall && state) tall.mulAssign(state.y.add(state.z,state.w).mul(8).saturate().oneMinus())
+  const blur = tall ? tall.mul(.8).add(1) : 1
+  const blades = mix(sample('grassColor',uv,dx.mul(scale).mul(blur),dy.mul(scale).mul(blur)).rgb,
+    sample('grassColor',alt,ax.mul(blur),ay.mul(blur)).rgb,weight)
   const scan = detail(0,uv,dx.mul(scale),dy.mul(scale))
   const tint = select(k.equal(8),vec3(.15,.52,.47),vec3(.263,.56,.246)).toVar()
   If(k.equal(0).or(k.equal(3)),()=>{tint.assign(vec3(.39,.49,.27))})
@@ -256,6 +274,7 @@ function lawn(surface) {
   tint.mulAssign(mix(vec3(1),vec3(1.27,.96,.92),thatch))
   const shade = closeUp.mul(.14,fade(.065,.2,blades.g)).oneMinus()
   color.assign(mix(blades.mul(tint,moisture,shade,grain.mul(.35).add(.82)),vec3(.071,.042,.019),bank.mul(.71)))
+  if (tall) color.mulAssign(mix(vec3(1),vec3(.62,.66,.56),tall))
   // The lawns of the homes. The campus has no state and stays as it is.
   if (state) {
     if (street) {
@@ -413,7 +432,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
   mat.colorNode = Fn(builder=>{
     const finish = attribute('finish','vec2')
     const k = int(finish.x.add(.5)), verge = finish.y.div(255)
-    const margin = hasMargin ? attribute('grassMargin','float').saturate() : float(0)
+    const near = hasMargin && attribute('grassMargin','float')
     const p = positionWorld.xz.mul(vec2(1,-1)).toVar()
     const toEye = cameraPosition.xz.mul(vec2(1,-1)).sub(p)
     const eyeLift = cameraPosition.y.sub(positionWorld.y)
@@ -427,7 +446,24 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     const coarse = noise(g.mul(.219)), medium = noise(rotate(g).mul(1.153))
     const age = coarse.mul(.60).add(medium.mul(.40))
     const grain = mix(.5,noise(g.mul(9.481)),fade(.035,.22,pixel))
-    const bank = verge.mul(grain.mul(.68).add(.27))
+    const bank = verge.toVar(), margin = (hasMargin ? near.saturate() : float(0)).toVar()
+    if (!beach && !street) {
+      // The mark of the edges is one or nought for every corner of the survey, so
+      // it runs across whole triangles. Its slope gives the metres to the edge
+      // itself: dirt lies there in a narrow band. Lawns and walks have the measured
+      // distance, see lawn-edge.js. A face with all its corners on edges tells
+      // nothing about the ground between them.
+      const measured = hasMargin && k.lessThanEqual(8).and(k.notEqual(1)).and(k.notEqual(6)).or(k.equal(12)).or(k.equal(16)).or(k.equal(17))
+      const away = (hasMargin ? select(measured,near.oneMinus().mul(.2),verge.oneMinus()) : verge.oneMinus()).toVar()
+      const ax = away.dFdx(), ay = away.dFdy(), det = max(abs(dx.x.mul(dy.y).sub(dx.y.mul(dy.x))),1e-9)
+      const rise = length(vec2(ax.mul(dy.y).sub(ay.mul(dx.y)),ay.mul(dx.x).sub(ax.mul(dy.x)))).div(det).toVar()
+      const metres = away.div(max(rise,1e-4)), level = rise.lessThan(.02)
+      const edge = select(level,select(away.lessThan(.03),.3,9),hasMargin ? select(measured,away,metres) : metres)
+      const soft = pixel.min(1).mul(.5), reach = medium.mul(.32).add(.10,grain.mul(.12))
+      bank.assign(fade(float(.04).sub(soft),reach.add(soft),edge).mul(reach.div(reach.add(soft))))
+      if (hasMargin) margin.assign(select(level,0,margin))
+    }
+    bank.mulAssign(grain.mul(.68).add(.27))
     const color = vec3(0).toVar(), slope = vec2(0).toVar(), up = float(0).toVar()
     rough.assign(.88)
     sea.assign(0)
@@ -487,7 +523,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     when(k.equal(11).or(k.greaterThanEqual(13).and(k.lessThanEqual(15))).or(k.greaterThanEqual(21)),()=>{
       road(surface)
     })
-    if (!beach) when(k.equal(20).and(margin.greaterThan(.99)),()=>{
+    if (!beach && hasMargin) when(k.equal(20).and(near.greaterThan(.99)),()=>{
       const east = abs(dx.x).add(abs(dy.x)).greaterThan(abs(dx.y).add(abs(dy.y)))
       const uv = vec2(select(east,p.x,p.y),positionWorld.y).mul(.68)
       const sx = vec2(select(east,dx.x,dx.y),xGrad.z).mul(.68)
