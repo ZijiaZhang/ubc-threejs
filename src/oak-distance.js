@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { gpuMode } from './gpu-mode.js'
+import { crownLighting } from './leaf-light.js'
 
 // Four orthographic views of the same surveyed oak. Mirror the back four
 // azimuths. The depth pass selects its view from the sun, not the walker.
@@ -8,6 +10,8 @@ export function distantOak(map,eye,shadowOnly) {
   const material=new T.MeshLambertMaterial({
     map,alphaTest:.36,shadowSide:T.DoubleSide,vertexColors:false,
   })
+  const open=1.54 // as canopyShader in oaks.js has it for the near leaves
+  if (gpuMode) material.userData.crown={open}
   const depth=shadowOnly ? new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking}) : null
   const pass=depth??material
   pass.customProgramCacheKey=()=> 'mall-oak-impostor'
@@ -50,6 +54,7 @@ export function distantOak(map,eye,shadowOnly) {
         crown.rgb/=max(crown.a,.01);
         diffuseColor*=sRGBTransferEOTF(crown);
       `)
+    if (!depth) crownLighting(shader,open,'xz')
   }
   return {card:true,tier:4,first:shadowOnly?3:4,last:shadowOnly?4:5,
     geometry,material,depth,limits,shadowOnly}

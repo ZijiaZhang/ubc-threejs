@@ -1,14 +1,15 @@
 import * as T from 'three/webgpu'
 import {
   atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cameraWorldMatrix,
-  diffuseColor, float, instanceIndex, interleavedGradientNoise, mix, normalMap, normalView,
-  normalViewGeometry, normalWorld, positionGeometry, positionView, positionViewDirection, referenceAttribute,
+  diffuseColor, faceDirection, float, instanceIndex, interleavedGradientNoise, mix, normalMap, normalView,
+  normalViewGeometry, normalWorld, positionGeometry, positionView, positionViewDirection, positionWorld, referenceAttribute,
   screenCoordinate, select, smoothstep, sRGBTransferEOTF, texture, time, uv, varying,
   vec2, vec3, vec4,
 } from 'three/tsl'
 import { uniform, ofObject, given } from './gpu-uniform.js'
 import { fast } from './fast.js'
 import { levels } from './lod.js'
+import { toSun as sunward } from './leaf-light.js'
 
 // NodeMaterial evaluates positionNode after applying instanceMatrix. Build from
 // the original vertex, transforming it exactly once, even during shadow passes.
@@ -19,6 +20,7 @@ const pose = xyz => matrix.mul(vec4(xyz,1)).xyz
 const noise = interleavedGradientNoise(screenCoordinate.xy)
 const rangeValue = ref => uniform(ref.value).onRenderUpdate(()=>ref.value)
 const bend = (xz,y) => vec3(xz.x,y,xz.y)
+const toSun = uniform(sunward)
 
 function materialFor(source) {
   const NodeMaterial = source.isMeshStandardMaterial ? T.MeshStandardNodeMaterial : T.MeshLambertNodeMaterial
@@ -44,8 +46,12 @@ function materialFor(source) {
 // Add the shadowed back-light and wax lobe of leaf-light.js to Lambert.
 // Pigment alpha in the flower beds specifies transmission, not coverage.
 class LeafLight extends T.PhongLightingModel {
-  constructor(sky,thickness,pass,gloss) {
+  // crown: one flat picture stands for all leaves of a tree, those that face the
+  // sun and those that let it through. open: share of the sun that gets in.
+  constructor(sky,thickness,pass,gloss,{crown,open}={}) {
     super(false)
+    this.crown = crown
+    this.open = open
     this.gloss = gloss
     this.sky = sky
     this.thickness = thickness
@@ -53,6 +59,7 @@ class LeafLight extends T.PhongLightingModel {
   }
   transmission() {
     const c = diffuseColor.rgb
+    if (this.crown) return c.mul(vec3(1.06,1.14,.60)).mul(this.pass)
     if (this.pass) return c.mul(this.pass)
     if (this.thickness) return c.mul(vec3(.7,.78,.43))
       .mul(float(.42).sub(this.thickness).mul(2.8).exp2()).min(vec3(.24,.38,.12))
@@ -62,7 +69,8 @@ class LeafLight extends T.PhongLightingModel {
     const V=positionViewDirection, N=normalView
     const nl=N.dot(L), front=nl.saturate(), nv=N.dot(V).saturate()
     const forward=V.dot(L).negate().saturate().pow4()
-    const through=this.transmission().mul(nl.negate().max(0)).mul(forward.mul(.68).add(.82))
+    const behind=this.crown ? nl.mul(-.75).add(.25) : nl.negate()
+    const through=this.transmission().mul(behind.max(0)).mul(forward.mul(.68).add(.82))
     const halfway=L.add(V)
     const H=halfway.div(halfway.dot(halfway).max(.000001).sqrt())
     const nh=N.dot(H).saturate(), vh=V.dot(H).saturate()
@@ -78,7 +86,9 @@ class LeafLight extends T.PhongLightingModel {
     let wax=D.mul(G).mul(F).mul(front).mul(smoothstep(0,.18,nv))
     if (this.gloss) wax=wax.min(this.gloss)
     const reflected=diffuseColor.rgb.mul(front).mul(.973)
-    reflectedLight.directDiffuse.addAssign(reflected.add(through).add(wax).mul(lightColor).mul(1/Math.PI))
+    let all=reflected.add(through).add(wax)
+    if (this.open) all=all.mul(this.open)
+    reflectedLight.directDiffuse.addAssign(all.mul(lightColor).mul(1/Math.PI))
   }
   indirect(builder) {
     const {irradiance,ambientOcclusion,reflectedLight}=builder.context
@@ -94,13 +104,16 @@ class LeafLight extends T.PhongLightingModel {
   }
 }
 
-function sampleColour(m,map,coords,bias,balance=vec3(1)) {
+function sampleColour(m,map,coords,bias,balance=vec3(1),bark=false) {
   const texel = texture(map,coords).bias(bias)
   const rgb = map.premultiplyAlpha ? sRGBTransferEOTF(texel.rgb.div(texel.a.max(.001))) : texel.rgb
   // Keep .map unset. Three's shadow override multiplies map.a and colorNode.a
   // otherwise, which would sample the wrong atlas cell and cut out twice.
   m.userData.shadowAlpha = texel.a
-  m.colorNode = vec4(rgb.mul(fast ? given(m.color.clone()) : vec3(m.color.r,m.color.g,m.color.b)).mul(balance),texel.a)
+  let tint = fast ? given(m.color.clone()) : vec3(m.color.r,m.color.g,m.color.b)
+  // The tint of a crown is for its leaves. Bark is all that is redder than green.
+  if (bark) tint = mix(tint,vec3(.74,.82,1),smoothstep(.92,1.08,rgb.r.div(rgb.g.max(.001))))
+  m.colorNode = vec4(rgb.mul(tint).mul(balance),texel.a)
 }
 
 function card(m,source,oak) {
@@ -121,12 +134,23 @@ function card(m,source,oak) {
       select(frame.lessThan(1.5),vec3(.97),select(frame.lessThan(2.5),
         vec3(1.36,1.30,1.24),vec3(.48,.66,.81)))))
   }
-  sampleColour(m,source.map,coords,oak ? -.55 : -.58,tint)
+  sampleColour(m,source.map,coords,oak ? -.55 : -.58,tint,source.userData.crown.bark)
   const offset = right.mul(p.x).mul(bx.length())
   m.positionNode = root.add(bend(offset,p.y.mul(by.length())))
   const lateral = right.mul(uv().x.sub(.5).mul(1.7)).add(front.mul(oak ? .58 : .64))
   const height = uv().y.sub(oak ? .43 : .46).mul(oak ? 1.85 : 1.9)
   m.normalNode = varying(cameraViewMatrix.mul(vec4(bend(lateral,height),0)).xyz).normalize()
+  // The picture has one side that faces the eye. A crown has leaves on all sides:
+  // the sun behind it comes through its edge and its top, and the sky reaches the
+  // top more than the foot, as in the near models.
+  const y=uv().y, edge=uv().x.mul(2).sub(1).abs().max(y)
+  const {open}=source.userData.crown
+  const sky=mix(.58,1.06,smoothstep(.08,.72,y)).mul(given(open))
+  m.setupLightingModel=()=>new LeafLight(sky,null,mix(.16,.45,smoothstep(.35,.95,edge)),float(.004),{crown:true})
+  // No crown lies in the shadow of its own picture, which stands across the sun.
+  const low=toSun.xz.length().max(.2), clear=p.x.abs().mul(bx.length()).mul(.5).min(2.2)
+  const across=varying(offset.dot(toSun.xz.div(low))), free=varying(clear)
+  m.receivedShadowPositionNode=positionWorld.add(toSun.mul(across.negate().max(0).add(free).div(low)))
 }
 
 function flutter() {
