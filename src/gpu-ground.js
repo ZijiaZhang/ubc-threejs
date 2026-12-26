@@ -2,7 +2,7 @@ import { MeshStandardNodeMaterial, PhysicalLightingModel } from 'three/webgpu'
 import { DEPTH } from './shore.js'
 import { shoreOn } from './shore-files.js'
 import { seaSurface, seaSilt, shoreFinish, shoreNoise, shorePlace, shoreWay } from './gpu-shore.js'
-import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG, SLABS } from './ground.js'
+import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG, SLABS, ASPHALT, TRENCH } from './ground.js'
 import { seaHaze } from './far-sea.js'
 import { darkness } from './street-light.js'
 import { garden as gardenLawn, paleRoad, paving, woodFloor, woodPath } from './gpu-outer-paving.js'
@@ -369,18 +369,33 @@ function oakSoil({k,p,g,dx,dy,toEye,grain,medium,sample,color,slope,rough},plot,
   })
 }
 
-function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample,detail,color,slope,rough,maps,state,street}) {
+// The map of the roads.
+function surveyed(sample,maps,p,dx,dy) {
+  const m = vec2(1,-1).div(4096), {width,height} = maps.roadMasks.value.image
+  const border = vec2(.5/width,.5/height)
+  return sample('roadMasks',clamp(p.mul(m).add(.25),border,border.oneMinus()),dx.mul(m),dy.mul(m),0)
+}
+
+// The asphalt of the campus is grey with age, not black: in the air photo of 2025
+// it has two thirds of the light of concrete. Every few metres it is another grey,
+// and trenches were cut, filled with newer asphalt and sealed along their edge.
+function aged(p,g,medium,grain,pixel) {
+  const size = vec2(...TRENCH), q = g.div(size), cell = floor(q), r = hash(cell.add(211)).toVar(), s = hash(cell.add(53)).toVar()
+  const box = abs(fract(q).sub(.5).sub(s.sub(.5).mul(.4)).mul(size)).sub(vec2(s.y.mul(4.6).add(.8),fract(r.y.mul(31)).mul(1.5).add(.55)))
+  const d = max(box.x,box.y).add(medium.sub(.5).mul(.07),grain.sub(.5).mul(.03)), aa = pixel.max(.006), on = step(r.x,.38)
+  const inside = on.mul(fade(aa.negate(),aa,d)), tar = on.mul(fade(float(.016),aa.add(.016),abs(d)),min(1,float(.03).div(aa)))
+  return noise(p.div(27)).mul(.36).add(.82,noise(p.div(9)).sub(.5).mul(.16))
+    .mul(ASPHALT,inside.mul(fract(r.x.mul(47)).mul(.30).sub(.32)).add(1),tar.mul(-.5).add(1))
+}
+
+function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample,detail,color,slope,rough,maps,state,street,beach}) {
   const uv = p.add(vec2(coarse,medium).mul(.128)).div(2.1)
   const tone = sample('asphaltColor',uv,dx.div(2.1),dy.div(2.1)).rgb
   const scan = detail(1,uv,dx.div(2.1),dy.div(2.1))
   const alt = rotate(p).mul(.337).add(.127)
   const ax = rotate(dx).mul(.337), ay = rotate(dy).mul(.337)
   const altTone = sample('asphaltColor',alt,ax,ay).rgb, altScan = detail(1,alt,ax,ay)
-  const m = vec2(1,-1).div(4096), scale = vec2(1,-1).div(24)
-  const {width,height} = maps.roadMasks.value.image
-  const border = vec2(.5/width,.5/height)
-  const survey = clamp(p.mul(m).add(.25),border,border.oneMinus())
-  const wear = sample('roadMasks',survey,dx.mul(m),dy.mul(m),0)
+  const scale = vec2(1,-1).div(24), wear = surveyed(sample,maps,p,dx,dy)
   const repair = sample('roadMasks',garden(p).mul(scale).add(vec2(.2,.6)),gx.mul(scale),gy.mul(scale),1)
   const patch = repair.rg.mul(wear.g.mul(.67).add(.33))
   const chip = mix(.5,noise(p.mul(113.7)),fade(.003,.012,pixel))
@@ -397,6 +412,11 @@ function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample
   rough.assign(clamp(mix(scan.z,altScan.z,blend).sub(.66).mul(1.17).add(.62,wear.r.sub(.4).mul(.17),
     grain.sub(.5).mul(.091),patch.r.mul(-.11),low.mul(-.21),pits.mul(-.12),exposed.mul(-.064)),.37,.9))
   if (state && !street) paleRoad({color,medium,coarse,rough},state)
+  // The old roads in the woods are grey already, see paleRoad().
+  if (!street && !beach) {
+    const old = aged(p,garden(p.sub(vec2(10.44009164,55.54872128))),medium,grain,pixel).toVar()
+    color.mulAssign(state ? mix(old,1,smoothstep(.14,.40,state.y).mul(fade(.012,.05,state.z))) : old)
+  }
   If(k.greaterThanEqual(21),()=>{
     const paint = select(k.equal(22),vec3(.61,.379,.068),select(k.equal(23),vec3(.057,.162,.316),vec3(.58,.568,.52)))
     const scuff = smoothstep(.73,.94,grain.add(wear.b.sub(.32).mul(.27),chip.sub(.5).mul(.29)))

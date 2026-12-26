@@ -122,6 +122,11 @@ export const SLABS = [
   [-16.55,18.25,121.85,198.05],
 ]
 
+// How much lighter the asphalt of the campus is than its scan.
+export const ASPHALT = 1.65
+// One place for a filled trench every so many metres along the Garden axes.
+export const TRENCH = [21, 13]
+
 export async function createGround(scene, renderer) {
   // Lawns round the homes are mown: 1 on the campus, see outer-ground.js.
   let mown = () => 1
@@ -439,8 +444,23 @@ float groundNoise(vec2 p) {
 ${shoreOn ? seaShader : ''}
 ${beach ? noiseShader+shoreShader(mobile) : ''}
 ${garden ? leafShader+gardenShader : ''}
+// The map of the roads.
+vec4 surveyed(vec2 p, vec2 dx, vec2 dy) {
+  vec2 m = vec2(1.,-1.) / 4096., border = .5 / vec2(textureSize(roadMasks,0).xy);
+  return textureGrad(roadMasks, vec3(clamp(p*m+.25,border,1.-border),0.), dx*m, dy*m);
+}
 ${street ? pavingShader : ''}
-${beach || street ? '' : `// Match the fescue exclusions, then break up the boundary at the scale of
+${beach || street ? '' : `// Older and newer asphalt with sealed trenches, see gpu-ground.js.
+float aged(vec2 p, vec2 g, float medium, float grain, float pixel) {
+  const vec2 size = vec2(${TRENCH.map(x=>x.toFixed(1)).join(',')});
+  vec2 cell = floor(g/size), r = groundHash(cell+211.), s = groundHash(cell+53.);
+  vec2 box = abs((fract(g/size)-.5-(s-.5)*.4)*size) - vec2(.8+4.6*s.y, .55+1.5*fract(31.*r.y));
+  float d = max(box.x,box.y) + .07*(medium-.5) + .03*(grain-.5), aa = max(pixel,.006), on = step(r.x,.38);
+  float inside = on*(1.-smoothstep(-aa,aa,d)), tar = on*(1.-smoothstep(.016,.016+aa,abs(d)))*min(1.,.03/aa);
+  return ${ASPHALT.toFixed(3)}*(.82+.36*groundNoise(p/27.)+.16*(groundNoise(p/9.)-.5))
+    * (1.+inside*(.30*fract(47.*r.x)-.32)) * (1.-.5*tar);
+}
+// Match the fescue exclusions, then break up the boundary at the scale of
 // individual tufts and wood fragments. Keep contact shading close to bark.
 void oakSoil(vec2 p, vec2 g, vec2 dx, vec2 dy, float grain, float medium,
              inout vec3 albedo, inout float rough, inout vec2 slope) {
@@ -793,11 +813,8 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
     vec2 ax = rotateUV * dx * .337, ay = rotateUV * dy * .337;
     vec3 altTone = textureGrad(asphaltColor, alt, ax, ay).rgb;
     vec3 altDetail = textureGrad(surfaceDetail, vec3(alt,1.), ax, ay).rgb;
-    vec2 m = vec2(1.,-1.) / 4096.;
     // The survey is clamped, while the repair detail repeats every 24 m.
-    vec2 border=.5/vec2(textureSize(roadMasks,0).xy);
-    vec2 survey=clamp(p*m+.25,border,1.-border);
-    vec3 wear = textureGrad(roadMasks,vec3(survey,0.),dx*m,dy*m).rgb;
+    vec4 wear = surveyed(p, dx, dy);
     vec2 scale = vec2(1.,-1.) / 24.;
     vec3 repair = textureGrad(roadMasks,vec3((garden*p)*scale+vec2(.2,.6),1.),
       (garden*dx)*scale, (garden*dy)*scale).rgb;
@@ -818,7 +835,10 @@ ${beach || street ? '' : `  } else if (k == 12 || k == 16 || k == 17) {
       + .17*(wear.r-.4) + .091*(grain-.5) - .11*patchMask.r - .21*low - .12*pits - .064*exposed, .37, .9);
 ${garden && !street && !beach ? `    // The big roads in the woods are old and grey: mown grass without any litter on the map marks them.
     if (vState.y > 0.) albedo = paleRoad(albedo,vState,medium,coarse,finishRoughness);
-` : ''}    if (k >= 21) {
+` : ''}${street || beach ? '' : `    // The asphalt of the campus is grey with age, not black, see aged() of gpu-ground.js.
+    float old = aged(p, g, medium, grain, pixel);
+    albedo *= ${garden ? 'mix(old,1.,smoothstep(.14,.40,vState.y)*(1.-smoothstep(.012,.05,vState.z)))' : 'old'};
+`}    if (k >= 21) {
       vec3 paint = k == 22 ? vec3(.61,.379,.068) : k == 23 ? vec3(.057,.162,.316) : vec3(.58,.568,.52);
       float scuff = smoothstep(.73, .94, grain + .27*(wear.b-.32) + .29*(chip-.5));
       float loss = clamp(.06 + .21*wear.b + .73*scuff + .71*patchMask.g, 0., 1.);
