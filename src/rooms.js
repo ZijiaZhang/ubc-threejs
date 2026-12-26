@@ -354,7 +354,7 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
       unpack(roomFile(room.path+m.file),priority),typeof m.light==='string' && unpack(roomFile(room.path+m.light),priority)]),pages?.want(coming,fine,priority)])
     // The time of day may have changed meanwhile.
     for (pages?.show(coming);pages && !pages.uniforms.pageMap.value;pages.show(coming)) await pages.want(coming,fine,priority)
-    const traces=roomTraces(index,room.floor), rows=skinRows(index.walk.kinds)
+    const traces=roomTraces(index,room.floor), rows=skinRows(index.walk.kinds,index.code)
     const views={...roomViews({...index,view},panoramas,feet),...traces.uniforms,skinTable:{value:skinTable(rows)}}
     const plane={value:new T.Vector4()}
     const uniforms={...shared,...views,...pages?.uniforms,floorPlane:plane,skylight:{value:index.walk.kinds?.indexOf('gloss') ?? -1},...skins,skinRows:{value:rows}}

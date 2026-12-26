@@ -28,7 +28,7 @@ function mirrorSize({width,height}) {
 
 // The level floors of a room that are smooth enough, by height, in squares.
 export function smoothFloors(index,meshes) {
-  const {kinds}=index.walk, rows=skinRows(kinds), rough=code=>rows[rows.length/kinds.length*(code&31)+1].y
+  const {kinds}=index.walk, rows=skinRows(kinds,index.code), rough=code=>rows[rows.length/kinds.length*(code&31)+1].y
   const decks=[0,...index.walk.decks.filter(([,,[a,b]])=>!a && !b).map(d=>d[1])]
   const heights=new Map()
   for (const {index:tri,attributes:{position:{array:p},normal,grain}} of meshes) {

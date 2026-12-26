@@ -47,11 +47,19 @@ const kinds={
 export const ROW=6      // numbers of a kind, in fours
 // On white walls the reflection is hardly seen and costs a phone two reads.
 const dull=new Set(['plaster','block','concrete','cast','fabric','carpet','ribbed','timber'])
+// Buildings whose finishes shine less than elsewhere: roughness and how much
+// they mirror. The panorama of a room knows nothing of what stands in the way,
+// so a window showed on every oiled panel and as white wedges on dark slate.
+const calmer={
+  ALRD:{veneer:[.5,.3],terrazzo:mobile ? [.55,.45] : [.22,1]},
+  GWHB:{veneer:[.5,.4]},
+}
 
-export function skinRows(names) {
+export function skinRows(names,code) {
   return names.flatMap(name=>{
-    const row=kinds[name]?.slice()
+    const row=kinds[name]?.slice(), calm=calmer[code]?.[name]
     if (!row) throw Error('Unknown room material: '+name)
+    if (calm) [row[5],row[22]]=calm
     if (mobile) row[22]=dull.has(name) ? 0 : name==='paint' ? -row[22] : row[22]
     return Array.from({length:ROW},(_,i)=>new T.Vector4(...row.slice(4*i,4*i+4)))
   })
