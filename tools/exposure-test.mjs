@@ -48,7 +48,8 @@ async function check(renderer) {
   const {x,z,yaw,landing}=lightingViews['barber-hall'], away=yaw+Math.PI
   const place=ahead=>({x:x-Math.sin(away)*ahead,z:z-Math.cos(away)*ahead,yaw:away,pitch:0,landing,name:'Test'})
   const first=place(2), ready=()=>page.waitForFunction(()=>window.campus&&!campus.state.busy,null,{timeout:120000})
-  const query={renderer,inspect:1,light:'gold',lod:'low',pose:[first.x,0,first.z,away,0].join()}
+  // The debug panel would lie on the ground that is measured.
+  const query={renderer,inspect:1,debug:0,light:'gold',lod:'low',pose:[first.x,0,first.z,away,0].join()}
   await page.goto(new URL('?'+new URLSearchParams(query),base).href,{waitUntil:'domcontentloaded'})
   await ready()
   const rows=[]
