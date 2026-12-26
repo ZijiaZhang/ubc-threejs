@@ -51,7 +51,7 @@ const dull=new Set(['plaster','block','concrete','cast','fabric','carpet','ribbe
 // they mirror. The panorama of a room knows nothing of what stands in the way,
 // so a window showed on every oiled panel and as white wedges on dark slate.
 const calmer={
-  ALRD:{veneer:[.5,.3],terrazzo:mobile ? [.55,.45] : [.22,1]},
+  ALRD:{veneer:[.6,.12],terrazzo:mobile ? [.55,.45] : [.22,1]},
   GWHB:{veneer:[.5,.4]},
 }
 
