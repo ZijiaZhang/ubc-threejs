@@ -222,8 +222,9 @@ for (const { name, i, xyz, finish, index, paint } of cells) {
     }
   }
   const old = before.get(name + '.' + i)
-  if (old && old.length >= n && (old.length-n)%8 === 0) for (let j = 0; j < n; j++) {
-    if (codes[j] <= EDGE.far || old[j] <= EDGE.far || codes[j] === old[j]) continue
+  // A cell cut anew has other corners: its old codes say nothing.
+  if (old && old.length >= n && codes.every((code,j) => code > EDGE.far === old[j] > EDGE.far)) for (let j = 0; j < n; j++) {
+    if (codes[j] <= EDGE.far || codes[j] === old[j]) continue
     if (codes[j] === EDGE.cut || old[j] === EDGE.cut) toes += old[j] === EDGE.cut ? 1 : -1
     codes[j] = old[j]
     kept++
