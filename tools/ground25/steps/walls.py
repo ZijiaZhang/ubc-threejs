@@ -19,7 +19,8 @@ where the ground lay (Fill).
 walls.json: m material, th thickness, up top above the ground behind, h height above the lower
 ground (the rest of the drop is a bank), kind (free, seat, low, tiers, mouth, stones, bed), r railing
 (0 none), p plants behind the top, q plants at the foot, line, more (further pieces with their own
-keys), x the measured extra_lines too, l2 also line2, of: part of another wall. "estimated by eye" names what was only
+keys), x the measured extra_lines too, l2 also line2, of: part of another wall, lawn: so many metres behind a free or
+seat wall the lawn rises to the level the survey has there, up to the wall. "estimated by eye" names what was only
 seen in a street picture; no program reads it."""
 import argparse
 import shapely as sh
@@ -742,6 +743,38 @@ class Fill:
                             earth(S, P, name, size)
         return {k: round(v, 1) for k, v in area.items()}
 
+    def rise(self, w, F, top):
+        """Lawn behind a wall that holds no ground: the triangles of the ground are too coarse for the step the survey has at
+        the wall, and a trough stays behind it. The lawn is laid from the back of the wall, at the level of the survey
+        but below the top, down to the ground w['lawn'] metres behind. top: lowest top of the wall. Returns m2"""
+        G, wide, th, done = self.G, w['lawn'], w['th'], 0.
+        s, _, hi = levels(w)
+        hi = np.minimum(nd.maximum_filter1d(hi, max(int(3/max(s[1]-s[0], .1)) | 1, 3), mode='nearest'), top-.03)
+        strip = sh.make_valid(F.g.buffer(-F.side*(th+wide), single_sided=True, join_style='mitre')).difference(
+            sh.make_valid(F.g.buffer(-F.side*(th-.03), single_sided=True, join_style='mitre')).buffer(1e-4))
+        for t in G.near(strip.bounds, .1):
+            c = G.x[G.i[t]].copy()
+            c[:, 1] = G.y[G.i[t]]
+            p = sh.Polygon(c[:, [0, 2]])
+            if p.area < 1e-5 or not p.intersects(strip):
+                continue
+            e = np.linalg.solve(np.c_[c[:, [0, 2]], np.ones(3)], c[:, 1])
+            g = p.intersection(strip)
+            b = np.floor(np.array(g.bounds)/.8).astype(int)
+            for q in [q for i in range(b[0], b[2]+1) for k in range(b[1], b[3]+1) for q in sh.get_parts(g.intersection(sh.box(i*.8, k*.8, i*.8+.8, k*.8+.8)))]:
+                if q.geom_type != 'Polygon' or q.area < 2e-4:
+                    continue
+                r = sh.get_coordinates(q.exterior)[:-1]
+                u, d = F.beside(r[:, 0], r[:, 1])
+                low = r@e[:2]+e[2]
+                f = np.clip((th+wide-d)/(wide/2), 0, 1)*np.clip(u/.8, 0, 1)
+                y = np.maximum(low, low+(np.interp(u, s, hi)-low)*f)
+                if (y-low).max() < .008:
+                    continue
+                done += q.area
+                G.sod(t, [np.c_[r[:, 0], y, r[:, 1]][[0, k, k+1]] for k in range(1, len(r)-1)], 255 if KIND.get(int(G.k[t])) == 'lawn' else 5)
+        return done
+
 
 def crossings(F):
     """lengths of a wall that flights of the list go through"""
@@ -1005,6 +1038,9 @@ def build(P, G, T, old=None, seed=7):
         j['info']['ground_corners'] = sum(fill.low(w, F, lo, hi, a, b, w['th']) for a, b in rest(0, F.length, j['gaps'], .1))
         holds.append((F, hi, w['th'], 'soil' if w.get('p') in ('shrubs', 'dense', 'ivy', 'hedge') else 'lawn', lo, (w['id'], w['part'])))
     laid = fill.lay(T, holds)
+    for j in jobs:
+        if j['w'].get('lawn') and 'segs' in j:
+            j['info']['lawn'] = round(fill.rise(j['w'], j['F'], min(min(g[2:]) for g in j['segs'])), 1)
     for j in jobs:                                         # ground that still stands up right before a wall
         if j['k'] in FLAT or 'segs' not in j:
             continue

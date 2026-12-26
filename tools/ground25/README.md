@@ -94,7 +94,11 @@ byte, also the small things that were laid over the steps later.
   change. Then `node tools/ground25/steps/carry.mjs OUT1 OUT2 <public folder of the site> <overlay> x0,z0,x1,z1` lays the
   difference inside the box into the files of the site.
 
-Both write an overlay and never into the site. Take one place after the other, each on the result of the one before,
+- Lawn that ends in a step or a hole beside them, because the ground went down further than the pieces of lawn reach: write
+  the place into `steps/lawns.json` and run `node tools/ground25/steps/lawn.mjs <public folder of the site> <overlay>`. It
+  adds pieces to `ground/cells/laid.bin` only. (Behind a low free wall it is the key `lawn` in `walls.json`.)
+
+All of them write an overlay and never into the site. Take one place after the other, each on the result of the one before,
 because every result holds the lists of files of the whole campus. Afterwards run `steps/pits.mjs --write` and
 `tools/new-steps-test.mjs`. `steps/ground.py` renews `decisions/built.json` for the next whole build.
 What is new stops a visitor by itself, if it stands more than about 0.32 m above the ground. What is taken away still holds
