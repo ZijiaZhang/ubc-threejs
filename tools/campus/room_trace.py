@@ -804,7 +804,7 @@ def _kernels(wp):
 
     @wp.kernel(enable_backward=False)
     def calm(slot: wp.array2d(dtype=wp.int32), at: wp.array(dtype=wp.vec2i), chart: wp.array(dtype=wp.int32), open: wp.array(dtype=wp.float32),
-             hop: int, light: wp.array2d(dtype=wp.float32), noise: wp.array2d(dtype=wp.float32),
+             hop: int, even: int, light: wp.array2d(dtype=wp.float32), noise: wp.array2d(dtype=wp.float32),
              out: wp.array2d(dtype=wp.float32), left: wp.array2d(dtype=wp.float32)):
         """One level of an a-trous filter inside a chart, see calm() below."""
         i = wp.tid()
@@ -826,7 +826,9 @@ def _kernels(wp):
                     near *= wp.min(1.0, wp.min(open[i], open[j])/float(hop))
                 for k in range(4):
                     w = near
-                    if j != i:
+                    if even == 1 and k == 3 and j != i:
+                        w = 0.0
+                    if j != i and even == 0:
                         v = 0.2126*light[j, 1+3*k]+0.7152*light[j, 2+3*k]+0.0722*light[j, 3+3*k]
                         gap = (v-mine[k])/(3.0*wp.sqrt(noise[i, k]+noise[j, k])+0.004*mine[k]+1.0e-9)
                         w *= wp.exp(-gap*gap)
@@ -964,8 +966,10 @@ class GpuTracer:
                 result[part] = got.numpy()
         return result
 
-    def calm(self, slot, at, chart, step, light, noise, levels=4):
+    def calm(self, slot, at, chart, step, light, noise, levels=4, soft=2):
         """Average the noise of each chart, never across what noise cannot explain.
+        On the slope of a wide shadow that left ragged clouds. What comes in through
+        the windows has no edges in the open, so its last passes ask no questions.
 
         slot: number of the texel at each place of the pages, one above the
         other, at: the place of each texel. How far the filter reaches follows
@@ -983,9 +987,9 @@ class GpuTracer:
                 w = wp.zeros_like(v)
                 wp.launch(k['soften'], dim=n, inputs=[slot, at, chart, v], outputs=[w])
                 v = w
-            for level in range(levels):
+            for level in range(levels+soft):
                 b, w = wp.zeros_like(a), wp.zeros_like(v)
-                wp.launch(k['calm'], dim=n, inputs=[slot, at, chart, room, 1 << level, a, v], outputs=[b, w])
+                wp.launch(k['calm'], dim=n, inputs=[slot, at, chart, room, 1 << level % levels, int(level >= levels), a, v], outputs=[b, w])
                 a, v = b, w
             out = a.numpy()
         out[:, SPREAD:] = light[:, SPREAD:]
@@ -1323,7 +1327,7 @@ class CpuTracer:
         self._run(work, len(chart), 1024)
         return out
 
-    def calm(self, slot, at, chart, step, light, noise, levels=4):
+    def calm(self, slot, at, chart, step, light, noise, levels=4, soft=2):
         room = .35/np.maximum(light[:, SPREAD], 1e-3)/step
         high, wide = slot.shape
 
@@ -1358,8 +1362,8 @@ class CpuTracer:
             scale = np.where((grey[part] > top) & (count[:, None] > 2), top/np.maximum(grey[part], 1e-12), 1)
             light[part, SUN:NEAR] *= scale[:, guide[SUN:NEAR]]
         self._run(tame, len(at), 1 << 15)
-        for level in range(levels):
-            hop, grey = 1 << level, np.stack([light[:, 1+3*k:4+3*k] @ LUMA for k in range(4)], 1)
+        for level in range(levels+soft):
+            hop, grey = 1 << level % levels, np.stack([light[:, 1+3*k:4+3*k] @ LUMA for k in range(4)], 1)
             new, left = light.copy(), np.zeros_like(noise)
 
             def work(part):
@@ -1371,7 +1375,7 @@ class CpuTracer:
                             j = beside(part, dx*hop, dy*hop)
                             near = w*np.minimum(1, np.minimum(room[part], room[j])/hop)*(j >= 0)
                             gap = (grey[j]-grey[part])/(3*np.sqrt(noise[part]+noise[j])+.004*grey[part]+1e-9)
-                            w = near[:, None]*np.exp(-gap*gap)
+                            w = near[:, None]*(np.exp(-gap*gap) if level < levels else np.float32([1, 1, 1, 0]))
                         else:
                             j, w = np.arange(part.start, part.stop), np.full_like(weight, w)
                         weight += w

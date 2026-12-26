@@ -50,9 +50,10 @@ FABRIC = ('Structure', 'Backing', 'Stair', 'Core')
 UNITS = 4096
 LAMP_MAX = 2.
 VIEW, VIEW_MAX = 256, 4.    # panoramas: width, brightest stored radiance
-# WebP of the light, and of sky, tilt and contact. At night the lamps outshine
-# what comes in from the street.
-QUALITY = {'sun': (87, 75), 'gold': (93, 75), 'night': (72, 60), 'lamps': (86, 65)}
+# WebP of the light, and of sky, tilt and contact. By day white walls showed the
+# blocks of WebP in pink and green below 94. At night the lamps outshine what
+# comes in from the street.
+QUALITY = {'sun': (94, 75), 'gold': (95, 75), 'night': (72, 60), 'lamps': (86, 65)}
 PANE = 142, 163, 160
 SAMPLES = 1024      # paths per texel, an adapted eye sees the noise of a few hundred
 WARM = 128          # of the first pass, whose noise the second averages
@@ -271,6 +272,7 @@ def corners(tracer, m, samples, shown, spots=8):
     of the faces around each. Points inside a wall or behind a poster, a screen
     or a door casing do not count, or they would darken everything beside them.
     Corners that are not shown repeat the one before and cost no bytes."""
+    from scipy.spatial import cKDTree
     xyz, tri, count = m['pos']/UNITS, m['tri'], len(m['pos'])
     normal = m['normal']/127.
     length = np.linalg.norm(normal, axis=1, keepdims=True)
@@ -307,7 +309,16 @@ def corners(tracer, m, samples, shown, spots=8):
             total = np.bincount(b[known[a]], out[a[known[a]], c], count)
             out[new, c] = total[new]/near[new]
         known |= new
-    print(m['name'], count, 'corners,', int((~shown).sum()), 'of them out of sight,', int((shown & (seen == 0)).sum()), 'covered', flush=True)
+    # A small thing covered as a whole, a strip of stone or a card on a wall, had
+    # no such neighbour and stayed black. The nearest corner that faces its way lends its light.
+    alone, lent = np.flatnonzero(shown & ~known), np.flatnonzero(shown & known)
+    if len(alone) and len(lent):
+        dist, near = cKDTree(xyz[lent]).query(xyz[alone], k=min(24, len(lent)), distance_upper_bound=1.)
+        near = lent[np.minimum(near, len(lent)-1)].reshape(len(alone), -1)
+        fits = np.isfinite(dist).reshape(near.shape) & (np.einsum('ijk,ik->ij', normal[near], normal[alone]) > .5)
+        out[alone] = np.where(fits.any(1)[:, None], out[near[np.arange(len(alone)), fits.argmax(1)]], out[alone])
+        alone = alone[~fits.any(1)]
+    print(m['name'], count, 'corners,', int((~shown).sum()), 'of them out of sight,', int((shown & (seen == 0)).sum()), 'covered,', len(alone), 'left dark', flush=True)
     return out[np.maximum.accumulate(np.where(shown, np.arange(count), 0))]
 
 
@@ -375,7 +386,12 @@ def bake(code, directory, out, samples, only_pages=False, gpu=None):
     solid = soup['material'] != 3
     room = soup['points'].reshape(-1, 3, 3)[solid]
     lens = soup['material'][solid] == FINISHES.index('Lamp')
-    paint = np.column_stack((soup['color'][::3][solid], np.where(lens, 2, 0)))
+    # Slats that the page draws on one flat face hide a dark ground between them.
+    ink = soup['color'][::3][solid].astype('f4')
+    for name, part in (('laths', .7), ('battens', .33), ('palings', .42)):
+        if name in walk['kinds']:
+            ink[(soup['kind'][solid] & 31) == walk['kinds'].index(name)] *= part**(1/2.2)
+    paint = np.column_stack((np.rint(ink).astype('u1'), np.where(lens, 2, 0)))
     street = np.column_stack((tint[:, :3], (tint[:, 6 if tint.shape[1] > 4 else 3] > 0).astype('u1')))
     tracer = room_trace.tracer(np.concatenate(((p-centre).astype('f4'), room.reshape(-1, 3).astype('f4'))),
                                np.concatenate((f.astype('i4'), len(p)+np.arange(3*len(room), dtype='i4').reshape(-1, 3))),
@@ -424,7 +440,7 @@ def bake(code, directory, out, samples, only_pages=False, gpu=None):
     room_light.warm(tracer, board, len(f), tri, patch, taken, seen, turn, min(samples, WARM))
     log('First light')
     gain = level(tracer, walk, stand)
-    steps, images = room_light.pages(tracer, board, samples, gain/LAMP_MAX)
+    steps, images = room_light.pages(tracer, board, samples, gain/LAMP_MAX, walk, code)
     log('Pages')
 
     rest = {k: v.reshape(-1, 3, 3)[~taken].reshape(-1, 3) if len(v) == 3*len(tri) else v[~taken] for k, v in flat.items()}

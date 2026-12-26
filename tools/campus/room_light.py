@@ -53,6 +53,11 @@ def place(walk, points):
 # of an eye: no other eye stands there, and the walls would stay black.
 YARDS = {'ANGU': [(u, v, h) for u in (-12, -8, -4) for v in (21, 23) for h in (-.8, -4)]+[(u, v, 1.6) for u in (15, 19) for v in (-51, -47)]}
 
+# Rests of old walls that a room has to draw again, in lanes where hardly any light
+# arrives. The light of the campus is far brighter there, and the rest stood black
+# between published walls: u0, v0, z0, u1, v1, z1 and the least share of the sky.
+LANES = {'ANGU': [(-23.9, 19.05, -6.6, -3.5, 19.25, -.84, .055)]}
+
 
 def eyes(tracer, walk, stand, code=None):
     """Where visitors look from: everywhere they can stand, and the streets
@@ -78,21 +83,55 @@ def visibility(tracer, tri, inside, outside):
     behind it: triangle, position, n x 2 distances. 1e6 where nobody looks."""
     n = np.cross(tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0])
     area = np.linalg.norm(n, axis=1)/2
-    count = 4+np.ceil(area/.1).astype(int)
+    count = 7+np.ceil(area/.1).astype(int)
     ids = np.repeat(np.arange(len(tri)), count)
     k = np.arange(len(ids))-np.repeat(np.cumsum(count)-count, count)
-    # Close to the three corners, then an even scatter
+    # Close to the three corners, then an even scatter. Of a long triangle
+    # behind a board often only the last centimetres of a corner look out, and
+    # stayed black. So each corner has a second point a finger's width away.
     r = np.sqrt((k*.75487766+.5) % 1)
     s = (k*.56984029+.5) % 1
     w = np.stack((1-r, r*(1-s), r*s), 1)
     for i in range(3):
         w[k == i] = np.where(np.arange(3) == i, .94, .03)
+        a, b = (np.minimum(.03, .012/np.maximum(np.linalg.norm(tri[:, (i+q) % 3]-tri[:, i], axis=1), 1e-6)) for q in (1, 2))
+        w[k == 3+i] = np.roll(np.stack((1-a-b, a, b), 1), i, 1)
     p = np.einsum('ij,ijk->ik', w, tri[ids])
     view = tracer.look(p, unit(n)[ids], inside)
     if len(outside):
         far = tracer.look(p, unit(n)[ids], outside)
         view = np.minimum(view, np.maximum(far, 4.*(far < 1e5)))
     return ids, p, view
+
+
+def abut(tri, n, offset, edges):
+    """Pairs of triangles in one plane whose open edges lie side by side for five
+    centimetres or more. edges: numbers of the edges, three for each triangle."""
+    f, k = edges//3, edges % 3
+    p, q = tri[f, k], tri[f, (k+1) % 3]
+    way = unit(q-p)
+    long = np.linalg.norm(q-p, axis=1) > .05
+    f, p, q, way = f[long], p[long], q[long], way[long]
+    # A direction without a sign, then all edges of one straight line together
+    lead = np.where(abs(way).argmax(1)[:, None] == np.arange(3), way, 0).sum(1)
+    way = way*np.where(lead < 0, -1, 1)[:, None]
+    foot = p-way*dot(p, way)[:, None]
+    a, b = dot(p, way), dot(q, way)
+    a, b = np.minimum(a, b), np.maximum(a, b)
+    out = [[], []]
+    # Twice, with the grid shifted by half, or a line on its border would part
+    for shift in (0, .5):
+        code = np.column_stack((np.floor(foot/.004+shift), np.floor(way/.02+shift), np.floor(n[f]/.05+shift))).astype('i8')
+        _, line = np.unique(code, axis=0, return_inverse=True)
+        line = line.ravel()
+        order = np.lexsort((a, line))
+        for step in range(1, 24):
+            i, j = order[:-step], order[step:]
+            on = (line[i] == line[j]) & (np.minimum(b[i], b[j])-a[j] > .05) & (dot(n[f[i]], n[f[j]]) > .99995) & \
+                (abs(offset[f[i]]-offset[f[j]]) < .002) & (np.linalg.norm(foot[i]-foot[j], axis=1) < .001) & (dot(way[i], way[j]) > .9999)
+            out[0].append(f[i[on]])
+            out[1].append(f[j[on]])
+    return tuple(np.concatenate(q) for q in out)
 
 
 def planes(tri, usable):
@@ -108,6 +147,7 @@ def planes(tri, usable):
     key = np.minimum(a, b)*(weld.max()+1)+np.maximum(a, b)
     order = np.argsort(key, kind='stable')
     left, right = [], []
+    alone = np.ones(len(key), bool)
     for step in (1, 2, 3):
         i, j = order[:-step], order[step:]
         same = key[i] == key[j]
@@ -115,6 +155,12 @@ def planes(tri, usable):
         flat = (dot(n[f], n[g]) > .99995) & (abs(offset[f]-offset[g]) < .002)
         left.append(f[flat])
         right.append(g[flat])
+        alone[i[same][flat]] = alone[j[same][flat]] = False
+    # Pieces of one board or wall can also meet without a common corner, the
+    # strips above and beside a window for instance.
+    f, g = abut(tri[ids], n, offset, np.flatnonzero(alone))
+    left.append(f)
+    right.append(g)
     left, right = np.concatenate(left), np.concatenate(right)
     _, part = connected_components(coo_matrix((np.ones(len(left), 'u1'), (left, right)), shape=(len(ids),)*2), directed=False)
     out = np.full(len(tri), -1)
@@ -485,10 +531,17 @@ def warm(tracer, board, first, tri, patch, taken, seen, turn, samples):
     tracer.cache(first, np.where(seen, np.where(turn, -1, 1), 0), start, count, glow, board.frame[order], box[order], pages.reshape(-1, PAGE, 4, 3))
 
 
-def pages(tracer, board, samples, lamp_scale):
+def pages(tracer, board, samples, lamp_scale, walk=None, code=None):
     """Trace, filter and store the light of all charts. Returns the gains of each,
     and for the times of day and the lamps the images colour, extra, colour, ..."""
     light = board.trace(tracer, samples)
+    if code in LANES:
+        q, f = board.texel+.5, board.frame[board.chart]
+        at = (f[:, 0]+f[:, 1]*q[:, :1]+f[:, 2]*q[:, 1:]) @ axes(walk).T
+        for *box, least in LANES[code]:
+            inside = ((at > box[:3]) & (at < box[3:])).all(1)
+            light[inside, rt.SKY] = np.maximum(light[inside, rt.SKY], least)
+            print('Lane', box, int(inside.sum()), 'texels', flush=True)
     light[:, rt.LAMP:rt.LAMP+3] *= lamp_scale
     light[:, rt.TILT+6:rt.TILT+8] *= lamp_scale
     sky = tracer.sky*np.reshape(tracer.gain, (3, 3))
