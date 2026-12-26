@@ -11,6 +11,7 @@ import { pipelineSamples } from './gpu-warmup.js'
 import { gpuGate } from './gpu-gate.js'
 import { quickPadding } from './gpu-pad.js'
 import { plainShadows } from './gpu-shadow-plain.js'
+import { keepPipelines } from './gpu-keep.js'
 import { countPipelines } from './gpu-made.js'
 import { pictured, setGate } from './arrival.js'
 import { engine, WebGPUUnavailable } from './gpu-mode.js'
@@ -173,6 +174,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
   if (fast && native) quickPadding(renderer)
   // With ?fast=1: the shadow shader of an opaque wall or paving without its colour.
   if (fast) plainShadows(renderer)
+  // With ?fast=1 and WebGPU: what was compiled stays for the visit.
+  if (fast && native) keepPipelines(renderer)
   // With ?fast=1 on a phone: meshes leave script memory once they are uploaded.
   if (fast) releaseUploads(renderer)
   renderer.onDeviceLost=()=>{

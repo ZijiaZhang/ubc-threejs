@@ -9,7 +9,17 @@
 import { renderGroup, uniform as single, uniformArray as list } from 'three/tsl'
 import { fast } from './fast.js'
 
-export const uniform=fast ? (...args)=>single(...args).setGroup(renderGroup) : single
-export const uniformArray=fast ? (...args)=>list(...args).setGroup(renderGroup) : list
+// three.js writes the uniforms of a shared group into a shader in the order of
+// their nodes' numbers, and makes its own (the camera's) with the first shader
+// of the visit. So a material made before that shader had a text of its own,
+// and nothing made ready with it fitted the next material of the same kind.
+// Ours are numbered behind all of three's, whenever they are made.
+let later=1e9
+function ours(node) {
+  node.id=later++
+  return node.setGroup(renderGroup)
+}
+export const uniform=fast ? (...args)=>ours(single(...args)) : single
+export const uniformArray=fast ? (...args)=>ours(list(...args)) : list
 // three's own group for a uniform is the one per object.
 export const ofObject=single
