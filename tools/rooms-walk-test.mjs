@@ -1,4 +1,5 @@
-// node tools/rooms-walk-test.mjs [folder of the packages, public/rooms]
+// node tools/rooms-walk-test.mjs [folder of the packages, public/rooms] [CODE ...]
+// With codes only these buildings, and the ground below all of them.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
@@ -24,8 +25,12 @@ const closed={
   MOA:[],
   KAIS:['office'],
   HEBB:[],
+  ALRD:[],
+  ORCH:[],
+  GWHB:[],
 };
 const folder=(process.argv[2] ?? 'public/rooms')+'/';
+const tested=Object.entries(codes).filter(([code])=>process.argv.length<4 || process.argv.slice(3).includes(code));
 
 const pictures=(path,count)=>{
   const file=readFileSync(path);
@@ -39,7 +44,7 @@ const pictures=(path,count)=>{
   assert.equal(at,file.length,path);
 };
 // The packages belong to the published shells and to one another.
-for (const [code,uid] of Object.entries(codes)) {
+for (const [code,uid] of tested) {
   const dir=folder+code.toLowerCase()+'/';
   const index=JSON.parse(readFileSync(dir+'index.json'));
   const row=JSON.parse(readFileSync('public/buildings/index.json')).find(r=>r.uid===uid);
@@ -175,7 +180,7 @@ function ways({origin:[,oy],walk},floor,{place}) {
 // Every building, on the real ground with the barriers of the campus: every
 // door lets a visitor in and out again, someone who leans on it while the room
 // opens can walk on, and the visitor walks from the doors to every space.
-for (const code of Object.keys(codes)) {
+for (const [code] of tested) {
   const index=JSON.parse(readFileSync(folder+code.toLowerCase()+'/index.json')), floor=decks(index), {place}=frame(index);
   assert(index.walk.doors.length && index.walk.zones.length && index.walk.spaces.length<=12,code);
   assert(closed[code],code+' needs an entry at the top');

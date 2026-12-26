@@ -58,6 +58,19 @@ export const lightingViews = {
   moa: {x:-443.041,z:-271.321,landing:71.2,yaw:1.1869,pitch:0.08,name:'Museum of Anthropology',zh:'人类学博物馆大展厅'},
   'moa-hall': {x:-462.011,z:-279.092,landing:70.4,yaw:-1.4311,pitch:0.1,name:'Museum of Anthropology',zh:'人类学博物馆大展厅'},
   'moa-shop': {x:-418.033,z:-242.452,landing:72.8,yaw:2.7577,pitch:0,name:'Museum of Anthropology',zh:'人类学博物馆商店'},
+  'allard-door': {x:7.748,z:-329.844,yaw:-1.0821,pitch:0.08,name:'Allard Hall',zh:'阿拉德楼'},
+  allard: {x:39.814,z:-345.367,landing:83.48,yaw:2.0595,pitch:0.03,name:'Allard Hall',zh:'阿拉德楼大厅'},
+  'allard-forum': {x:25.706,z:-344.207,landing:83.48,yaw:-0.5585,pitch:0.12,name:'Allard Hall',zh:'阿拉德楼中庭'},
+  'allard-student': {x:48.603,z:-332.032,landing:83.48,yaw:1.1869,pitch:0,name:'Allard Hall',zh:'阿拉德楼学生休息区'},
+  'orchard-door': {x:160.939,z:712.745,yaw:-0.733,pitch:0.08,name:'Orchard Commons',zh:'果园宿舍'},
+  orchard: {x:164.078,z:695.220,landing:85.92,yaw:-2.6529,pitch:0.05,name:'Orchard Commons',zh:'果园宿舍大厅'},
+  'orchard-dining': {x:182.364,z:701.918,landing:85.92,yaw:0.3142,pitch:0.05,name:'Orchard Commons',zh:'果园宿舍餐厅'},
+  'orchard-servery': {x:164.558,z:687.602,landing:85.92,yaw:-0.8203,pitch:0.02,name:'Orchard Commons',zh:'果园宿舍取餐区'},
+  'orchard-gallery': {x:182.578,z:719.360,landing:90.19,yaw:0.3142,pitch:-0.05,name:'Orchard Commons',zh:'果园宿舍二层走廊'},
+  'gateway-door': {x:552.052,z:54.142,yaw:0.4887,pitch:0.08,name:'Gateway Health Building',zh:'Gateway 健康楼'},
+  gateway: {x:543.366,z:37.808,landing:90.7,yaw:0.4887,pitch:0.1,name:'Gateway Health Building',zh:'Gateway 健康楼中庭'},
+  'gateway-cafe': {x:538.359,z:43.302,landing:90.7,yaw:1.885,pitch:0.03,name:'Gateway Health Building',zh:'Gateway 健康楼咖啡馆'},
+  'gateway-study': {x:541.667,z:32.482,landing:83.25,yaw:0.4887,pitch:0.1,name:'Gateway Health Building',zh:'Gateway 健康楼地下学习区'},
   verge: {x:110.42,z:338.63,yaw:.84,pitch:-.795,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},
   cairn: {x:224.03,z:522.60,yaw:-.423,pitch:-.11,name:'Engineering Cairn',zh:'工程学院纪念碑'},
   scarfe: {x:116.93,z:332.71,yaw:.04633,pitch:-.09846,name:'Neville Scarfe Building',zh:'斯卡夫教学楼'},
@@ -82,4 +95,4 @@ export const lightingViews = {
 
 // Before the open doors of the buildings in rooms.js, by building code
 export const roomDoors=Object.fromEntries(Object.entries({ESB:'esb',ALUM:'alum',KLIB:'klib',CIRS:'cirs',NEST:'nest',IBLC:'barber',
-  CHAN:'chan',AQUA:'aqua',FSC:'fsc',HEBB:'hebb',KAIS:'kaiser',MOA:'moa'}).map(([code,name])=>[code,lightingViews[name+'-door']]))
+  CHAN:'chan',AQUA:'aqua',FSC:'fsc',HEBB:'hebb',KAIS:'kaiser',MOA:'moa',ALRD:'allard',ORCH:'orchard',GWHB:'gateway'}).map(([code,name])=>[code,lightingViews[name+'-door']]))
