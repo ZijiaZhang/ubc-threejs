@@ -18,9 +18,9 @@ const p=positionGeometry, still_=cameraProjectionMatrix.element(2).xy.abs(),
 const flat=(xz,y)=>vec3(xz.x,y,xz.y)
 
 class LeafLight extends T.PhongLightingModel {
-  constructor(leaf,open,skin=leaf,gloss=float(.035)) { super(false); this.leaf=leaf; this.open=open; this.skin=skin; this.gloss=gloss }
+  constructor(leaf,open,skin=leaf,gloss=float(.035),wax=veil) { super(false); this.wax=wax; this.leaf=leaf; this.open=open; this.skin=skin; this.gloss=gloss }
   // The sky in the wax is not in the light of the sun: a sunny leaf is yellow green.
-  sunny() { return diffuseColor.rgb.sub(veil.mul(this.skin)).max(0).mul(mix(vec3(1),vec3(.91,1.02,.60),this.skin)) }
+  sunny() { return diffuseColor.rgb.sub(this.wax.mul(this.skin)).max(0).mul(mix(vec3(1),vec3(.91,1.02,.60),this.skin)) }
   through() {
     const c=this.sunny()
     return c.mul(vec3(.60,.70,.36)).mul(mix(.8,1.15,smoothstep(.02,.22,c.g))).min(vec3(.14,.23,.075)).mul(this.leaf)
@@ -53,9 +53,14 @@ class LeafLight extends T.PhongLightingModel {
 }
 
 // The wax of a leaf mirrors the sky from every side: this takes the harsh
-// yellow out of the green, most of all in the shade.
-const veil=vec3(.016,.020,.044)
+// yellow out of the green, most of all in the shade. Low plants stand under
+// trees and houses and see less of the blue: with more of it they turned petrol.
+const veil=vec3(.016,.020,.044), lowVeil=vec3(.018,.020,.022)
 const CLEAR=.22 // share of a far crown that no haze covers
+
+// The painted fern, blackberry, salmonberry and salal are bluer than any leaf:
+// real ones throw back half as much red as green, and less blue than red.
+const LEAFY=[1.42,1.05,.82]
 
 export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,barkTones,cardTones,sun,state,mobile,nightRange,sheet:leafSheet}) {
   // Light that came off ground, sea and other trees, per time of day.
@@ -138,7 +143,7 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
     // Moss on the north side of every second trunk, as high as a man.
     const moss=select(root.w.mul(5.1).fract().greaterThan(.5),1,0).mul(smoothstep(-.1,.75,n.y.negate().sub(n.x.mul(.25)).add(y.mul(3.1).add(root.w.mul(40)).sin().mul(.35)))).mul(smoothstep(.9,2.6,y).oneMinus())
     const bark=mix(vec3(.72),vec3(1.1),each).mul(mix(.62,1,smoothstep(0,.07,part))).mul(mix(vec3(1),vec3(.46,.74,.22),moss))
-    const green_=select(leaf.w.greaterThan(.25),1,0), needle=low ? null : varying(select(conifer,green_,0)), colour=varying(low ? mix(bark,shade.mul(mix(vec3(1),vec3(...lowTone),more.w)),green_) : mix(bark.mul(barkTone),shade.mul(leafTone),green_)), isLeaf=varying(green_), own=varying(leaf.x)
+    const green_=select(leaf.w.greaterThan(.25),1,0), needle=low ? null : varying(select(conifer,green_,0)), colour=varying(low ? mix(bark,shade.mul(mix(select(uv().y.greaterThan(.5).and(uv().y.lessThan(.75)).and(pose.w.lessThan(1.5)),vec3(...LEAFY),vec3(1)),vec3(...lowTone),more.w)),green_) : mix(bark.mul(barkTone),shade.mul(leafTone),green_)), isLeaf=varying(green_), own=varying(leaf.x)
     // Conifers of the outer map: a card shows sprays of half the size, further away of a third, else a bough reads as one big leaf. Those of cedars hang in strings, whole ones close by.
     const close=limit===L0 || mobile && limit===L1   // the nearest shape there is
     const fine=!low && limit ? needle.greaterThan(.5) : null, fir=uv().x.greaterThan(.5), cell=uv().mul(4), rows_=limit===L2 ? 3 : 2, set_=select(fir,vec2(rows_),close ? vec2(3,1) : vec2(4,2)), many=fine ? select(fine,select(fir,rows_,close ? 1.7 : 3),1) : float(1)
@@ -159,7 +164,7 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
     // A card seen from its edge would smear into a streak: its leaves shrink away before. Boughs of conifers lie flat and stay longer.
     const side=dFdx(positionView).cross(dFdy(positionView)).normalize().dot(positionView.normalize()).abs()
     const facing=low ? 1 : mix(1,select(uv().y.lessThan(.25),select(uv().x.mul(2).fract().greaterThan(.5),smoothstep(.20,.62,side),smoothstep(.12,.46,side)),smoothstep(.05,.22,side)),isLeaf)
-    m.colorNode=vec4(nightly(tint.add(veil.mul(isLeaf))),texel.a.mul(bough,level.mul(select(uv().y.greaterThan(.75).and(uv().x.lessThan(.5)),.09,low ? .24 : mix(.24,limit===L2 ? .05 : limit===L0 ? .02 : .07,needle))).add(1)).mul(whole.min(facing)))
+    m.colorNode=vec4(nightly(tint.add((low ? lowVeil : veil).mul(isLeaf))),texel.a.mul(bough,level.mul(select(uv().y.greaterThan(.75).and(uv().x.lessThan(.5)),.09,low ? .24 : mix(.24,limit===L2 ? .05 : limit===L0 ? .02 : .07,needle))).add(1)).mul(whole.min(facing)))
     if (limit) {
       // Twigs end above the heads of people on a trail, and none hangs in the lens.
       const free=attribute('sunny','vec4').w
@@ -176,7 +181,7 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
     lit(m,baked(part),own)
     if (!low) m.emissiveNode=m.emissiveNode.add(diffuseColor.rgb.mul(lanternOnLeaves(still,vec3(n.x,g.y.div(pose.z),n.y))).mul(own.mul(.65).add(.35)))
     const open_=low ? own.mul(1.25).min(1).pow(.8) : open(part,own,limit===L2 ? .75 : .45)
-    m.setupLightingModel=()=>new LeafLight(isLeaf,open_,isLeaf.mul(mix(.9,.3,smoothstep(20,80,positionView.length()))),low ? undefined : mix(.035,.02,alone))
+    m.setupLightingModel=()=>new LeafLight(isLeaf,open_,isLeaf.mul(mix(.9,.3,smoothstep(20,80,positionView.length()))),low ? undefined : mix(.035,.02,alone),low ? lowVeil : veil)
     return m
   }
 

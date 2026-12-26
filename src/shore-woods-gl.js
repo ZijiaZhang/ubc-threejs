@@ -160,7 +160,7 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
           vec3 bark=mix(vec3(.72),vec3(1.1),clamp(pose.w,0.,1.))*mix(.62,1.,smoothstep(0.,.07,woodsPart));
           // Moss on the north side of every second trunk, as high as a man.
           bark*=mix(vec3(1.),vec3(.46,.74,.22),step(.5,fract(root.w*5.1))*smoothstep(-.1,.75,-objectNormal.z-.25*objectNormal.x+.35*sin(woodsRise*3.1+root.w*40.))*(1.-smoothstep(.9,2.6,woodsRise)));
-          ${low ? `// Those of the park in measured leaf colours.\n shade*=mix(vec3(1.),vec3(${lowTone.map(v=>v.toFixed(3))}),more.w);` : '// The colours of a sort: purple plum and green cherry share their leaves.\n bark*=barkTones[int(more.w+.5)].xyz; shade*=leafTones[int(more.w+.5)].xyz; vAlone=leafTones[int(more.w+.5)].w*step(.25,leaf.w);'}
+          ${low ? `// Those of the park in measured leaf colours. The painted leaves are bluer than real ones.\n shade*=mix(uv.y>.5 && uv.y<.75 && pose.w<1.5 ? vec3(1.42,1.05,.82) : vec3(1.),vec3(${lowTone.map(v=>v.toFixed(3))}),more.w);` : '// The colours of a sort: purple plum and green cherry share their leaves.\n bark*=barkTones[int(more.w+.5)].xyz; shade*=leafTones[int(more.w+.5)].xyz; vAlone=leafTones[int(more.w+.5)].w*step(.25,leaf.w);'}
           vShade=mix(bark,shade,vLeaf.w);
         `)
         .replace('#include <project_vertex>',(bound ? 'vBakedLight=woodsLight(woodsPart); vBakedLight.a=pow(vBakedLight.a,.62);\n' : '')+turning)
