@@ -385,8 +385,8 @@ def bake(code, directory, out, samples, only_pages=False, gpu=None):
     stand = json.loads((SHELL/code/'stand.json').read_text(encoding='utf8'))
     log('Lamps')
 
-    # What visitors only ever see from behind, for instance a curved wall with
-    # its faces listed the wrong way round, is turned over.
+    # What visitors see only or mostly from behind, for instance a curved wall
+    # with its faces listed the wrong way round, is turned over.
     # Faces that touch make two runs differ in a few triangles. The result is
     # kept, so that --pages meets the charts of the run before.
     how = [inspect.getsource(q) for q in (room_light.eyes, room_light.visibility)]
@@ -402,14 +402,17 @@ def bake(code, directory, out, samples, only_pages=False, gpu=None):
     front, back = np.full(len(room), 1e6), np.full(len(room), 1e6)
     np.minimum.at(front, number, view[:, 0])
     np.minimum.at(back, number, view[:, 1])
-    turn = (front > 1e5) & (back < 1e5)
+    # The page draws both sides with the light of the front. One glimpse of it
+    # through a crack must not leave the side that everybody sees black.
+    share = [np.bincount(number, 1/np.maximum(view[:, k], 1.)**2, len(room)) for k in (0, 1)]
+    turn = (back < 1e5) & ((front > 1e5) | (share[1] > 4*share[0]))
     ids = np.flatnonzero(solid)[turn]
     for name in ('points', 'normals', 'color'):
         q = soup[name].reshape(-1, 3, 3)
         q[ids] = q[ids][:, ::-1]*(-1 if name == 'normals' else 1)
     view[turn[number]] = view[turn[number]][:, ::-1]
     seen = np.minimum(front, back) < 1e5
-    log('Seen by visitors', int(seen.sum()), 'of', len(room), 'triangles,', int(turn.sum()), 'of them from behind only')
+    log('Seen by visitors', int(seen.sum()), 'of', len(room), 'triangles,', int(turn.sum()), 'of them from behind')
 
     # Flat faces get pages, everything else light at its corners.
     flat = {k: v.reshape(-1, 3, 3)[solid].reshape(-1, 3) if len(v) == 3*len(solid) else v[solid] for k, v in soup.items() if k != 'centre'}
