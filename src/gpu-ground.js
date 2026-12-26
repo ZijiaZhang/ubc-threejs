@@ -255,7 +255,7 @@ function lawn(surface) {
   // grass: blur the scan there and darken it. Mown lawns have no tufts.
   const tall = beach || street ? null : select(k.equal(5),fade(5,15,length(surface.toEye)).mul(bank.oneMinus()),0).toVar()
   if (tall && state) tall.mulAssign(state.y.add(state.z,state.w).mul(8).saturate().oneMinus())
-  const blur = tall ? tall.mul(.8).add(1) : 1
+  const blur = tall ? tall.mul(.4).add(1) : 1
   const blades = mix(sample('grassColor',uv,dx.mul(scale).mul(blur),dy.mul(scale).mul(blur)).rgb,
     sample('grassColor',alt,ax.mul(blur),ay.mul(blur)).rgb,weight)
   const scan = detail(0,uv,dx.mul(scale),dy.mul(scale))
@@ -274,7 +274,7 @@ function lawn(surface) {
   tint.mulAssign(mix(vec3(1),vec3(1.27,.96,.92),thatch))
   const shade = closeUp.mul(.14,fade(.065,.2,blades.g)).oneMinus()
   color.assign(mix(blades.mul(tint,moisture,shade,grain.mul(.35).add(.82)),vec3(.071,.042,.019),bank.mul(.71)))
-  if (tall) color.mulAssign(mix(vec3(1),vec3(.62,.66,.56),tall))
+  if (tall) color.mulAssign(mix(vec3(1),vec3(.72,.75,.67),tall))
   // The lawns of the homes. The campus has no state and stays as it is.
   if (state) {
     if (street) {

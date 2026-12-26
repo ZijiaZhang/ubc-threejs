@@ -65,7 +65,7 @@ function grassMaterial() {
       // The numbers and the light are those of gpu-plants.js: near tufts are dark
       // at the foot and light at the tips, far ones have the colour of the ground.
       float far = smoothstep(4.0, 14.0, d);
-      vColor.rgb *= mix(mix(0.62, 0.94, far), mix(1.30, 1.06, far), tip);
+      vColor.rgb *= mix(mix(0.62, 0.94, far), mix(1.25, 1.06, far), tip);
       vColor.rgb = mix(vColor.rgb, vec3(0.112, 0.135, 0.032), 0.85 * smoothstep(5.0, 40.0, d));
       vBlade = vec2(1.0, tip) * (1.0 - smoothstep(14.0, 40.0, d));
     `)
@@ -78,8 +78,8 @@ function grassMaterial() {
           vec3 irradiance = directLight.color * (dotNL + 0.26 * vBlade.x * pow2(1.0 - dotNL)
             + vec3(1.1, 1.2, 0.45) * 0.35 * vBlade.y * forwardLight);
         `))
-      // Less than SKY there: in this renderer the shade on blade and scan differ less.
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= 1.15;')
+      // No skyShare here: in this renderer the shade on blade and scan differ less.
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= vec3(.95, 1.02, 1.12);')
     shader.fragmentShader = 'varying vec2 vBlade;\n' + shader.fragmentShader
   }
   return material

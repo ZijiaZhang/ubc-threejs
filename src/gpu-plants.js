@@ -106,8 +106,12 @@ class LeafLight extends T.PhongLightingModel {
 
 // Upright blades catch a low sun that only grazes the ground, and glow against
 // it. The scan of the lawn below also gets the light of the sky's picture, which
-// a Lambert surface does not: without `SKY` blades stand in the shade like pins.
-const SKY = 1.9
+// a Lambert surface does not: without `skyShare` blades stand in the shade like pins.
+// By day that picture is strongest. With the light of the day at sunset the tips
+// were pale hairs. The blue in it keeps them from the colour of straw.
+const skyShare = uniform(1.6).onRenderUpdate(({scene},self)=>{
+  if (scene) self.value=Math.max(1.2,.32+8*scene.environmentIntensity)
+})
 class BladeLight extends T.PhongLightingModel {
   constructor(near,tip) {
     super(false)
@@ -122,7 +126,7 @@ class BladeLight extends T.PhongLightingModel {
   }
   indirect(builder) {
     const {irradiance,ambientOcclusion,reflectedLight}=builder.context
-    reflectedLight.indirectDiffuse.addAssign(diffuseColor.rgb.mul(irradiance).mul(ambientOcclusion).mul(SKY/Math.PI))
+    reflectedLight.indirectDiffuse.addAssign(diffuseColor.rgb.mul(irradiance).mul(ambientOcclusion).mul(vec3(.93,1,1.09).mul(skyShare).div(Math.PI)))
   }
 }
 
@@ -334,7 +338,7 @@ function lawn(m) {
   const shade=vec3(moisture.mul(.16).add(1.08),moisture.mul(-.05).add(1.08),.92)
   // Near the eye a tuft is dark at its foot and light at its tips. Further away,
   // where nobody can tell the blades apart, both come close to the scan below.
-  const far=smoothstep(4,14,d), tone=mix(mix(.62,.94,far),mix(1.30,1.06,far),tip)
+  const far=smoothstep(4,14,d), tone=mix(mix(.62,.94,far),mix(1.25,1.06,far),tip)
   const blade=attribute('color','vec3').mul(shade).mul(tone)
   m.vertexColors=false
   m.colorNode=vec4(varying(mix(blade,vec3(.112,.135,.032),smoothstep(5,40,d).mul(.85))),1)
