@@ -11,7 +11,8 @@ function hash(text) {
 // for. A call without a list of promises makes its pipeline at once, in the
 // middle of a picture; with a list the graphics card makes it beside the walk.
 // While the overlay is open it also counts those that were made before, with the
-// same text and the same state. all: three's own list of the pipelines that exist.
+// same text and the same state. all: three's own list of the pipelines that exist,
+// only with ?fast=1, whose line of the overlay shows the number.
 export function countPipelines(backend,all) {
   const make=backend?.createRenderPipeline
   if (typeof make!=='function') return
@@ -23,14 +24,14 @@ export function countPipelines(backend,all) {
   function again({pipeline}) {
     if (!known) {
       known=new Set()
-      for (const old of all?.()?.values() ?? []) if (old!==pipeline && old.vertexProgram) known.add(content(old))
+      for (const old of all()?.values() ?? []) if (old!==pipeline && old.vertexProgram) known.add(content(old))
     }
     const key=content(pipeline)
     if (known.has(key)) notes.twice++
     known.add(key)
   }
   backend.createRenderPipeline=function(object,promises) {
-    if (!notes.watched) known=null
+    if (!all || !notes.watched) known=null
     else if (object.pipeline?.vertexProgram) again(object)
     const since=performance.now()
     try {return make.call(this,object,promises)} finally {

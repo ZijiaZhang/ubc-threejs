@@ -167,7 +167,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     throw new Error('Could not start WebGL 2')
   }
   // For the debug overlay: the pipelines that are asked for, see frame-notes.js.
-  countPipelines(renderer.backend,()=>renderer._pipelines?.caches)
+  countPipelines(renderer.backend,fast && (()=>renderer._pipelines?.caches))
   // With ?fast=1 and WebGPU: fewer questions before each draw call.
   if (fast && native) swiftDraws(renderer)
   // With ?fast=1 and WebGPU: vertex data is widened for the card in less time.
