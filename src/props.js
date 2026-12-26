@@ -911,7 +911,15 @@ export async function createProps(scene,renderer,reflection,attach) {
     async function worker() {
       while (current===generation && first.length) {
         const tile=first.shift();
-        if (await (tile.solid ? hurry(tile) : load(tile,0))) changed=true;
+        // It may have come meanwhile, for the view. Loaded twice, the first
+        // mesh would stay in the scene for good.
+        if (!tile.mesh && await (tile.solid ? hurry(tile) : load(tile,0))) changed=true;
+        // It came from afar, without faces to walk on, and he is near by now.
+        if (tile.mesh && tile.displayOnly && tile.d<=walkRadius && !film && current===generation) {
+          unload(tile);
+          await load(tile,0);
+          changed=true;
+        }
       }
     }
     try {

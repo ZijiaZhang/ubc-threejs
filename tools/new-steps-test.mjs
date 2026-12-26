@@ -101,6 +101,34 @@ for (const {name,files,foot,top,from,rise} of [
   console.log('The steps pass large files in the line; one that fails does not end the walk.');
 }
 
+// What is on its way for the view when the request for the area begins is not
+// loaded a second time: the first mesh would stay in the scene for good.
+{
+  const far = [-32,-41], near = [4,-40], {camera} = world;
+  await world.around(5000,5000);
+  await world.around(...far);
+  let seen, rest;
+  held.set('props/',new Promise(done=>{ seen = done; }));
+  camera.position.set(far[0],85,far[1]);
+  camera.lookAt(near[0],82,near[1]);
+  camera.updateMatrixWorld();
+  props.stream(camera,false,false);
+  await moment();
+  held.set('props/',new Promise(done=>{ rest = done; }));
+  const area = world.around(...near);
+  await moment();
+  seen();
+  for (let i=0;i<20;i++) await moment();
+  held.clear();
+  rest();
+  await area;
+  for (let i=0;i<4;i++) await moment();
+  const names = world.scene.children.map(mesh=>mesh.name).filter(name=>name.includes('props/'));
+  assert(names.length>10,'No tiles');
+  assert.equal(new Set(names).size,names.length,'Tiles are in the scene twice');
+  console.log(`${names.length} tiles east of the clock tower, none loaded twice.`);
+}
+
 // Spots on the map that lie close to a rail or on the seat rows: beside or on
 // the steps, never in the hollow below them.
 for (const [name,x,z] of [
