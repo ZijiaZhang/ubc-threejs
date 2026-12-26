@@ -287,13 +287,6 @@ function campus(source,u,site,edges,reflections,outer,solid) {
       const phase=fract(room.mul(.391).add(.29)), curtained=step(.63,fract(room.mul(.618).add(.24))), blind=curtained.mul(smoothstep(.52,.56,height))
       const folds=st.x.mul(31).add(st.x.mul(26).sin().mul(.32)).sin().mul(.13).mul(smoothstep(12,40,distance).oneMinus()).sub(.13).mul(curtained).add(1)
       glow=mix(height.mul(.115).add(.045),float(.052),blind).mul(phase.mul(.95).add(.5)).mul(folds).mul(taken)
-    }
-    emission=glass.mul(mix(atDusk.mul(dusk),lamp.mul(glow),night))
-    if (outer) emission=mix(emission,gpuShops({mask:shop,code:ink.rgb,eye:cameraPosition.sub(P).normalize(),T,B,N:n,distance,day:evening.oneMinus(),night:max(night,evening.mul(.8))}),shop)
-    if (outer) {
-      // Dressed panes draw their own room, see outer-panes.js.
-      const taken=varying(step(16,raw))
-      panes=gpuPanes({ink,coat,glass:glass.mul(box.mul(-.88).add(1)),kind:raw,n,P,evening,night,lit:mix(evening.mul(dusk).mul(3.2),taken,night)})
     } else {
       const taken=step(16,raw), height=raw.sub(17).sub(room.mul(32)).div(16).clamp().toVar()
       const own=clear, eye=cameraPosition.sub(P).normalize(), face=n.dot(eye).abs()
@@ -312,6 +305,13 @@ function campus(source,u,site,edges,reflections,outer,solid) {
       atDusk=mix(vec3(1,.812,.613),vec3(1,.527,.245),step(3,room)).mul(view.a,dimmer,1.8)
       // No two windows hang alike, and every pane bulges a little.
       turn=vec2(fract(room.mul(.618).add(.24)),fract(room.mul(.391).add(.29))).sub(.5).mul(.026).add(vec2(0,height.sub(.5).mul(.012))).mul(taken)
+    }
+    emission=glass.mul(mix(atDusk.mul(dusk),lamp.mul(glow),night))
+    if (outer) emission=mix(emission,gpuShops({mask:shop,code:ink.rgb,eye:cameraPosition.sub(P).normalize(),T,B,N:n,distance,day:evening.oneMinus(),night:max(night,evening.mul(.8))}),shop)
+    if (outer) {
+      // Dressed panes draw their own room, see outer-panes.js.
+      const taken=varying(step(16,raw))
+      panes=gpuPanes({ink,coat,glass:glass.mul(box.mul(-.88).add(1)),kind:raw,n,P,evening,night,lit:mix(evening.mul(dusk).mul(3.2),taken,night)})
       emission=mix(emission,panes.lamp,panes.mask)
     }
     // 241 is the glass of a porch lamp.
@@ -378,7 +378,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   m.emissiveNode=emission
   m.roughnessNode=mix(mix(mix(rough,.32,metal),.34,coat),gloss,glass).clamp(.065,1)
   m.metalnessNode=metallic
-  if (!outer) reflections?.apply(m,normal,glass,site?water:null,!site)
+  if (!outer) reflections?.apply(m,normal,glass,site?water:null,!site,site ? null : {N:n,side:T,up:B,turn,distance,evening,night})
   // With ?fast=1 the shadow shader of such a material leaves its colour out,
   // see gpu-shadow-plain.js.
   m.userData.plainShadow=!source.transparent && !(source.alphaTest>0)

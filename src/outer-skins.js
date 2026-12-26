@@ -16,7 +16,7 @@ import { paneShader } from './outer-panes.js'
 //   14: 0 shake, 1 flat tile, 2 barrel tile, 3 standing seam, +4 old
 // Old roofs carry streaks of algae and, most on the north side, moss.
 // gpu-outer-skins.js is the same for the node renderers. Keep them together.
-export const skinShader = `
+export const noiseShader = `
 // Two independent values in 0..1 for a cell.
 vec2 skinHash(vec2 a) {
   vec3 p=fract(mod(a,vec2(1021.,1019.)).xyx*vec3(.1031,.1030,.0973));
@@ -28,6 +28,8 @@ vec2 skinNoise(vec2 p) {
   f=f*f*(3.-2.*f);
   return mix(mix(skinHash(i),skinHash(i+vec2(1.,0.)),f.x),mix(skinHash(i+vec2(0.,1.)),skinHash(i+1.),f.x),f.y);
 }
+`
+export const skinShader = `
 // How much of the pixel y-r..y+r lies between a and b, and the plain mean
 // once the pixel has outgrown the pitch.
 float skinBand(float y, float a, float b, float r, float pitch) {
@@ -300,10 +302,10 @@ export function dressShader(shader) {
           vec3(-dot(eye,T),-dot(eye,B),max(dot(eye,N),.12)),distanceM,1.-evening,max(nightMode,.8*evening));
       }`)
     .replace('bool occupied = vFinish.a > 15.;','bool occupied = vFinish.a > 15.5;')
-    .replace('diffuseColor.rgb = vFinish.rgb;','diffuseColor.rgb = shop ? vec3(.008) : vFinish.rgb;')
-    .replace('if(opacity==1. && abs(N.y)<.15','if(!shop && opacity==1. && abs(N.y)<.15')
     // Its panes that are not dressed have no blinds.
     .replace('float own = float(taken)*(1.-nightMode);','float own = 0.;')
+    .replace('diffuseColor.rgb = vFinish.rgb;','diffuseColor.rgb = shop ? vec3(.008) : vFinish.rgb;')
+    .replace('if(opacity==1. && abs(N.y)<.15','if(!shop && opacity==1. && abs(N.y)<.15')
     .replace(pane,`if(kind == 1 && vLook < -5.) {
         // The step from pixel to pixel comes from the view: 900 m from the origin
         // the difference of two world positions is too coarse to count panes with.

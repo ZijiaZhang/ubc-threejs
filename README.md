@@ -234,6 +234,8 @@ Blender 里的模型是 `UBC_Campus/Blender/Modules/Outer*.blend`，由 `tools/o
 
 更新场景后，依次执行 `node tools/glass-walls.mjs`、`node tools/wall-structures.mjs`、`node tools/wall-landscape.mjs` 和 `python tools/bake-walls.py`。Python 需要 numpy、Pillow、scipy 和 embreex。临时网格和未压缩像素存放在 `test-results/walls`。区域和喷泉全景分别用 `node tools/bake-reflections.mjs` 和 `node tools/bake-fountain.mjs` 生成。构建后运行 `npm run test:walls`，可以验证三个时段的贴图是否影响画面，以及 WebGL 原版降到流畅档后是否释放贴图。
 
+关着的窗后是一间按视线推算的房间，没有几何体，也不占贴图：白天室内较暗，有的挂窗帘，七种房间中有三种装百叶帘，落地玻璃门除外。傍晚每四扇窗亮一盏灯，靠近天花板处较亮。没有预制倒影的窗户映出天空和 24 米外的一排树，亮度设有上限，夕阳下整面墙的玻璃不会发白。两套渲染器分别由 `src/gpu-architecture.js`、`src/gpu-reflections.js` 和 `src/buildings.js` 绘制，修改时须保持一致。
+
 实时模式用镜像相机绘制喷泉水面倒影，玻璃则保留两张环境反射图。后台拍完六面，生成完整的纹理层级后才将新倒影混入画面，通常用时约 0.42 秒。iOS 上首次绘制和快速转向时会暂缓更新。
 
 ## 混合光照

@@ -16,7 +16,7 @@ import { behindCrest, shadesNobody } from './shore-crest.js';
 import { entranceLight, vestibuleLight } from './entrances.js';
 import { nightGlazing, separatePanels, setAside } from './glazing.js';
 import { buildingWater } from './building-water.js';
-import { dressShader } from './outer-skins.js';
+import { dressShader, noiseShader } from './outer-skins.js';
 import openGlazing from './open-glazing.json' with {type:'json'};
 import roomCodes from './rooms.json' with {type:'json'};
 import windowFinishes from './window-finishes.json' with {type:'json'};
@@ -141,6 +141,18 @@ async function facade(renderer, reflection) {
       ${entranceLight}
       ${vestibuleLight}
       ${nightGlazing}
+      ${noiseShader}
+      // What stands opposite a pane of the campus that no stored view reaches, a row
+      // of trees 24 m from the wall and ground before them. See gpu-reflections.js.
+      vec3 opposite(vec3 P,vec3 N,vec3 side,vec3 R,vec3 sky,float evening,float pixel) {
+        float away=24./max(abs(dot(R,N)),.09), feet=min(cameraPosition.y-1.65,P.y-1.);
+        vec2 q=vec2(dot(side,P)+dot(R,side)*away+N.x*37.,P.y-feet+R.y*away);
+        float blur=pixel*away*.35;
+        vec2 clumps=mix(skinNoise(q*vec2(.45,.6)),vec2(.5),smoothstep(.8,3.,blur)), leaves=mix(skinNoise(q*1.7),vec2(.5),smoothstep(.2,.8,blur));
+        float top=2.5+11.*skinNoise(vec2(q.x*.11,N.z*2.+3.5)).x+(clumps.x-.5)*2.6+(leaves.x-.5)*1.2;
+        vec3 low=mix(mix(vec3(.022,.030,.014),vec3(.105,.125,.060),(.4+.9*clumps.y)*leaves.y),vec3(.19,.195,.17),1.-smoothstep(0.,blur+.5,q.y));
+        return mix(low*mix(vec3(1.),vec3(.52,.40,.31),smoothstep(0.,.5,evening)),sky,smoothstep(top-.2-blur,top+.2+blur,q.y));
+      }
       float cell(vec2 a) {
         vec3 p = fract(a.xyx * vec3(.1031,.1030,.0973));
         p += dot(p,p.yzx + 33.33);
@@ -177,6 +189,7 @@ async function facade(renderer, reflection) {
         if(opacity==1. && abs(N.y)<.15 && (distanceM<290. || occupied)) {
           // Project through the glass to a recessed shade and a deeper wall.
           // Broad, low-contrast folds avoid imposing synthetic window divisions.
+          // gpu-architecture.js has the same in behindGlass, keep them together.
           vec3 eye = normalize(cameraPosition-vCampus);
           float facing = abs(dot(N,eye));
           vec2 ray = vec2(dot(T,eye),dot(B,eye))/max(facing,.22);
@@ -198,7 +211,6 @@ async function facade(renderer, reflection) {
           room = mix(room,vec3(.099,.093,.083)*folds*(taken ? .8+1.4*fract(phase*3.1) : 1.),curtain*.72);
           room = mix(room,vec3(.36,.352,.335)*slats,blind);
           float transmission = smoothstep(.22,.76,facing)*(1.-smoothstep(42.,95.,distanceM));
-          // gpu-architecture.js has the same in behindGlass, keep them together.
           // Only a pale blind still shows from further off.
           float seen = max(transmission,smoothstep(.22,.76,facing)*blind*(1.-smoothstep(190.,290.,distanceM)));
           diffuseColor.rgb = mix(diffuseColor.rgb,room,(.68+.25*blind)*seen);
@@ -344,19 +356,21 @@ async function facade(renderer, reflection) {
         float scanned = layer==2 ? .55 + (detail.b-.891) : detail.b;
         roughnessFactor = mix(clamp(scanned,.32,1.), layer==2 ? .55 : .81,
                               smoothstep(35.,138.,distanceM));
+        roughnessFactor = mix(roughnessFactor,.42,dark);
       }
     `).replace('#include <opaque_fragment>', `
       if (evening>0.) {
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vCampus,(vec4(normal,0.)*viewMatrix).xyz);
       }
       /*glass*/
+      // A closed window by day or at sunset always mirrors something.
+      bool closed = kind==1 && !channelPane && opacity>=1. && nightMode==0.;
       if((kind==1 ${reflection.walls?'|| channelPane':''}) &&
-         (hasReflection>0. || nightMode>0. || opacity<1. ${reflection.walls?'|| wallCount>0':''})){
+         (closed || hasReflection>0. || nightMode>0. || opacity<1. ${reflection.walls?'|| wallCount>0':''})){
         vec3 V = normalize(vViewPosition);
-        vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
+        vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normalize(normal+mat3(viewMatrix)*(T*turn.x+B*turn.y))),viewMatrix);
         // When the cubemap is disabled or being captured, use the same
         // night horizon and dark ground as the sky, including on mobile.
-        roughnessFactor = mix(roughnessFactor,.42,dark);
         vec3 reflected;
         if (nightMode>0.)
           reflected = mix(vec3(.003,.005,.008),vec3(.015,.032,.07),smoothstep(-.18,.14,R.y));
@@ -364,9 +378,20 @@ async function facade(renderer, reflection) {
                               evening),smoothstep(-.16,.23,R.y));
         float fresnel = pow(max(0.,1.-abs(dot(V,normal))),4.);
         if (nightMode==0. && opacity>=1.) reflected=outgoingLight;
+        #ifdef USE_ENVMAP
+        if (closed) {
+          // The sky as it is drawn, not dimmed as it is for light.
+          vec3 above = radiance*mix(2.6,3.7,min(1.,evening*2.));
+          above *= min(1.,.95/max(.001,max(above.r,max(above.g,above.b))));
+          above = mix(above,vec3(dot(above,vec3(.3,.6,.1))),.25);
+          reflected = opposite(vCampus,N,T,R,above,evening,.0016*distanceM);
+          outgoingLight -= reflectedLight.indirectSpecular;
+        }
+        #endif
         reflected=localEnvironment(R,9.5*roughnessFactor,reflected);
         ${reflection.walls?'reflected=wallEnvironment(R,vCampus,vCampus-vLocal,N,reflected);':''}
         float amount = channelPane ? .06+.14*fresnel : mix(.18,.067,vision)+.54*fresnel;
+        if (closed) amount = mix(.14+.86*pow(max(0.,1.-abs(dot(V,normal))),3.2),amount,vision);
         outgoingLight = mix(outgoingLight,reflected,amount);
         if(opacity<1.) diffuseColor.a = mix(opacity,.85,fresnel);
       }
