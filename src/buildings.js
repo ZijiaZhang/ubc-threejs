@@ -938,7 +938,10 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         if (mobile) row.treads=stairPositions(mesh);
         // A UV seam may need the original arrays after upload. Repeat
         // the same panel sorting and paving tags only for that operation.
-        registerAtlas(mesh,'buildings/'+row.uid,{
+        // Not for the houses with modelled courses: their pages are greener than
+        // the light behind them, and a wall of which one page was there and the
+        // next was not stood in two bricks with a hard line between them.
+        if (!courses[row.code]) registerAtlas(mesh,'buildings/'+row.uid,{
           restore:async()=>meshFor(row,await fullBuffer(row,2),row.lit??material,true,reflection.siteMaterial).geometry
         });
       }
