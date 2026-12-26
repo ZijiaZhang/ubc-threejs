@@ -239,8 +239,10 @@ export async function comparisonView(canvas,scene,camera,lost) {
   const gate=fast && patience ? gpuGate(scene,prepareMaterial,sampled,camera) : null
   if (gate) setGate(gate.open,gate.release)
   // And every kind that can arrive is made behind the loading screen.
+  // Its mirror is the bare one: floorPass() would take the sample of the backdrop,
+  // which only the mirror sees, for a caster of the sun.
   const ahead=gate && (await import('./gpu-prepare.js')).preparation({renderer,scene,camera,sun,patience,prepare:prepareMaterial,sampled,
-    view:post.view,compile:post.compile,mirrors:reflection.rehearse,floor:reflection.floor ? floorPass(gpuMirrorPass(renderer)) : null})
+    view:post.view,compile:post.compile,mirrors:reflection.rehearse,floor:reflection.floor ? gpuMirrorPass(renderer) : null})
   let scale,display,samples,aa='auto',pixels='auto',range=175,indoor=false,texels=2048,chosen=false
   // Only ever true with ?fast=1: the picture that nobody sees is being drawn, see compile().
   let rehearsal=false

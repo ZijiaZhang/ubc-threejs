@@ -28,7 +28,9 @@ const REACH={site:180,'site-pane':180,facade:780,pane:180,terrain:900,base:900,'
   room:46,museum:80,'oak-litter':60,'oak-roots':54,shoots:60,lawn:60,fountain:180,flag:400,things:300,'outer-house':430,forest:760,'hedge-leaves':40,lantern:300}
 // What the mirror of a polished floor shows: the room, its building and what is
 // behind both. The houses of the outer map (bakedLight) have no rooms.
-const indoors=(geometry,{name})=>/^(GPU Room|Floor mirror)/.test(name) || name==='GPU facade' && !geometry.attributes.bakedLight
+// What only throws a shadow is on a layer of its own, and the mirror leaves it out.
+const indoors=({geometry,layers},{name})=>/^Floor mirror/.test(name) ||
+  layers.isEnabled(0) && (/^GPU Room/.test(name) || name==='GPU facade' && !geometry.attributes.bakedLight)
 
 // A guard against a hang, not a budget. An iPhone takes about a second for a
 // pipeline and the longest seen took three; a phone needs fewer than 200 of them.
@@ -68,7 +70,7 @@ export function preparation({renderer,scene,camera,sun,patience,prepare,sampled,
         const key=sampleKey(mesh,material,atlas)
         if (key===undefined || todo.has(key)) continue
         const known=sampled.get(key), proxy=known ?? sample(mesh,material,atlas)
-        if (proxy && !proxy.userData.spare) todo.set(key,{key,proxy,known:!!known,indoors:indoors(mesh.geometry,material),once:mesh.userData.once})
+        if (proxy && !proxy.userData.spare) todo.set(key,{key,proxy,known:!!known,indoors:indoors(mesh,material),once:mesh.userData.once})
       }
     }
   }
