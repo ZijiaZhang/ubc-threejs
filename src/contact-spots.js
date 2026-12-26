@@ -8,7 +8,9 @@ import { plantUsage } from './plant-geometry.js'
 // their own, and all of them are one draw call.
 export const SPOTS=18
 export function contactSpots(group,limit=700) {
-  const {geo,mat}=footprint(0x040302)
+  // Where bushes stand close their spots lie on top of each other: two take less than
+  // half of the light, three less than two thirds, and the bark between them can still be seen.
+  const {geo,mat}=footprint(0x040302,.25)
   mat.userData.stain=true
   const mesh=new T.InstancedMesh(geo,mat,limit), up=new T.Vector3(0,1,0), normal=new T.Vector3()
   const pose=new T.Object3D(), turn=new T.Quaternion(), slopes=new Map()
