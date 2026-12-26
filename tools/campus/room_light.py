@@ -49,7 +49,12 @@ def place(walk, points):
     return np.asarray(points, 'f8') @ axes(walk)
 
 
-def eyes(tracer, walk, stand):
+# Yards below a storey that juts out, as u, v and height of an eye: no sky above
+# them, and the walls there would stay black.
+YARDS = {'ANGU': [(u, v, h) for u in (-12, -8, -4) for v in (21, 23) for h in (-.8, -4)]}
+
+
+def eyes(tracer, walk, stand, code=None):
     """Where visitors look from: everywhere they can stand, and the streets
     around, unless those lie under a roof. Courts and sunken yards between the
     wings count as streets."""
@@ -65,7 +70,7 @@ def eyes(tracer, walk, stand):
     low = (depth > 6) & (depth < 14)
     out = place(walk, np.concatenate((out, np.column_stack((yard[low], 5.6-depth[low])))))
     sky = tracer.hit(out, np.tile([0, 1., 0], (len(out), 1)))[1] < 0
-    return place(walk, inside), out[sky]
+    return place(walk, inside), np.concatenate((out[sky], place(walk, np.reshape(YARDS.get(code, []), (-1, 3)))))
 
 
 def visibility(tracer, tri, inside, outside):

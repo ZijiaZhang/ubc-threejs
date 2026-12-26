@@ -395,7 +395,7 @@ def bake(code, directory, out, samples, only_pages=False, gpu=None):
     if kept.exists():
         number, at, view = (np.load(kept)[k] for k in ('number', 'at', 'view'))
     else:
-        number, at, view = room_light.visibility(tracer, room, *room_light.eyes(tracer, walk, stand))
+        number, at, view = room_light.visibility(tracer, room, *room_light.eyes(tracer, walk, stand, code))
         at, view = at.astype('f4'), view.astype('f4')
         kept.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(kept, number=number, at=at, view=view)
