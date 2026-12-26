@@ -75,8 +75,8 @@ function grassMaterial() {
       .replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
         'vec3 irradiance = dotNL * directLight.color;', `
           float forwardLight = pow4(saturate(-dot(geometryViewDir, directLight.direction)));
-          vec3 irradiance = directLight.color * (dotNL + 0.26 * vBlade.x * pow2(1.0 - dotNL)
-            + vec3(1.1, 1.2, 0.45) * 0.35 * vBlade.y * forwardLight);
+          vec3 irradiance = directLight.color * vec3(.85, 1.05, 1.) * (dotNL + 0.12 * vBlade.x * pow2(1.0 - dotNL)
+            + vec3(0.7, 1.2, 0.4) * 0.2 * vBlade.y * forwardLight);
         `))
       // No skyShare here: in this renderer the shade on blade and scan differ less.
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= vec3(.95, 1.02, 1.12);')

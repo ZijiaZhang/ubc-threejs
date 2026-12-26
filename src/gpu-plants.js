@@ -108,7 +108,8 @@ class LeafLight extends T.PhongLightingModel {
 // it. The scan of the lawn below also gets the light of the sky's picture, which
 // a Lambert surface does not: without `skyShare` blades stand in the shade like pins.
 // By day that picture is strongest. With the light of the day at sunset the tips
-// were pale hairs. The blue in it keeps them from the colour of straw.
+// were pale hairs. The blue in it keeps them from the colour of straw, and so does
+// the green in the sun's light on them.
 const skyShare = uniform(1.6).onRenderUpdate(({scene},self)=>{
   if (scene) self.value=Math.max(1.2,.32+8*scene.environmentIntensity)
 })
@@ -120,8 +121,8 @@ class BladeLight extends T.PhongLightingModel {
   }
   direct({lightDirection:L,lightColor,reflectedLight}) {
     const nl=normalView.dot(L).saturate(), forward=positionViewDirection.dot(L).negate().saturate().pow4()
-    const front=nl.add(nl.oneMinus().pow2().mul(.26).mul(this.near))
-    const light=diffuseColor.rgb.mul(vec3(1.1,1.2,.45).mul(forward.mul(this.tip).mul(.35)).add(front))
+    const front=nl.add(nl.oneMinus().pow2().mul(.12).mul(this.near))
+    const light=diffuseColor.rgb.mul(vec3(.85,1.05,1)).mul(vec3(.7,1.2,.4).mul(forward.mul(this.tip).mul(.2)).add(front))
     reflectedLight.directDiffuse.addAssign(light.mul(lightColor).mul(1/Math.PI))
   }
   indirect(builder) {
