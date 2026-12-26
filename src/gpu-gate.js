@@ -74,14 +74,12 @@ export function gpuGate(scene,prepare,seen,camera) {
     } else {
       proxy=sample(mesh,material,atlas,casts)
       if (!proxy) return seen.get(key)?.userData.spare?.wait
-      // A room takes its materials and pictures along when it goes.
+      // The sampler forgets a sample whose material goes, and so does the gate.
       const mine=proxy
       material.addEventListener('dispose',function gone() {
         material.removeEventListener('dispose',gone)
-        if (seen.get(key)===mine) seen.delete(key)
         kept.delete(mine)
-        idle.delete(key)
-        mine.geometry.dispose()
+        if (idle.get(key)===mine) idle.delete(key)
       })
     }
     const record={proxy,key,pending:0,pictures:0,drawn:false,since:performance.now()}

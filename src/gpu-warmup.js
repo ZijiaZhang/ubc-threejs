@@ -85,6 +85,13 @@ export function sampler(samples,seen) {
     if (fast) {
       proxy.castShadow=casts
       proxy.layers.mask=mesh.layers.mask
+      // A room takes its materials and pictures along when it goes. A sample that
+      // stayed would keep both in memory, one more set with every visit.
+      material.addEventListener('dispose',function gone() {
+        material.removeEventListener('dispose',gone)
+        if (seen.get(key)===proxy) seen.delete(key)
+        g.dispose()
+      })
     }
     seen.set(key,proxy)
     samples.add(proxy)
