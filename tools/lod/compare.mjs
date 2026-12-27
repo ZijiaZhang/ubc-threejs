@@ -25,7 +25,7 @@ function prepare({position:p,finish,normal,index,count,n}) {
   const T=count/3, ink=new Float32Array(3*T), kind=new Uint8Array(T), face=new Float32Array(3*T)
   for (let t=0;t<T;t++) {
     const v=index[3*t]
-    kind[t]=finish[4*v+3]
+    kind[t]=finish[4*v+3]>15 ? 1 : finish[4*v+3]
     for (let k=0;k<3;k++) ink[3*t+k]=linear[finish[4*v+k]]
     const x=normal[3*v], y=normal[3*v+1], z=normal[3*v+2], l=Math.hypot(x,y,z) || 1
     face.set([x/l,y/l,z/l],3*t)

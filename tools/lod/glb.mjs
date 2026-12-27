@@ -3,6 +3,7 @@
 //   node tools/lod/glb.mjs FRAS near.glb                      the near version
 //   node tools/lod/glb.mjs FRAS far.glb --built <folder>      the far version of a folder
 //        --from <folder>   the published site data, public/ unless told otherwise
+//   node tools/lod/glb.mjs small hand/FRAS.glb                as hand/FRAS.bin for the repository
 //
 // Export from Blender as glTF binary with "+Y up", normals and materials, and
 // name the file in tools/lod/buildings.json: "FRAS": {"hand": "hand/FRAS.glb"}.
@@ -11,16 +12,58 @@
 // sees through, "group 1" and so on one of the groups that "glazing" in the index
 // has for some buildings. Leave these words as the export wrote them. The base
 // colour counts, times the vertex colours if there are any.
-import {readFileSync,writeFileSync} from 'node:fs'
+import {existsSync,readFileSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
+import {brotliCompressSync,brotliDecompressSync,constants} from 'node:zlib'
 import {linear,screen} from './look.mjs'
-import {open,openFar} from './mesh.mjs'
+import {decode,encode,open,openFar} from './mesh.mjs'
 
 const classes=['plaster','glass','metal','roof','masonry','timber','granite','brick']
 const width={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16}, types={5120:Int8Array,5121:Uint8Array,5122:Int16Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array}
 
 // The same lists that shell.mjs makes, one corner after another.
 export function readHand(file) {
+  if (file.endsWith('.bin') && existsSync(file.slice(0,-3)+'glb')) file=file.slice(0,-3)+'glb'
+  return file.endsWith('.bin') ? readSmall(file) : readGlb(file)
+}
+
+// The form of the far versions themselves with the draw group in the class,
+// packed with Brotli, which is a fifth smaller than what a browser gets.
+function readSmall(file) {
+  const {position,normal,finish,index}=decode(brotliDecompressSync(readFileSync(file))), out={corners:[...index],position:[...position],normal:[...normal],finish:[...finish],source:[],clear:[],from:[]}
+  for (let i=3;i<finish.length;i+=4) {
+    out.finish[i]=finish[i]&15
+    out.from.push(out.finish[i]===1 ? i>>2 : -1)
+  }
+  for (let i=0;i<index.length;i+=3) {
+    const tag=finish[4*index[i]+3]
+    out.source.push((tag&15)===1 ? -2 : -1)
+    out.clear.push(tag>>4)
+  }
+  return out
+}
+
+function writeSmall(file,{corners,position,normal,finish,from,clear}) {
+  const seen=new Map(), p=[], n=[], f=[]
+  const index=corners.map((i,k)=>{
+    const tag=finish[4*i+3]|clear[k/3|0]<<4, fine=finish[4*i+3]===1 ? 1024 : 128, q=[0,1,2].map(c=>Math.round(position[3*i+c]*fine)/fine)
+    const key=[...q,normal[3*i],normal[3*i+1],normal[3*i+2],finish[4*i],finish[4*i+1],finish[4*i+2],tag,from[i]].join()
+    let j=seen.get(key)
+    if (j===undefined) {
+      seen.set(key,j=seen.size)
+      p.push(...q)
+      n.push(normal[3*i],normal[3*i+1],normal[3*i+2])
+      f.push(finish[4*i],finish[4*i+1],finish[4*i+2],tag)
+    }
+    return j
+  })
+  const raw=encode({position:new Float32Array(p),normal:new Int8Array(n),finish:new Uint8Array(f),index:p.length/3<65536 ? Uint16Array.from(index) : Uint32Array.from(index)})
+  const data=brotliCompressSync(raw,{params:{[constants.BROTLI_PARAM_LGWIN]:24,[constants.BROTLI_PARAM_SIZE_HINT]:raw.length}})
+  writeFileSync(file,data)
+  return data.length
+}
+
+function readGlb(file) {
   const data=readFileSync(file)
   if (data.readUInt32LE(0)!==0x46546c67) throw Error(file+' is not a GLB file')
   const size=data.readUInt32LE(12), scene=JSON.parse(data.subarray(20,20+size).toString()), bin=data.subarray(28+size)
@@ -70,7 +113,7 @@ export function readHand(file) {
 export function writeHand(file,{position,normal,finish,index},name,clear=()=>0) {
   const groups=new Map()
   for (let t=0;t<index.length/3;t++) {
-    const v=4*index[3*t], kind=finish[v+3]>7 ? 4 : finish[v+3], key=classes[kind]+' '+[0,1,2].map(k=>finish[v+k].toString(16).padStart(2,'0')).join('')+['',' clear'].concat(clear(t)>1 ? ' group '+(clear(t)-1) : [])[Math.min(2,clear(t))]
+    const v=4*index[3*t], kind=finish[v+3]>15 ? 1 : finish[v+3]>7 ? 4 : finish[v+3], key=classes[kind]+' '+[0,1,2].map(k=>finish[v+k].toString(16).padStart(2,'0')).join('')+['',' clear'].concat(clear(t)>1 ? ' group '+(clear(t)-1) : [])[Math.min(2,clear(t))]
     if (!groups.has(key)) groups.set(key,{ink:[0,1,2].map(k=>linear[finish[v+k]]),kind,list:[]})
     groups.get(key).list.push(t)
   }
@@ -121,7 +164,12 @@ if (process.argv[1]===import.meta.filename) {
     if (a.startsWith('--')) options[a.slice(2)]=args.shift()
     else plain.push(a)
   }
-  const [code,file]=plain, {marked}=await import('./glass.mjs'), from=resolve(options.from,'buildings')
+  const [code,file]=plain
+  if (code==='small') {
+    for (const file of plain.slice(1)) console.log(file.replace(/glb$/,'bin'),writeSmall(file.replace(/glb$/,'bin'),readGlb(file)),'bytes')
+    process.exit(0)
+  }
+  const {marked}=await import('./glass.mjs'), from=resolve(options.from,'buildings')
   const rows=JSON.parse(readFileSync(join(options.built ?? from,'index.json'),'utf8')), row=rows.find(r=>r.code===code || r.uid===code)
   if (!row || !file) throw Error('node tools/lod/glb.mjs <code> <file.glb> [--built <folder>]')
   const mesh=options.built ? openFar(resolve(options.built)+'/',JSON.parse(readFileSync(join(options.built,'horizon/index.json'),'utf8'))[row.uid]) : open(join(from,row.uid+'.bin'))

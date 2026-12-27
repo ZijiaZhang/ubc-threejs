@@ -13,6 +13,10 @@
 //                          "least" where a wanted number led to another, so that the next
 //                          run finds it at once
 //
+// A version made by hand, "hand" in the table, is a file beside this one: FRAS.glb as it
+// comes from Blender, or FRAS.bin, the same small enough for the repository, which
+// glb.mjs writes. The .glb counts if both are there.
+//
 // The folder receives index.json, horizon/index.json and horizon/<block>.bin as
 // they lie in public/buildings. What is not built again comes from the folder
 // itself where it is already there, or else from the published data.
@@ -25,6 +29,7 @@ import {build,defaults,given} from './shell.mjs'
 import {readHand} from './glb.mjs'
 import {pictures} from './compare.mjs'
 import {fixed,furnish,marked,order} from './glass.mjs'
+import {flicker} from './flicker.mjs'
 
 const json=file=>JSON.parse(readFileSync(file,'utf8'))
 
@@ -47,15 +52,26 @@ function one(from,row,settings,talk) {
   const near=open(join(from,row.uid+'.bin')), t=performance.now()
   const glass=marked(row,near)
   const keys=fixed(row), say=(...a)=>{if (talk) console.log('  '+a.join(' '))}
-  const built=settings.hand ? given(near,row.bounds,glass,readHand(resolve(import.meta.dirname,settings.hand))) : build(near,row.bounds,settings,glass,keys,say)
-  const [mesh,dark]=furnish(row,near,glass,keys,built), {index,glazing,ranges}=order(row,mesh)
+  const hand=settings.hand && resolve(import.meta.dirname,settings.hand)
+  const built=hand ? given(near,row.bounds,glass,readHand(hand)) : build(near,row.bounds,settings,glass,keys,say)
+  // As few digits as go without a change to the picture and without flicker.
+  let mesh, dark, first
+  for (const way of hand ? ['still','firm','loose'] : ['firm','loose']) {
+    const [m,d]=furnish(row,near,glass,keys,built,way), now=[built.measure(m).off,flicker(m,row.bounds,m.clear)]
+    say(`${way}: off ${(100*now[0]).toFixed(2)} %, flickers ${(100*now[1]).toFixed(2)} %`)
+    if (first && (now[0]>first[0]+.001 || now[1]>first[1]+.0005)) break
+    first??=now
+    mesh=m
+    dark=d
+  }
+  const {index,glazing,ranges}=order(row,mesh)
   const data=encode({...mesh,index:mesh.position.length/3<65536 ? Uint16Array.from(index) : index})
   const next={...row,proxy:index.length/3,sizes:[row.sizes[0],gzipSync(data,{level:9}).length]}
   if (glazing) next.glazing=glazing
   if (ranges) next.farPanes=ranges
   if (settings.reach && settings.reach!==1) next.reach=settings.reach
   else delete next.reach
-  return {row:next,data,note:{least:built.least,off:built.off,gone:built.gone,above:built.above,size:built.size,dark,seconds:(performance.now()-t)/1000}}
+  return {row:next,data,note:{least:built.least,count:built.count,off:built.off,gone:built.gone,above:built.above,size:built.size,dark,seconds:(performance.now()-t)/1000}}
 }
 
 if (isMainThread) {
@@ -129,7 +145,8 @@ if (isMainThread) {
   }
   if (options.keep) {
     for (const {row,note} of made.values()) {
-      const entry=table.buildings[row.code]={...table.buildings[row.code],triangles:Math.round(row.proxy/10)*10}
+      if (table.buildings[row.code]?.hand) continue
+      const entry=table.buildings[row.code]={...table.buildings[row.code],triangles:Math.round(note.count/10)*10}
       const least=+(note.least ?? defaults.least).toPrecision(3)
       if (least===defaults.least) delete entry.least
       else entry.least=least

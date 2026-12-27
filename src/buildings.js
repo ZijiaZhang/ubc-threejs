@@ -713,6 +713,14 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       const ceiling=dir.dot(camera.position)-camera.near, distant=this.getCamera(1).layers.mask!==0;
       let lift=0;
       for (const row of rows) {
+        // On a phone the far version throws the shadow of a near facade, and
+        // some of its faces lie a hand before the wall they stand for. Moved
+        // down the light its shadow falls where it fell, but not on that wall.
+        if (row.shadowMesh) {
+          row.shadowMesh.position.fromArray(row.origin).addScaledVector(dir,-.3);
+          row.shadowMesh.updateMatrix();
+          row.shadowMesh.updateMatrixWorld();
+        }
         row.casting=row.mesh ? shades(row,slices.close,view)+2*(distant && shades(row,slices.far,view)) : 0;
         if (!row.casting) continue;
         const {min,max}=row.world;
@@ -889,6 +897,8 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       const proxy=row.shadowMesh;
       row.shadowMesh=null;
       remove(row);
+      proxy.position.fromArray(row.origin);
+      proxy.updateMatrix();
       proxy.layers.set(0);
       proxy.layers.enable(2);
       proxy.castShadow=proxy.receiveShadow=true;

@@ -9,6 +9,8 @@ import {rows} from './rows.mjs'
 import {scatter} from './scatter.mjs'
 import {hedges} from './hedges.mjs'
 import {panels} from './panels.mjs'
+import {backs} from './backs.mjs'
+import {sets} from './mesh.mjs'
 
 export const defaults={
   triangles:0,      // the wanted number, within a twentieth. 0: what "least" gives
@@ -191,8 +193,25 @@ function extend(s,faces) {
 
 // A far version that somebody made by hand, with its numbers.
 export function given(g,bounds,glass,out) {
-  const s=whole(takeApart(g,0),g,bounds), views=new Views(bounds,s,Uint8Array.from(s.source,t=>glass?.[t] ?? 0)), total=measure(views,pack(out,()=>true))
-  return {hand:true,pack:exact=>pack(out,exact),off:total.off,gone:total.gone,above:total.above,size:views.size}
+  const s=whole(takeApart(g,0),g,bounds), views=new Views(bounds,s,Uint8Array.from(s.source,t=>glass?.[t] ?? 0)), total=thin(views,out,()=>{})
+  return {hand:true,pack:how=>pack(out,how),measure:mesh=>measure(views,mesh),off:total.off,gone:total.gone,above:total.above,size:views.size}
+}
+
+// Leave the backs of thin plates out, as far as the picture stays the same.
+function thin(views,out,say) {
+  const mesh=pack(out), total=measure(views,mesh)
+  for (const thick of [.08,.03]) {
+    const gone=backs(mesh,total.shown,thick), number=gone.reduce((a,b)=>a+b,0)
+    if (!number) break
+    const left={...out,corners:out.corners.filter((_,i)=>!gone[i/3|0])}
+    for (const name of ['source','clear','firm']) left[name]=out[name]?.filter((_,t)=>!gone[t])
+    const now=measure(views,pack(left))
+    if (now.off>total.off+.0006 || now.gone>total.gone+.0003 || now.above>total.above+.002) continue
+    say(`${number} triangles at the back of thin plates left out`)
+    Object.assign(out,left)
+    return now
+  }
+  return total
 }
 
 // The finish and the box of each triangle.
@@ -450,7 +469,7 @@ function attempt(g,bounds,o,glass,fixed,say) {
 // Put the triangles together that stay, cut where the colour changes.
 function finish({g,s,far,o,views,clear,skip,result,chosen,say,ms,near,own,faces:made}) {
   const {corners,side,source,face,size,first}=s
-  const out={corners:[],position:[],normal:[],finish:[],source:[],clear:[],from:[]}
+  const out={corners:[],position:[],normal:[],finish:[],source:[],clear:[],from:[],firm:[]}
   const count=new Int32Array(s.sides), whole=new Uint8Array(s.sides)
   for (let t=0;t<s.n;t++) {
     count[side[t]]++
@@ -541,6 +560,7 @@ function finish({g,s,far,o,views,clear,skip,result,chosen,say,ms,near,own,faces:
     }
     out.source.push(blind.has(side[t]) ? -1 : source[t])
     out.clear.push(clear[t])
+    out.firm.push(0)
   }
   for (const {q,parts,frame,at,slope} of cut) for (const {pieces,ink,kind} of parts) {
     const flat=frame.n.map(x=>Math.round(127*x)), bytes=[...ink.slice(0,3).map(screen),classOf(kind ?? (q<own ? far.kind[s.first[q]] : 0))]
@@ -550,17 +570,21 @@ function finish({g,s,far,o,views,clear,skip,result,chosen,say,ms,near,own,faces:
         out.corners.push(ids[0],ids[i-1],ids[i])
         out.source.push(-1)
         out.clear.push(0)
+        out.firm.push(1)
       }
     }
   }
-  const mesh=pack(out,()=>true), total=measure(views,mesh)
+  const mesh=pack(out), start=measure(views,mesh)
   // What has disappeared behind the new faces.
-  const stay=mesh.clear.map((c,t)=>c || total.shown[t] || mesh.finish[4*mesh.index[3*t]+3]===1)
+  const stay=mesh.clear.map((c,t)=>c || start.shown[t] || mesh.finish[4*mesh.index[3*t]+3]===1)
   out.corners=out.corners.filter((_,i)=>stay[i/3|0])
   out.source=out.source.filter((_,t)=>stay[t])
   out.clear=out.clear.filter((_,t)=>stay[t])
+  out.firm=out.firm.filter((_,t)=>stay[t])
+  // The wanted number counts the backs too, though they go.
+  const number=out.source.length, total=thin(views,out,say)
   say(`${out.source.length} triangles, off ${(100*total.off).toFixed(1)} %, gone ${(100*total.gone).toFixed(2)} %, ${ms()}`)
-  return {pack:exact=>pack(out,exact),count:out.source.length,off:total.off,gone:total.gone,above:total.above,size:views.size}
+  return {pack:how=>pack(out,how),measure:mesh=>measure(views,mesh),count:number,off:total.off,gone:total.gone,above:total.above,size:views.size}
 }
 
 // The parts of one flat side that differ in colour from each other.
@@ -600,25 +624,48 @@ export function measure(views,mesh) {
     const x=uy*vz-uz*vy, y=uz*vx-ux*vz, z=ux*vy-uy*vx, l=Math.hypot(x,y,z) || 1
     face[3*t]=x/l; face[3*t+1]=y/l; face[3*t+2]=z/l
     for (let k=0;k<3;k++) ink[3*t+k]=linear[mesh.finish[v+k]]
-    kind[t]=mesh.finish[v+3]
+    kind[t]=mesh.finish[v+3]>15 ? 1 : mesh.finish[v+3]
   }
   return views.against({position:p,corners:index,count:p.length/3,n,face,ink,kind},skip,{})
 }
 
-// One vertex for each place, normal and finish, in the order of their use.
-// exact(near triangle) tells which panes may not move by a millimetre.
-// Panes share corners as they do near by, or they would lose their rooms.
-function pack({corners,position,normal,finish,source,clear,from},exact) {
+// What stands free and is thin or a pane may move by a few millimetres more, and packs
+// better then. Between the parts of a wall that would open slits.
+function freely({corners,position,finish,firm}) {
+  const T=corners.length/3, up=sets(T), owner=new Map(), out=new Uint8Array(T), number=new Int32Array(T), wide=new Uint8Array(T)
+  for (let t=0;t<T;t++) for (let k=0;k<3;k++) {
+    const i=3*corners[3*t+k], key=[0,1,2].map(c=>Math.round(position[i+c]*places)).join()
+    if (owner.has(key)) up.join(t,owner.get(key))
+    else owner.set(key,t)
+  }
+  for (let t=0;t<T;t++) {
+    const q=up.find(t), [a,b,c]=[0,1,2].map(k=>3*corners[3*t+k]), length=(a,b)=>Math.hypot(position[a]-position[b],position[a+1]-position[b+1],position[a+2]-position[b+2])
+    const x=length(a,b), y=length(b,c), z=length(c,a), h=(x+y+z)/2, area=Math.sqrt(Math.max(0,h*(h-x)*(h-y)*(h-z)))
+    number[q]++
+    if (firm?.[t] || finish[4*corners[3*t]+3]!==1 && 2*area/Math.max(x,y,z)>.3) wide[q]=1
+  }
+  for (let t=0;t<T;t++) out[t]=!wide[up.find(t)] && number[up.find(t)]<=24 ? 1 : 0
+  return out
+}
+
+// One vertex for each place, normal and finish, in the order of their use. Panes share
+// corners as they do near by, or they would lose their rooms.
+// keys: finishes the page finds by their place, which may not move by a millimetre,
+// codes: the rooms of panes that the page would give another one, see glass.mjs, way:
+// 'loose' for fewer bytes, 'still' where panes may not move, as in some made by hand.
+function pack(out,{keys,codes,way}={}) {
+  const {corners,position,normal,finish,source,clear,from}=out, free=way==='loose' && (out.free??=freely(out))
   const seen=new Map(), xyz=[], n=[], f=[], index=new Uint32Array(corners.length)
   corners.forEach((i,k)=>{
-    const t=source[k/3|0], fine=t<-1 || t>=0 && exact(t) ? 4096 : places, q=[0,1,2].map(k=>Math.round(position[3*i+k]*fine)/fine)
-    const key=q[0]+','+q[1]+','+q[2]+','+normal[3*i]+','+normal[3*i+1]+','+normal[3*i+2]+','+(finish[4*i]<<24|finish[4*i+1]<<16|finish[4*i+2]<<8|finish[4*i+3])+','+from[i]
+    const ink=(finish[4*i]<<24|finish[4*i+1]<<16|finish[4*i+2]<<8|finish[4*i+3])>>>0, tag=codes?.get(k/3|0)?.[k%3] ?? finish[4*i+3]
+    const fine=keys?.has(ink) || way==='still' && finish[4*i+3]===1 ? 4096 : free?.[k/3|0] ? places/2 : places, q=[0,1,2].map(k=>Math.round(position[3*i+k]*fine)/fine)
+    const key=q[0]+','+q[1]+','+q[2]+','+normal[3*i]+','+normal[3*i+1]+','+normal[3*i+2]+','+ink+','+tag+','+from[i]
     let j=seen.get(key)
     if (j===undefined) {
       seen.set(key,j=xyz.length/3)
       xyz.push(...q)
       n.push(normal[3*i],normal[3*i+1],normal[3*i+2])
-      f.push(finish[4*i],finish[4*i+1],finish[4*i+2],finish[4*i+3])
+      f.push(finish[4*i],finish[4*i+1],finish[4*i+2],tag)
     }
     index[k]=j
   })
@@ -630,7 +677,9 @@ function slope(list,{right,up},s,g) {
   const rows=[]
   for (const t of list) for (let k=0;k<3;k++) {
     const v=3*s.corners[3*t+k], at=e=>s.position[v]*e[0]+s.position[v+1]*e[1]+s.position[v+2]*e[2]
-    rows.push([at(right),at(up),...g.normal.subarray(v,v+3)])
+    // The corner of a face made larger may be that of a bevel, whose normal is another.
+    const own=[0,1,2].map(k=>127*s.face[3*t+k]), n=g.normal.subarray(v,v+3)
+    rows.push([at(right),at(up),...dot(own,n)<.93*127*Math.hypot(...n) ? own : n])
   }
   const mean=rows[0].map((_,i)=>rows.reduce((t,r)=>t+r[i],0)/rows.length)
   let a=1e-6, b=0, c=1e-6

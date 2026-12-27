@@ -14,6 +14,7 @@ import {gunzipSync,gzipSync} from 'node:zlib'
 import {marked,rooms} from './glass.mjs'
 import {linear,shade} from './look.mjs'
 import {decode,open} from './mesh.mjs'
+import {flicker} from './flicker.mjs'
 import {dot,paint,parallel,project} from './raster.mjs'
 
 const args=process.argv.slice(2), options={from:'public'}, plain=[]
@@ -22,46 +23,9 @@ while (args.length) {
   if (a.startsWith('--')) options[a.slice(2)]=args.shift()
   else plain.push(a)
 }
-const [folder,...codes]=plain, from=resolve(options.from,'buildings'), json=file=>JSON.parse(readFileSync(file,'utf8'))
+const [folder,...rest]=plain, codes=rest.flatMap(c=>c.toUpperCase().split(',')).filter(Boolean), from=resolve(options.from,'buildings'), json=file=>JSON.parse(readFileSync(file,'utf8'))
 const rows=json(join(folder,'index.json')), blocks=json(join(folder,'horizon/index.json')), old=new Map(json(join(from,'index.json')).map(r=>[r.uid,r]))
 assert.equal(rows.length,old.size)
-
-// Of what one sees, the share with another colour less than so many metres below it.
-const gap=.015
-function flicker({position,index,finish,count,n},bounds,skip) {
-  const T=count/3, face=new Float32Array(3*T), pixel=Math.max(.06,Math.sqrt((bounds[3]-bounds[0]+bounds[5]-bounds[2])*(bounds[4]-bounds[1]+3)/200000))
-  for (let t=0;t<T;t++) {
-    const [a,b,c]=[0,1,2].map(k=>position.subarray(3*index[3*t+k],3*index[3*t+k]+3)), u=[0,1,2].map(k=>b[k]-a[k]), v=[0,1,2].map(k=>c[k]-a[k])
-    const m=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]], l=Math.hypot(...m) || 1
-    face.set(m.map(x=>x/l),3*t)
-  }
-  let all=0, bad=0
-  for (let i=0;i<10;i++) {
-    const v=parallel(bounds,i*.785+.2,i<8 ? .1 : .9,pixel), size=v.W*v.H, first=new Float32Array(size).fill(-1e9), ids=new Int32Array(size).fill(-1)
-    const [X,Y,S]=project(v,position,n)
-    paint(X,Y,S,index,0,T,v.W,v.H,first,ids,0,skip)
-    // The second layer: whatever is not the first one.
-    const below=new Float32Array(size).fill(-1e9), under=new Int32Array(size).fill(-1), one=new Float32Array(size), id=new Int32Array(size)
-    const shown=new Uint8Array(T)
-    for (const t of ids) if (t>=0) shown[t]=1
-    for (let t=0;t<T;t++) if (!skip[t]) {
-      const p=[0,1,2].map(k=>index[3*t+k]), x0=Math.max(0,Math.floor(Math.min(...p.map(k=>X[k])))), x1=Math.min(v.W-1,Math.ceil(Math.max(...p.map(k=>X[k]))))
-      const y0=Math.max(0,Math.floor(Math.min(...p.map(k=>Y[k])))), y1=Math.min(v.H-1,Math.ceil(Math.max(...p.map(k=>Y[k]))))
-      for (let y=y0;y<=y1;y++) for (let k=y*v.W+x0;k<=y*v.W+x1;k++) {one[k]=-1e9; id[k]=-1}
-      paint(X,Y,S,index,t,t+1,v.W,v.H,one,id)
-      for (let y=y0;y<=y1;y++) for (let k=y*v.W+x0;k<=y*v.W+x1;k++) if (id[k]===t && ids[k]!==t && one[k]>below[k]) {below[k]=one[k]; under[k]=t}
-    }
-    for (let k=0;k<size;k++) if (ids[k]>=0) {
-      all++
-      if (under[k]<0) continue
-      const a=ids[k], b=under[k], m=face.subarray(3*a,3*a+3), cos=Math.abs(dot(m,v.to))
-      if ((first[k]-below[k])*cos>gap || cos<.05 || Math.abs(dot(m,face.subarray(3*b,3*b+3)))<.99) continue
-      const c=4*index[3*a], d=4*index[3*b]
-      if ([0,1,2].reduce((s,q)=>s+Math.abs(finish[c+q]-finish[d+q]),0)>24 || (finish[c+3]===1)!==(finish[d+3]===1)) bad++
-    }
-  }
-  return bad/all
-}
 
 // Patches of a clearly wrong colour in means of half a metre, the largest first. Fins
 // seen from the side belong to them and cannot be helped, a wall in the colour of its
@@ -144,21 +108,34 @@ function stray(near,far,bounds) {
   return bad/all
 }
 
-// The share of a picture that shows panes with a lamp behind them, at dusk and at night.
-function lit(mesh,clear,{origin,bounds}) {
-  const {position,index,count,n}=mesh, codes=rooms(mesh,clear,origin), pixel=Math.max(.08,Math.sqrt((bounds[3]-bounds[0]+bounds[5]-bounds[2])*(bounds[4]-bounds[1]+3)/100000)), out=[0,0]
+// The square metres of a picture that show panes with a lamp behind them, at dusk and at
+// night, near by and far off, and the share of them that have the same lamp in both.
+function lit(meshes,{origin,bounds}) {
+  const pixel=Math.max(.08,Math.sqrt((bounds[3]-bounds[0]+bounds[5]-bounds[2])*(bounds[4]-bounds[1]+3)/100000)), out=[0,0,0,0], codes=meshes.map(([mesh,clear])=>rooms(mesh,clear,origin))
+  let both=0, same=0
   for (let i=0;i<8;i++) {
-    const v=parallel(bounds,i*.785+.2,.1,pixel), size=v.W*v.H, ids=new Int32Array(size).fill(-1)
-    paint(...project(v,position,n),index,0,count/3,v.W,v.H,new Float32Array(size).fill(-1e9),ids,0,clear)
-    for (const t of ids) if (t>=0 && codes[t]) {
-      out[1]+=pixel*pixel/8
-      if ((codes[t]>>8)%16===1) out[0]+=pixel*pixel/8
+    const v=parallel(bounds,i*.785+.2,.1,pixel), size=v.W*v.H
+    const [a,b]=meshes.map(([{position,index,count,n},clear],j)=>{
+      const ids=new Int32Array(size).fill(-1)
+      paint(...project(v,position,n),index,0,count/3,v.W,v.H,new Float32Array(size).fill(-1e9),ids,0,clear)
+      return ids.map(t=>{
+        const code=t<0 ? 0 : codes[j][t]>>8
+        if (code) {
+          out[2*j+1]+=pixel*pixel/8
+          if (code%16===1) out[2*j]+=pixel*pixel/8
+        }
+        return code && code-((code-17)%32>=16 ? 16 : 0)
+      })
+    })
+    for (let k=0;k<size;k++) if (a[k] && b[k]) {
+      both++
+      if (a[k]===b[k]) same++
     }
   }
-  return out
+  return [out.slice(0,2),out.slice(2),both ? same/both : 1]
 }
 
-let bytes=0, sum=[0,0,0,0], faults=0
+let bytes=0, sum=[0,0,0,0], lamps=[0,0], faults=0
 const packets=new Map(), places=new Map()
 for (const {uid} of rows) {
   const [key,start,end]=blocks[uid]
@@ -194,13 +171,17 @@ for (const row of rows) {
     const [a,b,c]=[0,1,2].map(k=>3*m.index[3*t+k]), p=m.position, u=[0,1,2].map(k=>p[b+k]-p[a+k]), v=[0,1,2].map(k=>p[c+k]-p[a+k]), n=[0,1,2].map(k=>m.normal[a+k]+m.normal[b+k]+m.normal[c+k])
     if ((u[1]*v[2]-u[2]*v[1])*n[0]+(u[2]*v[0]-u[0]*v[2])*n[1]+(u[0]*v[1]-u[1]*v[0])*n[2]<0) turned++
   }
-  const clear=marked(row,m,1), near=open(join(from,row.uid+'.bin')), a=lit(near,marked(row,near),row), b=lit(m,clear,row), f=flicker(m,bounds,clear), g=stray(near,m,bounds), [patch]=patches(near,m,bounds)
+  const clear=marked(row,m,1), near=open(join(from,row.uid+'.bin')), [a,b,same]=lit([[near,marked(row,near)],[m,clear]],row), f=flicker(m,bounds,clear)
+  // By day the panes are glass, whatever is behind them.
+  for (let i=3;i<m.finish.length;i+=4) if (m.finish[i]>15) m.finish[i]=1
+  const g=stray(near,m,bounds), [patch]=patches(near,m,bounds)
+  lamps=lamps.map((x,i)=>x+[same*a[1],a[1]][i])
   sum=sum.map((x,i)=>x+[...a,...b][i])
-  const [dusk,night]=a.map((x,i)=>x ? b[i]/x : 1), wrong=f>.01 || g>.004 || out>.3 || turned>.01*row.proxy || patch?.area>30 || a[1]>20 && (Math.abs(1-night)>.25 || Math.abs(1-dusk)>.3)
+  const [dusk,night]=a.map((x,i)=>x ? b[i]/x : 1), wrong=f>.01 || g>.004 || out>.3 || turned>.01*row.proxy || patch?.area>30 || a[1]>20 && (Math.abs(1-night)>.25 || Math.abs(1-dusk)>.3 || same<.8)
   if (wrong) faults++
-  if (wrong || codes.length) console.log(row.code.padEnd(6),row.uid,`flickers ${(100*f).toFixed(2)} %, ${(100*g).toFixed(2)} % stands too far out, lit panes ${a[1].toFixed(0)} m2 to be seen at night, far ${(100*night).toFixed(0)} %, at dusk far ${(100*dusk).toFixed(0)} %${patch?.area>4 ? `, a patch of ${patch.area.toFixed(0)} m2 is ${patch.far} instead of ${patch.near} from ${patch.from} degrees` : ''}${out>.3 ? ', '+out.toFixed(2)+' m out of its box' : ''}${turned ? ', '+turned+' triangles with a normal to the back' : ''}`)
+  if (wrong || codes.length) console.log(row.code.padEnd(6),row.uid,`flickers ${(100*f).toFixed(2)} %, ${(100*g).toFixed(2)} % stands too far out, lit panes ${a[1].toFixed(0)} m2 to be seen at night, far ${(100*night).toFixed(0)} %, at dusk far ${(100*dusk).toFixed(0)} %, ${(100*same).toFixed(0)} % with their own lamp${patch?.area>4 ? `, a patch of ${patch.area.toFixed(0)} m2 is ${patch.far} instead of ${patch.near} from ${patch.from} degrees` : ''}${out>.3 ? ', '+out.toFixed(2)+' m out of its box' : ''}${turned ? ', '+turned+' triangles with a normal to the back' : ''}`)
 }
-console.log(packets.size,'packets,',bytes,'bytes.',faults,'buildings to look at. Lit panes far to near: dusk',(sum[2]/sum[0]).toFixed(3)+', night',(sum[3]/sum[1]).toFixed(3))
+console.log(packets.size,'packets,',bytes,'bytes.',faults,'buildings to look at. Lit panes far to near: dusk',(sum[2]/sum[0]).toFixed(3)+', night',(sum[3]/sum[1]).toFixed(3)+'. With the same lamp',(lamps[0]/lamps[1]).toFixed(3))
 const around=(list,{origin:[x,,z]})=>list.reduce((t,b)=>t+(Math.hypot(b.origin[0]-x,b.origin[2]-z)<300 ? b.proxy : 0),0)
 const published=[...old.values()], places300=rows.map(r=>[r.code,around(published,r),around(rows,r)]), most=k=>places300.reduce((a,b)=>b[k]>a[k] ? b : a)
 const added=places300.reduce((a,b)=>b[2]-b[1]>a[2]-a[1] ? b : a)
