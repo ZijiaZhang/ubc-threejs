@@ -280,6 +280,35 @@ def pair(a, b, path, titles=('before', 'after')):
     o.save(path, quality=88)
 
 
+def worse(a, b, before, after, N):
+    """what got worse in a place, in plain words, with the spot where it is worst"""
+    def first(d, k):
+        v = str(d.get(k, '0')).replace('%', ' ').split()
+        return float(v[0]) if v and v[0] not in '-' else 0.
+    out = []
+    for w in ('1.5', '3'):
+        k = f'  share of the floor over 20 mm at {w} m'
+        if first(b, k) > max(.8*first(a, k), 5):
+            out.append(f'floor hardly evener or more uneven at {w} m: {first(a, k):g} -> {first(b, k):g} %')
+    new = after.cross & ~nd.binary_dilation(before.cross, iterations=2)
+    if after.cross.sum() > before.cross.sum()+8 and new.any():
+        lab, m = nd.label(nd.binary_dilation(new, iterations=3))
+        size = np.bincount(lab[new], minlength=m+1); size[0] = 0
+        spots = []
+        for i in np.argsort(-size)[:3]:
+            if size[i] > 1:
+                q = new & (lab == i)
+                spots.append(f'({N.X[q].mean():.0f}, {N.Z[q].mean():.0f}) {size[i]}')
+        out.append(f'surfaces cross at more cells: {int(before.cross.sum())} -> {int(after.cross.sum())}, new at x, z: '+', '.join(spots))
+    k = 'laid paving, m2: under the ground / hanging > 4 cm / all'
+    if first(b, k) > first(a, k)+2:
+        out.append(f'paving under the ground: {first(a, k):g} -> {first(b, k):g} m2')
+    k = 'places one cannot step over (> 30 cm between cells)'
+    if first(b, k) > first(a, k)+4:
+        out.append(f'places one cannot step over: {first(a, k):g} -> {first(b, k):g}')
+    return out
+
+
 def write(n, before, after, entry, folder, line, doors, notes):
     folder = Path(folder)
     # road and walk are measured apart, a kerb is not a hump
@@ -293,6 +322,8 @@ def write(n, before, after, entry, folder, line, doors, notes):
     width = max(map(len, {**a, **b}))
     for k in {**a, **b}:
         lines.append(f'{k:<{width}}  {str(a.get(k, "-")):>18}  ->  {b.get(k, "-")}')
+    bad = worse(a, b, before, after, N)
+    lines += ['']+[f'WORSE, look at the pictures: {q}' for q in bad] if bad else ['', 'nothing got worse in these numbers']
     cls = np.select([np.isin(N.k, ROAD), np.isin(N.k, HARD), np.isin(N.k, GRAVEL), np.isin(N.k, LAWN), np.isin(N.k, BED)], [1, 2, 3, 4, 5], 0)
     cls[N.cover >= 0] = 6; cls[N.stair | N.wall] = 7
     j0, i0 = N.R.cell(x0-8, z0-8); j1, i1 = N.R.cell(x1+8, z1+8)

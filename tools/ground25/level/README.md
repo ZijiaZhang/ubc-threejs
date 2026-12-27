@@ -9,7 +9,9 @@ is an overlay with the changed files.
 
 SITE is a public folder, or several, best first: `"a;b"`. Python with numpy, scipy, shapely, embreex, pillow. `preview` and
 `check` write `FOLDER/level/NAME.txt`, `NAME-top.jpg` (before and after from above, heights three times, a line every 5 cm,
-red = two surfaces go through one another) and `NAME-eye1.jpg` (plain view from eye height).
+red = two surfaces go through one another) and `NAME-eye1.jpg` (plain view from eye height). The last lines of the numbers
+begin with `WORSE` where a place is no better than before, with the spots; such a place needs `keep`, `cut` or a smaller polygon,
+or stays out. The numbers do not see everything: look at the pictures of every place before it is published.
 
 ## Places
 
@@ -35,15 +37,20 @@ Places may overlap or touch; they are joined softly and the order of the entries
 ## What it does
 
 1. Hard ground that hangs together gets one even surface, as near as possible to the present one; it is fastened to doors,
-   floors of buildings, steps and the ground around. Beside a kerb the walk gets its own height above the road, at ramps both meet.
+   floors of buildings, steps and the ground around. Steep paving within 4 m beside a flight keeps its height. Beside a kerb the walk gets its own height above the road, at ramps both meet.
    Drops of more than 20 cm part surfaces; lawns and beds follow and are as before after some metres.
 2. Paving, marks and kerbs lie on the new ground at one height; rigid things move as one by the change below their feet; rails and
-   hedges bend with it; walls, steps and buildings stay.
+   hedges bend with it; walls, steps and buildings stay. Slabs that met still meet, rims and joints go with their slab, layers that
+   were hidden stay hidden, painted lines lie 6 to 12 mm above the road.
 3. Plants, beds, laid lawn, lamps, light charts, barriers, floors under roofs, landing heights, stand-in ground, small things
    (props/small), lists, sizes and checksums follow. Corners, colours and light coordinates stay as they are.
 
 ## Limits
 
-- Steps and retaining walls do not move: a flight that itself stands wrong is work for `../steps`.
+- Steps and retaining walls do not move: a flight that itself stands wrong is work for `../steps`. Do not let a border of the
+  polygon cut through a flight.
+- Slopes with steps in them and several layers of paving (the hill at the Museum of Anthropology) come out torn at the foot of the
+  steps, worse than before. Leave them out or put `keep` around the steps.
+- Where paving meets the floor plate of a building within a few mm, the two may still cross.
 - No corners are added. Where triangles are 8 m long a surface can only bend at their corners.
 - Heights only; a wrong border between road and walk stays wrong.
