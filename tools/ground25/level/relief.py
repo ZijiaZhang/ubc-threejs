@@ -1,0 +1,439 @@
+"""Phase 1: the ground of one place. entry -> the new height of every ground corner around it, with a weight."""
+from surface import *
+
+CORNERS = 4                                               # points of a triangle asked for its area
+
+
+def polygon(p):
+    q = sh.make_valid(sh.Polygon(p))
+    return q
+
+
+def grids(entries, X, Z):
+    """stiffness, weight of the present surface, and how much the place counts, for all cells. Several entries: the stiffer
+    one wins, whatever their order"""
+    ell, keep = np.full(X.shape, 1.), np.full(X.shape, 30.)
+    pts = sh.points(X, Z)
+    for e in entries:
+        q = e['poly']
+        d = np.where(sh.contains_xy(q, X, Z), 0, sh.distance(q, pts))
+        t = 1-smooth(d/FADE)
+        ell = np.maximum(ell, e['stiff']**t)
+        keep = np.minimum(keep, 30.**(1-t))
+    return ell, keep
+
+
+def weight(entry, x, z):
+    """1 in the place, 0 from FADE metres on"""
+    q = entry['poly']
+    d = np.where(sh.contains_xy(q, x, z), 0, sh.distance(q, sh.points(x, z)))
+    return 1-smooth((d-.5)/(FADE-1))
+
+
+def spread_nodes(a, b, step=.25):
+    """points along edges"""
+    n = np.maximum(np.ceil(np.hypot(*(b-a).T)/step), 1).astype(int)
+    i = np.repeat(np.arange(len(a)), n)
+    f = (np.arange(len(i))-np.repeat(np.cumsum(n)-n, n)+.5)/n[i]
+    return a[i]+(b-a)[i]*f[:, None], i
+
+
+class Relief:
+    def __init__(self, now, entry, entries, doors=(), say=print):
+        """entries: all that touch the box, entry among them"""
+        self.now, self.entry, self.say, self.notes = now, entry, say, []
+        N, R = now, now.R
+        X, Z = N.X, N.Z
+        ell, keep = grids(entries, X, Z)
+        self.inside = np.zeros(X.shape, bool)
+        for e in entries:
+            self.inside |= sh.contains_xy(e['poly'], X, Z)
+        cut = np.zeros(X.shape, bool)
+        for e in entries:
+            for line in e.get('cut', []):
+                cut |= sh.distance(sh.LineString(line), sh.points(X, Z)) < .2
+        hard = N.hard & ~cut
+        # connected areas; a real drop of the ground parts them
+        num = np.full(X.shape, -1, 'i8'); num[hard] = np.arange(hard.sum())
+        A, B = [], []
+        for a, b in ((np.s_[:, :-1], np.s_[:, 1:]), (np.s_[:-1], np.s_[1:])):
+            ok = hard[a] & hard[b] & (np.abs(N.top[a]-N.top[b]) < .22)
+            A.append(num[a][ok]); B.append(num[b][ok])
+        lab = np.full(X.shape, -1, 'i8')
+        if hard.any():
+            lab[hard] = number(np.concatenate(A), np.concatenate(B), int(hard.sum()))
+        size = np.bincount(lab[lab >= 0], minlength=1)
+        want = np.unique(lab[(keep < 29) & hard])
+        want = want[size[want] >= 24]
+        self.lab = lab
+        # what the floor one sees has above the ground: thin covers count with their usual height
+        P = N.P
+        self.nominal()
+        c = np.where(N.cover >= 0, self.N[np.maximum(N.cover, 0)], 0)
+        self.kerbs(entries)
+        s = self.step_at(X.ravel(), Z.ravel()).reshape(X.shape)
+        s = np.where(N.road, 0, s)
+        data = N.top-c-s
+        fix, fixw = self.fasten(entries, doors, s)
+        self.v, self.reach = {}, {}
+        for r in want:
+            m = lab == r
+            cm = coarse(m, how='sum')
+            cw = cm >= 2
+            q = coarse(np.where(m, data, np.nan))
+            f = np.where(m & (fixw > 0), fix, np.nan)
+            fw = coarse(np.where(m, fixw, 0), how='sum')/4
+            jj, ii = np.nonzero(cw)
+            a, b = np.s_[max(jj.min()-18, 0):jj.max()+19, max(ii.min()-18, 0):ii.max()+19], (max(jj.min()-18, 0), max(ii.min()-18, 0))
+            v = solve(cw[a], coarse(ell)[a], q[a], (cm/4*coarse(keep))[a]*(np.isfinite(q[a])), coarse(f)[a], fw[a], COARSE)
+            self.v[int(r)] = Raster((R.x0+b[1]*COARSE, R.z0+b[0]*COARSE), COARSE, v.shape), carried_on(v, COARSE)
+            self.reach[int(r)] = m
+        self.corners()
+
+    def value(self, r, x, z):
+        R, v = self.v[int(r)]
+        return R.at(v, x, z)
+
+    def nominal(self):
+        """the height of every loose piece above what it lies on: pieces of one paving that touch have one"""
+        P = self.now.P
+        self.N = N = np.where(np.isfinite(P.p50), P.p50, 0.)
+        m = np.flatnonzero(P.kind == LOOSE)
+        wild = (P.p95-P.p5)[m] > .045
+        thick = (N[m] > .06) & ~wild
+        base = np.where(thick, np.minimum(N[m], .3), np.where(wild | (N[m] < CLEAR), np.clip(P.p5[m], CLEAR, .02), np.clip(N[m], CLEAR, .035)))
+        N[m] = base
+        # neighbours with nearly the same height and the same kind get one height
+        if len(m):
+            pts, own = [], []
+            Q = P.T.v[P.T.t[P.tri]]
+            of = np.isin(P.kind[P.piece], (LOOSE,)) & P.up
+            c = Q[of].reshape(-1, 3)[:, [0, 2]]
+            o = np.repeat(P.piece[of], 3)
+            tree = cKDTree(c)
+            pairs = tree.query_pairs(.03, output_type='ndarray')
+            a, b = o[pairs[:, 0]], o[pairs[:, 1]]
+            ok = (a != b) & ((P.tag[a] & 15) == (P.tag[b] & 15)) & (np.abs(N[a]-N[b]) < .02)
+            g = number(a[ok], b[ok], P.n)
+            u, i = np.unique(g[m], return_inverse=True)
+            w = P.flat[m]+1e-6
+            # the middle by area
+            order = np.lexsort((N[m], i))
+            cw = np.cumsum(w[order])
+            ends = np.flatnonzero(np.r_[np.diff(i[order]) != 0, True])
+            begin = np.r_[0, ends[:-1]+1]
+            half = (cw[ends]+np.r_[0, cw[ends[:-1]]])/2
+            pick = np.minimum(np.searchsorted(cw, half), ends)
+            N[m] = N[m][order][np.maximum(pick, begin)][i]
+            self.group = g
+
+    def kerbs(self, entries):
+        """the line between road and walk: where a kerb stands on it, how high the walk lies, and where both meet"""
+        N, G, P = self.now, self.now.G, self.now.P
+        t = np.flatnonzero(N.near & ~G.paint & (G.kind != KERB) & (np.abs(N.nrm[:, 1]) > .15))
+        q = np.rint(G.v*500).astype('i8')
+        _, w = np.unique((q[:, 0]*73856093) ^ (q[:, 1]*19349663) ^ (q[:, 2]*83492791), return_inverse=True)
+        self.weld = w
+        self.kerb_tree = self.flush_tree = self.level_tree = self.height = None
+        # the rim of the road triangles, and what lies 6 cm outside of it
+        t = t[np.isin(G.kind[t], ROAD)]
+        if not len(t):
+            return
+        e = np.concatenate([G.t[t][:, [i, (i+1) % 3, (i+2) % 3]] for i in range(3)])
+        a, b = w[e[:, 0]], w[e[:, 1]]
+        key = np.minimum(a, b)*(w.max()+1)+np.maximum(a, b)
+        _, first, count = np.unique(key, return_index=True, return_counts=True)
+        e = e[first[count == 1]]
+        p0, p1, p2 = (G.v[e[:, k]][:, [0, 2]] for k in range(3))
+        n, own = spread_nodes(p0, p1)
+        d = p1-p0
+        out = np.c_[d[:, 1], -d[:, 0]]/np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+        out *= np.where(((p2-p0)*out).sum(1) > 0, -1, 1)[:, None]
+        beside = n+out[own]*.06
+        i, _ = N.ground.down(beside[:, 0], beside[:, 1])
+        kind = np.where(i >= 0, G.kind[N.stand[i]], 255)
+        j, k = N.R.cell(n[:, 0]+out[own][:, 0]*.3, n[:, 1]+out[own][:, 1]*.3)
+        keep = np.isin(kind, HARD+GRAVEL) | (N.cover[j, k] >= 0) & ~np.isin(kind, ROAD+(255,))
+        keep &= (n[:, 0] > N.box[0]) & (n[:, 0] < N.box[2]) & (n[:, 1] > N.box[1]) & (n[:, 1] < N.box[3])
+        n = n[keep]
+        if not len(n):
+            return
+        # does something with upright sides stand there?
+        m = (np.isin(P.kind[P.piece], (LOOSE, KERBS)) | (np.isin(P.kind[P.piece], (RIGID, LONG)) & (P.hi[P.piece, 1]-P.lo[P.piece, 1] < .5) & (P.low[P.piece] < .02))) & (np.abs(P.T_n[:, 1]) < .5)
+        tri = P.T.v[P.T.t[P.tri[m]]]
+        ends = np.concatenate([np.stack([tri[:, i], tri[:, (i+1) % 3]], 1) for i in range(3)]) if len(tri) else np.zeros((0, 2, 3))
+        if len(ends):
+            pts, _ = spread_nodes(ends[:, 0][:, [0, 2]], ends[:, 1][:, [0, 2]], .15)
+            stone = cKDTree(pts).query(n, distance_upper_bound=.2)[0] < .2
+        else:
+            stone = np.zeros(len(n), bool)
+        # the floor one sees on both sides
+        J, I = np.nonzero(N.hard & ~N.road | (N.cover >= 0) & (self.N[np.maximum(N.cover, 0)] > .06))
+        W = cKDTree(np.c_[N.X[J, I], N.Z[J, I]]); wy = N.top[J, I]
+        J, I = np.nonzero(N.hard & N.road & (N.cover < 0))
+        if not len(J) or not len(wy):
+            return
+        S = cKDTree(np.c_[N.X[J, I], N.Z[J, I]]); sy = N.top[J, I]
+
+        def side(tree, y, near, far):
+            k = min(40, len(y))
+            d, i = tree.query(n, k=k, distance_upper_bound=far)
+            d, i = d.reshape(len(n), -1), i.reshape(len(n), -1)
+            v = np.where((d > near) & np.isfinite(d), np.r_[y, np.nan][np.minimum(i, len(y))], np.nan)
+            with np.errstate(all='ignore'):
+                return np.nanmedian(v, 1)
+        jump = side(W, wy, .1, 1.)-side(S, sy, .4, 1.6)
+        # a running middle along the line: noise of single spots does not make a ramp
+        tree = cKDTree(n)
+        near = tree.query_ball_point(n, 1.6)
+        jump = np.array([np.nanmedian(jump[q]) if np.isfinite(jump[q]).any() else 0. for q in near])
+        there = np.array([stone[q].mean() for q in tree.query_ball_point(n, .5)])
+        want = np.array([next((e['kerb'] for e in entries if e.get('kerb') is not None and e['poly'].distance(sh.Point(*p)) < 2), .13) for p in n])
+        self.height = float(np.median(want))
+        force = np.array([any(e.get('kerb') and e['poly'].distance(sh.Point(*p)) < 2 for e in entries) for p in n])
+        kerb = (there > .5) & ((jump > .05) | force) & (want > 0)
+        flush = ~kerb
+        # short gaps between kerbs are ramps, long ones an even transition
+        k = np.flatnonzero(flush)
+        long = np.zeros(len(n), bool)
+        if len(k):
+            pr = cKDTree(n[k]).query_pairs(.6, output_type='ndarray')
+            g = number(pr[:, 0], pr[:, 1], len(k)) if len(pr) else np.arange(len(k))
+            long[k] = np.bincount(g)[g]*.25 > 9
+        steep = flush & (~long | (jump > .05))
+        self.kerb_tree = cKDTree(n[kerb]) if kerb.any() else None
+        self.flush_tree = cKDTree(n[steep]) if steep.any() else None
+        self.level_tree = cKDTree(n[flush & ~steep]) if (flush & ~steep).any() else None
+        self.line = dict(n=n, kerb=kerb, steep=steep, jump=jump)
+        self.notes.append(f'line between road and walk {len(n)*.25:.0f} m: kerb {kerb.sum()*.25:.0f} m, ramps {steep.sum()*.25:.0f} m, even {(flush & ~steep).sum()*.25:.0f} m')
+
+    def step_at(self, x, z):
+        """how much the walk lies above the road at these places"""
+        if self.kerb_tree is None:
+            return np.zeros(len(x))
+        p, s = np.c_[x, z], np.full(len(x), self.height)
+        for tree, slope in ((self.flush_tree, RAMP), (self.level_tree, GENTLE)):
+            if tree is not None:
+                s = np.minimum(s, slope*np.maximum(tree.query(p)[0]-.13, 0))
+        # far from any kerb the difference does not matter
+        return s
+
+    def fasten(self, entries, doors, s):
+        """cells whose height is given: floors of buildings, doors, foot and top of steps, levels of the entry"""
+        N = self.now
+        X, Z = N.X, N.Z
+        fix, w = np.full(X.shape, np.nan), np.zeros(X.shape)
+
+        def put(m, y, how):
+            m = m & np.isfinite(y)
+            fix[m], w[m] = y[m], how
+        base = N.g-s                                        # today's ground as v
+        c = np.where(N.cover >= 0, self.N[np.maximum(N.cover, 0)], 0)
+        seen = N.top-c-s
+        near = lambda m, r: nd.distance_transform_edt(~m)*STEP < r if m.any() else m
+        put(near(N.stair, .8) & ~N.stair, seen, 60.)
+        # floors of buildings outdoors: meet them where they meet the ground today
+        f = N.floor
+        on = np.isfinite(f) & (np.abs(f-N.top) < .06)
+        if on.any():
+            d, i = nd.distance_transform_edt(~on, return_indices=True)
+            level = f[tuple(i)]
+            m = (d*STEP < .6) & ~on & (np.abs(level-N.top) < .08)
+            put(m, np.minimum(seen, level-.004-c-s), 20.)
+        for x, z, ox, oz, sill in doors:
+            u, v = (X-x)*ox+(Z-z)*oz, -(X-x)*oz+(Z-z)*ox
+            m = (u > .1) & (u < 1.3) & (np.abs(v) < .9)
+            if not m.any():
+                continue
+            y = np.nanmedian(np.where(m & N.hard, N.top, np.nan)) if (m & N.hard).any() else np.nan
+            if not np.isfinite(y) or abs(sill-y) > .6:
+                continue
+            y = np.clip(y, sill-.03, sill) if abs(sill-y) < .12 else y
+            put(m, np.full(X.shape, y)-c-s, 60.)
+        for e in entries:
+            for q in e.get('keep', []):
+                put(sh.contains_xy(polygon(q), X, Z), seen, 200.)
+            for q in e.get('levels', []):
+                r = q.get('reach', .5)
+                line = q.get('line') or [q['at'], q['at']]
+                L = sh.LineString([p[:2] for p in line])
+                pts = sh.points(X, Z)
+                d = sh.distance(L, pts)
+                m = d < r
+                if len(line[0]) == 3 or 'y' in q and isinstance(q['y'], list):
+                    ys = q['y'] if isinstance(q.get('y'), list) else [p[2] for p in line]
+                    at = [L.project(sh.Point(p[:2])) for p in line]
+                    y = np.interp(sh.line_locate_point(L, pts), at, ys)
+                elif q.get('y') in (None, 'now'):
+                    y = N.top
+                else:
+                    y = np.full(X.shape, float(q['y']))
+                put(m, y-c-s, 400.)
+        return fix, w
+
+    def corners(self):
+        """the new height of every corner of the ground around the place"""
+        N, G, R = self.now, self.now.G, self.now.R
+        t = np.flatnonzero(N.near & ~G.paint)
+        v = G.v
+        road, soft = np.isin(G.kind, ROAD), ~np.isin(G.kind, ROAD+HARD+GRAVEL)
+        # which area does a triangle belong to? asked at some points of it
+        Q = v[G.t[t]]
+        W = np.array([(1, 1, 1), (4, 1, 1), (1, 4, 1), (1, 1, 4), (10, 1, 1), (1, 10, 1), (1, 1, 10), (6, 6, 1), (1, 6, 6), (6, 1, 6)], 'f8')
+        W /= W.sum(1, keepdims=True)
+        p = np.einsum('kc,tcd->tkd', W, Q)
+        j, i = R.cell(p[..., 0], p[..., 2])
+        L = self.lab[j, i]
+        L = np.where(np.isin(L, list(self.v)), L, -1)
+        inside = (p[..., 0] > R.x0) & (p[..., 0] < R.x0+R.w*STEP) & (p[..., 2] > R.z0) & (p[..., 2] < R.z0+R.h*STEP)
+        L = np.where(inside, L, -1)
+        up = np.abs(N.nrm[t, 1]) > .15
+        ok = (L >= 0) & up[:, None]
+        # lawn counts as hard only where paving lies on most of it
+        ok &= ~np.isin(G.kind[t], LAWN+BED)[:, None] | ((L >= 0).mean(1) > .6)[:, None]
+        # votes: corner, area, by surface
+        c = np.repeat(G.t[t], len(W), 0).reshape(len(t), len(W), 3)
+        w = np.broadcast_to((N.area[t, None, None]/len(W)).clip(1e-6), c.shape)
+        lab = np.broadcast_to(L[..., None], c.shape)
+        m = np.broadcast_to(ok[..., None], c.shape)
+        c, lab, w = c[m], lab[m], w[m]
+        y, best = v[:, 1].copy(), np.zeros(len(v))
+        area = np.full(len(v), -1, 'i8')
+        near = np.zeros(len(v), bool)
+        near[np.unique(G.t[t])] = True
+        if len(c):
+            key = c*(self.lab.max()+2)+lab
+            u, k = np.unique(key, return_inverse=True)
+            s = np.bincount(k, w)
+            cc, ll = u//(self.lab.max()+2), u % (self.lab.max()+2)
+            step = self.step_at(v[cc, 0], v[cc, 2])
+            new = np.zeros(len(cc))
+            for r in np.unique(ll):
+                q = ll == r
+                new[q] = self.value(r, v[cc[q], 0], v[cc[q], 2])
+            new += np.where(road[self.kind_of(cc)], 0, step)
+            # a corner at a drop belongs to the area that lies nearer to it today
+            off = np.abs(new-v[cc, 1])
+            score = np.log(s+1e-9)-off/.15
+            o = np.lexsort((score, cc))
+            last = np.flatnonzero(np.r_[cc[o][1:] != cc[o][:-1], True])
+            q = o[last]
+            y[cc[q]], area[cc[q]] = new[q], ll[q]
+        self.area = area
+        # corners of lawn at a place that hard ground shares: they go with it (the walk's height, else the road's)
+        kind = self.corner_kind
+        sf = np.flatnonzero(near)
+        rank = np.where(area < 0, 0, np.where(np.isin(kind, ROAD), 1, 2))
+        o = sf[np.argsort(rank[sf], kind='stable')]
+        lead = np.full(self.weld.max()+1, -1, 'i8')
+        lead[self.weld[o]] = o                              # the last one written has the highest rank
+        k = lead[self.weld[sf]]
+        change = (area[sf] < 0) & (area[k] >= 0) & (np.abs(v[sf, 1]-v[k, 1]) < .02)
+        y[sf[change]] = y[k[change]]
+        area[sf[change]] = area[k[change]]
+        # a corner of lawn on an edge of hard ground lies on that edge
+        c, a, b, f = self.seams(t, near)
+        soft_c, hard_e = soft[self.kind_of(c)], (area[a] >= 0) & (area[b] >= 0)
+        m = soft_c & (area[c] < 0) & hard_e
+        y[c[m]] = (y[a]*(1-f)+y[b]*f)[m]
+        area[c[m]] = area[a[m]]
+        self.follow(y, area, near)
+        # the other corners on edges of others, unless a kerb stands between
+        rc, re = np.isin(kind[c], ROAD), np.isin(kind[a], ROAD)
+        stone = self.kerb_near(v[c, 0], v[c, 2])
+        for _ in range(3):
+            e = y[a]*(1-f)+y[b]*f
+            m = (np.abs(y[c]-e) < .05) & ~((rc != re) & stone)
+            y[c[m]] = e[m]
+
+    def seams(self, t, near):
+        """corners that lie on an edge of other triangles: corner, both ends of the edge, place between them"""
+        G, w = self.now.G, self.weld
+        v = G.v
+        e = np.concatenate([G.t[t][:, [i, (i+1) % 3]] for i in range(3)])
+        a, b = w[e[:, 0]], w[e[:, 1]]
+        kind = np.isin(self.corner_kind[e[:, 0]], ROAD).astype('i8')
+        key = np.minimum(a, b)*(w.max()+1)+np.maximum(a, b)
+        _, first, count = np.unique(key, return_index=True, return_counts=True)
+        e = e[first[count == 1]]                            # rims of what fits together
+        c = np.unique(e)
+        tree = sh.STRtree(sh.linestrings(np.stack([v[e[:, 0]][:, [0, 2]], v[e[:, 1]][:, [0, 2]]], 1)))
+        i, j = tree.query(sh.points(v[c, 0], v[c, 2]), predicate='dwithin', distance=.006)
+        c, e = c[i], e[j]
+        p, a, b = (v[q][:, [0, 2]] for q in (c, e[:, 0], e[:, 1]))
+        l = ((b-a)**2).sum(1)
+        f = ((p-a)*(b-a)).sum(1)/np.maximum(l, 1e-12)
+        d = np.sqrt(l)
+        ok = (f*d > .008) & ((1-f)*d > .008) & (np.abs(v[c, 1]-v[e[:, 0], 1]*(1-f)-v[e[:, 1], 1]*f) < .06)
+        ok &= near[c] & near[e[:, 0]] & near[e[:, 1]]
+        self.table = c[ok], e[ok, 0], e[ok, 1], f[ok]
+        return self.table
+
+    def kerb_near(self, x, z, r=.3):
+        """stands a kerb stone there?"""
+        P = self.now.P
+        if not hasattr(self, '_stones'):
+            m = P.up & (np.isin(P.kind[P.piece], (KERBS,)) | (P.kind[P.piece] == LOOSE) & (self.N[P.piece] > .06))
+            q = P.T.v[P.T.t[P.tri[m]]]
+            n = np.concatenate([spread_nodes(q[:, i][:, [0, 2]], q[:, (i+1) % 3][:, [0, 2]], .2)[0] for i in range(3)]) if len(q) else np.zeros((0, 2))
+            self._stones = cKDTree(n) if len(n) else None
+        return np.zeros(len(x), bool) if self._stones is None else self._stones.query(np.c_[x, z], distance_upper_bound=r)[0] < r
+
+    @property
+    def corner_kind(self):
+        if not hasattr(self, '_ck'):
+            G = self.now.G
+            self._ck = np.zeros(len(G.v), 'u1')
+            self._ck[G.t[:, 0]] = G.kind; self._ck[G.t[:, 1]] = G.kind; self._ck[G.t[:, 2]] = G.kind
+        return self._ck
+
+    def kind_of(self, c):
+        # index of a triangle with this corner, for tables that go by triangle
+        if not hasattr(self, '_one'):
+            G = self.now.G
+            self._one = np.zeros(len(G.v), 'i8')
+            for a in range(3):
+                self._one[G.t[:, a]] = np.arange(len(G.t))
+        return self._one[c]
+
+    def follow(self, y, area, near):
+        """lawn, beds and what lies under buildings: the change of the hard ground beside it, less with every metre"""
+        N, G, R = self.now, self.now.G, self.now.R
+        fixed = np.flatnonzero(near & (area >= 0))
+        J, I = np.nonzero(self.lab >= 0)
+        m = np.isin(self.lab[J, I], list(self.v))
+        J, I = J[m], I[m]
+        new = np.zeros(len(J))
+        x, z = N.X[J, I], N.Z[J, I]
+        for r in self.v:
+            q = self.lab[J, I] == r
+            new[q] = self.value(r, x[q], z[q])
+        new += np.where(N.road[J, I], 0, self.step_at(x, z))
+        D = np.full(N.X.shape, np.nan)
+        D[J, I] = new-N.g[J, I]
+        # cells with corners that were given a height count as well
+        b = np.zeros(N.X.shape, bool); b[N.stair | N.wall] = True
+        cd, stay = coarse(D), coarse(b, how='any') & ~coarse(np.isfinite(D), how='any')
+        know = np.isfinite(cd) | stay
+        val = np.where(np.isfinite(cd), cd, 0)
+        h, w = cd.shape
+        n = np.arange(h*w).reshape(h, w)
+        L2 = (COARSE/3.)**2                                 # fades with e per 3 m
+        A = [np.full(h*w, 0.)]; rows = []
+        I, Jn, V = [], [], []
+        diag = np.full((h, w), L2)
+        for a, c in ((np.s_[:, :-1], np.s_[:, 1:]), (np.s_[:-1], np.s_[1:])):
+            I += [n[a].ravel(), n[c].ravel()]; Jn += [n[c].ravel(), n[a].ravel()]; V += [np.full(n[a].size, -1.)]*2
+            diag[a] += 1; diag[c] += 1
+        A = coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(Jn))), shape=(h*w, h*w)).tocsr()+diags(diag.ravel())
+        free = np.flatnonzero(~know.ravel()); have = np.flatnonzero(know.ravel())
+        out = val.ravel().copy()
+        if len(free) and len(have):
+            out[free] = splu(A[free][:, free].tocsc(), permc_spec='MMD_AT_PLUS_A', options=dict(SymmetricMode=True)).solve(-A[free][:, have]@out[have])
+        self.D = Raster((R.x0, R.z0), COARSE, (h, w)), out.reshape(h, w)
+        k = np.flatnonzero(near & (area < 0))
+        y[k] += self.D[0].at(self.D[1], G.v[k, 0], G.v[k, 2])
+        wgt = np.zeros(len(y))
+        k = np.flatnonzero(near)
+        wgt[k] = weight(self.entry, G.v[k, 0], G.v[k, 2])
+        self.y, self.w, self.near = y, wgt, near

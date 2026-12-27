@@ -1,0 +1,6 @@
+[
+  {"name": "bus-loop-lane", "polygon": [[444, -56], [444, -114], [524, -114], [524, -56]], "mode": "slope", "look": [[452, -62, 75], [512, -100, 235]],
+   "reason": "lane of the bus loop beside the Gateway Health Building: lane and platform are flat, with a normal kerb"},
+  {"name": "earth-ocean-walk", "polygon": [[32, 470], [32, 440], [66, 418], [112, 412], [112, 470]], "mode": "slope", "look": [[50, 446, 70], [60, 456, 80]],
+   "reason": "walk and forecourt of Earth and Ocean Sciences: the walk rises evenly to a level forecourt; the yard behind the low wall is one even plane"}
+]

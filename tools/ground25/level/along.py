@@ -1,0 +1,371 @@
+"""Phase 2: everything that lies or stands on the ground goes along with it. Gives every corner of the object files its change."""
+from relief import *
+
+LOW, HIGH = -.45, .16                                     # m: a foot of a thing against the floor
+
+
+def near_hit(rays, x, z, reach):
+    """height of the nearest face of `rays` within reach, NaN if there is none"""
+    y = rays.down(x, z)[1]
+    for r in (.03, .08, .15, .25, .4):
+        if r > reach+1e-9:
+            break
+        m = np.flatnonzero(np.isnan(y))
+        if not len(m):
+            break
+        a = np.arange(8)*np.pi/4
+        q = np.stack([rays.down(x[m]+r*np.cos(t), z[m]+r*np.sin(t))[1] for t in a])
+        with np.errstate(all='ignore'):
+            y[m] = np.where(np.isfinite(q).any(0), np.nanmean(q, 0), np.nan)
+    return y
+
+
+class Along:
+    def __init__(self, now, relief, new, entry, say=print):
+        """new: heights of all ground corners after phase 1 of every place"""
+        self.now, self.relief, self.entry, self.say, self.notes = now, relief, entry, say, []
+        N, G, P, T = now, now.G, now.P, now.T
+        self.N = relief.N.copy()
+        v = G.v.copy(); v[:, 1] = new
+        self.v = v
+        st = N.stand
+        tri, kind = v[G.t[st]], G.kind[st]
+        road = np.isin(kind, ROAD)
+        self.all, self.on_road, self.off_road, self.hard = Rays(tri), Rays(tri[road]), Rays(tri[~road]), Rays(tri[np.isin(kind, HARD+GRAVEL)])
+        self.dy, self.w = np.zeros(len(T.v)), np.zeros(len(T.v))
+        self.done = np.zeros(P.n, bool)
+        if P.n:
+            self.stacks()
+            self.loose()
+            self.kerbs()
+            self.sides()
+        self.floors()
+        if P.n:
+            self.things()
+
+    # ---- paving
+    def stacks(self):
+        """a piece on another piece keeps its height above that one"""
+        N, P = self.now, self.now.P
+        m = P.up & (P.kind[P.piece] == LOOSE)
+        t = P.T.v[P.T.t[P.tri[m]]]
+        if not len(t):
+            return
+        c, own = t.mean(1), P.piece[m]
+        area = np.linalg.norm(np.cross(t[:, 1]-t[:, 0], t[:, 2]-t[:, 0]), axis=1)/2
+        r = P.rays((LOOSE,))
+        y, below, gap = c[:, 1]-.0004, np.full(len(c), -1), np.full(len(c), np.nan)
+        for _ in range(3):
+            q = np.flatnonzero(below < 0)
+            j, h = r.down(c[q, 0], c[q, 2], y[q])
+            ok = (j >= 0) & (c[q, 1]-h < .06)
+            other = np.where(ok, r.own[j], -1)
+            same = other == own[q]
+            y[q[same]] = h[same]-.0004
+            k = ok & ~same
+            below[q[k]], gap[q[k]] = other[k], c[q[k], 1]-h[k]
+        g = N.ground.down(c[:, 0], c[:, 2])[1]
+        k = (below >= 0) & (c[:, 1]-gap > g-.001)               # what lies below the ground carries nothing
+        total = np.bincount(own, area, P.n)
+        key = own[k]*P.n+below[k]
+        u, i = np.unique(key, return_inverse=True)
+        share = np.bincount(i, area[k])
+        lift = np.bincount(i, gap[k]*area[k])/np.maximum(share, 1e-9)
+        a, b = u//P.n, u % P.n
+        ok = share > .4*total[a]
+        a, b, lift = a[ok], b[ok], np.clip(lift[ok], .003, .05)
+        for _ in range(3):
+            self.N[a] = np.where(np.isin(a, b), self.N[a], self.N[b]+lift)
+            self.N[a] = self.N[b]+lift
+        self.notes.append(f'{len(np.unique(a))} pieces lie on other pieces')
+
+    def inward(self, sel):
+        """corners of upper faces of the chosen pieces: number, and a point 4 cm towards the middle of the face"""
+        P = self.now.P
+        t = P.T.t[P.tri[sel & P.up]]
+        V = P.T.v
+        c = t.ravel()
+        m = np.repeat(V[t].mean(1), 3, 0)
+        d = (m-V[c])[:, [0, 2]]
+        l = np.maximum(np.hypot(*d.T), 1e-9)
+        p = V[c][:, [0, 2]]+d*np.minimum(.04/l, .5)[:, None]
+        u, first = np.unique(c, return_index=True)
+        return u, p[first]
+
+    def plane(self, rays, i, x, z):
+        """height of the triangles i at x, z, also a little outside of them"""
+        a, b, c = (rays.t[i, k] for k in range(3))
+        det = (b[:, 0]-a[:, 0])*(c[:, 2]-a[:, 2])-(b[:, 2]-a[:, 2])*(c[:, 0]-a[:, 0])
+        det = np.where(np.abs(det) < 1e-9, np.nan, det)
+        v = ((x-a[:, 0])*(c[:, 2]-a[:, 2])-(z-a[:, 2])*(c[:, 0]-a[:, 0]))/det
+        w = ((z-a[:, 2])*(b[:, 0]-a[:, 0])-(x-a[:, 0])*(b[:, 2]-a[:, 2]))/det
+        return a[:, 1]+v*(b[:, 1]-a[:, 1])+w*(c[:, 1]-a[:, 1])
+
+    def loose(self):
+        N, P, V = self.now, self.now.P, self.now.T.v
+        sel = P.kind[P.piece] == LOOSE
+        c, p = self.inward(sel)
+        if not len(c):
+            return
+        own = P.of[c]
+        x, z = V[c, 0], V[c, 2]
+        i, _ = self.all.down(p[:, 0], p[:, 1])
+        kind = np.where(i >= 0, N.G.kind[N.stand[i]], 255)
+        r = np.isin(kind, ROAD)
+        most = np.bincount(own, np.where(r, 1., -1.), P.n) > 0      # the piece lies mostly on a road
+        y = np.full(len(c), np.nan)
+        for rays, m in ((self.on_road, most[own]), (self.off_road, ~most[own])):
+            q = np.flatnonzero(m)
+            j, h = rays.down(p[q, 0], p[q, 1])
+            e = self.plane(rays, np.maximum(j, 0), x[q], z[q]) if len(rays.t) and len(q) else h
+            h = np.where(np.abs(e-h) < .02, e, h)
+            y[q] = np.where(j >= 0, h, np.nan)
+        y = np.where(np.isnan(y), self.all.down(p[:, 0], p[:, 1])[1], y)
+        old = N.ground.down(p[:, 0], p[:, 1])[1]
+        ok = np.isfinite(y) & np.isfinite(old)
+        w = weight(self.entry, x, z)
+        full = y+self.N[own]-V[c, 1]
+        moved = self.all.down(p[:, 0], p[:, 1])[1]-old
+        self.dy[c] = np.where(ok, w*full+(1-w)*moved, 0)
+        self.w[c] = np.where(ok, w+.001, 0)
+        top = np.zeros(len(V), bool); top[c] = True
+        self.lower(sel, top)
+        self.done[P.kind == LOOSE] = True
+
+    def lower(self, sel, top):
+        """the other corners of these pieces go with the nearest upper corner of the same piece; what reached into the ground
+        still does"""
+        N, P, V = self.now, self.now.P, self.now.T.v
+        a = np.unique(P.T.t[P.tri[sel]])
+        rest, c = a[~top[a]], a[top[a]]
+        if not len(rest) or not len(c):
+            return
+        far = 1000.
+        d, k = cKDTree(np.c_[V[c, 0], V[c, 2], P.of[c]*far]).query(np.c_[V[rest, 0], V[rest, 2], P.of[rest]*far])
+        ok = d < 500
+        self.dy[rest[ok]], self.w[rest[ok]] = self.dy[c[k[ok]]], self.w[c[k[ok]]]
+        self.deeper(rest[ok])
+
+    def deeper(self, c):
+        """bottoms that stood in the ground reach 3 cm below the lowest ground beside them"""
+        N, V = self.now, self.now.T.v
+        x, z = V[c, 0], V[c, 2]
+        old = near_hit(N.ground, x, z, .08)
+        q = np.stack([self.all.down(x+a, z+b)[1] for a, b in ((0, 0), (.1, 0), (-.1, 0), (0, .1), (0, -.1), (.08, .08), (-.08, -.08), (.08, -.08), (-.08, .08))])
+        with np.errstate(all='ignore'):
+            low = np.nanmin(q, 0)
+        m = np.isfinite(low) & (V[c, 1] < old+.012) & (V[c, 1]+self.dy[c] > low-.02)
+        # not on top of something: only what lies clearly below the upper side
+        self.dy[c[m]] = np.minimum(self.dy[c[m]], (low-.03-V[c, 1])[m]*self.w[c[m]]+self.dy[c[m]]*(1-self.w[c[m]]))
+
+    def kerbs(self):
+        """the top of a kerb: level with the walk behind it where that is raised, else at one height above the road"""
+        N, P, V = self.now, self.now.P, self.now.T.v
+        sel = P.kind[P.piece] == KERBS
+        c, p = self.inward(sel)
+        if not len(c):
+            return
+        x, z = V[c, 0], V[c, 2]
+        road_old = Rays(N.G.v[N.G.t[N.stand[np.isin(N.G.kind[N.stand], ROAD)]]])
+        own = P.of[c]
+        was = V[c, 1]-near_hit(road_old, x, z, .4)
+        # stones of one line have one height
+        m = np.flatnonzero(P.kind == KERBS)
+        with np.errstate(all='ignore'):
+            h = np.full(P.n, np.nan)
+            o = np.argsort(own, kind='stable')
+            for q in np.split(o, np.flatnonzero(np.diff(own[o]))+1):
+                h[own[q[0]]] = np.nanmedian(was[q])
+        mid = ((P.lo+P.hi)/2)[m][:, [0, 2]]
+        k = min(24, len(m))
+        d, i = cKDTree(mid).query(mid, k=k)
+        d, i = d.reshape(len(m), -1), i.reshape(len(m), -1)
+        same = (d < 9) & (P.tag[m][i] == P.tag[m][:, None]) & (np.abs(np.nan_to_num(h[m][i], nan=9)-np.nan_to_num(h[m], nan=9)[:, None]) < .06)
+        with np.errstate(all='ignore'):
+            even = np.nanmedian(np.where(same, h[m][i], np.nan), 1)
+        height = np.full(P.n, np.nan)
+        height[m] = np.clip(even, .04, .16)
+        R, W = near_hit(self.on_road, x, z, .4), near_hit(self.hard, x, z, .25)
+        G = self.all.down(p[:, 0], p[:, 1])[1]
+        a, b = R+height[own], W+.006
+        target = np.fmax(a, np.where(W-R > .03, b, np.nan))
+        # no road beside it: at its usual height above the ground
+        target = np.where(np.isfinite(target), target, G+np.clip(self.N[own], .0, .16))
+        moved = G-N.ground.down(p[:, 0], p[:, 1])[1]
+        w = weight(self.entry, x, z)
+        self.dy[c] = np.nan_to_num(w*(target-V[c, 1])+(1-w)*moved)
+        self.w[c] = np.where(np.isfinite(target) & np.isfinite(moved), w+.001, 0)
+        top = np.zeros(len(V), bool); top[c] = True
+        self.lower(sel, top)
+        self.done[P.kind == KERBS] = True
+
+    def sides(self):
+        """upright faces that are pieces of their own (ends of kerbs, edges of slabs) go with the corner they touch"""
+        P, V = self.now.P, self.now.T.v
+        m = (P.flat < .1*P.total) & (P.low < .06) & (P.hi[:, 1]-P.lo[:, 1] < .5) & np.isin(P.kind, (RIGID, LONG)) & (P.tag >> 4 & 3 == 0)
+        has = np.flatnonzero(P.of >= 0)
+        lead = has[np.isin(P.kind[P.of[has]], (LOOSE, KERBS))]
+        c = has[m[P.of[has]]]
+        if not len(c) or not len(lead):
+            return
+        ink = self.now.T.rgba.astype('i8')@np.array([1 << 24, 1 << 16, 1 << 8, 1])
+        _, ink = np.unique(ink, return_inverse=True)
+        d, k = cKDTree(np.c_[V[lead], ink[lead]*50.]).query(np.c_[V[c], ink[c]*50.], distance_upper_bound=.12)
+        ok = np.isfinite(d)
+        good = np.bincount(P.of[c], ok, P.n) >= .5*np.bincount(P.of[c], minlength=P.n)
+        good &= m
+        ok &= good[P.of[c]]
+        self.dy[c[ok]], self.w[c[ok]] = self.dy[lead[k[ok]]], self.w[lead[k[ok]]]
+        lost = c[~ok & good[P.of[c]]]
+        if len(lost):
+            own = c[ok]
+            d, k = cKDTree(np.c_[V[own], P.of[own]*50.]).query(np.c_[V[lost], P.of[lost]*50.])
+            self.dy[lost], self.w[lost] = self.dy[own[k]], self.w[own[k]]
+        self.deeper(c[good[P.of[c]]])
+        self.done |= good
+        self.notes.append(f'{int(good.sum())} edges and ends of kerbs and slabs')
+
+    # ---- things
+    def floors(self):
+        """the floor one sees, before and after: ground and loose pieces"""
+        N, P, T = self.now, self.now.P, self.now.T
+        new = T.v.copy(); new[:, 1] += self.dy
+        self.t2 = new
+        m = P.up & np.isin(P.kind[P.piece], (LOOSE, KERBS)) if P.n else np.zeros(0, bool)
+        t = T.t[P.tri[m]] if P.n else np.zeros((0, 3), 'i8')
+        g = N.G.t[N.stand]
+        self.floor0 = Rays(np.concatenate([N.G.v[g], T.v[t]]))
+        self.floor1 = Rays(np.concatenate([self.v[g], new[t]]))
+        x, z = N.X.ravel(), N.Z.ravel()
+        a, b = (r.down(x, z, np.nan_to_num(g, nan=300.)+.4)[1] for r, g in ((self.floor0, N.g.ravel()), (self.floor1, self.all.down(x, z)[1])))
+        self.top0, self.top1 = a.reshape(N.X.shape), b.reshape(N.X.shape)
+        d = (b-a).reshape(N.X.shape)
+        d[N.stair | N.wall] = 0
+        on = np.isfinite(d).astype('f8')
+        s = 1.2/STEP
+        self.soft = nd.gaussian_filter(np.nan_to_num(d), s)/np.maximum(nd.gaussian_filter(on, s), 1e-3)
+
+    def change(self, x, y, z):
+        """change of the floor below points"""
+        a, b = self.floor0.down(x, z, y+.3)[1], None
+        # the same face after the change: from as high above the new floor
+        b = self.floor1.down(x, z, np.where(np.isfinite(a), a, y)+self.now.R.at(self.soft, x, z)+.12)[1]
+        d = b-a
+        s = self.now.R.at(self.soft, x, z)
+        return a, np.where(np.isfinite(d) & (np.abs(d-s) < .2), d, s)
+
+    def things(self):
+        N, P, T, V = self.now, self.now.P, self.now.T, self.now.T.v
+        has = np.flatnonzero(P.of >= 0)
+        pl = (P.tag >> 4 & 3) > 0
+        soft = lambda c: N.R.at(self.soft, V[c, 0], V[c, 2])
+        go = ~self.done & (P.kind != STAY)
+        c = has[(go & pl)[P.of[has]]]                           # leaves of hedges
+        self.dy[c], self.w[c] = soft(c), .001+weight(self.entry, V[c, 0], V[c, 2])
+        go &= ~pl
+        # which pieces touch? points every 12 cm along their edges
+        t = T.t[P.tri]; m = (go | (P.kind == STAY))[P.piece]
+        t, own = t[m], P.piece[m]
+        if not len(t):
+            return
+        A, B, O = [], [], []
+        for i in range(3):
+            A.append(V[t[:, i]]); B.append(V[t[:, (i+1) % 3]]); O.append(own)
+        A, B, O = np.concatenate(A), np.concatenate(B), np.concatenate(O)
+        n = np.clip(np.ceil(np.linalg.norm(B-A, axis=1)/.12), 1, 400).astype(int)
+        i = np.repeat(np.arange(len(A)), n)
+        f = (np.arange(len(i))-np.repeat(np.cumsum(n)-n, n))/n[i]
+        q, o = A[i]+(B-A)[i]*f[:, None], O[i]
+        k = np.floor(q/.04).astype('i8')
+        key = (k[:, 0]*73856093) ^ (k[:, 1]*19349663) ^ (k[:, 2]*83492791) ^ (o.astype('i8')*2654435761)
+        _, one = np.unique(key, return_index=True)
+        q, o = q[one], o[one]
+        pr = cKDTree(q).query_pairs(.07, output_type='ndarray')
+        a, b = o[pr[:, 0]], o[pr[:, 1]]
+        stays = P.kind == STAY
+        both = (a != b) & ~stays[a] & ~stays[b]
+        g = number(a[both], b[both], P.n)
+        on_wall = np.zeros(P.n, bool)
+        touch = (a != b) & (stays[a] != stays[b])
+        on_wall[np.where(stays[a[touch]], b[touch], a[touch])] = True
+        self.group = g
+        # feet
+        x, y, z = q.T
+        floor, d = self.change(x, y, z)
+        foot = np.isfinite(floor) & (y-floor > LOW) & (y-floor < HIGH) & go[o]
+        # a foot is what is lowest within the piece
+        low = np.full(P.n, np.inf); np.minimum.at(low, g[o[foot]], (y-floor)[foot])
+        foot &= y-floor < np.minimum(low[g[o]]+.12, HIGH)
+        c = has[go[P.of[has]]]
+        gc = g[P.of[c]]
+        order = np.argsort(gc, kind='stable'); c, gc = c[order], gc[order]
+        cut = np.flatnonzero(np.r_[True, gc[1:] != gc[:-1]]) if len(c) else np.zeros(0, int)
+        fo = np.flatnonzero(foot); fo = fo[np.argsort(g[o[fo]], kind='stable')]
+        fg = g[o[fo]]
+        wall = np.zeros(P.n, bool); wall[g[np.flatnonzero(on_wall)]] = True
+        count = dict(one=0, even=0, bent=0, wall=0, loose=0)
+        self.moved = []
+        lost = []
+        for s, e in zip(cut, np.r_[cut[1:], len(c)]):
+            id, cc = gc[s], c[s:e]
+            f = fo[np.searchsorted(fg, id):np.searchsorted(fg, id, 'right')]
+            lo, hi = V[cc].min(0), V[cc].max(0)
+            size = np.hypot(hi[0]-lo[0], hi[2]-lo[2])
+            if not len(f):
+                if wall[id]:
+                    count['wall'] += 1                          # stands on a wall that stays
+                else:
+                    lost.append((id, cc))
+                continue
+            v = d[f]
+            if size < 4:
+                dy = np.full(len(cc), np.median(v)); count['one'] += 1
+            else:
+                M = np.c_[np.ones(len(f)), x[f]-lo[0], z[f]-lo[2]]
+                r = np.ones(len(f))
+                for _ in range(4):
+                    k = np.linalg.lstsq(M*r[:, None]+0, v*r, rcond=1e-3)[0]
+                    r = 1/np.sqrt(1+((v-M@k)/.01)**2)
+                if np.percentile(np.abs(v-M@k), 90) < .025 and np.hypot(*np.ptp(M[:, 1:], axis=0)) > .5*size:
+                    dy = k[0]+k[1]*(V[cc, 0]-lo[0])+k[2]*(V[cc, 2]-lo[2]); count['even'] += 1
+                else:
+                    dy = soft(cc); count['bent'] += 1
+            m = (lo+hi)/2
+            self.dy[cc], self.w[cc] = dy, .001+weight(self.entry, m[:1], m[2:])[0]
+            self.moved.append((lo, hi, float(np.median(dy))))
+        # what hangs in the air belongs to the nearest thing with feet, if there is one within half a metre
+        if lost:
+            has2 = c[self.w[c] > 0]
+            tree = cKDTree(V[has2]) if len(has2) else None
+            for id, cc in lost:
+                k = cc[::max(1, len(cc)//40)]
+                if tree is not None:
+                    r, i = tree.query(V[k], distance_upper_bound=.5)
+                    if np.isfinite(r).any():
+                        i = has2[i[np.argmin(r)]]
+                        self.dy[cc], self.w[cc] = self.dy[i], self.w[i]
+                        continue
+                count['loose'] += 1
+        # the last word for walls that stay: do they still reach into the ground?
+        self.notes.append('things: '+', '.join(f'{v} {k}' for k, v in {'as one': count['one'], 'long, evenly': count['even'], 'long, with the ground': count['bent'], 'on walls that stay': count['wall'], 'without a foot, stay': count['loose']}.items() if v))
+
+    # ---- what is only a point: plants, lamps, small things of the page
+    def points(self, x, y, z, ring=0.):
+        """change for things that stand at these points: with the bench or planter that holds them, else with the floor"""
+        x, y, z = (np.asarray(q, 'f8') for q in (x, y, z))
+        if not len(x):
+            return np.zeros(0)
+        floor, d = self.change(x, y+.3, z)
+        if ring:
+            a = np.arange(6)*np.pi/3
+            q = np.stack([d]+[self.change(x+ring*np.cos(t), y+.3, z+ring*np.sin(t))[1] for t in a])
+            d = np.median(q, 0)
+        high = np.flatnonzero(y-np.nan_to_num(floor, nan=-1e9) > .12)
+        boxes = getattr(self, 'moved', [])
+        if len(high) and boxes:
+            lo, hi, v = (np.array(q) for q in zip(*boxes))
+            for k in high:
+                m = np.flatnonzero((lo[:, 0] < x[k]+.05) & (hi[:, 0] > x[k]-.05) & (lo[:, 2] < z[k]+.05) & (hi[:, 2] > z[k]-.05) & (hi[:, 1] > y[k]-.4) & (lo[:, 1] < y[k]+.4))
+                if len(m):
+                    d[k] = v[m[np.argmin(np.prod((hi-lo)[m][:, [0, 2]], 1))]]
+        return d
