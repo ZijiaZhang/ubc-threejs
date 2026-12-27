@@ -416,6 +416,7 @@ def rough(site, out, F, log):
         q, h = b[s[0]], y[s]+d[s]
         head[q, 2] = np.float32(h.min())
         cell[q, c[s]] = np.minimum(np.rint((h-h.min())/.1)+1, 255)
+    under = int((np.abs(d[o]) > 1e-3).sum())
     if len(o):
         out.save('ground/covered.bin', raw[:4]+head.tobytes()+cell.tobytes())
     raw = site.raw('ground/barriers.bin')
@@ -435,7 +436,7 @@ def rough(site, out, F, log):
         new = np.where(s, h-head[2, own], level)
         assert new.min() >= 0 and new.max() < 512, 'a barrier block spans more than 51 m'
         out.save('ground/barriers.bin', raw[:8]+head.astype('<i2').tobytes()+((tag & 127) | (new >> 8 << 7)).astype('u1').tobytes()+(new & 255).astype('u1').tobytes())
-    log['moved'].update({'cells of floors under roofs': int((np.abs(d) > 0).sum() if len(o) else 0), 'barriers': int((d != 0).sum())})
+    log['moved'].update({'cells of floors under roofs': under, 'barriers': int((d != 0).sum())})
 
 
 def grid_height(corners, centres, i, j, u, v):

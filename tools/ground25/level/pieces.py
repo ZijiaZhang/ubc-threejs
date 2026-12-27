@@ -108,6 +108,20 @@ class Pieces:
         self.made = flight | laid                                # by the tools for steps and walls
         # their paving is a skin that also hangs over the edges of drops
         self.skin = self.made & (np.isin(self.tag, (9, 11)) & np.isin(kind, (LOOSE, RIGID, LONG)) | (kind == LOOSE) | (kind == SHEET))
+        # a slab that bridges a hollow of the ground cells belongs to the paving if it joins it at two corners or more
+        self.over = np.zeros(n, bool)
+        may = flat & np.isin(kind, (RIGID, LONG)) & (self.p50 > -.1) & (self.p50 < 2.5) & (size[:, 1] < .15+.5*wide)
+        for _ in range(6):
+            a, b = (np.unique(tt[self.up & m[p]]) for m in (may, kind == LOOSE))
+            if not len(a) or not len(b):
+                break
+            d = cKDTree(v[b]).query(v[a], distance_upper_bound=.03)[0]
+            # corners at one place count once
+            q = np.unique(np.c_[of[a], np.rint(v[a]*20)][np.isfinite(d)], axis=0)
+            new = may & (np.bincount(q[:, 0].astype('i8'), minlength=n) >= 2)
+            if not new.any():
+                break
+            kind[new], self.over[new], may = LOOSE, True, may & ~new
         self.kind, self.wide, self.total = kind, wide, total
 
     def rays(self, kinds, up=True):

@@ -116,7 +116,10 @@ class Now:
         X, Z = R.centres()
         r = Rays(np.concatenate([self.ground.t, self.T.v[self.T.t[P.tri[np.isin(P.kind[P.piece], (LOOSE, KERBS, STAY, RIGID, LONG, SHEET)) & P.up & (P.T.tag[P.tri] >> 4 == 0)]]]]))
         base = np.nan_to_num(self.ground.down(X.ravel(), Z.ravel())[1], nan=-99.)
-        h = r.down(X.ravel(), Z.ravel(), base+1.5)[1].reshape(X.shape)
+        h = r.down(X.ravel(), Z.ravel(), base+1.5)[1]
+        # flights made by the tool for steps may stand high above the ground cells below them
+        r = Rays(self.T.v[self.T.t[P.tri[np.isin(P.T.cell[P.file[P.piece]], FLIGHT) & P.up]]])
+        h = np.fmax(h, r.down(X.ravel(), Z.ravel(), base+5.)[1]).reshape(X.shape)
         out = np.zeros(X.shape, bool)
         for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
             f = 1 if 0 in (dy, dx) else 1.414

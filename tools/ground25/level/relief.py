@@ -69,7 +69,7 @@ class Relief:
         # what the floor one sees has above the ground: thin covers count with their usual height
         P = N.P
         self.nominal()
-        c = np.where(N.cover >= 0, self.N[np.maximum(N.cover, 0)], 0)
+        c = np.append(self.N, 0)[N.cover]
         self.kerbs(entries)
         s = self.step_at(X.ravel(), Z.ravel()).reshape(X.shape)
         s = np.where(N.road, 0, s)
@@ -96,13 +96,14 @@ class Relief:
             q = lab == r
             self.aim[q] = self.value(r, X[q], Z[q], N.top[q])
         self.aim += s
-        J, I = np.nonzero((N.cover >= 0) & P.made[np.maximum(N.cover, 0)] & np.isfinite(N.top))
+        J, I = np.nonzero(np.append(P.made, False)[N.cover] & np.isfinite(N.top))
         x, y, z = X[J, I], N.top[J, I], Z[J, I]
         q, d_ = N.off_steps
         d = smooth((d_[q.cell(x, z)]-.15)/.9)*np.nan_to_num((self.aim+c)[J, I]-y)
         # what the paving there shall have: its height and how much of the change (less towards the steps)
         self.seat = np.full(X.shape, np.nan), smooth((d_[q.cell(X, Z)]-.15)/.9)
-        self.seat[0][J, I] = (self.aim+c)[J, I]
+        m = (N.cover >= 0) & np.isfinite(N.top)
+        self.seat[0][m] = (self.aim+c)[m]
         ok = np.isfinite(self.aim[J, I]) | (q.at(d_, x, z) < .3)
         self.skin = np.c_[x, y, z][ok], d[ok]
         # the bare floor beside it counts too, so that no edge stands up
@@ -138,7 +139,7 @@ class Relief:
         # a corner nobody sees need not have risen at all
         most = np.full(len(G.v), most)
         q = N.R.cell(G.v[k, 0], G.v[k, 2])
-        unseen = k[(np.isfinite(N.lid) | (N.cover >= 0) & N.P.made[np.maximum(N.cover, 0)])[q]]
+        unseen = k[(np.isfinite(N.lid) | np.append(N.P.made, False)[N.cover])[q]]
         near[unseen] = True
         most[unseen] = np.maximum(most[unseen], self.y[unseen]-G.v[unseen, 1])
         A = np.stack([G.v[c, 0], G.v[c, 2], np.ones(c.shape)], 1)
@@ -206,8 +207,8 @@ class Relief:
         m = np.flatnonzero(P.kind == LOOSE)
         wild = (P.p95-P.p5)[m] > .045
         thick = (N[m] > .06) & ~wild
-        thick &= ~P.made[m]
-        base = np.where(thick, np.minimum(N[m], .3), np.where(wild | (N[m] < CLEAR), np.clip(P.p5[m], CLEAR, .02), np.clip(N[m], CLEAR, np.where(P.made[m], .02, .035))))
+        thick &= ~P.made[m] & ~P.over[m]
+        base = np.where(thick, np.minimum(N[m], .3), np.where(wild | (N[m] < CLEAR), np.clip(P.p5[m], CLEAR, .02), np.clip(N[m], CLEAR, np.where(P.made[m] | P.over[m], .02, .035))))
         N[m] = base
         # neighbours with nearly the same height and the same kind get one height
         if len(m):
@@ -274,7 +275,7 @@ class Relief:
         else:
             stone = np.zeros(len(n), bool)
         # the floor one sees on both sides
-        J, I = np.nonzero(N.hard & ~N.road | (N.cover >= 0) & (self.N[np.maximum(N.cover, 0)] > .06))
+        J, I = np.nonzero(N.hard & ~N.road | (np.append(self.N, 0)[N.cover] > .06))
         W = cKDTree(np.c_[N.X[J, I], N.Z[J, I]]); wy = N.top[J, I]
         J, I = np.nonzero(N.hard & N.road & (N.cover < 0))
         if not len(J) or not len(wy):
@@ -334,10 +335,18 @@ class Relief:
             m = m & np.isfinite(y)
             fix[m], w[m] = y[m], how
         base = N.g-s                                        # today's ground as v
-        c = np.where(N.cover >= 0, self.N[np.maximum(N.cover, 0)], 0)
+        c = np.append(self.N, 0)[N.cover]
         seen = N.top-c-s
         near = lambda m, r: nd.distance_transform_edt(~m)*STEP < r if m.any() else m
         put(near(N.stair, .8) & ~N.stair, seen, 60.)
+        # paving that goes down beside a flight stays as steep as it is
+        if N.stair.any():
+            t = np.where(np.isfinite(N.top), N.top, N.g)
+            on = np.isfinite(t)
+            t = nd.gaussian_filter(np.where(on, t, 0), 2)/np.maximum(nd.gaussian_filter(on.astype('f8'), 2), 1e-3)
+            flank = (np.hypot(*np.gradient(t, STEP)) > .22) & near(N.stair, 4.) & ~N.stair & ~N.road
+            flank = nd.binary_opening(flank, np.ones((3, 3)), iterations=2)
+            put(nd.binary_dilation(flank, iterations=2) & ~N.stair, seen, 60.)
         h = np.isfinite(N.held)                             # paving that stays
         if h.any():
             d, i = nd.distance_transform_edt(~h, return_indices=True)

@@ -34,11 +34,13 @@ class Along:
         self.all, self.on_road, self.off_road, self.hard = Rays(tri), Rays(tri[road]), Rays(tri[~road]), Rays(tri[np.isin(kind, HARD+GRAVEL)])
         self.dy, self.w = np.zeros(len(T.v)), np.zeros(len(T.v))
         self.done = np.zeros(P.n, bool)
+        self.trust, self.high = np.full(len(T.v), np.inf), np.ones(P.n, bool)      # how far a corner lay from its usual height
         if P.n:
             self.stacks()
             self.loose()
             self.kerbs()
             self.skins()
+            self.together()
             self.sides()
         self.lines()
         self.floors()
@@ -157,6 +159,7 @@ class Along:
         kind = np.where(i >= 0, N.G.kind[N.stand[i]], 255)
         r = np.isin(kind, ROAD)
         most = np.bincount(own, np.where(r, 1., -1.), P.n) > 0      # the piece lies mostly on a road
+        self.high = ~most
         y = np.full(len(c), np.nan)
         for rays, m in ((self.on_road, most[own]), (self.off_road, ~most[own])):
             q = np.flatnonzero(m)
@@ -173,6 +176,12 @@ class Along:
         w = weight(self.entry, x, z)
         full = y+self.N[own]-V[c, 1]
         moved = self.all.down(p[:, 0], p[:, 1])[1]-old
+        # what bridges a hollow of the ground cells goes with the floor one sees, not with the hollow
+        gap = V[c, 1]-old-self.N[own]
+        seat, was, part = (N.R.at(q, x, z) for q in (self.seat[0], N.top, self.seat[1]))
+        m = ok & (gap > .05) & np.isfinite(seat) & (np.abs(was-V[c, 1]) < .15)
+        full[m] = (part*(seat-V[c, 1]))[m]; moved[m] = 0
+        self.trust[c] = np.where(m, .02, np.abs(gap)+.005)
         self.dy[c] = np.where(ok, w*full+(1-w)*moved, 0)
         self.w[c] = np.where(ok, w+.001, 0)
         top = np.zeros(len(V), bool); top[c] = True
@@ -278,25 +287,86 @@ class Along:
         self.w[c] = np.where(np.isfinite(target) & np.isfinite(moved), w+.001, 0)
         top = np.zeros(len(V), bool); top[c] = True
         self.lower(sel, top)
+        self.trust[c] = .03
         self.done[P.kind == KERBS] = True
 
-    def sides(self):
-        """upright faces that are pieces of their own (ends of kerbs, edges of slabs) go with the corner they touch"""
+    def together(self):
+        """corners of paving that were in one place stay in one place, unless a kerb now stands between them"""
         P, V = self.now.P, self.now.T.v
-        m = (P.flat < .1*P.total) & (P.low < .06) & (P.hi[:, 1]-P.lo[:, 1] < .5) & np.isin(P.kind, (RIGID, LONG)) & (P.tag >> 4 & 3 == 0)
-        has = np.flatnonzero(P.of >= 0)
-        lead = has[np.isin(P.kind[P.of[has]], (LOOSE, KERBS))]
-        c = has[m[P.of[has]]]
-        if not len(c) or not len(lead):
+        m = P.up & np.isin(P.kind[P.piece], (LOOSE, KERBS))
+        c = np.unique(P.T.t[P.tri[m]])
+        c = c[np.isfinite(self.trust[c])]
+        if not len(c):
             return
-        ink = self.now.T.rgba[:, :3].astype('i8')@np.array([1 << 16, 1 << 8, 1])
-        _, ink = np.unique(ink, return_inverse=True)
-        d, k = cKDTree(np.c_[V[lead], ink[lead]*50.]).query(np.c_[V[c], ink[c]*50.], distance_upper_bound=.12)
+        pr = cKDTree(V[c]*[1, 1.25, 1]).query_pairs(.025, output_type='ndarray')
+        a, b = c[pr[:, 0]], c[pr[:, 1]]
+        kerb = P.kind[P.of] == KERBS
+        d = np.abs(self.dy[a]-self.dy[b])
+        ok = (P.of[a] != P.of[b]) & ((kerb[a] == kerb[b]) | (d < .04)) & ((self.high[P.of[a]] == self.high[P.of[b]]) | (d < .04))
+        a, b = a[ok], b[ok]
+        if not len(a):
+            return
+        u = np.unique(np.r_[a, b])
+        was, t = self.dy.copy(), np.zeros(len(V))
+        t[u] = self.trust[u]**-2
+        A, B = np.r_[a, b, u], np.r_[b, a, u]
+        dn = np.bincount(A, t[B], len(V))
+        for _ in range(10):
+            self.dy[u] = (np.bincount(A, t[B]*self.dy[B], len(V))/np.maximum(dn, 1e-12))[u]
+        # the under side of the same piece goes along
+        more = self.dy-was
+        own = np.unique(P.of[u[np.abs(more[u]) > 5e-4]])
+        top = np.zeros(len(V), bool); top[c] = True
+        w = np.unique(P.T.t[P.tri[np.isin(P.piece, own)]])
+        rest, c = w[~top[w]], w[top[w]]
+        if len(rest) and len(c):
+            d, k = cKDTree(np.c_[V[c, 0], V[c, 2], P.of[c]*1000.]).query(np.c_[V[rest, 0], V[rest, 2], P.of[rest]*1000.])
+            ok = d < 500
+            self.dy[rest[ok]] += more[c[k[ok]]]
+
+    def sides(self):
+        """upright faces, rims and joints that are pieces of their own (ends of kerbs, edges of slabs, thin things in the paving)
+        go with the edge of the paving they touch"""
+        N, P, V = self.now, self.now.P, self.now.T.v
+        may = np.isin(P.kind, (RIGID, LONG)) & (P.tag >> 4 & 3 == 0) & (P.tag < 64) & ~self.done
+        m = may & (P.flat < .1*P.total) & (P.low < .06) & (P.hi[:, 1]-P.lo[:, 1] < .5)
+        has = np.flatnonzero(P.of >= 0)
+        # what nowhere stands up from the paving
+        c = has[(may & ~m & (P.hi[:, 1]-P.lo[:, 1] < 1.5))[P.of[has]]]
+        up = P.up & np.isin(P.kind[P.piece], (LOOSE, KERBS))
+        t = P.T.t[P.tri[up]]
+        if not len(t):
+            return
+        if len(c):
+            r, x, z = Rays(V[t]), V[c, 0], V[c, 2]
+            h = np.stack([r.down(x+a, z+b, V[c, 1]+.3)[1] for a, b in ((0, 0), (.02, .01), (-.02, -.01), (.01, -.02), (-.01, .02))])
+            with np.errstate(all='ignore'):
+                over = V[c, 1]-np.nanmax(h, 0)
+            own = P.of[c]
+            most = np.full(P.n, -1.); np.fmax.at(most, own, over)
+            m |= (np.bincount(own, over < .025, P.n) > .7*np.bincount(own, minlength=P.n)) & (most < .06)
+        c = has[m[P.of[has]]]
+        if not len(c):
+            return
+        # points every 10 cm along the edges of the paving, with their change
+        e = np.unique(np.sort(np.concatenate([t[:, [i, (i+1) % 3]] for i in range(3)]), 1), axis=0)
+        n = np.clip(np.ceil(np.linalg.norm(V[e[:, 1]]-V[e[:, 0]], axis=1)/.1), 1, 300).astype(int)
+        i = np.repeat(np.arange(len(e)), n+1)
+        f = (np.arange(len(i))-np.repeat(np.cumsum(n+1)-n-1, n+1))/n[i]
+        p = V[e[i, 0]]+(V[e[i, 1]]-V[e[i, 0]])*f[:, None]
+        dy, w = (q[e[i, 0]]*(1-f)+q[e[i, 1]]*f for q in (self.dy, self.w))
+        rgb = P.T.rgba[:, :3].astype('i8')@np.array([1 << 16, 1 << 8, 1])
+        _, ink = np.unique(rgb, return_inverse=True)
+        d, k = cKDTree(np.c_[p, ink[e[i, 0]]*50.]).query(np.c_[V[c], ink[c]*50.], distance_upper_bound=.12)
         ok = np.isfinite(d)
-        good = np.bincount(P.of[c], ok, P.n) >= .5*np.bincount(P.of[c], minlength=P.n)
+        if not ok.all():
+            q = np.flatnonzero(~ok)
+            d, l = cKDTree(p).query(V[c[q]], distance_upper_bound=.12)
+            k[q], ok[q] = l, np.isfinite(d)
+        good = np.bincount(P.of[c], ok, P.n) >= .5*np.maximum(np.bincount(P.of[c], minlength=P.n), 1)
         good &= m
         ok &= good[P.of[c]]
-        self.dy[c[ok]], self.w[c[ok]] = self.dy[lead[k[ok]]], self.w[lead[k[ok]]]
+        self.dy[c[ok]], self.w[c[ok]] = dy[k[ok]], w[k[ok]]
         lost = c[~ok & good[P.of[c]]]
         if len(lost):
             own = c[ok]
@@ -332,6 +402,7 @@ class Along:
         d = np.where(m, part*(new-.008*sheet-y), d)
         s = weight(self.entry, V[c, 0], V[c, 2])
         self.dy[c], self.w[c] = d*s, .001+s
+        self.trust[c[m]] = .01
         # and the other corners of the same piece with the nearest of these
         a, b = c[m & ~sheet], c[~top[c] & ~sheet]
         if len(a) and len(b):
