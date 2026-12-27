@@ -131,7 +131,8 @@ export function frame(rows,i,out=new Float64Array(12)) {
   return out
 }
 // How a colour of the model changes for a thing of another colour. The corners hold the shade
-// in the folds, dust and wear, so it is a factor, of light and not of the bytes.
+// in the folds, dust and wear, so it is a factor, of light and not of the bytes. What is lighter than the
+// colour is soil on it: a dark blue thing painted grey would get red feet if the soil were a factor too.
 const light=v=>v<=.04045 ? v/12.92 : ((v+.055)/1.055)**2.4, byte=v=>v<=.0031308 ? v*12.92 : 1.055*v**(1/2.4)-.055
 const coats=new Map()
 function coatOf(own,wanted) {
@@ -140,8 +141,11 @@ function coatOf(own,wanted) {
   if (table) return table
   table=new Uint8Array(768)
   for (let c=0;c<3;c++) {
-    const gain=light(wanted[c]/255)/Math.max(light(own[c]/255),1e-4)
-    for (let v=0;v<256;v++) table[256*c+v]=Math.round(255*Math.min(1,byte(light(v/255)*gain)))
+    const from=Math.max(light(own[c]/255),1e-4), to=light(wanted[c]/255), gain=to/from
+    for (let v=0;v<256;v++) {
+      const l=light(v/255)
+      table[256*c+v]=Math.round(255*Math.min(1,byte(l>from ? to+(l-from)*Math.min(1,gain) : l*gain)))
+    }
   }
   coats.set(key,table)
   return table

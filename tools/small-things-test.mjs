@@ -33,6 +33,10 @@ const root = fileURLToPath(new URL('..',import.meta.url));
   assert.deepEqual(made(1),[100,100,100,2, 50,50,50,3, 100,100,100,2, 100,100,100,64, 100,100,100,0]);
   assert.deepEqual(made(2),[200,100,100,0, 106,50,50,3, 100,100,100,5, 100,100,100,64, 100,100,100,0]);
   assert.deepEqual(made(3).filter((_,k)=>k%4===3),[4,3,0,64,0]);
+  // Soil at the foot of a dark blue thing stays soil when a place has it in grey, and does not turn red.
+  const foot = {n:1,position:new Float32Array(3),normal:new Int8Array(3),coat:Uint8Array.of(1),finish:Uint8Array.of(66,82,121,0)}, grey = new Uint8Array(4);
+  settle(foot,frame(rows,0),{paints:[[30,77,136]],rows:{paint:Uint8Array.of(59,68,70),made:[0]},i:0},new Float32Array(3),new Int8Array(4),grey,0);
+  assert.deepEqual([...grey],[82,73,62,0]);
   // For collisions only the shape counts.
   const plain = new Uint8Array(20);
   settle(level,frame(rows,1),null,new Float32Array(15),new Int8Array(20),plain,0);

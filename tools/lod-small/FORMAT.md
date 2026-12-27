@@ -83,7 +83,8 @@ are the list.
        "up":[0.01,0.9998,0.02],        optional: leaning with the slope (unit vector), default upright
        "scale":[1,1,1],                optional, factors along the model's own axes (kept to 1/4096)
        "paint":[[132,44,38],null],     optional, in the order of the kind's "paint", null: the colour of the model. Taken as a
-                                       factor of light: corner * wanted / own
+                                       factor of light: corner * wanted / own; what is lighter than own (soil, chips) keeps its
+                                       distance: wanted + (corner - own)
        "finish":[2,null],              optional, in the same order: made of something else than the model, null: as the model.
                                        0 paint, 2 metal, 3 rubber, 4 stone, 5 timber, no other byte
        "of":1565,                      optional, for a part put on another thing (a sleeve on a rack): the row of that thing. Both
