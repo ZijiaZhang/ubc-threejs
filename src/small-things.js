@@ -23,8 +23,9 @@ import { NONE, decodeLevels, decodePlaces, frame, settle } from './small-codec.j
 
 const VERSION='?v=1', FOLDER='./props/small/'
 // Squares of the map in metres: one draw call for each that is in view, and one
-// in the shadow map. A phone has fewer of them and draws a little more beside the view.
-const CELL=mobile ? 96 : 64
+// in the shadow map. A phone has fewer and larger ones, so that the things cost it no more
+// draw calls than they did inside the tiles, and draws a little more beside the view.
+const CELL=mobile ? 192 : 64
 // The model of a kind is asked for so many metres before its second level begins.
 const LEAD=mobile ? 22 : 40
 // A coarser level comes that much later than the finer one goes, so nothing goes back and forth.
@@ -40,7 +41,7 @@ function stretch(high) {
   return Math.max(.5,Math.min(2.5,(levels?.bevel ?? (high ? 118 : 64))/usual))
 }
 
-// Room in the pool: which corners are free, in order.
+// Room in a buffer: which of its places are free, in order.
 class Room {
   constructor(size) {this.size=size;this.free=[[0,size]]}
   take(n) {
@@ -70,6 +71,11 @@ class Room {
     const old=this.size
     this.size=size
     this.give(old,size-old)
+  }
+  // Behind the last place that is taken.
+  get end() {
+    const last=this.free.at(-1)
+    return last && last[0]+last[1]===this.size ? last[0] : this.size
   }
 }
 // The next picture sends these numbers of a buffer to the card.
@@ -139,11 +145,12 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
 
   // ---- strips
   // Triangles of the pool in one mesh. What is taken out leaves triangles without
-  // area behind until there are too many of them.
+  // area behind until something else takes their place.
   class Strip {
     constructor(name,source,{layer=0,box}={}) {
       this.items=new Map()
-      this.used=this.holes=0
+      this.live=0
+      this.room=new Room(3072)
       const g=dress(new T.BufferGeometry())
       g.setIndex(new T.BufferAttribute(new Uint32Array(3072),1))
       this.mesh=new T.Mesh(g,source)
@@ -164,13 +171,15 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       g.boundingSphere=this.box.getBoundingSphere(new T.Sphere())
     }
     // Another index buffer, or with `all` another pool. three.js lets go of what
-    // the old geometry still has when it is disposed.
+    // the old geometry still has when it is disposed. The mesh lets go first: the
+    // renderer would delete the pool with a geometry that is still in use.
     renew(index,all=false) {
       const old=this.mesh.geometry, g=dress(new T.BufferGeometry())
       g.setIndex(index)
-      g.setDrawRange(0,this.used)
+      g.setDrawRange(0,this.room.end)
       if (this.box) this.bound(g)
       this.mesh.geometry=g
+      this.mesh.dispatchEvent({type:'dispose'})
       if (all) old.index=null
       else old.attributes={}
       old.dispose()
@@ -178,25 +187,25 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     put(key,index,from,to,start) {
       const n=to-from
       if (!n) return
-      let a=this.mesh.geometry.index
-      if (this.used+n>a.count) {
-        // Close the holes, in a larger buffer if it is still tight.
-        const live=this.used-this.holes+n, size=live*1.25>a.count ? Math.ceil(live*1.6/3)*3 : a.count
+      // More gaps than triangles are not worth drawing.
+      let a=this.mesh.geometry.index, at=this.room.end>2*(this.live+n)+30000 ? -1 : this.room.take(n)
+      if (at<0) {
+        // Close the gaps, in a larger buffer if it is still tight.
+        const live=this.live+n, size=live*1.25>a.count ? Math.ceil(live*1.6/3)*3 : a.count
         const next=new T.BufferAttribute(new Uint32Array(size),1)
-        let at=0
+        this.room=new Room(size)
         for (const item of this.items.values()) {
-          next.array.set(a.array.subarray(item[0],item[0]+item[1]),at)
-          item[0]=at
-          at+=item[1]
+          const to=this.room.take(item[1])
+          next.array.set(a.array.subarray(item[0],item[0]+item[1]),to)
+          item[0]=to
         }
-        this.used=at
-        this.holes=0
         this.renew(a=next)
+        at=this.room.take(n)
       }
-      for (let i=from,j=this.used;i<to;i++,j++) a.array[j]=index[i]+start
-      this.items.set(key,[this.used,n])
-      touch(a,this.used,n)
-      this.used+=n
+      for (let i=from,j=at;i<to;i++,j++) a.array[j]=index[i]+start
+      this.items.set(key,[at,n])
+      touch(a,at,n)
+      this.live+=n
       this.show()
     }
     cut(key) {
@@ -204,23 +213,23 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       if (!item) return
       this.items.delete(key)
       const [at,n]=item, a=this.mesh.geometry.index
-      if (!this.items.size) this.used=this.holes=0
-      else if (at+n===this.used) this.used=at
-      else {
+      this.live-=n
+      this.room.give(at,n)
+      if (at<this.room.end) {
         a.array.fill(0,at,at+n)
         touch(a,at,n)
-        this.holes+=n
       }
       this.show()
     }
     clear() {
       this.items.clear()
-      this.used=this.holes=0
+      this.live=0
+      this.room=new Room(this.room.size)
       this.show()
     }
     show() {
-      this.mesh.visible=this.used>0
-      this.mesh.geometry.setDrawRange(0,this.used)
+      this.mesh.visible=this.live>0
+      this.mesh.geometry.setDrawRange(0,this.room.end)
     }
   }
 
@@ -556,8 +565,8 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       let triangles=0, draws=0, holes=0
       for (const s of strips) if (s.mesh.visible && s.mesh.layers.isEnabled(0)) {
         draws++
-        triangles+=(s.used-s.holes)/3
-        holes+=s.holes/3
+        triangles+=s.live/3
+        holes+=(s.room.end-s.live)/3
       }
       const free=room.free.reduce((sum,[,n])=>sum+n,0), by=[0,0,0,0]
       if (rows) for (const i of near) if (now[i]!==NONE) by[now[i]]++

@@ -125,28 +125,36 @@ function kit(file) {
 }
 const PIXEL=[.0011,.0008], FIRST=[[12,45,120],[20,80,200]]
 // To which distance each level reaches where kinds.json does not say it: as engine.md has it, the last to where
-// the thing is three pixels high or wide.
+// the thing is three pixels high or wide, five on a phone.
 function distances(kind,levels,size) {
+  const seen=Math.max(size[1],Math.max(size[0],size[2])*.6)
   return ['phone','desktop'].map((device,d)=>{
     if (kind[device]) {
       if (kind[device].length!==levels || kind[device].some((v,i,a)=>i && v<=a[i-1])) throw Error(kind.id+': '+device+' needs '+levels+' rising distances')
-      return kind[device]
+      // A phone lets go of it at five pixels: hundreds of such things stand around a visitor.
+      const list=[...kind[device]], end=list.pop()
+      return [...list,d ? end : Math.round(Math.min(end,Math.max(seen/(5*PIXEL[d]),(list.at(-1) ?? 0)*1.3)))]
     }
-    const last=Math.round(Math.min([400,600][d],Math.max(size[1],Math.max(size[0],size[2])*.6)/(3*PIXEL[d]))), list=FIRST[d].slice(0,levels-1)
+    const last=Math.round(Math.min([400,600][d],seen/([5,3][d]*PIXEL[d]))), list=FIRST[d].slice(0,levels-1)
     return [...list.map((v,i)=>Math.min(v,Math.round(last*(i+1)/(levels+1)))),last]
   })
 }
 
 const kinds=new Map(), far=[], nearFiles=[]
 let farBytes=0
-// Without kinds.json: models/<kind>.json, one for each.
-const described=existsSync(join(from,'kinds.json')) ? read('kinds.json').kinds
-  : readdirSync(join(from,'models')).filter(f=>/^[a-z][a-z0-9-]*\.json$/.test(f)).sort().map(f=>read('models/'+f))
+// Without kinds.json: models/<kind>.json, one for each. Where both are there, the one beside the model knows better.
+const beside=id=>existsSync(join(from,'models',id+'.json')) ? read('models/'+id+'.json') : {}
+const described=existsSync(join(from,'kinds.json')) ? read('kinds.json').kinds.map(kind=>{
+  const {phone,desktop,walk=kind.walk,shadow=kind.shadow,paint=kind.paint}=beside(kind.id)
+  if (paint?.length<kind.paint?.length) console.log('Fewer colours in the model than the places replace:',kind.id)
+  return {id:kind.id,phone,desktop,walk,shadow,paint}
+}) : readdirSync(join(from,'models')).filter(f=>/^[a-z][a-z0-9-]*\.json$/.test(f)).sort().map(f=>read('models/'+f))
+let waiting=0
 for (const kind of described) {
   const file=join(from,'models',kind.id+'.bin')
   if (!/^[a-z][a-z0-9-]*$/.test(kind.id)) throw Error('A kind has letters, digits and hyphens only: '+kind.id)
   if (!existsSync(file)) {
-    console.log('No model yet:',kind.id)
+    waiting++
     continue
   }
   if ((kind.paint?.length ?? 0)>PAINTS) throw Error(kind.id+' has more than '+PAINTS+' colours')
@@ -198,7 +206,8 @@ decodePlaces(list.buffer)
 if (far.length) farBytes=put('public/props/small/far.bin',zip(encodeLevels(far)))
 const placeBytes=put('public/props/small/places.bin',zip(list))
 put('public/props/small/index.json',Buffer.from(JSON.stringify({kinds:used.map(k=>k.row)})))
-for (const [kind,n] of lost) console.log('Left as they are, no model:',n,kind)
+if (lost.size) console.log('Left as they are, no model: '+[...lost].map(([kind,n])=>n+' '+kind).join(', '))
+if (waiting>lost.size) console.log((waiting-lost.size)+' more kinds have neither a model nor a place')
 const read2=used.length && decodeLevels(own(gunzipSync(readFileSync(join(to,'public/props/small/far.bin')))))
 console.log(used.length+' kinds, '+columns.kind.length+' places, far levels '+(read2 ? read2.length : 0)+' in '+megabytes(farBytes)+', near ones '+megabytes(nearFiles.reduce((a,b)=>a+b,0))+
   ' (largest '+Math.round(Math.max(0,...nearFiles)/1000)+' kB), list '+Math.round(placeBytes/1000)+' kB')
@@ -295,8 +304,9 @@ function rule(r,who) {
 }
 places.forEach((p,i)=>{if (there[i]) for (const r of p.take ?? []) rule(r,'place '+i+' '+p.kind)})
 for (const r of take) rule(r,'take')
-if (existsSync(join(from,'take.npz'))) {
-  const t=npz(join(from,'take.npz')), sets=t.tiles.map(()=>null)
+// take.npz: for the things. sunk.npz: old things that lie in the ground, where nobody sees them.
+for (const file of ['take.npz','sunk.npz']) if (existsSync(join(from,file))) {
+  const t=npz(join(from,file)), sets=t.tiles.map(()=>null)
   let kept=0
   for (let k=0;k<t.face.length;k++) {
     const thing=Number(t.thing[k])

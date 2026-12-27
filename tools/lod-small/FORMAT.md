@@ -59,9 +59,10 @@ colours of the old thing, not of a photo.
       }, ...]}
 
 phone / desktop may be missing: the packer then takes them from the size (see 5). A last level ends where the thing is about
-three pixels high.
+three pixels high. On a phone the packer ends it at five pixels: hundreds of them stand around a visitor.
 
-Without kinds.json the packer reads models/<kind>.json, one entry each.
+A file models/<kind>.json with the same keys wins over kinds.json: its distances are measured. Without kinds.json these files
+are the list.
 
 ## 4. places.json
 
@@ -86,7 +87,8 @@ the published tiles, in any order:
     corners (k)  uint  number of corners of each file, to be sure that it is the same file
 
 With a `thing` whose model is missing the triangles stay and the place is not written: no thing stands double, none goes
-missing. So a table can hold everything, and the models can come one after the other.
+missing. So a table can hold everything, and the models can come one after the other. `sunk.npz` has the same form: old
+things below the ground, where nobody sees them.
 
 Or in places.json, for few things: "take": [ any of ]
 
