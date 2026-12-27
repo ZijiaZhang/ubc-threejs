@@ -148,7 +148,9 @@ function distances(kind,levels,size,near) {
   return ['phone','desktop'].map((device,d)=>{
     if (kind[device]) {
       if (kind[device].length!==levels || kind[device].some((v,i,a)=>i && v<=a[i-1])) throw Error(kind.id+': '+device+' needs '+levels+' rising distances')
-      // A phone lets go of it at five pixels: hundreds of such things stand around a visitor.
+      // A phone lets go of it at five pixels: hundreds of such things stand around a visitor. Not of a part that sits
+      // on another thing, there the eye would see it go.
+      if (parts.has(kind.id)) return [...kind[device]]
       const list=[...kind[device]], end=list.pop()
       return [...list,d ? end : Math.round(Math.min(end,Math.max(seen/(5*PIXEL[d]),(list.at(-1) ?? 0)*1.3)))]
     }
@@ -157,6 +159,7 @@ function distances(kind,levels,size,near) {
   })
 }
 
+const {places,take=[]}=read('places.json'), parts=new Set(places.filter(p=>p.of!==undefined).map(p=>p.kind))
 const kinds=new Map(), far=[], nearFiles=[]
 let farBytes=0
 // Without kinds.json: models/<kind>.json, one for each. Where both are there, the one beside the model knows better.
@@ -187,10 +190,19 @@ for (const kind of described) {
     ...(kind.paint?.length ? {paint:kind.paint} : {}),...(levels.some(({index:q,finish:f})=>f[4*q.at(-1)+3]===0x81) ? {panes:true} : {})}})
 }
 
-const {places,take=[]}=read('places.json'), columns={kind:[],at:[],turn:[],lean:[],scale:[],paint:[]}, there=places.map(()=>false), lost=new Map()
+const columns={kind:[],at:[],turn:[],lean:[],scale:[],paint:[]}, there=places.map(()=>false), lost=new Map()
+// `of`: a part put on another thing, a sleeve on a rack. Both come together or not at all: the old rack has its sleeve.
+const whole=places.map(p=>kinds.has(p.kind))
+places.forEach((p,i)=>{
+  if (p.of===undefined) return
+  if (!places[p.of] || places[p.of].of!==undefined) throw Error('Place '+i+' of '+p.kind+' belongs to nothing')
+  if (!kinds.has(p.kind)) whole[p.of]=false
+})
+let alone=0
 places.forEach((p,i)=>{
   const kind=kinds.get(p.kind)
   if (!kind) return lost.set(p.kind,(lost.get(p.kind) ?? 0)+1)
+  if (!whole[p.of ?? i]) return alone++
   there[i]=true
   kind.used++
 })
@@ -225,21 +237,22 @@ if (far.length) farBytes=put('public/props/small/far.bin',zip(encodeLevels(far))
 const placeBytes=put('public/props/small/places.bin',zip(list))
 put('public/props/small/index.json',Buffer.from(JSON.stringify({kinds:used.map(k=>k.row)})))
 if (lost.size) console.log('Left as they are, no model: '+[...lost].map(([kind,n])=>n+' '+kind).join(', '))
+if (alone) console.log(alone+' places wait for the model of what they carry or are put on')
 if (waiting>lost.size) console.log((waiting-lost.size)+' more kinds have neither a model nor a place')
 const read2=used.length && decodeLevels(own(gunzipSync(readFileSync(join(to,'public/props/small/far.bin')))))
 console.log(used.length+' kinds, '+columns.kind.length+' places, far levels '+(read2 ? read2.length : 0)+' in '+megabytes(farBytes)+', near ones '+megabytes(nearFiles.reduce((a,b)=>a+b,0))+
   ' (largest '+Math.round(Math.max(0,...nearFiles)/1000)+' kB), list '+Math.round(placeBytes/1000)+' kB')
 
 // ---- what goes out of the tiles
-const rows=table('props/index.json'), parts=table('props/cells/index.json'), heights=table('props/cells/heights.json')
+const rows=table('props/index.json'), cells=table('props/cells/index.json'), heights=table('props/cells/heights.json')
 const paving=JSON.parse(gunzipSync(published('props/paving.bin')))
 const files=[]
 {
   let k=0
   for (const row of rows) {
     const key=row.slice(0,3).join('_')
-    for (const [n,box] of (parts[key] ?? [row.slice(3,7)]).entries())
-      files.push({path:parts[key] ? 'props/cells/'+key+'_'+n+'.bin' : 'props/'+key+'.bin',key,part:parts[key] ? n : -1,row,box,span:row[0]<2 ? k++ : -1})
+    for (const [n,box] of (cells[key] ?? [row.slice(3,7)]).entries())
+      files.push({path:cells[key] ? 'props/cells/'+key+'_'+n+'.bin' : 'props/'+key+'.bin',key,part:cells[key] ? n : -1,row,box,span:row[0]<2 ? k++ : -1})
   }
 }
 const byPath=new Map(files.map(f=>[f.path,f])), out=new Map(), opened=new Map()
@@ -365,7 +378,7 @@ for (const [path,set] of out) {
   const id=path.replace(/^props\/(cells\/)?/,'').replace('.bin','')
   if (!index.length) {
     delete paving[id]
-    if (parts[file.key]?.length>1) {
+    if (cells[file.key]?.length>1) {
       // The numbers of the other parts name their files and their light maps, so this one stays,
       // without a size in the table: the page goes past it.
       const [l,z,x,q]=file.box, at=[l+x>>1,0,z+q>>1], packed=encode(record({position:[...at,...at,...at],finish:new Uint8Array(12),normal:[0,127,0,0,127,0,0,127,0],index:[0,1,2]}))
@@ -436,7 +449,7 @@ for (const row of rows) {
   while (at<files.length && files[at].key===key) mine.push(files[at++])
   if (!mine.some(f=>change.has(f))) {
     nextRows.push(row)
-    if (parts[key]) nextCells[key]=parts[key]
+    if (cells[key]) nextCells[key]=cells[key]
     for (const f of mine) if (f.span>=0) nextHeights.push(heights[f.span])
     continue
   }
@@ -448,8 +461,8 @@ for (const row of rows) {
   const boxes=mine.map(f=>[...(change.get(f)?.box ?? f.box.slice(0,4)),...(f.box.length>4 ? [change.get(f)?.bytes ?? f.box[4]] : [])])
   const real=boxes.filter(b=>b[2]>b[0]), taken=mine.reduce((sum,f)=>sum+(out.get(f.path)?.size ?? 0),0)
   nextRows.push([...row.slice(0,3),Math.min(...real.map(b=>b[0])),Math.min(...real.map(b=>b[1])),Math.max(...real.map(b=>b[2])),Math.max(...real.map(b=>b[3])),
-    row[7]-taken,parts[key] ? row[8] : change.get(mine[0]).bytes])
-  if (parts[key]) nextCells[key]=boxes
+    row[7]-taken,cells[key] ? row[8] : change.get(mine[0]).bytes])
+  if (cells[key]) nextCells[key]=boxes
   for (const f of mine) if (f.span>=0) nextHeights.push(change.get(f)?.span ?? heights[f.span])
 }
 const json=value=>Buffer.from(JSON.stringify(value))
