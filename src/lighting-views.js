@@ -134,7 +134,7 @@ export const lightingViews = {
   biology: {x:175.758,z:238.664,landing:90.2,yaw:-2.7925,pitch:-0.05,name:'Biological Sciences Building',zh:'生物科学楼大厅'},
   'biology-hall': {x:199.671,z:232.517,landing:88.7,yaw:2.6704,pitch:0.05,name:'Biological Sciences Building',zh:'生物科学楼阶梯教室'},
   'biology-study': {x:185.118,z:251.582,landing:86.24,yaw:0.8378,pitch:0.02,name:'Biological Sciences Building',zh:'生物科学楼学习区'},
-  'aerl-door': {x:192.258,z:373.267,yaw:0.4887,pitch:0.05,name:'Aquatic Ecosystems Research Laboratory',zh:'水生生态系统研究实验室'},
+  'aerl-door': {x:194.232,z:369.952,yaw:0.4887,pitch:0.05,name:'Aquatic Ecosystems Research Laboratory',zh:'水生生态系统研究实验室'},
   'aerl-lobby': {x:182.331,z:366.314,landing:93.08,yaw:-0.7330,pitch:0.04,name:'Aquatic Ecosystems Research Laboratory',zh:'水生生态系统研究实验室大厅'},
   'aerl-atrium': {x:209.512,z:347.782,landing:93.08,yaw:-0.7330,pitch:0.12,name:'Aquatic Ecosystems Research Laboratory',zh:'水生生态系统研究实验室中庭'},
   'aerl-hall': {x:231.022,z:334.985,landing:91.19,yaw:1.2741,pitch:0.06,name:'Aquatic Ecosystems Research Laboratory',zh:'水生生态系统研究实验室阶梯教室'},
