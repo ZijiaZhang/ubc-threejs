@@ -37,6 +37,11 @@ const closed={
   SCRF:['cafe','south doors'],
   ICCS:[],
   BART:['behind the desk'],
+  LIFE:['north stair','studio','food','offices'],
+  LASR:[],
+  MCLD:[],
+  BRCK:['gallery','enrolment services'],
+  SRC:['fitness centre','studio'],
 };
 const folder=(process.argv[2] ?? 'public/rooms')+'/';
 const tested=Object.entries(codes).filter(([code])=>process.argv.length<4 || process.argv.slice(3).includes(code));
