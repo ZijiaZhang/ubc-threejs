@@ -725,6 +725,8 @@ export async function createProps(scene,renderer,reflection,attach) {
   pane.opacity = .105;
   pane.depthWrite = false;
   pane.forceSinglePass = true;
+  // For copies made later: attach() wraps the function above.
+  material.plainCompile = material.onBeforeCompile;
   // A streamed tile can be reflected before the next scene-wide bind.
   attach(material);
   attach(pane);

@@ -242,7 +242,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     let source=material
     if (!gpuMode) {
       source=material.clone()
-      source.onBeforeCompile=material.onBeforeCompile
+      source.onBeforeCompile=material.plainCompile
       source.defaultAttributeValues=material.defaultAttributeValues
       attach(source)
     }
