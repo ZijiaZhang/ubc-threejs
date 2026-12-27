@@ -1,6 +1,7 @@
-"""Steps, retaining walls and ramps the model lacks, laid over the site BEFORE level.py. README.md tells how.
+"""Steps, retaining walls and ramps the model lacks, laid over the site BEFORE level.py. breaks/README.md tells how.
 
     python breaks.py build <site> <overlay> [--places FOLDER] [--only NAME ..] [--jobs 3]      overlay/public, /src, /walk
+    python breaks.py keep                                      after a change of the entries: places/steps.json for level.py
 <site>: public folder, or several, best first ("a;b"); only read. FOLDER with the entries: breaks/ beside this file.
 
 The plan of a place is cut into zones with a level each, flights, and strips below walls. What lies in one zone moves to its
@@ -514,6 +515,8 @@ class Place:
                         key = (c['name'], int(c['source'][F[f]-c['face']]), *(int(k) for k in a-c['first']))
                     s = r.zone.get('surface')
                     s = (KERB if r.kind in ('flight', 'strip') or r.kind == 'out' and below[N.R.cell(*q.mean(0))] else int(kind[f]) if kind[f] in ROAD+HARD+GRAVEL else 255 if not laid[F[f]] else G.rows[G.of[F[f]]][5]) if s is None or r.kind != 'zone' or not self.rules_or_all(r, kind[f], cover[f]) else s
+                    if s == 255 and N.cover[N.R.cell(*q.mean(0))] >= 0:      # below paving nobody sees what it is, and level.py reads only hard pieces
+                        s = 17
                     rows.setdefault((*key, s), []).append(p)
                     self.sheet.append(p)
                     count += 1; m2 += float(abs(n[1])/2)
@@ -853,7 +856,12 @@ class Place:
             have = edges is not None and (k >= 0).all() and (k < len(edges)).all()
             r = self.R[i]
             rule = r.kind == 'zone' and r.zone.get('y') != 'now' and bool(np.all(self.rules(r, np.zeros(1), True)))
-            for q in triangles_of(g, None if rule and 'line' not in r.zone else .9):
+            fine = None if rule and 'line' not in r.zone else .9
+            if fine and not rule:                          # a stone that moves as a plane stays one: many small pieces would bend at the kerb
+                c = np.r_[sh.get_coordinates(sh.segmentize(g, .7)), sh.get_coordinates(g.representative_point())]
+                if np.abs(self.d(i, c[:, 0], c[:, 1])-np.c_[c, np.ones(len(c))]@A@self.d(i, q3[:, 0], q3[:, 2])).max() < .012:
+                    fine = None
+            for q in triangles_of(g, fine):
                 w = np.c_[q, np.ones(3)]@A
                 y = r.at(q[:, 0], q[:, 1])+self.thick[piece] if rule else w@q3[:, 1]+self.d(i, q[:, 0], q[:, 1])
                 p = np.c_[q[:, 0], y, q[:, 1]]
@@ -1122,8 +1130,26 @@ def build_all(a):
     say(len(files), 'files', round(sum(p.stat().st_size for p in files)/1e6, 1), 'MB')
 
 
+def keep(folder):
+    """level.py leaves the ground of all zones and flights as it is: one entry for each place, its own polygon is only a mark in it"""
+    rows = []
+    for e in places(folder):
+        q = [z['polygon'] for z in e.get('zones', [])]+[f['foot']+f['top'][::-1] for f in e.get('flights', [])]
+        if not q:
+            continue
+        x, z = sh.make_valid(sh.Polygon([p[:2] for p in q[0]])).representative_point().coords[0]
+        mark = [[round(x+a, 2), round(z+b, 2)] for a, b in ((-.2, -.2), (.2, -.2), (0, .2))]
+        rows.append(json.dumps(dict(name=f'steps-{e["name"]}', polygon=mark, mode='smooth', keep=[[[round(float(v), 2) for v in p[:2]] for p in k] for k in q],
+                                    reason='made by breaks.py keep: this ground has its height from breaks/')))
+    (HERE/'places/steps.json').write_text('[\n  '+',\n  '.join(rows)+'\n]\n', encoding='utf8', newline='\n')
+    print(len(rows), 'places')
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('do', choices=['build']); p.add_argument('site'); p.add_argument('overlay')
+    p.add_argument('do', choices=['build', 'keep']); p.add_argument('site', nargs='?'); p.add_argument('overlay', nargs='?')
     p.add_argument('--places', default=str(HERE/'breaks')); p.add_argument('--only', nargs='*'); p.add_argument('--jobs', type=int, default=3)
-    build_all(p.parse_args())
+    a = p.parse_args()
+    if a.do == 'build' and not a.overlay:
+        p.error('build <site> <overlay>')
+    keep(a.places) if a.do == 'keep' else build_all(a)
