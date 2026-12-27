@@ -239,6 +239,10 @@ export function irradiance(scene, lighting, renderer) {
           ` : ''}
           `}
           ${paving ? 'access*=jointShade; indirect*=jointShade;' : ''}
+          #ifdef SMALL_THING
+          // No bake knows these: see openness in small-sheet.js.
+          access*=.54+.46*n.y;
+          #endif
           reflectedLight.indirectDiffuse *= access;
           reflectedLight.indirectSpecular *= ${sealed?'access':'mix(1.,access,.48)'};
           reflectedLight.indirectDiffuse += material.diffuseColor*campusBounce*indirect;
