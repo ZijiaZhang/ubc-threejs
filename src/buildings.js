@@ -529,7 +529,7 @@ function meshFor(row, buffer, material, full, siteMaterial) {
       opaque -= count;
     }
   }
-  const water=buildingWater(geometry,row,opaque,siteMaterial);
+  const water=buildingWater(geometry,row,opaque,siteMaterial,marks || undefined);
   if (water) opaque-=water.geometry.attributes.position.count;
   if (row.panes) {
     geometry.addGroup(0,opaque,0);
@@ -987,7 +987,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       if (row?.shadowMesh) row.shadowMesh.castShadow=!(kept && open && shade);
       if (!kept) return false;
       if (shade) shade.intersectsFrustum=row.intersects;
-      g.setDrawRange(0,open ? kept : Infinity);
+      g.setDrawRange(0,open ? kept : g.userData.dry ?? Infinity);
       return open;
     },
     async update(position, high) {
