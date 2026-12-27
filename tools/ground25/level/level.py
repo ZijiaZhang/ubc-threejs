@@ -80,7 +80,7 @@ def phase1(k):
             out[c['path']] = i, r.y[j], r.w[j], r.area[j] >= 0
     if WORK:
         with open(WORK/f'n{k}.pkl', 'wb') as f:
-            pickle.dump((r.N, r.notes), f)
+            pickle.dump((r.N, r.skin, r.seat), f)
     return k, out, r.notes
 
 
@@ -106,10 +106,10 @@ class Ground1:
 
 
 class Kept:
-    """N of phase 1 for phase 2"""
+    """what phase 2 needs of phase 1"""
 
-    def __init__(self, N):
-        self.N = N
+    def __init__(self, N, skin, seat):
+        self.N, self.skin, self.seat = N, skin, seat
 
 
 def new_heights(n, ground):
@@ -125,10 +125,10 @@ def phase2(k):
     near = with_it(e, ALL)
     n = now_of(SITE, e, near)
     with open(WORK/f'n{k}.pkl', 'rb') as f:
-        N, _ = pickle.load(f)
+        kept = Kept(*pickle.load(f))
     with open(WORK/'ground.pkl', 'rb') as f:
         ground = pickle.load(f)
-    a = Along(n, Kept(N), new_heights(n, ground), e)
+    a = Along(n, kept, new_heights(n, ground), e)
     out = dict(tiles={}, plants={}, beds={}, notes=a.notes)
     for f in n.T.files:
         s = np.s_[f['first']:f['first']+f['n']]

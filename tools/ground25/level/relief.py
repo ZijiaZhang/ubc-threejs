@@ -86,13 +86,118 @@ class Relief:
             jj, ii = np.nonzero(cw)
             a, b = np.s_[max(jj.min()-18, 0):jj.max()+19, max(ii.min()-18, 0):ii.max()+19], (max(jj.min()-18, 0), max(ii.min()-18, 0))
             v = solve(cw[a], coarse(ell)[a], q[a], (cm/4*coarse(keep))[a]*(np.isfinite(q[a])), coarse(f)[a], fw[a], COARSE)
-            self.v[int(r)] = Raster((R.x0+b[1]*COARSE, R.z0+b[0]*COARSE), COARSE, v.shape), carried_on(v, COARSE)
+            Q = Raster((R.x0+b[1]*COARSE, R.z0+b[0]*COARSE), COARSE, v.shape)
+            self.v[int(r)] = Q, carried_on(v, COARSE), self.levels_of(Q, v, coarse(np.where(m, N.top, np.nan))[a])
             self.reach[int(r)] = m
+        # paving laid by the tools for steps and walls is a skin of its own, finer than the ground below and often above it:
+        # it takes the change of the floor at its place; at the steps it stays
+        self.aim = np.full(X.shape, np.nan)
+        for r in self.v:
+            q = lab == r
+            self.aim[q] = self.value(r, X[q], Z[q], N.top[q])
+        self.aim += s
+        J, I = np.nonzero((N.cover >= 0) & P.made[np.maximum(N.cover, 0)] & np.isfinite(N.top))
+        x, y, z = X[J, I], N.top[J, I], Z[J, I]
+        q, d_ = N.off_steps
+        d = smooth((d_[q.cell(x, z)]-.15)/.9)*np.nan_to_num((self.aim+c)[J, I]-y)
+        # what the paving there shall have: its height and how much of the change (less towards the steps)
+        self.seat = np.full(X.shape, np.nan), smooth((d_[q.cell(X, Z)]-.15)/.9)
+        self.seat[0][J, I] = (self.aim+c)[J, I]
+        ok = np.isfinite(self.aim[J, I]) | (q.at(d_, x, z) < .3)
+        self.skin = np.c_[x, y, z][ok], d[ok]
+        # the bare floor beside it counts too, so that no edge stands up
+        q = np.zeros(X.shape, bool); q[J, I] = True
+        if q.any():
+            q = (nd.distance_transform_edt(~q)*STEP < 1.5) & ~q & np.isfinite(self.aim) & (N.cover < 0)
+            self.skin = np.r_[self.skin[0], np.c_[X[q], N.top[q], Z[q]]], np.r_[self.skin[1], (self.aim-N.top)[q]]
+            self.seat[0][q] = self.aim[q]+.02
+        self.lift = np.full(X.shape, np.nan)                 # change of what one sees there
+        self.lift[J, I] = d
         self.corners()
+        self.under(J, I, y+d-.012, .15, .3)
+        J, I = np.nonzero(np.isfinite(N.lid))
+        y = np.maximum(N.lid[J, I]-.01, N.g[J, I])
+        self.under(J, I, y, .8, .3)
+        self.under(J, I, y, .1, 1.)
+        self.under(J, I, y, .03, 9.)
 
-    def value(self, r, x, z):
-        R, v = self.v[int(r)]
-        return R.at(v, x, z)
+    def under(self, J, I, y, most, reach):
+        """the ground stays below what lies on it: corners within `reach` of these cells go down, at most by `most`"""
+        N, G = self.now, self.now.G
+        x, z = N.X[J, I], N.Z[J, I]
+        i, _ = N.ground.down(x, z)
+        ok = i >= 0
+        if not ok.any():
+            return
+        t = G.t[N.stand]
+        i, x, z, y = i[ok], x[ok], z[ok], y[ok]
+        c = t[i]
+        k = np.unique(c)
+        near = np.zeros(len(G.v), bool)
+        near[k] = cKDTree(np.c_[x, z]).query(G.v[k][:, [0, 2]], distance_upper_bound=reach)[0] < reach
+        # a corner nobody sees need not have risen at all
+        most = np.full(len(G.v), most)
+        q = N.R.cell(G.v[k, 0], G.v[k, 2])
+        unseen = k[(np.isfinite(N.lid) | (N.cover >= 0) & N.P.made[np.maximum(N.cover, 0)])[q]]
+        near[unseen] = True
+        most[unseen] = np.maximum(most[unseen], self.y[unseen]-G.v[unseen, 1])
+        A = np.stack([G.v[c, 0], G.v[c, 2], np.ones(c.shape)], 1)
+        det = np.linalg.det(A)
+        q = np.abs(det) > 1e-5
+        # nothing over the edge of a drop
+        n = np.cross(G.v[c[:, 1]]*[1, 0, 1]+self.y[c[:, 1]][:, None]*[0, 1, 0]-G.v[c[:, 0]]*[1, 0, 1]-self.y[c[:, 0]][:, None]*[0, 1, 0],
+                     G.v[c[:, 2]]*[1, 0, 1]+self.y[c[:, 2]][:, None]*[0, 1, 0]-G.v[c[:, 0]]*[1, 0, 1]-self.y[c[:, 0]][:, None]*[0, 1, 0])
+        q &= np.abs(n[:, 1]) > .75*np.linalg.norm(n, axis=1)
+        if not q.any():
+            return
+        A, c, x, z, y = A[q], c[q], x[q], z[q], y[q]
+        whole = np.clip(np.linalg.solve(A, np.stack([x, z, np.ones(len(x))], 1)[..., None])[..., 0], 0, 1)
+        b = whole*near[c]
+        start = self.y.copy()
+        for _ in range(15):
+            over = (self.y[c]*whole).sum(1)-y
+            m = (over > 0) & (b.sum(1) > .05)
+            if not m.any():
+                break
+            need = over[m]/(b[m]**2).sum(1)
+            down = np.zeros(len(self.y))
+            np.maximum.at(down, c[m].ravel(), (b[m]*need[:, None]).ravel())
+            self.y = np.maximum(self.y-down, start-most)
+        # corners of others at the same place go along
+        same = np.zeros(self.weld.max()+1)
+        np.maximum.at(same, self.weld, start-self.y)
+        d = same[self.weld]
+        m = (d > 0) & (np.abs(self.y-start) < 1e-9) & self.near
+        self.y[m] -= d[m]
+
+    @staticmethod
+    def levels_of(Q, v, top):
+        """near a drop the surface has two heights at almost the same place: which cells lie there, and all cells in space"""
+        m = np.isfinite(v) & np.isfinite(top)
+        lo, hi = nd.minimum_filter(np.where(m, top, 1e4), 7), nd.maximum_filter(np.where(m, top, -1e4), 7)
+        J, I = np.nonzero(m)
+        X, Z = Q.centres()
+        p = np.c_[X[J, I], top[J, I], Z[J, I]]
+        return hi-lo > .6, cKDTree(p*[1, 2, 1]) if len(p) else None, p, v[J, I]
+
+    def value(self, r, x, z, y=None):
+        """the new surface of area r. y: today's height there, tells the levels apart at a drop"""
+        R, v, (drop, tree, p, new) = self.v[int(r)]
+        out = R.at(v, x, z)
+        if y is None or tree is None:
+            return out
+        x, z, y = np.asarray(x), np.asarray(z), np.asarray(y)
+        k = np.flatnonzero(drop[R.cell(x, z)] & np.isfinite(y))
+        if len(k):
+            n = min(12, len(p))
+            d, i = tree.query(np.c_[x[k], 2*y[k], z[k]], k=n)
+            d, i = d.reshape(len(k), -1), i.reshape(len(k), -1)
+            same = np.abs(p[i, 1]-p[i[:, :1], 1]) < .3
+            w = same/(d+.1)**2
+            A = np.stack([np.ones(d.shape), p[i, 0]-x[k][:, None], p[i, 2]-z[k][:, None]], -1)
+            M = np.einsum('nk,nki,nkj->nij', w, A, A)+np.diag([1e-9, 1., 1.])*.2
+            out[k] = np.linalg.solve(M, np.einsum('nk,nki,nk->ni', w, A, new[i])[..., None])[:, 0, 0]
+        return out
 
     def nominal(self):
         """the height of every loose piece above what it lies on: pieces of one paving that touch have one"""
@@ -101,7 +206,8 @@ class Relief:
         m = np.flatnonzero(P.kind == LOOSE)
         wild = (P.p95-P.p5)[m] > .045
         thick = (N[m] > .06) & ~wild
-        base = np.where(thick, np.minimum(N[m], .3), np.where(wild | (N[m] < CLEAR), np.clip(P.p5[m], CLEAR, .02), np.clip(N[m], CLEAR, .035)))
+        thick &= ~P.made[m]
+        base = np.where(thick, np.minimum(N[m], .3), np.where(wild | (N[m] < CLEAR), np.clip(P.p5[m], CLEAR, .02), np.clip(N[m], CLEAR, np.where(P.made[m], .02, .035))))
         N[m] = base
         # neighbours with nearly the same height and the same kind get one height
         if len(m):
@@ -232,6 +338,10 @@ class Relief:
         seen = N.top-c-s
         near = lambda m, r: nd.distance_transform_edt(~m)*STEP < r if m.any() else m
         put(near(N.stair, .8) & ~N.stair, seen, 60.)
+        h = np.isfinite(N.held)                             # paving that stays
+        if h.any():
+            d, i = nd.distance_transform_edt(~h, return_indices=True)
+            put((d*STEP < .8) & (np.abs(N.held[tuple(i)]-N.top) < .1), seen, 60.)
         # floors of buildings outdoors: meet them where they meet the ground today
         f = N.floor
         on = np.isfinite(f) & (np.abs(f-N.top) < .06)
@@ -240,6 +350,7 @@ class Relief:
             level = f[tuple(i)]
             m = (d*STEP < .6) & ~on & (np.abs(level-N.top) < .08)
             put(m, np.minimum(seen, level-.004-c-s), 20.)
+        put(N.slab & np.isfinite(f), np.minimum(seen, f-.006-c-s), 60.)
         for x, z, ox, oz, sill in doors:
             u, v = (X-x)*ox+(Z-z)*oz, -(X-x)*oz+(Z-z)*ox
             m = (u > .1) & (u < 1.3) & (np.abs(v) < .9)
@@ -310,7 +421,7 @@ class Relief:
             new = np.zeros(len(cc))
             for r in np.unique(ll):
                 q = ll == r
-                new[q] = self.value(r, v[cc[q], 0], v[cc[q], 2])
+                new[q] = self.value(r, v[cc[q], 0], v[cc[q], 2], v[cc[q], 1])
             new += np.where(road[self.kind_of(cc)], 0, step)
             # a corner at a drop belongs to the area that lies nearer to it today
             off = np.abs(new-v[cc, 1])
@@ -322,15 +433,15 @@ class Relief:
         self.area = area
         # corners of lawn at a place that hard ground shares: they go with it (the walk's height, else the road's)
         kind = self.corner_kind
-        sf = np.flatnonzero(near)
-        rank = np.where(area < 0, 0, np.where(np.isin(kind, ROAD), 1, 2))
-        o = sf[np.argsort(rank[sf], kind='stable')]
-        lead = np.full(self.weld.max()+1, -1, 'i8')
-        lead[self.weld[o]] = o                              # the last one written has the highest rank
-        k = lead[self.weld[sf]]
-        change = (area[sf] < 0) & (area[k] >= 0) & (np.abs(v[sf, 1]-v[k, 1]) < .02)
-        y[sf[change]] = y[k[change]]
-        area[sf[change]] = area[k[change]]
+        sf, hd = np.flatnonzero(near & (area < 0)), np.flatnonzero(near & (area >= 0))
+        if len(sf) and len(hd):
+            d, k = cKDTree(v[hd]).query(v[sf], k=min(8, len(hd)), distance_upper_bound=.025)
+            d, k = d.reshape(len(sf), -1), k.reshape(len(sf), -1)
+            j = np.argmin(d+.001*np.isin(kind[hd[np.minimum(k, len(hd)-1)]], ROAD), 1)       # at the same height the walk first
+            k, m = k[np.arange(len(k)), j], np.isfinite(d[np.arange(len(k)), j])
+            q = hd[k[m]]
+            y[sf[m]] += y[q]-v[q, 1]
+            area[sf[m]] = area[q]
         # a corner of lawn on an edge of hard ground lies on that edge
         c, a, b, f = self.seams(t, near)
         soft_c, hard_e = soft[self.kind_of(c)], (area[a] >= 0) & (area[b] >= 0)
@@ -407,12 +518,12 @@ class Relief:
         x, z = N.X[J, I], N.Z[J, I]
         for r in self.v:
             q = self.lab[J, I] == r
-            new[q] = self.value(r, x[q], z[q])
+            new[q] = self.value(r, x[q], z[q], N.top[J, I][q])
         new += np.where(N.road[J, I], 0, self.step_at(x, z))
         D = np.full(N.X.shape, np.nan)
-        D[J, I] = new-N.g[J, I]
+        D[J, I] = np.where(np.isfinite(self.lift[J, I]), self.lift[J, I], new-N.g[J, I])
         # cells with corners that were given a height count as well
-        b = np.zeros(N.X.shape, bool); b[N.stair | N.wall] = True
+        b = np.zeros(N.X.shape, bool); b[N.stair | N.wall | (N.lid < N.g+.4)] = True
         cd, stay = coarse(D), coarse(b, how='any') & ~coarse(np.isfinite(D), how='any')
         know = np.isfinite(cd) | stay
         val = np.where(np.isfinite(cd), cd, 0)

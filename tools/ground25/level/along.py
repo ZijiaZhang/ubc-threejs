@@ -25,7 +25,7 @@ class Along:
         """new: heights of all ground corners after phase 1 of every place"""
         self.now, self.relief, self.entry, self.say, self.notes = now, relief, entry, say, []
         N, G, P, T = now, now.G, now.P, now.T
-        self.N = relief.N.copy()
+        self.N, self.skin, self.seat = relief.N.copy(), relief.skin, relief.seat
         v = G.v.copy(); v[:, 1] = new
         self.v = v
         st = N.stand
@@ -38,6 +38,7 @@ class Along:
             self.stacks()
             self.loose()
             self.kerbs()
+            self.skins()
             self.sides()
         self.floors()
         if P.n:
@@ -103,7 +104,7 @@ class Along:
 
     def loose(self):
         N, P, V = self.now, self.now.P, self.now.T.v
-        sel = P.kind[P.piece] == LOOSE
+        sel = (P.kind[P.piece] == LOOSE) & ~P.made[P.piece]
         c, p = self.inward(sel)
         if not len(c):
             return
@@ -122,6 +123,9 @@ class Along:
             y[q] = np.where(j >= 0, h, np.nan)
         y = np.where(np.isnan(y), self.all.down(p[:, 0], p[:, 1])[1], y)
         old = N.ground.down(p[:, 0], p[:, 1])[1]
+        # marks and covers on a road are as good as flush
+        mark = most & (P.kind == LOOSE) & (self.N < .045) & (P.wide < 8)
+        self.N[mark] = np.minimum(self.N[mark], .01)
         ok = np.isfinite(y) & np.isfinite(old)
         w = weight(self.entry, x, z)
         full = y+self.N[own]-V[c, 1]
@@ -129,8 +133,42 @@ class Along:
         self.dy[c] = np.where(ok, w*full+(1-w)*moved, 0)
         self.w[c] = np.where(ok, w+.001, 0)
         top = np.zeros(len(V), bool); top[c] = True
+        self.clear(sel & P.up)
         self.lower(sel, top)
-        self.done[P.kind == LOOSE] = True
+        self.done[(P.kind == LOOSE) & ~P.made] = True
+
+    def clear(self, m):
+        """wide paving with few corners rises where the ground would come through between them"""
+        N, P, V = self.now, self.now.P, self.now.T.v
+        t = P.T.t[P.tri[m]]
+        used = np.unique(t)
+        if not len(used):
+            return
+        q = np.rint(V[used]*1000).astype('i8')
+        same = np.zeros(len(V), 'i8')
+        same[used] = np.unique((q[:, 0]*73856093) ^ (q[:, 1]*19349663) ^ (q[:, 2]*83492791), return_inverse=True)[1]
+        x, z = (np.concatenate([(a+d).ravel() for d in (0, .125)]) for a in (N.X, N.Z))
+        g = self.all.down(x, z)[1]
+        ok = np.isfinite(g) & (weight(self.entry, x, z) > 0)
+        x, z, g = x[ok], z[ok], g[ok]
+        v = V.copy(); v[:, 1] += self.dy
+        now = v[:, 1].copy()
+        for _ in range(8):
+            r = Rays(v[t])
+            i, h = r.down(x, z, g+.3)
+            k = np.flatnonzero((i >= 0) & (h < g+.0035) & (h > g-.06))
+            if not len(k):
+                break
+            c = t[i[k]]
+            p = v[c]
+            A = np.stack([p[..., 0], p[..., 2], np.ones(c.shape)], 1)
+            good = np.abs(np.linalg.det(A)) > 1e-6
+            c, k = c[good], k[good]
+            b = np.clip(np.linalg.solve(A[good], np.stack([x[k], z[k], np.ones(len(k))], 1)[..., None])[..., 0], 0, 1)
+            up = np.zeros(same.max()+1)
+            np.maximum.at(up, same[c].ravel(), (b*((g[k]+.005-h[k])/(b**2).sum(1))[:, None]).ravel())
+            v[used, 1] = np.minimum(v[used, 1]+up[same[used]], now[used]+.05)
+        self.dy[used] = v[used, 1]-V[used, 1]
 
     def lower(self, sel, top):
         """the other corners of these pieces go with the nearest upper corner of the same piece; what reached into the ground
@@ -225,6 +263,39 @@ class Along:
         self.done |= good
         self.notes.append(f'{int(good.sum())} edges and ends of kerbs and slabs')
 
+    def skins(self):
+        """paving laid by the tools for steps and walls, and the dark layer below it: the change of the floor at its place,
+        looked up in space, because it may lie over the edge of a drop"""
+        P, V = self.now.P, self.now.T.v
+        kind = P.skin & (P.kind != STAY)
+        self.done |= kind
+        has = np.flatnonzero(P.of >= 0)
+        c = has[kind[P.of[has]]]
+        at, d = self.skin
+        if not len(c) or not len(at):
+            return
+        k = min(6, len(at))
+        r, i = cKDTree(at*[1, 2, 1]).query(V[c]*[1, 2, 1], k=k)
+        r, i = r.reshape(len(c), -1), i.reshape(len(c), -1)
+        w = 1/(r+.03)**2
+        d = (w*d[i]).sum(1)/w.sum(1)*(1-smooth((r[:, 0]-1)/1.))
+        # upper sides that are no fold: straight onto the new height
+        N, y = self.now, V[c, 1]
+        top, part = np.zeros(len(V), bool), self.now.R.at(self.seat[1], V[c, 0], V[c, 2])
+        top[P.T.t[P.tri[P.up & P.skin[P.piece]]]] = True
+        sheet = P.kind[P.of[c]] == SHEET
+        new, was = (self.now.R.at(q, V[c, 0], V[c, 2]) for q in (self.seat[0], N.top))
+        m = top[c] & np.isfinite(new) & (np.abs(was-y) < .15)
+        d = np.where(m, part*(new-.008*sheet-y), d)
+        s = weight(self.entry, V[c, 0], V[c, 2])
+        self.dy[c], self.w[c] = d*s, .001+s
+        # and the other corners of the same piece with the nearest of these
+        a, b = c[m & ~sheet], c[~top[c] & ~sheet]
+        if len(a) and len(b):
+            r, i = cKDTree(np.c_[V[a]*[1, .3, 1], P.of[a]*50.]).query(np.c_[V[b]*[1, .3, 1], P.of[b]*50.])
+            q = r < 1
+            self.dy[b[q]] = self.dy[a[i[q]]]
+
     # ---- things
     def floors(self):
         """the floor one sees, before and after: ground and loose pieces"""
@@ -282,13 +353,29 @@ class Along:
         q, o = q[one], o[one]
         pr = cKDTree(q).query_pairs(.07, output_type='ndarray')
         a, b = o[pr[:, 0]], o[pr[:, 1]]
+        # what lies for a good part on something that stays, stays with it, and so does what lies on that
         stays = P.kind == STAY
+        for turn in range(3):
+            held = stays[o].copy()
+            held[pr[:, 0][stays[b]]] = True; held[pr[:, 1][stays[a]]] = True
+            m = stays[P.piece]
+            on = Rays(T.v[T.t[P.tri[m]]])
+            if len(on.t):
+                h = on.down(q[:, 0], q[:, 2], q[:, 1]+.05)[1]
+                held |= np.isfinite(h) & (h > q[:, 1]-.05)
+            share = np.bincount(o, held, P.n)/np.maximum(np.bincount(o, minlength=P.n), 1)
+            more = go & ~stays & (share > .4) & (P.wide > .3)
+            if not more.any():
+                break
+            stays |= more
+        go &= ~stays
         both = (a != b) & ~stays[a] & ~stays[b]
         g = number(a[both], b[both], P.n)
         on_wall = np.zeros(P.n, bool)
         touch = (a != b) & (stays[a] != stays[b])
         on_wall[np.where(stays[a[touch]], b[touch], a[touch])] = True
         self.group = g
+        held = np.bincount(g[o], held & ~stays[o], P.n)/np.maximum(np.bincount(g[o], minlength=P.n), 1) > .25
         # feet
         x, y, z = q.T
         floor, d = self.change(x, y, z)
@@ -311,7 +398,7 @@ class Along:
             f = fo[np.searchsorted(fg, id):np.searchsorted(fg, id, 'right')]
             lo, hi = V[cc].min(0), V[cc].max(0)
             size = np.hypot(hi[0]-lo[0], hi[2]-lo[2])
-            if not len(f):
+            if not len(f) or held[id]:
                 if wall[id]:
                     count['wall'] += 1                          # stands on a wall that stays
                 else:

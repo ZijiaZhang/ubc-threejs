@@ -69,13 +69,16 @@ class Now:
         self.g, self.k = y.reshape(shp), np.where(i >= 0, G.kind[self.stand[i]], 255).reshape(shp)
         flat = np.nan_to_num(y, nan=-99.)
         r = P.rays((LOOSE,))
-        j, h = r.down(x, z, flat+1.)
+        j, h = r.down(x, z, flat+2.)
         on = (j >= 0) & (h > flat-.004)
         self.top = np.where(on, h, y).reshape(shp)
         self.cover = np.where(on, r.own[j], -1).reshape(shp)
         r = P.rays((STAY,), up=False)
         j, h = r.down(x, z, flat+3.)
         self.wall = ((j >= 0) & (h > flat+.02)).reshape(shp)
+        # paving that stays, at the height of the floor
+        q = (j >= 0) & P.up[np.flatnonzero(np.isin(P.kind[P.piece], (STAY,)))][np.maximum(j, 0)] if len(r.t) else j >= 0
+        self.held = np.where(q & (h < flat+.5), h, np.nan).reshape(shp)
         r = Rays(self.house[faces(self.house.reshape(-1, 3), np.arange(3*len(self.house)).reshape(-1, 3))[0][:, 1] > .5]) if len(self.house) else Rays(np.zeros((0, 3, 3)))
         top = np.nan_to_num(self.top, nan=-99.).ravel()
         j, h = r.down(x, z, top+.35)
@@ -89,9 +92,21 @@ class Now:
                         q ^= sh.contains_xy(sh.make_valid(sh.Polygon(ring)), X, Z)
                 self.inside |= q
         self.stairs()
-        self.hidden = self.inside | (self.floor > self.top+.004)
+        # the lowest face above the ground of what never moves: buildings, steps, walls (looked at from below)
+        t = np.concatenate([self.house, P.T.v[P.T.t[P.tri[P.kind[P.piece] == STAY]]]])
+        t = t[faces(t.reshape(-1, 3), np.arange(3*len(t)).reshape(-1, 3))[0][:, 1]**2 > .1] if len(t) else t
+        g = np.nan_to_num(self.g.ravel(), nan=300.)
+        _, h = Rays(t*[1, -1, 1]).down(x, z, -(g+.001))
+        self.lid = np.where(-h < g+2., -h, np.nan).reshape(shp)
+        self.slab = (self.floor > self.top-.03) & (self.floor < self.top+.06) & ~self.inside       # part of a building on the ground
+        self.hidden = self.inside | (self.floor > self.top+.06)
         hard = np.isin(self.k, ROAD+HARD+GRAVEL) | (self.cover >= 0)
         self.road = np.isin(self.k, ROAD)
+        # paving that hangs over the edge of a drop is no floor
+        t = np.nan_to_num(self.top, nan=-99.)
+        steep = np.hypot(nd.sobel(t, 0), nd.sobel(t, 1))/8/STEP > .45
+        steep &= nd.maximum_filter(t, 9)-nd.minimum_filter(np.where(t > -90, t, 1e4), 9) > .9
+        hard &= ~(steep & (self.cover >= 0) & P.made[np.maximum(self.cover, 0)])
         self.hard = hard & ~self.wall & ~self.stair & ~self.hidden & np.isfinite(self.top)
 
     def stairs(self):
@@ -99,7 +114,7 @@ class Now:
         P, st = self.P, .1
         R = Raster(self.box, st)
         X, Z = R.centres()
-        r = Rays(np.concatenate([self.ground.t, self.T.v[self.T.t[P.tri[np.isin(P.kind[P.piece], (LOOSE, KERBS, STAY, RIGID, LONG)) & P.up & (P.T.tag[P.tri] >> 4 == 0)]]]]))
+        r = Rays(np.concatenate([self.ground.t, self.T.v[self.T.t[P.tri[np.isin(P.kind[P.piece], (LOOSE, KERBS, STAY, RIGID, LONG, SHEET)) & P.up & (P.T.tag[P.tri] >> 4 == 0)]]]]))
         base = np.nan_to_num(self.ground.down(X.ravel(), Z.ravel())[1], nan=-99.)
         h = r.down(X.ravel(), Z.ravel(), base+1.5)[1].reshape(X.shape)
         out = np.zeros(X.shape, bool)
@@ -125,7 +140,8 @@ class Now:
         j, i = R.cell(t[:, 0], t[:, 2])
         a = np.linalg.norm(np.cross(P.T.v[P.T.t[P.tri]][:, 1]-P.T.v[P.T.t[P.tri]][:, 0], P.T.v[P.T.t[P.tri]][:, 2]-P.T.v[P.T.t[P.tri]][:, 0]), axis=1)*P.up
         share = np.bincount(P.piece, a*big[lab][j, i], P.n)/np.maximum(np.bincount(P.piece, a, P.n), 1e-9)
-        P.kind[(share > .5) & np.isin(P.kind, (LOOSE, KERBS, RIGID, LONG)) & (P.low < .5) & ~np.isin(P.T.cell[P.file], LAID)] = STAY
+        P.kind[(share > .5) & np.isin(P.kind, (LOOSE, KERBS, RIGID, LONG)) & (P.low < 1.) & ~np.isin(P.T.cell[P.file], LAID)] = STAY
+        self.off_steps = R, nd.distance_transform_edt(~big[lab])*st if big.any() else np.full(X.shape, 99.)
 
 
 def bend(mask, ell, h, data):

@@ -122,17 +122,27 @@ def seam(s, area):
         p = a[i]+d[i]*f[:, None]
         o = np.c_[d[:, 1], -d[:, 0]]/np.maximum(l, 1e-9)[:, None]
         o *= np.where(((c-a)*o).sum(1) > 0, -1, 1)[:, None]
-        N.joints = e[i], f, p+o[i]*.004, (l/n)[i]
-    e, f, p, l = N.joints
+        N.joints = e[i], f, p+o[i]*.004, (l/n)[i], o[i]
+    e, f, p, l, o = N.joints
     j, i = N.R.cell(p[:, 0], p[:, 1])
     m = area[j, i] & (p[:, 0] > N.box[0]) & (p[:, 0] < N.box[2]) & (p[:, 1] > N.box[1]) & (p[:, 1] < N.box[3])
-    e, f, p, l = e[m], f[m], p[m], l[m]
+    e, f, p, l, o = e[m], f[m], p[m], l[m], o[m]
     y = s.gv[e[:, 0], 1]*(1-f)+s.gv[e[:, 1], 1]*f
     other = s.ground.down(p[:, 0], p[:, 1])[1]
     d = y-other                                               # this rim stands higher than its neighbour: one looks under it
     k = np.flatnonzero(np.isfinite(d) & (d > .01) & (d < .4))
-    top = Rays(s.paving).down(p[k, 0], p[k, 1])[1] if len(s.paving) else np.full(len(k), np.nan)
-    k = k[~(top > y[k]-.02)]
+    if len(k):
+        # is there something upright in the joint, a kerb or the side of a slab? asked from the lower side at half height
+        near = np.flatnonzero(N.near)
+        t = np.concatenate([s.gv[N.G.t[near]], s.tv[N.T.t[N.P.tri]], N.house])
+        from embreex import rtcore_scene as rs
+        from embreex.mesh_construction import TriangleMesh
+        scene, z0 = rs.EmbreeScene(), t.mean((0, 1))
+        TriangleMesh(scene, (t-z0).astype('f4'))
+        a = np.stack([p[k, 0]+o[k, 0]*.3, (y[k]+other[k])/2, p[k, 1]+o[k, 1]*.3], 1)
+        dist = scene.run((a-z0).astype('f4'), np.stack([-o[k, 0], np.zeros(len(k)), -o[k, 1]], 1).astype('f4'), query='DISTANCE')
+        k = k[~(dist < .34)]
+    s.open = p[k], d[k], l[k]
     return float(l[k].sum()), float(l[k][d[k] > .03].sum())
 
 
@@ -157,7 +167,7 @@ def numbers(s, lab, area, line, doors):
     out['laid paving, m2: under the ground / hanging > 4 cm / all'] = '%.1f / %.1f / %.0f' % s.paving_off()
     gap = seam(s, area)
     if gap is not None:
-        out['open joints of the ground without a kerb, m: over 1 cm / over 3 cm'] = '%.0f / %.0f' % gap
+        out['open joints of the ground, m: over 1 cm / over 3 cm'] = '%.0f / %.0f' % gap
     step = np.zeros(h.shape, bool)
     for a in (0, 1):
         q = np.abs(h-np.roll(h, 1, a)) > .3
@@ -269,7 +279,7 @@ def write(n, before, after, entry, folder, line, doors, notes):
     for k in {**a, **b}:
         lines.append(f'{k:<{width}}  {str(a.get(k, "-")):>18}  ->  {b.get(k, "-")}')
     cls = np.select([np.isin(N.k, ROAD), np.isin(N.k, HARD), np.isin(N.k, GRAVEL), np.isin(N.k, LAWN), np.isin(N.k, BED)], [1, 2, 3, 4, 5], 0)
-    cls[N.cover >= 0] = 6; cls[N.stair] = 7
+    cls[N.cover >= 0] = 6; cls[N.stair | N.wall] = 7
     j0, i0 = N.R.cell(x0-8, z0-8); j1, i1 = N.R.cell(x1+8, z1+8)
     cut = np.s_[j0:j1+1, i0:i1+1]
     scale = max(1, min(5, 1300//max(i1-i0, 1)))

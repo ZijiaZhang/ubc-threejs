@@ -4,6 +4,7 @@
              height above it (nominal)
     stay     flights of steps, retaining walls, large walls: never move, the ground is fastened to them
     long     rails, hedges, fences and other things longer than 3 m: every corner takes the softened change at its place
+    sheet    the dark layer that lies below laid paving: it goes with the paving on it
     rigid    everything else: the pieces that touch each other are one thing and move as one by the change below their feet"""
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -12,8 +13,8 @@ from scene import *
 
 LAID = (*range(920, 928), *range(940, 948))          # paving that the builders of steps and walls laid again
 FLIGHT = tuple(range(900, 908))
-LOOSE, KERBS, STAY, LONG, RIGID = 1, 2, 3, 4, 5
-NAMES = {1: 'loose', 2: 'kerb', 3: 'stay', 4: 'long', 5: 'rigid'}
+LOOSE, KERBS, STAY, LONG, RIGID, SHEET = 1, 2, 3, 4, 5, 6
+NAMES = {1: 'loose', 2: 'kerb', 3: 'stay', 4: 'long', 5: 'rigid', 6: 'sheet'}
 
 
 def number(a, b, n):
@@ -99,7 +100,14 @@ class Pieces:
         kind[laid & flat & (self.p50 < 1.) & np.isin(self.tag, (0, 4, 9, 11)) & (self.hi[:, 1]-self.lo[:, 1] < .6+.12*wide) & ((self.tag == 9) | (self.tag == 11) | (self.flat > .45*total))] = LOOSE
         # what holds earth: a long solid thing with its foot deep in the ground
         kind[(kind == LONG) & (plant == 0) & np.isin(self.tag, (0, 4)) & ((self.low < -.35) | (size[:, 1] > .9)) & (total > 2)] = STAY
-        kind[np.isin(cell, FLIGHT)] = STAY
+        # flights stay, but not the paving around them (surface.stairs() knows what belongs to the steps)
+        flight = np.isin(cell, FLIGHT)
+        kind[flight] = STAY
+        kind[flight & flat & np.isin(self.tag, (9, 11)) & (self.p50 < 2.)] = LOOSE
+        kind[(flight | laid) & (self.tag == 0) & (self.ink[:, :3] == (63, 59, 53)).all(1) & (self.flat > .3*total)] = SHEET
+        self.made = flight | laid                                # by the tools for steps and walls
+        # their paving is a skin that also hangs over the edges of drops
+        self.skin = self.made & (np.isin(self.tag, (9, 11)) & np.isin(kind, (LOOSE, RIGID, LONG)) | (kind == LOOSE) | (kind == SHEET))
         self.kind, self.wide, self.total = kind, wide, total
 
     def rays(self, kinds, up=True):
