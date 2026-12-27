@@ -641,13 +641,17 @@ class Place:
                 else:
                     dy[q] = self.d(i, v[q, 0], v[q, 2])
         # kerbs, hedges, rails and the layer below paving bend with the floor
-        k = c[np.isin(P.kind[of[c]], (KERBS, LONG, SHEET)) & ~self.away[of[c]]]
+        k = c[P.kind[of[c]] == STAY]                       # joints and thin edges that lie on the floor all along are no wall
+        on = np.abs(v[k, 1]-N.R.at(filled(N.g), v[k, 0], v[k, 2])-.03) < .14
+        lies = np.bincount(of[k], on, P.n) > .95*np.maximum(np.bincount(of[k], minlength=P.n), 1)
+        k = c[(np.isin(P.kind[of[c]], (KERBS, LONG, SHEET)) | lies[of[c]]) & ~self.away[of[c]]]
         dy[k] = self.move(v[k, 0], v[k, 2])
 
         def waits(k, low):                                 # what stands higher than the ground, as on a wall, waits for the ground
             free = low-N.R.at(np.nan_to_num(N.g), v[k, 0], v[k, 2])
             d = self.move(v[k, 0], v[k, 2])
-            return np.where((d > .3) & (free > .3), np.maximum(d-free, 0), d)
+            wall = nd.binary_dilation(N.wall, iterations=2)[N.R.cell(v[k, 0], v[k, 2])]      # and what stands on a wall stays there
+            return np.where(free > .3, np.where(wall, 0, np.where(d > 0, np.maximum(d-free, 0), d)), d)
         dy[k] = waits(k, P.lo[of[k], 1])
         k = c[(P.kind[of[c]] == SHEET) & ~self.away[of[c]]]
         q = k[reg[k] == 0]                                 # where it hangs over a hole it waits for the ground
@@ -660,6 +664,10 @@ class Place:
         q = tt[P.kind[P.piece[tri]] == SHEET]              # the dark layer does not climb over an edge
         q = q[(stiff[reg[q]].any(1) | (np.ptp(reg[q], axis=1) > 0) & (np.ptp(dy[q], axis=1) > .1))] if len(q) else q
         dy[q] = -6
+        q = tt[np.isin(P.kind[P.piece[tri]], (KERBS, LONG, STAY))]      # nor do the thin edges of the paving
+        if len(q):
+            up = np.abs(v[q, 1]-N.R.at(filled(N.g), v[q, 0], v[q, 2])-.03).max(1) < .14
+            dy[q[up & (np.ptp(reg[q], axis=1) > 0) & (np.ptp(dy[q], axis=1) > .1)]] = -6
         in_ = np.zeros(P.n)
         np.add.at(in_, of[c], stiff[reg[c]])
         size = np.bincount(of[c], minlength=P.n)
@@ -694,7 +702,7 @@ class Place:
         dy[(of >= 0) & self.away[np.maximum(of, 0)]] = -6
         self.dy = dy
         self.houses()
-        stay = np.unique(of[c][(P.kind[of[c]] == STAY) & (np.abs(self.move(v[c, 0], v[c, 2])) > .08)])
+        stay = np.unique(of[c][(P.kind[of[c]] == STAY) & ~lies[of[c]] & (np.abs(self.move(v[c, 0], v[c, 2])) > .08)])
         say = lambda q: f'{NAMES[int(P.kind[q])]} {T.files[P.file[q]]["id"]} at {(P.lo[q, 0]+P.hi[q, 0])/2:.1f} {(P.lo[q, 2]+P.hi[q, 2])/2:.1f}, {np.ptp([P.lo[q], P.hi[q]], axis=0).round(1).tolist()} m'
         self.log['stays on ground that moves'] = [say(q) for q in stay if not self.away[q]][:12]
         self.log['in the way'] = [say(q) for q in way if P.kind[q] != KERBS][:12]
