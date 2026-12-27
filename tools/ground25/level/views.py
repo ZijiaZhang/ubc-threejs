@@ -75,7 +75,8 @@ class State:
         return out
 
     def paving_off(self):
-        """m2 of laid paving in the place that lies under the ground, and that hangs more than 4 cm over it"""
+        """m2 of laid paving in the place that lies under the ground, and that hangs more than 4 cm over it; without what
+        other paving hides"""
         t = self.paving
         if not len(t):
             return 0., 0., 0.
@@ -84,9 +85,10 @@ class State:
         a = np.linalg.norm(np.cross(t[:, 1]-t[:, 0], t[:, 2]-t[:, 0]), axis=1)/2
         off = p[..., 1]-self.ground.down(p[..., 0].ravel(), p[..., 2].ravel())[1].reshape(p.shape[:2])
         m = sh.contains_xy(self.now.entry_poly, t.mean(1)[:, 0], t.mean(1)[:, 2]) & (self.now.P.kind[self.own] == LOOSE)
-        w = a[m][:, None]/len(W)
-        off = off[m]
-        return float((w*(off < -.001)).sum()), float((w*(off > .04)).sum()), float(a[m].sum())
+        p, off = p[m], off[m]
+        lid = Rays(t).down(p[..., 0].ravel(), p[..., 2].ravel())[1].reshape(off.shape)
+        w = a[m][:, None]/len(W)*~(lid > p[..., 1]+.0015)
+        return float((w*(off < -.001)).sum()), float((w*(off > .04)).sum()), float(w.sum())
 
 
 def lines_off(s):

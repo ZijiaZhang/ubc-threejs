@@ -200,7 +200,11 @@ class Along:
     def clear(self, m):
         """wide paving with few corners rises where the ground would come through between them"""
         N, P, V = self.now, self.now.P, self.now.T.v
-        t = P.T.t[P.tri[m]]
+        # what other paving hides carries nobody: beneath() puts it down again
+        k = np.flatnonzero(m)
+        t = P.T.t[P.tri[k]]
+        k = k[~self.covered(t, P.piece[k])[0]]
+        t = P.T.t[P.tri[k]]
         used = np.unique(t)
         if not len(used):
             return
@@ -335,6 +339,16 @@ class Along:
             ok = d < 500
             self.dy[rest[ok]] += more[c[k[ok]]]
 
+    def covered(self, t, own):
+        """which of these upper triangles lie below another piece among them, and their area"""
+        V = self.now.T.v
+        if not len(t):
+            return np.zeros(0, bool), np.zeros(0)
+        c = V[t].mean(1)
+        i, h = Rays(V[t]).down(c[:, 0], c[:, 2])
+        area = np.linalg.norm(np.cross(V[t][:, 1]-V[t][:, 0], V[t][:, 2]-V[t][:, 0]), axis=1)/2
+        return (i >= 0) & (own[i] != own) & (h > c[:, 1]+.002) & (h < c[:, 1]+.6), area
+
     def beneath(self):
         """paving that was hidden by other paving stays hidden, the bed below the slabs as well"""
         P, V = self.now.P, self.now.T.v
@@ -343,10 +357,8 @@ class Along:
         t = P.T.t[P.tri[k]]
         if not len(t):
             return
-        own, c = P.piece[k], V[t].mean(1)
-        i, h = Rays(V[t]).down(c[:, 0], c[:, 2])
-        under = (i >= 0) & (own[i] != own) & (h > c[:, 1]+.002) & (h < c[:, 1]+.6)
-        area = np.linalg.norm(np.cross(V[t][:, 1]-V[t][:, 0], V[t][:, 2]-V[t][:, 0]), axis=1)/2
+        own = P.piece[k]
+        under, area = self.covered(t, own)
         hidden = np.bincount(own, area*under, P.n) > .6*np.maximum(np.bincount(own, area, P.n), 1e-9)
         a, b = t[~hidden[own]], t[hidden[own]]
         if not len(a) or not len(b):
@@ -359,7 +371,8 @@ class Along:
         i, h = old.down(p[:, 0], p[:, 1])
         now, gap = near_hit(lid, p[:, 0], p[:, 1], .1), h-V[c, 1]
         ok = (i >= 0) & (gap > 0) & np.isfinite(now)
-        c, want = c[ok], (now-np.clip(gap, .008, .03))[ok]
+        # no deeper than needed: parts of it may be in sight
+        c, want = c[ok], now[ok]-.004
         v[c, 1] = np.minimum(v[c, 1], want)
         # and between them, where the hidden piece comes through
         lo, hi = V[b].min((0, 1)), V[b].max((0, 1))
