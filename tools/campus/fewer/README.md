@@ -95,4 +95,7 @@ a smaller `hidden` in `levels.json` and prints their numbers and squares; `work.
 * `<out>/trace/<file>.npy` has for each corner its number in the input file, -1 for a new one. Tools that go by the
   numbers of the inventory (`tools/lod/things_site.py`) need it.
 * Every changed file has a row in `thinned.bin`, also without baked light: the page asks for those files under a new
-  address.
+  address. Files that only `paving/` changed get theirs from `address.py`, a row with the number of corners and no gap:
+  `python address.py "<out>/public;<paving out>;<public>" "<public of the release>" <out>/public`, as the last step.
+* `solids.py` reads `public/ground/cells/lawn-edge.bin` of its own work copy; a sparse one needs that file. `stand.py`
+  takes the open ground floors from `src/rooms.json`, or from `--src`.
