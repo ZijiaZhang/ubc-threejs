@@ -46,6 +46,7 @@ function decode(data,out,staging) {
     staging.set(src)
     src = staging
   }
+  if (!staging) new Uint8Array(out).set(bytes.subarray(offset+idx.byteLength),offset+idx.byteLength)
   let prev = 0
   for(let i=0;i<count;i++){
     let z = src[i] | src[i+count]<<8
@@ -53,4 +54,22 @@ function decode(data,out,staging) {
     prev = idx[i] = prev+((z>>>1)^-(z&1))
   }
   return out
+}
+
+// What tools/campus/fewer adds behind the indices of a tile whose corners it
+// changed: which light coordinates belong to it (0: those of the bake) and, for
+// `edges.length/4` corners from `first` on, the four distances of paver-edges.js.
+export function tileExtra(buffer) {
+  const [n,count] = new Uint32Array(buffer,0,2)
+  let at = 8+19*n+n%4+count*(n<65536 ? 2 : 4)
+  at += (4-at%4)%4
+  if (at+20>buffer.byteLength) return null
+  const [magic,first,m,light,files] = new Uint32Array(buffer,at,5)
+  if (magic!==0x544e494a || at+20+8*m>buffer.byteLength || first+m>n) return null
+  const bytes = new Uint8Array(buffer,at+20,8*m), edges = new Uint16Array(4*m)
+  for (let c=0;c<4;c++) for (let i=0,v=0,p=2*c*m;i<m;i++,p++) {
+    v = v+(bytes[p] | bytes[p+m]<<8)&65535
+    edges[4*i+c] = v
+  }
+  return {first,edges,light:light ? {name:light.toString(16).padStart(8,'0'),files} : null}
 }

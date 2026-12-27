@@ -1,4 +1,61 @@
 import { features } from './features.js'
+import { joint, jointShapes, jointStart } from './joints.js'
+
+const number=x=>Number(x).toFixed(6), vector=v=>`vec${v.length}(${v.map(number).join()})`
+// Vertex shader: takes the kind of the joint out of the four distances.
+export const jointLanes = /* glsl */ `
+const vec3 jointShapes[16]=vec3[16](${[[0,0,0],...jointShapes].map(vector).join()});
+void jointLanes(vec4 lanes, out vec4 edge, out vec3 shape) {
+  vec4 flags=step(32500.,lanes);
+  int kind=int(dot(flags,vec4(1.,2.,4.,8.))+.5);
+  edge=(lanes-32768.*flags)*.0001-(kind>0 ? ${number(jointStart)} : 0.);
+  shape=jointShapes[kind];
+}
+`
+// The joints of stones that are one flat face each: tilt of the normal in xyz, in w
+// the share of the pixel that is open joint, and the colour in it as a share of the
+// stone's own. Keep in step with gpu-joints.js, which says what happens here.
+export const jointShader = /* glsl */ `
+float jointShade=1., jointGloss=1.;
+
+vec2 jointPart(vec2 at, vec2 foot, vec2 lo, vec2 hi) {
+  return max(vec2(0.),min(at+foot,hi)-max(at-foot,lo))/(2.*foot);
+}
+
+vec4 drawnJoint(vec3 p, vec4 d, vec3 shape, out vec3 tone) {
+  float half_=shape.x, run=shape.y;
+  tone=vec3(1.);
+  vec3 px=dFdx(p), py=dFdy(p);
+  vec2 dx=dFdx(d.xz), dy=dFdy(d.xz);
+  float det=dx.x*dy.y-dy.x*dx.y;
+  if (abs(det)<=1.e-12) return vec4(0.);
+  vec3 a=normalize((px*dy.y-py*dx.y)*sign(det));
+  vec3 b=normalize((py*dx.x-px*dy.x)*sign(det));
+  vec2 at=max(vec2(0.),min(d.xz,d.yw)), side=sign(d.xz-d.yw), pitch=d.xz+d.yw;
+  vec2 foot=max(vec2(.0003),.5*(abs(dx)+abs(dy)));
+  vec2 fine=1.-smoothstep(vec2(.22),vec2(.62),2.*foot/pitch);
+  vec3 eye=cameraPosition-p, face=normalize(cross(px,py));
+  vec2 k=vec2(dot(a,eye),dot(b,eye))*side/max(.02,abs(dot(face,eye)));
+  vec2 lo0=half_-run*max(vec2(0.),k+1.), hi0=run*max(vec2(0.),1.-k)-half_;
+  vec2 lo=max(lo0,mix(lo0,hi0,step(vec2(0.),k)));
+  vec2 hi=min(hi0,mix(hi0,lo,step(k,vec2(0.))));
+  vec2 slit=mix((lo-hi)/pitch,jointPart(at,foot,hi,lo),fine);
+  vec2 own=mix((half_-lo)/pitch,jointPart(at,foot,lo,vec2(half_)),fine);
+  vec2 other=mix((hi+half_)/pitch,jointPart(at,foot,vec2(-half_),hi),fine);
+  float open=1.-(1.-slit.x)*(1.-slit.y);
+  float rim=clamp(max(own.x+other.x,own.y+other.y),0.,1.)*(1.-open);
+  vec2 across=slit/max(slit.x+slit.y,.0001);
+  float steep=max(0.,1.-dot(abs(k),across))*step(.0001,run)*.5;
+  float bed=max(-.6,shape.z-(1.-shape.z)*steep);
+  tone=mix(${vector(joint.tone[0])},${vector(joint.tone[1])},bed);
+  float back=open*dot(tone,vec3(.33)), share=back/(1.-open+back);
+  float dim=rim*max(${number(joint.older.dim[0])},mix(${joint.older.dim.map(number).join()},bed));
+  jointShade=1.-share*mix(${joint.older.dark.map(number).join()},bed)-dim;
+  jointGloss=1.-open-dim;
+  vec2 lean=(own-other)*side+across*sign(k)*side*share*(1.-shape.z);
+  return vec4(a*lean.x+b*lean.y,open);
+}
+`
 
 // Individual site pavers already contain the joint, the bevel and their own
 // stone colour. Keep wear in the Garden frame, in metres, as on the terrain.

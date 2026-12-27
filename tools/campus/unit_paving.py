@@ -61,7 +61,8 @@ def decode(path):
     # src/tile-codec.js uses three zigzag delta streams, each in byte planes.
     raw = gzip.decompress(path.read_bytes())
     n, count = struct.unpack_from("<II", raw)
-    if len(raw) != 8 + 19*n + n%4 + count*(2 if n < 65536 else 4):
+    # tools/campus/fewer may have added a part behind the indices.
+    if len(raw) < 8 + 19*n + n%4 + count*(2 if n < 65536 else 4):
         raise ValueError(f"Incorrect prop layout in {path}")
     planes = np.frombuffer(raw, "u1", 12*n, 8).reshape(3, 4, n)
     delta = planes.transpose(0, 2, 1).copy().view("<u4").reshape(3, n)

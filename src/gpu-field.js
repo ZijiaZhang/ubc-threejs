@@ -260,7 +260,9 @@ export function gpuField(scene,renderer) {
     const priorAO=material.aoNode ?? (material.aoMap?materialAO:null)
     material.aoNode=priorAO?priorAO.mul(irradiance.a):irradiance.a
     const prior=material.emissiveNode ?? (material.emissive?materialEmissive:vec3(0))
-    material.emissiveNode=prior.add(diffuseColor.rgb.mul(irradiance.rgb))
+    // Into a joint between stones the light from around comes no more than the sky.
+    const around=material.userData.joints ? irradiance.rgb.mul(priorAO) : irradiance.rgb
+    material.emissiveNode=prior.add(diffuseColor.rgb.mul(around))
     return material
   }
   return {

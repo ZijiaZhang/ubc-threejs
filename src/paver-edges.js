@@ -40,6 +40,19 @@ function root(link,i) {
 }
 
 export function paverEdges(g) {
+  foundEdges(g)
+  // Stones that are one flat face each bring theirs with them, see gpu-joints.js.
+  const {first,edges}=g.userData.joints ?? {}
+  if (!edges?.length || !features.paverEdges) return
+  if (!g.attributes.paverEdge) g.setAttribute('paverEdge', edgeAttribute(new Uint16Array(4*g.attributes.position.count)))
+  const all=g.attributes.paverEdge.array
+  for (let i=0;i<edges.length;i+=4) {
+    if (edges[i] || edges[i+1] || edges[i+2] || edges[i+3]) for (let c=0;c<4;c++) all[4*first+i+c]=edges[i+c]
+  }
+}
+const edgeAttribute=array=>new T.BufferAttribute(array,4).onUpload(function(){this.array=null})
+
+function foundEdges(g) {
   // Covers initial geometry and any rebuild for a baked UV seam. The
   // material already uses zero distances when no edge attribute exists.
   if (!features.paverEdges) return
@@ -143,5 +156,5 @@ export function paverEdges(g) {
       edges[4*i+3]=Math.max(0,Math.round((y1-t)*10000))
     }
   }
-  if(edges) g.setAttribute('paverEdge', new T.BufferAttribute(edges,4).onUpload(function(){this.array=null}))
+  if(edges) g.setAttribute('paverEdge', edgeAttribute(edges))
 }

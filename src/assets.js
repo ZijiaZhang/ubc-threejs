@@ -5,7 +5,7 @@ import { features } from './features.js';
 import { taken } from './ahead.js';
 import { mended } from './film-mode.js';
 import { patient } from './patient.js';
-import { restoreTile, restoreOwnedTile } from './tile-codec.js';
+import { restoreTile, restoreOwnedTile, tileExtra } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
 import { mobileMaps, mobileParts } from './mobile-maps.js';
 import { loadPacked } from './astc-textures.js';
@@ -349,5 +349,7 @@ export function geometry(encoded) {
   mesh.setAttribute('normal', new T.BufferAttribute(new Int8Array(buffer,8+16*n,n*3),3,true));
   const Index = n < 65536 ? Uint16Array : Uint32Array;
   mesh.setIndex(new T.BufferAttribute(new Index(buffer,8+16*n+Math.ceil(3*n/4)*4,count),1));
+  const extra = tileExtra(buffer);
+  if (extra) mesh.userData.joints = extra;
   return mesh;
 }

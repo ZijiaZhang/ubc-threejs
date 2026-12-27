@@ -238,6 +238,7 @@ export function irradiance(scene, lighting, renderer) {
             }
           ` : ''}
           `}
+          ${paving ? 'access*=jointShade; indirect*=jointShade;' : ''}
           reflectedLight.indirectDiffuse *= access;
           reflectedLight.indirectSpecular *= ${sealed?'access':'mix(1.,access,.48)'};
           reflectedLight.indirectDiffuse += material.diffuseColor*campusBounce*indirect;

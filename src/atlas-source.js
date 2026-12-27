@@ -282,8 +282,10 @@ export function decodeViews(data,first=0) {
   }
 }
 
-export async function loadAtlasUV({base,uv,uvPath=base}) {
-  const data=await packet(uvPath+'/uv-',uv,parts=>atlasStep('Unpacking lightmap UVs',()=>gunzip(parts).arrayBuffer()))
+// A street tile whose corners changed after the bake (tools/campus/fewer) names
+// its own coordinates. Tile and coordinates then fit whatever the browser kept.
+export async function loadAtlasUV({base,uv,uvPath=base},own) {
+  const data=await packet(own ? base+'/uv-'+own.name+'-' : uvPath+'/uv-',own ? own.files : uv,parts=>atlasStep('Unpacking lightmap UVs',()=>gunzip(parts).arrayBuffer()))
   return {base,data}
 }
 

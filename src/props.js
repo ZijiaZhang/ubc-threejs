@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { registerAtlas } from './atlas-uv.js';
 import { mapReceivers } from './receiver-light.js';
 import { paverEdges, paverWear } from './paver-edges.js';
-import { paverShader } from './paver-finish.js';
+import { jointLanes, jointShader, paverShader } from './paver-finish.js';
 import { reflectionShader } from './reflections.js';
 import { geometry, json, unpack, unpackMesh, promoteMesh, urgentMesh, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
@@ -50,12 +50,12 @@ async function siteMaterial(renderer, reflection, fountain) {
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       ...reflection.uniforms
     });
-    const vary = 'varying vec4 vSurface, vPaverEdge; varying vec3 vSite; varying vec3 vPlane; varying float vSiteRange; uniform float seconds;\n';
-    shader.vertexShader = vary + 'attribute vec4 finish, paverEdge; attribute float siteRange;\n' + shader.vertexShader.replace(
+    const vary = 'varying vec4 vSurface, vPaverEdge; varying vec3 vSite, vJoint; varying vec3 vPlane; varying float vSiteRange; uniform float seconds;\n';
+    shader.vertexShader = vary + jointLanes + 'attribute vec4 finish, paverEdge; attribute float siteRange;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
       vSite = transformed;
-      vPaverEdge = paverEdge*.0001;
+      jointLanes(paverEdge,vPaverEdge,vJoint);
       vPlane = normal;
       vSiteRange = siteRange*2.;
       vSurface = vec4(pow(finish.rgb,vec3(2.2)),finish.a*255.);
@@ -76,6 +76,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       uniform vec3 stoneMean, woodMean;
       ${reflectionShader}
       ${paverShader}
+      ${jointShader}
       ${bakedReflections?'':'uniform sampler2D basinMap; uniform mat4 basinView;'}
       uniform float basinHeight, basinWeight;
       ${poolShader}
@@ -148,7 +149,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         metalnessFactor = .57;
         roughnessFactor = .34;
       } else if (finishId == 9 || finishId == 11 || walked) {
-        weatherPaver(vSite,vPaverEdge,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
+        weatherPaver(vSite,walked ? vec4(0.) : vPaverEdge-vJoint.x,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
         if (walked) pouredPaving(vSurface.rgb,finishId==0,normal,diffuseColor.rgb);
       } else if (finishId == 0 || finishId == 4 || finishId == 5) {
         vec3 N = normalize(vPlane);
@@ -163,6 +164,18 @@ async function siteMaterial(renderer, reflection, fountain) {
         normal = normalize(normal+mat3(viewMatrix)*(T*bump.x+B*bump.y)*mask);
         roughnessFactor = cedar ? .55 : .77;
       }
+      if (vJoint.x>0.) {
+        vec3 tone;
+        vec4 joint=drawnJoint(vSite,vPaverEdge,vJoint,tone);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vSurface.rgb*tone,joint.w);
+        vec3 plane=mat3(viewMatrix)*normalize(vPlane)*(gl_FrontFacing ? 1. : -1.);
+        normal=normalize(mix(normal,plane,joint.w)+mat3(viewMatrix)*joint.xyz);
+      }
+      `).replace('#include <lights_physical_fragment>', `
+      #include <lights_physical_fragment>
+      material.specularColor*=jointGloss;
+      material.specularColorBlended*=jointGloss;
+      material.specularF90*=jointGloss;
       `).replace('#include <opaque_fragment>', `
       if (evening>0. && tag<64)
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vSite,(vec4(normal,0.)*viewMatrix).xyz);
@@ -427,7 +440,10 @@ function whole(steps) {
 // arrive() below rests there (?fast=1); everyone else runs them in one go.
 function* siteSteps(data,tile,options) {
   const g = geometry(data);
-  if (options) options.count = g.attributes.position.count;
+  if (options) {
+    options.count = g.attributes.position.count;
+    options.light = g.userData.joints?.light;
+  }
   // Paving intervals refer to original exported vertices. Apply them before
   // removing old spray, cloth and crown vertices from the same packet.
   const ranges=tile.paving;

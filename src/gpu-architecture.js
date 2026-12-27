@@ -1,5 +1,6 @@
 import { MeshStandardNodeMaterial, Vector3 } from 'three/webgpu'
 import { gpuPaver } from './gpu-ground.js'
+import { drawnJoints, jointGloss, jointLanes, jointShade, jointTone } from './gpu-joints.js'
 import { gpuMuseum } from './gpu-museum.js'
 import { gpuRooms } from './gpu-rooms.js'
 import { gpuSkins, hash, brickFace } from './gpu-outer-skins.js'
@@ -10,7 +11,7 @@ import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, dFdx, dFdy, faceDirection, float, fract, fwidth,
   interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, property, screenCoordinate,
   sign, sin, smoothstep, step, texture, time,
-  varying, vec2, vec3, vec4, specularF90,
+  varying, vec2, vec3, vec4, specularColor, specularColorBlended, specularF90,
 } from 'three/tsl'
 import { uniform, ofObject, given } from './gpu-uniform.js'
 
@@ -400,7 +401,9 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     }
   }
 
-  const slab=gpuPaver({paver,base,n,edges,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
+  const joints=site && edges ? jointLanes() : null, joint=joints && drawnJoints(joints).toVar()
+  const edge=joints ? joints.distance.sub(joints.shape.x).mul(walked.oneMinus()).toVar() : edges ? attribute('paverEdge','vec4').mul(65535*.0001) : null
+  const slab=gpuPaver({paver,base,n,edge,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
   if (!outer) {
     // They are poured in one piece and washed by the rain: less dirt than on a slab.
     // Asphalt is grey all through, its grain comes from the relief of the slab.
@@ -410,6 +413,19 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     slab.color=mix(mix(slab.color,base,walked.mul(.38)),base.mul(tar),asphalt)
   }
   color=mix(color,slab.color,paver)
+  if (joint) {
+    color=mix(color,base.mul(jointTone),joint.w)
+    m.aoNode=jointShade
+    m.userData.joints=true
+    // Nothing mirrors the sky from the bottom of a joint.
+    const gloss=m.setupSpecular
+    m.setupSpecular=function() {
+      gloss.call(this)
+      specularColor.mulAssign(jointGloss)
+      specularColorBlended.mulAssign(jointGloss)
+      specularF90.mulAssign(jointGloss)
+    }
+  }
   if (!site && !outer && u.paverWear?.value) {
     const upright=surface.mul(smoothstep(.35,.6,n.y.abs()).oneMinus(),smoothstep(150,290,distance).oneMinus())
     color=color.mul(weatherWall(u.paverWear.value,st,dFdx(st).toVar(),dFdy(st).toVar(),upright,
@@ -417,6 +433,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     m.userData.wallFoot=true
   }
   bump=mix(bump,slab.bump,paver)
+  if (joint) bump=bump.mul(joint.w.oneMinus()).add(joint.xyz)
   rough=mix(rough,slab.rough,paver)
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
   bump=bump.add(T.mul(warp.x).add(B.mul(warp.y)).mul(glass).mul(.004))

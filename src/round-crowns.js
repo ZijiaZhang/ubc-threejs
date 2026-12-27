@@ -26,6 +26,16 @@ for(let i=0;i<60;i+=3) {
   triangles.push(a,ab,ca,b,bc,ab,c,ca,bc,ab,bc,ca)
 }
 
+// The distances that a tile brings along follow their corners.
+function moveJoints(g,map) {
+  const joints=g.userData.joints
+  if (!joints?.edges.length) return
+  const {first,edges}=joints, m=edges.length/4, kept=map.subarray(first,first+m).filter(i=>i>=0)
+  const moved=new Uint16Array(4*kept.length)
+  for (let i=0,j=0;i<m;i++) if (map[first+i]>=0) moved.set(edges.subarray(4*i,4*i+4),4*j++)
+  g.userData.joints={...joints,first:kept[0] ?? 0,edges:moved}
+}
+
 export function roundCrowns(g, remap, compact=false) {
   const {position,normal,finish}=g.attributes
   const p=position.array,idx=g.index.array
@@ -60,6 +70,7 @@ export function roundCrowns(g, remap, compact=false) {
   let cursor=0
   for(let i=0;i<map.length;i++) if(map[i]===0) map[i]=cursor++
   remap?.(map)
+  moveJoints(g,map)
   g.userData.crownStart=cursor
   const count=cursor+42*groups.length
   const pos=new BufferAttribute(new Float32Array(3*count),3)

@@ -44,7 +44,7 @@ export async function ensureUV(id,mesh) {
   if (r.ready) return true
   if (r.pending) return r.pending
   if (r.retry > performance.now() || !mesh || (mobile && used+r.estimate>mobileBytes)) return false
-  r.pending = loadAtlasUV(mesh).then(async packet => {
+  r.pending = loadAtlasUV(mesh,r.options.light).then(async packet => {
     if (!packet || live.get(id) !== r) return false
     const {base, data} = packet
     const [n,m,k,version] = new Uint32Array(data,0,4)
@@ -221,6 +221,7 @@ function extend(g,source,copies,extra) {
     const scratch = new BufferGeometry()
     scratch.attributes = {...source.attributes}
     scratch.index = source.index
+    scratch.userData.joints = source.userData.joints
     paverEdges(scratch)
     source = scratch
   }
