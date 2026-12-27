@@ -42,6 +42,17 @@ const closed={
   MCLD:[],
   BRCK:['gallery','enrolment services'],
   SRC:['fitness centre','studio'],
+  FRWO:['bar','box office'],
+  BIOL:[],
+  AERL:['arcade','laboratories','upper corridors'],
+  ACEN:['stair','upper floor'],
+  CHOI:[],
+  LIU:[],
+  UCEN:[],
+  MSL:[],
+  MCML:['kitchen'],
+  CHBE:['design studio','class room'],
+  WCOM:['store'],
 };
 const folder=(process.argv[2] ?? 'public/rooms')+'/';
 const tested=Object.entries(codes).filter(([code])=>process.argv.length<4 || process.argv.slice(3).includes(code));
