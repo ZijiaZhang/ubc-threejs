@@ -7,7 +7,7 @@ is an overlay with the changed files.
     python level.py build SITE OVERLAY [--only NAME ...] [--jobs 4]                    all places, OVERLAY/public and /src
     python level.py check SITE OVERLAY [--only NAME ...] [--out FOLDER]                numbers and pictures of a built overlay
 
-    bash all.sh SITE OUT                                       steps and walls, places, crossings and all that has to follow
+    bash all.sh SITE OUT                                       places, steps and walls, crossings and all that has to follow
 
 SITE is a public folder, or several, best first: `"a;b"`; together they need ground, props, trees, beds, buildings, shore,
 finishes/street-lamps.json and places.json. Python with numpy, scipy, shapely, embreex, pillow. `preview` and
@@ -64,10 +64,12 @@ Places may overlap or touch; they are joined softly and the order of the entries
 
 ## Everything at once: all.sh
 
-`bash all.sh SITE OUT` runs `breaks.py`, `level.py` and `crossings.py`, each on the site with the overlays before it, and joins them
+`bash all.sh SITE OUT` runs `level.py`, `breaks.py` and `crossings.py`, each on the site with the overlays before it, and joins them
 in `OUT/public` and `OUT/src` (changed files only). Then it gives the changed object files a new address (`props/thinned.bin`),
 lowers the stand-in ground where it would show, lists the hollows below the steps anew (`src/step-pits.json`) and checks lists, sizes,
 checksums and tables (`overlay.py check`) and the walking tests of the site (`over.mjs` runs them on the site with the overlay on
-top, without a copy). A step whose input is as in the last run is not done again, so a second run takes about three minutes.
+top, without a copy). The levelling comes first: `breaks.py` lays exact planes and eases them into the ground around, while a
+levelling after it would bend new ramps and walls. The whole campus takes about 20 minutes with three processes (places 5 min, steps 30 s, crossings 13 min, the rest 4 min). A step whose input is as
+in the last run is not done again; `UPTO=2` leaves the crossings out.
 Barriers move with the ground; `BARRIERS=1` finds them anew, needed when things were taken away. No light is baked.
 Before publishing: the words behind `?v=` for the lists and ground cells in `src/` have to change, or browsers may mix old and new files.

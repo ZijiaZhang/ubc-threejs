@@ -199,7 +199,7 @@ class Along:
         q = ok & ~m & (gap > .05) & (P.wide[own] < 1.2)
         has = np.bincount(own[m], minlength=P.n)
         mean = np.bincount(own[m], full[m], P.n)/np.maximum(has, 1)
-        full = np.where(q & (has[own] > 0), mean[own], np.where(q & (gap > .3), moved, full))
+        full = np.where(q & (has[own] > 0), mean[own], np.where(q & (gap > .3) & (np.abs(moved) < np.abs(full)), moved, full))
         m |= q & (has[own] > 0)
         self.trust[c] = np.where(m, .02, np.where(np.abs(y+n-seat) < .03, .01, np.abs(gap)+.005))
         self.dy[c] = np.where(ok, w*full+(1-w)*moved, 0)
