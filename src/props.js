@@ -423,11 +423,27 @@ function whole(steps) {
   return step.value;
 }
 
+// Things and leaves went out of the tiles after the light was baked
+// (tools/campus/fewer/pack.py). The light map still counts their corners: one bit
+// for each corner of the tile it was made for, from [all, how many stay, how many
+// went, how many stay, ...].
+function thinned([count,...runs]) {
+  const removed = new Uint8Array(Math.ceil(count/8));
+  for (let k=0,i=0; k<runs.length; k+=2) {
+    i += runs[k];
+    for (const end=i+runs[k+1]; i<end; i++) removed[i>>3] |= 1<<(i&7);
+  }
+  return removed;
+}
+
 // The passes over a tile's corners, with a place to rest between them. Only
 // arrive() below rests there (?fast=1); everyone else runs them in one go.
 function* siteSteps(data,tile,options) {
   const g = geometry(data);
-  if (options) options.count = g.attributes.position.count;
+  if (options) {
+    options.count = tile.thin?.[0] ?? g.attributes.position.count;
+    if (tile.thin) options.removed = thinned(tile.thin);
+  }
   // Paving intervals refer to original exported vertices. Apply them before
   // removing old spray, cloth and crown vertices from the same packet.
   const ranges=tile.paving;
@@ -445,9 +461,13 @@ function* siteSteps(data,tile,options) {
   if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
   roundCrowns(g,options && (map=>{
     // Keep one bit per original corner, not the entire temporary Int32 map.
-    const removed = options.removed = new Uint8Array(Math.ceil(options.count/8));
-    for (let i=0; i<options.count; i++) if (map[i]<0) removed[i>>3] |= 1<<(i&7);
+    const removed = options.removed ??= new Uint8Array(Math.ceil(options.count/8));
+    for (let i=0,j=0; i<options.count; i++) {
+      const bit = 1<<(i&7);
+      if (!(removed[i>>3]&bit) && map[j++]<0) removed[i>>3] |= bit;
+    }
   }),flagRemoved || sprayRemoved);
+  if (options?.removed) g.userData.crownStart ??= g.attributes.position.count;
   yield;
   const shrubs=plantSurfaces(g);
   yield;
@@ -671,10 +691,18 @@ export async function createProps(scene,renderer,reflection,attach) {
   const fountain = createFountain(scene,renderer);
   const updateJets = fountainJets(scene);
   const updateFlag = campusFlag(scene);
-  const [rows, cells, heights, material, paving] = await Promise.all([
+  const [rows, cells, heights, material, paving, thin] = await Promise.all([
     json('./props/index.json?v=street'), json('./props/cells/index.json?v=street'), json('./props/cells/heights.json?v=street'),
     siteMaterial(renderer,reflection,fountain),
-    unpack('./props/paving.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer)))
+    unpack('./props/paving.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))),
+    // Without it only the baked light of those tiles is missing.
+    unpack('./props/thinned.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))).then(list=>{
+      if (!list.gaps) throw new Error('An older form of the list');
+      return list;
+    }).catch(error=>{
+      console.warn('No list of thinned tiles',error);
+      return {tiles:{}};
+    })
   ]);
   const pane = material.clone();
   pane.onBeforeCompile = material.onBeforeCompile;
@@ -708,14 +736,15 @@ export async function createProps(scene,renderer,reflection,attach) {
     const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
     parent.parts = parts.map(([left,top,right,bottom],id) => {
-      const name='props/'+(cells[key] ? 'cells/'+key+'_'+id : key);
+      const short=cells[key] ? key+'_'+id : key, without=thin.tiles[short];
+      const name='props/'+(cells[key] ? 'cells/'+short : short);
       return {
       tier,left,top,right,bottom,parent,name,solid,span:tier===2 ? 0 : heights[heightIndex++],
       // The packer splits at triangle quantiles. Estimate before the
       // first download, then replace with the actual attribute bytes.
       cost:Math.ceil(count/parts.length)*64,
-      paving:paving[cells[key] ? key+'_'+id : key],
-      url:'./'+name+'.bin?v=street'+(opened.tiles[name] ? '-'+opened.tiles[name] : '')
+      paving:paving[short], thin:without,
+      url:'./'+name+'.bin?v=street'+(opened.tiles[name] ? '-'+opened.tiles[name] : '')+(without ? '-'+thin.version : '')
     }});
     return parent;
   });

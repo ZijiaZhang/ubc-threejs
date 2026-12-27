@@ -1,6 +1,6 @@
 // Check every indexed resource against the actual deploy folder. A tour only
 // visits a small subset of these tiles, especially in the south of campus.
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { gunzipSync } from 'node:zlib'
 import { scanParts } from '../src/scan-parts.js'
@@ -175,6 +175,21 @@ for (const [tier,x,y] of read('props/index.json')) {
   if (tier<2) casters+=cells[key]?.length??1
 }
 assert.equal(read('props/cells/heights.json').length,casters)
+// Tiles that tools took corners out of after the light was baked: what is left must fit the list.
+const thinned=existsSync(root+'/props/thinned.bin') ? JSON.parse(gunzipSync(readFileSync(root+'/props/thinned.bin'))) : {gaps:true,tiles:{}}
+assert(thinned.gaps,'props/thinned.bin has an older form')
+for (const [id,[all,...runs]] of Object.entries(thinned.tiles)) {
+  const path='props/'+(id.split('_').length===4?'cells/':'')+id+'.bin'
+  check(path)
+  let gone=0, end=0
+  for (let j=0;j<runs.length;j+=2) {
+    assert(runs[j]>=0 && runs[j+1]>0,path)
+    end+=runs[j]+runs[j+1]
+    gone+=runs[j+1]
+  }
+  assert(end<=all,path)
+  assert.equal(gunzipSync(readFileSync(root+'/'+path)).readUInt32LE(),all-gone,path)
+}
 const edgeBytes=gunzipSync(readFileSync(root+'/ground/cells/lawn-edge.bin'))
 const edges=edgeIndex(edgeBytes.buffer.slice(edgeBytes.byteOffset,edgeBytes.byteOffset+edgeBytes.byteLength))
 for (const [name,tiles] of read('ground/cells/index.json')) {
