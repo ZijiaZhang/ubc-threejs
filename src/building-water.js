@@ -3,7 +3,7 @@ import { BufferAttribute, BufferGeometry, Mesh } from 'three'
 // These pools were exported inside the building shells as metal, glass or
 // plaster. Match the exact RGBA finish and surveyed bounds at both LODs.
 // UCEN and SITK each have two distinct surface heights.
-const pools = {
+export const pools = {
   //          finish       min X    min Z   max X    max Z   min Y   max Y
   VBL10093:[0x4f6e6a02, -277.43, -257.62, -245.29, -231.00, 81.604, 81.647],
   VBL10103:[0x2e4d5c01,  645.39,  268.30,  655.47,  277.99, 94.091, 94.092],

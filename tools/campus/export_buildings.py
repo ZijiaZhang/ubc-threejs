@@ -4,6 +4,7 @@ blender -b --factory-startup /path/to/Modular/Campus.blend --python-exit-code 1
     -P tools/campus/export_buildings.py -- --out test-results/modular/raw/buildings
 
 Run tools/pack-tiles.mjs and tools/pack-horizon.mjs on the resulting streams.
+The distant level made here is only a start: tools/lod/buildings.mjs replaces it.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
