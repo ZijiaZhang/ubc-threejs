@@ -79,8 +79,16 @@ export function encodeLevels(levels) {
 }
 
 // Where they stand, in columns: kind, place in 1/4096 m, turn about the plumb line,
-// the slope they lean with, size along their own axes, colours in place of the kind's own.
-const COLUMNS=[['kind',Uint16Array,1],['at',Int32Array,3],['turn',Uint16Array,1],['lean',Int16Array,2],['scale',Uint16Array,3],['paint',Uint8Array,3*PAINTS]]
+// the slope they lean with, size along their own axes, colours in place of the kind's own,
+// and what those are made of: four bits a colour, see classes().
+const COLUMNS=[['kind',Uint16Array,1],['at',Int32Array,3],['turn',Uint16Array,1],['lean',Int16Array,2],['scale',Uint16Array,3],['paint',Uint8Array,3*PAINTS],['made',Uint16Array,1]]
+// A thing may be of metal where its model is painted. The finish bytes of the tiles it can have: paint, metal,
+// rubber, stone and timber. None of them stops or carries a walker otherwise than the others. 0: as the model.
+export const MADE=[0,2,3,4,5]
+export const classes=list=>list.reduce((bits,v,k)=>{
+  if (v!==null && !MADE.includes(v)) throw Error('A colour cannot be made of '+v)
+  return v===null ? bits : bits|v+1<<4*k
+},0)
 export function decodePlaces(buffer) {
   const [magic,n]=new Uint32Array(buffer,0,2), rows={n}
   if (magic!==PLACES) throw Error('Not a file of small things')
@@ -139,7 +147,8 @@ function coatOf(own,wanted) {
   return table
 }
 // Corners of a level at its place, written to `position`, `normal` (stride four) and `finish` from corner `at` on.
-export function settle({n,position:p,normal:q,finish:f,coat},m,paints,paint,position,normal,finish,at) {
+// `dress`: the colours of the kind, its finish byte for each and the row of the list, for paint and what it is made of.
+export function settle({n,position:p,normal:q,finish:f,coat},m,dress,position,normal,finish,at) {
   const [ax,ay,az,bx,by,bz,cx,cy,cz,x,y,z]=m
   const a2=1/(ax*ax+ay*ay+az*az), b2=1/(bx*bx+by*by+bz*bz), c2=1/(cx*cx+cy*cy+cz*cz)
   for (let i=0,j=3*at,k=4*at;i<3*n;i+=3,j+=3,k+=4) {
@@ -154,10 +163,19 @@ export function settle({n,position:p,normal:q,finish:f,coat},m,paints,paint,posi
     normal[k+2]=Math.round(nz*l)
   }
   finish.set(f,4*at)
-  if (!paints || !coat) return
-  const tables=paints.map((own,k)=>own.every((v,c)=>v===paint[3*k+c]) ? null : coatOf(own,[...paint.subarray(3*k,3*k+3)]))
-  if (tables.some(Boolean)) for (let i=0,k=4*at;i<n;i++,k+=4) {
-    const table=coat[i] && tables[coat[i]-1]
+  if (!dress || !coat) return
+  const {paints,made,rows:{paint,made:other},i:row}=dress
+  // Screws and gaskets that share a colour with a part of another finish keep theirs.
+  const parts=paints.map((own,k)=>{
+    const wanted=paint.subarray(9*row+3*k,9*row+3*k+3), to=(other[row]>>4*k&15)-1
+    const table=own.every((v,c)=>v===wanted[c]) ? null : coatOf(own,[...wanted])
+    return table || to>=0 ? {table,from:made?.[k],to} : null
+  })
+  if (parts.some(Boolean)) for (let i=0,k=4*at;i<n;i++,k+=4) {
+    const part=coat[i] && parts[coat[i]-1]
+    if (!part) continue
+    const {table,from,to}=part
+    if (to>=0 && finish[k+3]===from) finish[k+3]=to
     if (!table) continue
     finish[k]=table[finish[k]]
     finish[k+1]=table[256+finish[k+1]]

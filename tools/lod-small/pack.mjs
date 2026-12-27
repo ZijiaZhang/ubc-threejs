@@ -1,7 +1,7 @@
 // Puts the small things into the site: their models and places as files of their own, and
 // the street tiles without their triangles.
 //
-//   node tools/lod-small/pack.mjs <models and lists> <folder for the result> [--public <folder>] [--commit <name>]
+//   node tools/lod-small/pack.mjs <models and lists> <folder for the result> [--public <folder>] [--commit <name>] [--listed <name>]
 //
 // <models and lists>: models/<kind>.bin, kinds.json, places.json and, if there is one, take.npz, as
 // FORMAT.md beside this file describes them; with models that lie on the shared picture sheet/sheet.json, and the packed
@@ -18,20 +18,25 @@
 // All other triangles keep their bytes and their order. The tiles are those of the commit (default HEAD); --public has the
 // same files where they did not change since, that saves asking git for each. A place whose model is missing is left out and its
 // triangles stay. gone.txt in the result lists the tiles that have nothing left: delete them from public/.
+//
+// The lists count the triangles of one state of the tiles, --listed (default 5766ad28). In a tile that is another one in the
+// commit they are found by their corners (find.mjs), and missing.json says what was not. A thing of which most is no longer
+// there was taken away on purpose: it is not written either.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { gunzipSync, gzipSync, inflateRawSync } from 'node:zlib'
 import { decode, encode } from './../prop-codec.mjs'
-import { CUT, FADES, decodeLevels, decodePlaces, encodeLevels, encodePlaces, PAINTS } from '../../src/small-codec.js'
+import { CUT, FADES, classes, decodeLevels, decodePlaces, encodeLevels, encodePlaces, PAINTS } from '../../src/small-codec.js'
+import { area, finder, name, named } from './find.mjs'
 
 const args=process.argv.slice(2), option=(name,usual)=>{
   const k=args.indexOf('--'+name)
   return k<0 ? usual : args.splice(k,2)[1]
 }
 const root=new URL('../..',import.meta.url).pathname.replace(/^\/(\w:)/,'$1').replace(/\/$/,'')
-const commit=option('commit','HEAD'), data=option('public',root+'/public'), cache=option('cache','D:/UBC/ubc-threejs/test-results/modular/props-cache')
+const commit=option('commit','HEAD'), listed=option('listed','5766ad28'), data=option('public',root+'/public'), cache=option('cache','D:/UBC/ubc-threejs/test-results/modular/props-cache')
 const [from,to]=args
 if (!to) throw Error('node tools/lod-small/pack.mjs <models and lists> <folder for the result>')
 const read=file=>JSON.parse(readFileSync(join(from,file),'utf8'))
@@ -46,13 +51,14 @@ const megabytes=n=>(n/1e6).toFixed(1)+' MB'
 
 // ---- the published tiles
 const git=(...list)=>execFileSync('git',['-C',root,...list],{maxBuffer:1<<30})
-const blobs=new Map(git('ls-tree','-r','-l',commit,'public/props').toString().trim().split('\n').map(line=>{
+const state=name=>new Map(git('ls-tree','-r','-l',name,'public/props').toString().trim().split('\n').filter(Boolean).map(line=>{
   const [head,path]=line.split('\t'), [,,blob,size]=head.split(/\s+/)
   return [path.slice(7),{blob,size:+size}]
 }))
-function published(path) {
-  const {blob}=blobs.get(path) ?? {}
-  if (!blob) throw Error(path+' is not in '+commit)
+const blobs=state(commit), earlier=git('rev-parse',commit).equals(git('rev-parse',listed)) ? blobs : state(listed)
+function published(path,from=blobs) {
+  const {blob}=from.get(path) ?? {}
+  if (!blob) throw Error(path+' is not in '+(from===blobs ? commit : listed))
   if (existsSync(join(data,path))) {
     const bytes=readFileSync(join(data,path))
     if (createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')===blob) return bytes
@@ -60,11 +66,14 @@ function published(path) {
   return git('cat-file','blob',blob)
 }
 const table=path=>JSON.parse(published(path))
-function tile(path) {
-  const raw=decode(published(path)), [n,m]=new Uint32Array(raw,0,2)
-  return {n,m,position:new Float32Array(raw,8,3*n),finish:new Uint8Array(raw,8+12*n,4*n),normal:new Uint8Array(raw,8+16*n,3*n),
-    index:new (n<65536 ? Uint16Array : Uint32Array)(raw,8+19*n+n%4,m)}
+function tile(path,from) {
+  const raw=decode(published(path,from)), [n,m]=new Uint32Array(raw,0,2), Index=n<65536 ? Uint16Array : Uint32Array, at=8+19*n+n%4
+  // Joints of the paving and other parts behind the indices count corners: they come after this.
+  if (raw.byteLength>=at+m*Index.BYTES_PER_ELEMENT+4) throw Error(path+' has more than its triangles. The small things go out before the paving and the planting are changed')
+  return {n,m,position:new Float32Array(raw,8,3*n),finish:new Uint8Array(raw,8+12*n,4*n),normal:new Uint8Array(raw,8+16*n,3*n),index:new Index(raw,at,m)}
 }
+if (blobs.has('props/small/index.json') && table('props/small/index.json').kinds.length)
+  throw Error('The tiles of '+commit+' have lost their small things already. Pack from the state before that, with all models and places')
 // The layout of a tile, not packed yet.
 function record({position,finish,normal,index}) {
   const n=position.length/3, m=index.length, Index=n<65536 ? Uint16Array : Uint32Array, head=8+19*n+n%4
@@ -190,7 +199,7 @@ for (const kind of described) {
     ...(kind.paint?.length ? {paint:kind.paint} : {}),...(levels.some(({index:q,finish:f})=>f[4*q.at(-1)+3]===0x81) ? {panes:true} : {})}})
 }
 
-const columns={kind:[],at:[],turn:[],lean:[],scale:[],paint:[]}, there=places.map(()=>false), lost=new Map()
+const columns={kind:[],at:[],turn:[],lean:[],scale:[],paint:[],made:[]}, there=places.map(()=>false), lost=new Map()
 // `of`: a part put on another thing, a sleeve on a rack. Both come together or not at all: the old rack has its sleeve.
 const whole=places.map(p=>kinds.has(p.kind))
 places.forEach((p,i)=>{
@@ -206,42 +215,6 @@ places.forEach((p,i)=>{
   there[i]=true
   kind.used++
 })
-let first=0
-const used=[...kinds.values()].filter(k=>k.used)
-used.forEach((k,n)=>{
-  k.number=n
-  const packed=k.levels.map(l=>({record:planes(record(l)),coat:k.row.paint && l.coat,uv:l.uv})), near=k.row.close ?? 0
-  nearFiles.push(k.row.own ? put('public/props/small/'+k.row.id+'.bin',zip(encodeLevels(packed.slice(near,k.row.own)))) : 0)
-  if (near) nearFiles.push(put('public/props/small/'+k.row.id+'.close.bin',zip(encodeLevels(packed.slice(0,1)))))
-  k.row.first=first
-  first+=k.row.count
-  far.push(...packed.slice(k.row.own))
-  k.row.high=Math.round(k.row.high*1000)/1000
-  k.row.radius=Math.ceil(k.row.radius*1000)/1000
-})
-places.forEach((p,i)=>{
-  if (!there[i]) return
-  const {number,row}=kinds.get(p.kind), up=p.up ?? [0,1,0], l=Math.hypot(...up), size=p.scale ?? [1,1,1]
-  if (up[1]/l<.7) throw Error('Place '+i+' leans more than a thing can stand')
-  if (![p.x,p.y,p.z,p.yaw].every(Number.isFinite) || size.some(v=>!(v>.05 && v<15.9))) throw Error('Place '+i+' of '+p.kind+' is not whole')
-  columns.kind.push(number)
-  columns.at.push(...[p.x,p.y,p.z].map(v=>Math.round(v*4096)))
-  columns.turn.push(((Math.round(p.yaw/360*65536)%65536)+65536)%65536)
-  columns.lean.push(Math.round(up[0]/l*32767),Math.round(up[2]/l*32767))
-  columns.scale.push(...size.map(v=>Math.round(v*4096)))
-  for (let k=0;k<PAINTS;k++) columns.paint.push(...(p.paint?.[k] ?? row.paint?.[k] ?? [0,0,0]))
-})
-const list=encodePlaces({n:columns.kind.length,...columns})
-decodePlaces(list.buffer)
-if (far.length) farBytes=put('public/props/small/far.bin',zip(encodeLevels(far)))
-const placeBytes=put('public/props/small/places.bin',zip(list))
-put('public/props/small/index.json',Buffer.from(JSON.stringify({kinds:used.map(k=>k.row)})))
-if (lost.size) console.log('Left as they are, no model: '+[...lost].map(([kind,n])=>n+' '+kind).join(', '))
-if (alone) console.log(alone+' places wait for the model of what they carry or are put on')
-if (waiting>lost.size) console.log((waiting-lost.size)+' more kinds have neither a model nor a place')
-const read2=used.length && decodeLevels(own(gunzipSync(readFileSync(join(to,'public/props/small/far.bin')))))
-console.log(used.length+' kinds, '+columns.kind.length+' places, far levels '+(read2 ? read2.length : 0)+' in '+megabytes(farBytes)+', near ones '+megabytes(nearFiles.reduce((a,b)=>a+b,0))+
-  ' (largest '+Math.round(Math.max(0,...nearFiles)/1000)+' kB), list '+Math.round(placeBytes/1000)+' kB')
 
 // ---- what goes out of the tiles
 const rows=table('props/index.json'), cells=table('props/cells/index.json'), heights=table('props/cells/heights.json')
@@ -269,6 +242,140 @@ function mark(path,face) {
 const middle=({position:p,index:q},f,c)=>(p[3*q[3*f]+c]+p[3*q[3*f+1]+c]+p[3*q[3*f+2]+c])/3
 const inside=(t,f,b)=>[0,1,2].every(c=>{const v=middle(t,f,c);return v>=b[c] && v<b[c+3]})
 
+// ---- where the listed triangles are now
+// take.npz: for the things. sunk.npz: old things that lie in the ground, where nobody sees them. And the ranges of places.json.
+const wanted=new Map(), corners=new Map()
+let kept=0
+{
+  const add=(path,face,thing)=>{
+    if (thing>=0 && !there[thing]) {kept++;return}
+    let list=wanted.get(path)
+    if (!list) wanted.set(path,list={face:[],thing:[]})
+    list.face.push(face)
+    list.thing.push(thing)
+  }
+  for (const file of ['take.npz','sunk.npz']) if (existsSync(join(from,file))) {
+    const t=npz(join(from,file))
+    t.tiles.forEach((path,a)=>{
+      if (!earlier.has(path)) throw Error(path+' is not in '+listed)
+      if (t.corners) corners.set(path,Number(t.corners[a]))
+    })
+    for (let k=0;k<t.face.length;k++) add(t.tiles[Number(t.tile[k])],Number(t.face[k]),Number(t.thing[k]))
+  }
+  const ranges=(r,i)=>{if (r.faces) for (const [a,b] of r.faces) for (let f=a;f<b;f++) add(r.tile,f,i)}
+  places.forEach((p,i)=>{for (const r of p.take ?? []) ranges(r,i)})
+  for (const r of take) ranges(r,-1)
+}
+if (kept) console.log(kept+' triangles stay until their model is there')
+const fits=(path,n)=>{
+  if ((corners.get(path) ?? n)!==n) throw Error(path+' has '+n+' corners in '+listed+', the list was made for '+corners.get(path))
+}
+const other=path=>blobs.get(path)?.blob!==earlier.get(path)?.blob
+// tiles: what was looked for and in what way it is missing. homeless: triangles that are not in their tile any more.
+const report={commit:git('rev-parse',commit).toString().trim(),listed:git('rev-parse',listed).toString().trim(),tiles:{},things:[]}, homeless=[]
+const short=new Set(), marks=[]
+let moved=0
+for (const [path,{face,thing}] of wanted) {
+  if (!other(path)) {
+    const {n,m}=open(path)
+    fits(path,n)
+    for (const f of face) if (3*f>=m) throw Error(path+' has no triangle '+f)
+    marks.push({path,at:face,thing})
+    // Keep the memory flat: this one is read again below.
+    opened.delete(path)
+    continue
+  }
+  const was=tile(path,earlier)
+  fits(path,was.n)
+  const here=byPath.has(path) && blobs.has(path), now=here ? open(path) : null, where=here && finder(was,now)
+  const row=report.tiles[path]={listed:face.length,found:0,elsewhere:0,shrunk:[],changed:[],gone:[]}, at=[]
+  face.forEach((f,k)=>{
+    if (3*f>=was.m) throw Error(path+' has no triangle '+f+' in '+listed)
+    const g=here ? where.at(f) : -1
+    at.push(g)
+    if (g>=0) {
+      row.found++
+      moved++
+      return
+    }
+    // Without an area nobody sees it, here or gone.
+    if (area(was,f)<1e-9) {
+      row.found++
+      return
+    }
+    const fate=here ? where.fate(f) : 'gone', box=[0,2].map(c=>[0,1,2].map(v=>was.position[3*was.index[3*f+v]+c]))
+    row[fate].push(f)
+    if (thing[k]>=0) short.add(thing[k])
+    homeless.push({row,fate,f,thing:thing[k],key:named(was,f),area:area(was,f),x:Math.min(...box[0]),z:Math.min(...box[1]),X:Math.max(...box[0]),Z:Math.max(...box[1])})
+  })
+  marks.push({path,at,thing})
+  opened.delete(path)
+}
+// A tile may have been cut in another way: what left its tile is looked for among the new triangles of the others.
+if (homeless.some(t=>t.fate==='gone')) for (const {path,box:[l,z,x,q]} of files) {
+  if (!other(path)) continue
+  const near=homeless.filter(t=>t.fate==='gone' && !t.found && l<=t.X && x>=t.x && z<=t.Z && q>=t.z)
+  if (!near.length) continue
+  const now=tile(path), fresh=finder(earlier.has(path) ? tile(path,earlier) : null,now).fresh(), hit={path,at:[],thing:[]}
+  for (const t of near) {
+    const g=fresh.get(t.key)?.shift()
+    if (g===undefined) continue
+    t.found=true
+    t.row.gone.splice(t.row.gone.indexOf(t.f),1)
+    t.row.elsewhere++
+    moved++
+    hit.at.push(g)
+    hit.thing.push(t.thing)
+  }
+  if (hit.at.length) marks.push(hit)
+}
+const missing=homeless.filter(t=>!t.found)
+// Things of which something is missing. More than half of the surface: it was taken away in this state of the tiles, and
+// what is left of it stays as it is. Otherwise the model stands there and the rest of the old thing goes.
+if (short.size) {
+  const whole=new Map([...short].map(i=>[i,{listed:0,missing:0,all:0,area:0}]))
+  for (const [path,{face,thing}] of wanted) if (thing.some(i=>short.has(i))) {
+    const was=tile(path,earlier)
+    face.forEach((f,k)=>{
+      const sum=whole.get(thing[k])
+      if (!sum) return
+      sum.listed++
+      sum.all+=area(was,f)
+    })
+  }
+  for (const t of missing) if (t.thing>=0) {
+    const sum=whole.get(t.thing)
+    sum.missing++
+    sum.area+=t.area
+  }
+  for (const [i,{listed,missing,all,area}] of whole) {
+    if (!missing) continue
+    const p=places[i], written=area<=all/2
+    report.things.push({place:i,kind:p.kind,x:p.x,z:p.z,listed,missing,share:Math.round(area/all*1000)/1000,written})
+    if (!written) places.forEach((q,j)=>{
+      if (j!==i && q.of!==i || !there[j]) return
+      there[j]=false
+      kinds.get(q.kind).used--
+    })
+  }
+}
+const spans=list=>{
+  const out=[]
+  for (const f of list.sort((a,b)=>a-b)) if (out.at(-1)?.[1]===f) out.at(-1)[1]++; else out.push([f,f+1])
+  return out
+}
+for (const row of Object.values(report.tiles)) for (const fate of ['shrunk','changed','gone']) row[fate]=spans(row[fate])
+if (Object.keys(report.tiles).length) {
+  const count=fate=>missing.filter(t=>t.fate===fate).length, away=report.things.filter(t=>!t.written)
+  console.log(Object.keys(report.tiles).length+' listed tiles are not those of '+listed+': '+moved+' triangles found by their corners, not found '+missing.length+
+    (missing.length ? ' ('+count('shrunk')+' shrunk to nothing, '+count('changed')+' cut, '+count('gone')+' gone). missing.json has them' : ''))
+  if (away.length) console.log(away.length+' things are no longer in the tiles and are not written: '+away.map(t=>t.place+' '+t.kind).join(', '))
+}
+put('missing.json',Buffer.from(JSON.stringify(report)))
+for (const {path,at,thing} of marks) at.forEach((g,k)=>{if (g>=0 && (thing[k]<0 || there[thing[k]])) mark(path,g)})
+marks.length=0
+
+// ---- what else goes: all in a box, or an object of the export
 let source=null, starts
 function original(o) {
   if (!source) {
@@ -281,20 +388,12 @@ function original(o) {
   readSync(source.file,b,0,b.length,starts[o])
   return {name,position:new Float32Array(b.buffer,b.byteOffset,3*v),index:new Int32Array(b.buffer,b.byteOffset+12*v,3*c)}
 }
-// A triangle by its three corners on the grid of the tiles, in whatever order.
-const corner=(p,i)=>Math.round(p[3*i]*8192)+','+Math.round(p[3*i+1]*8192)+','+Math.round(p[3*i+2]*8192)
-const name=(p,a,b,c)=>[corner(p,a),corner(p,b),corner(p,c)].sort().join(' ')
 const known=new Map()
 function rule(r,who) {
   if (r.tile) {
     const t=open(r.tile), inks=r.ink && new Set(r.ink.map(c=>c.join()))
     let n=0
-    if (r.faces) for (const [a,b] of r.faces) for (let f=a;f<b;f++) {
-      if (3*f>=t.m) throw Error(r.tile+' has no triangle '+f)
-      mark(r.tile,f)
-      n++
-    }
-    else for (let f=0;3*f<t.m;f++) if (inside(t,f,r.box) && (!inks || inks.has(t.finish.subarray(4*t.index[3*f],4*t.index[3*f]+4).join()))) {
+    for (let f=0;3*f<t.m;f++) if (inside(t,f,r.box) && (!inks || inks.has(t.finish.subarray(4*t.index[3*f],4*t.index[3*f]+4).join()))) {
       mark(r.tile,f)
       n++
     }
@@ -319,7 +418,7 @@ function rule(r,who) {
     if (!known.has(file.path)) {
       const t=open(file.path), map=new Map()
       for (let f=0;3*f<t.m;f++) {
-        const key=name(t.position,t.index[3*f],t.index[3*f+1],t.index[3*f+2])
+        const key=named(t,f)
         if (map.has(key)) map.get(key).push(f)
         else map.set(key,[f])
       }
@@ -333,36 +432,101 @@ function rule(r,who) {
   }
   if (found!==all) console.log('Found '+found+' of '+all+' triangles:',who,'o'+r.o,t.name)
 }
-places.forEach((p,i)=>{if (there[i]) for (const r of p.take ?? []) rule(r,'place '+i+' '+p.kind)})
-for (const r of take) rule(r,'take')
-// take.npz: for the things. sunk.npz: old things that lie in the ground, where nobody sees them.
-for (const file of ['take.npz','sunk.npz']) if (existsSync(join(from,file))) {
-  const t=npz(join(from,file)), sets=t.tiles.map(()=>null)
-  let kept=0
-  for (let k=0;k<t.face.length;k++) {
-    const thing=Number(t.thing[k])
-    if (thing>=0 && !there[thing]) {kept++;continue}
-    const a=Number(t.tile[k])
-    sets[a]??=new Set()
-    sets[a].add(Number(t.face[k]))
+places.forEach((p,i)=>{if (there[i]) for (const r of p.take ?? []) if (!r.faces) rule(r,'place '+i+' '+p.kind)})
+for (const r of take) if (!r.faces) rule(r,'take')
+
+// ---- models and places
+// What a kind is made of in each of its colours: the finish byte with the most of its surface. A place may want another.
+const made=({levels,row})=>row.paint.map((_,k)=>{
+  const each=levels.map(l=>{
+    const sum=new Map()
+    for (let f=0;3*f<l.index.length;f++) if (l.coat[l.index[3*f]]===k+1) {
+      const v=l.finish[4*l.index[3*f]+3]
+      sum.set(v,(sum.get(v) ?? 0)+area(l,f))
+    }
+    return [...sum].sort((a,b)=>b[1]-a[1])[0]?.[0]
+  }).filter(v=>v!==undefined)
+  if (new Set(each).size>1) console.log('Not of one finish in all levels: '+row.id+', colour '+(k+1)+', '+each.join(' '))
+  return each[0] ?? null
+})
+const bare=new Set()
+let first=0, dressed=0
+const used=[...kinds.values()].filter(k=>k.used)
+used.forEach((k,n)=>{
+  k.number=n
+  const packed=k.levels.map(l=>({record:planes(record(l)),coat:k.row.paint && l.coat,uv:l.uv})), near=k.row.close ?? 0
+  nearFiles.push(k.row.own ? put('public/props/small/'+k.row.id+'.bin',zip(encodeLevels(packed.slice(near,k.row.own)))) : 0)
+  if (near) nearFiles.push(put('public/props/small/'+k.row.id+'.close.bin',zip(encodeLevels(packed.slice(0,1)))))
+  k.row.first=first
+  first+=k.row.count
+  far.push(...packed.slice(k.row.own))
+  k.row.high=Math.round(k.row.high*1000)/1000
+  k.row.radius=Math.ceil(k.row.radius*1000)/1000
+})
+places.forEach((p,i)=>{
+  if (!there[i]) return
+  const {number,row}=kinds.get(p.kind), up=p.up ?? [0,1,0], l=Math.hypot(...up), size=p.scale ?? [1,1,1]
+  if (up[1]/l<.7) throw Error('Place '+i+' leans more than a thing can stand')
+  if (![p.x,p.y,p.z,p.yaw].every(Number.isFinite) || size.some(v=>!(v>.05 && v<15.9))) throw Error('Place '+i+' of '+p.kind+' is not whole')
+  columns.kind.push(number)
+  columns.at.push(...[p.x,p.y,p.z].map(v=>Math.round(v*4096)))
+  columns.turn.push(((Math.round(p.yaw/360*65536)%65536)+65536)%65536)
+  columns.lean.push(Math.round(up[0]/l*32767),Math.round(up[2]/l*32767))
+  columns.scale.push(...size.map(v=>Math.round(v*4096)))
+  for (let k=0;k<PAINTS;k++) columns.paint.push(...(p.paint?.[k] ?? row.paint?.[k] ?? [0,0,0]))
+  let other=0
+  if (p.finish?.some(v=>v!=null)) {
+    const own=row.made ?? (row.paint ? made(kinds.get(p.kind)) : [])
+    if (p.finish.some((v,k)=>v!=null && own[k]==null)) bare.add(p.kind)
+    other=classes(own.map((v,k)=>v===null || p.finish[k]===v ? null : p.finish[k] ?? null))
+    if (other) {
+      row.made=own
+      dressed++
+    }
   }
-  t.tiles.forEach((path,a)=>{
-    if (!sets[a]) return
-    if (!byPath.has(path)) throw Error('The page does not load '+path)
-    const now=open(path)
-    if (t.corners && Number(t.corners[a])!==now.n) throw Error(path+' has '+now.n+' corners, the list was made for '+Number(t.corners[a]))
-    for (const f of sets[a]) if (3*f>=now.m) throw Error(path+' has no triangle '+f)
-    const set=out.get(path)
-    out.set(path,set ? new Set([...set,...sets[a]]) : sets[a])
-    // Keep the memory flat: this one is read again below.
-    opened.delete(path)
-  })
-  if (kept) console.log(kept+' triangles stay until their model is there')
-}
+  columns.made.push(other)
+})
+const list=encodePlaces({n:columns.kind.length,...columns})
+decodePlaces(list.buffer)
+if (far.length) farBytes=put('public/props/small/far.bin',zip(encodeLevels(far)))
+const placeBytes=put('public/props/small/places.bin',zip(list))
+put('public/props/small/index.json',Buffer.from(JSON.stringify({kinds:used.map(k=>k.row)})))
+if (lost.size) console.log('Left as they are, no model: '+[...lost].map(([kind,n])=>n+' '+kind).join(', '))
+if (bare.size) console.log('Another material for a colour that the model does not have: '+[...bare].join(', '))
+if (dressed) console.log(dressed+' things are made of something else than their model')
+if (alone) console.log(alone+' places wait for the model of what they carry or are put on')
+if (waiting>lost.size) console.log((waiting-lost.size)+' more kinds have neither a model nor a place')
+const read2=used.length && decodeLevels(own(gunzipSync(readFileSync(join(to,'public/props/small/far.bin')))))
+console.log(used.length+' kinds, '+columns.kind.length+' places, far levels '+(read2 ? read2.length : 0)+' in '+megabytes(farBytes)+', near ones '+megabytes(nearFiles.reduce((a,b)=>a+b,0))+
+  ' (largest '+Math.round(Math.max(0,...nearFiles)/1000)+' kB), list '+Math.round(placeBytes/1000)+' kB')
 
 // ---- the tiles without them
+// [corners at first, first gone, how many, first gone, ...]
+function runs(keep,old,path) {
+  const all=old?.[0] ?? keep.length, stays=new Uint8Array(all).fill(1), out=[all]
+  for (let j=1;j<old?.length;j+=2) stays.fill(0,old[j],old[j]+old[j+1])
+  let v=0
+  for (let w=0;w<all;w++) if (stays[w]) stays[w]=keep[v++]
+  if (v!==keep.length) throw Error('The list of earlier gaps does not fit '+path)
+  for (let w=0;w<all;w++) {
+    if (stays[w]) continue
+    if (w && !stays[w-1]) out[out.length-1]++
+    else out.push(w,1)
+  }
+  return out
+}
 const thinned={}, gone=[], sums={before:0,after:0,triangles:0,taken:0,tiles:0}
 const change=new Map()
+// What was taken out of the tiles of the commit before: the light maps count the corners as they were at the bake. As here, or
+// with `gaps` as the planting writes it: how many stay, how many went, by turns.
+const before=blobs.has('props/thinned.bin') ? JSON.parse(gunzipSync(published('props/thinned.bin'))) : {tiles:{}}
+if (before.gaps) for (const list of Object.values(before.tiles)) for (let j=1,v=0;j+1<list.length;j+=2) {
+  const [stay,went]=list.slice(j,j+2)
+  list[j]=v+=stay
+  v+=list[j+1]=went
+}
+for (const list of Object.values(before.tiles)) if (list.length%2===0) list.pop()
+Object.assign(thinned,before.tiles)
 for (const [path,set] of out) {
   const t=opened.get(path) ?? tile(path), file=byPath.get(path), keep=new Uint8Array(t.n), index=[]
   opened.delete(path)
@@ -378,6 +542,7 @@ for (const [path,set] of out) {
   const id=path.replace(/^props\/(cells\/)?/,'').replace('.bin','')
   if (!index.length) {
     delete paving[id]
+    delete thinned[id]
     if (cells[file.key]?.length>1) {
       // The numbers of the other parts name their files and their light maps, so this one stays,
       // without a size in the table: the page goes past it.
@@ -392,13 +557,9 @@ for (const [path,set] of out) {
     continue
   }
   // Corners in their order, so what is next to one another stays there.
-  const number=new Int32Array(t.n), runs=[t.n]
+  const number=new Int32Array(t.n)
   let n=0
-  for (let v=0;v<t.n;v++) {
-    if (keep[v]) number[v]=n++
-    else if (v && !keep[v-1]) runs[runs.length-1]++
-    else runs.push(v,1)
-  }
+  for (let v=0;v<t.n;v++) if (keep[v]) number[v]=n++
   const position=new Float32Array(3*n), finish=new Uint8Array(4*n), normal=new Uint8Array(3*n), box=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity]
   for (let v=0;v<t.n;v++) if (keep[v]) {
     const w=number[v]
@@ -410,7 +571,7 @@ for (const [path,set] of out) {
       box[c+3]=Math.max(box[c+3],t.position[3*v+c])
     }
   }
-  if (n<t.n) thinned[id]=runs
+  if (n<t.n) thinned[id]=runs(keep,thinned[id],path)
   if (paving[id]) {
     // Pairs of how many corners are none and how many are pavers, by the old numbers.
     const [size,...pairs]=paving[id], flag=new Uint8Array(size)

@@ -316,7 +316,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       enlarge(g.n)
       start=room.take(g.n)
     }
-    settle(g,matrix(i),kind.paint,rows.paint.subarray(9*i,9*i+9),position.array,normals.array,finish.array,start)
+    settle(g,matrix(i),kind.paint && {paints:kind.paint,made:kind.made,rows,i},position.array,normals.array,finish.array,start)
     // Ten racks in a row are not worn alike.
     lay(g,(i*.618034)%1,place.array,start)
     touch(place,4*start,4*g.n)
@@ -520,7 +520,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     const tile={tier:1,solid:false,left,top,right,bottom,cells:null,get collision() {
       const l=ready(i,Math.min(kind.walk,kind.own+kind.count-1)), g=model(i,l)
       const p=new Float32Array(3*g.n), q=new Int8Array(4*g.n), f=new Uint8Array(4*g.n), size=g.m
-      settle(g,m,null,null,p,q,f,0)
+      settle(g,m,null,p,q,f,0)
       const out=new Float32Array(3*size), tags=new Uint8Array(size/3)
       for (let k=0;k<size;k++) for (let c=0;c<3;c++) out[3*k+c]=p[3*g.index[k]+c]
       for (let k=0;k<size;k+=3) tags[k/3]=f[4*g.index[k]+3]

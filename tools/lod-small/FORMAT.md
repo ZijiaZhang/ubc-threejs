@@ -4,11 +4,16 @@ Racks, bollards, benches, lamps, bins and signs are one model for each kind, wit
 placed many times. `pack.mjs` turns models and places into the files of the site and takes the old things out of the
 street tiles; `src/small-things.js` draws them.
 
-    node tools/lod-small/pack.mjs <models and lists> <result> [--public <folder>] [--commit <name>] [--cache <folder>]
+    node tools/lod-small/pack.mjs <models and lists> <result> [--public <folder>] [--commit <name>] [--listed <name>] [--cache <folder>]
     python tools/lod-small/pack-sheet.py <folder of the shared picture> <result>                      see 8
 
 The input folder holds models/<kind>.bin, kinds.json (or one models/<kind>.json for each), places.json and take.npz.
 The result is laid over public/; afterwards `node tools/shader-kinds.mjs` and `node tools/verify-site.mjs public`.
+`node tools/small-things-test.mjs` tries materials, finding and the packer on tiles of its own.
+
+Several tools change the street tiles. The order is: rooms and ground cuts, the small things, the paving, the planting.
+`--commit` is the state with the ground cuts and without the others. The packer refuses tiles that lost their small things
+before (always pack all of them from the state before that) and tiles with joints of the paving behind their triangles.
 
 The page copies the wanted level of every thing near the visitor into one shared buffer in the format of the street
 tiles, drawn by the material of the street tiles. So:
@@ -77,7 +82,10 @@ are the list.
        "yaw":119.0,                    degrees counter-clockwise from east, seen from above; the model's +x looks there
        "up":[0.01,0.9998,0.02],        optional: leaning with the slope (unit vector), default upright
        "scale":[1,1,1],                optional, factors along the model's own axes (kept to 1/4096)
-       "paint":[[132,44,38]],          optional, in the order of the kind's "paint". Taken as a factor of light: corner * wanted / own
+       "paint":[[132,44,38],null],     optional, in the order of the kind's "paint", null: the colour of the model. Taken as a
+                                       factor of light: corner * wanted / own
+       "finish":[2,null],              optional, in the same order: made of something else than the model, null: as the model.
+                                       0 paint, 2 metal, 3 rubber, 4 stone, 5 timber, no other byte
        "of":1565,                      optional, for a part put on another thing (a sleeve on a rack): the row of that thing. Both
                                        are written only when the models of the thing and of all its parts are there
        "take":[ ... ]                  what goes away from the street tiles for it, see below
@@ -85,12 +93,16 @@ are the list.
      "take":[ ... ]                    the same for things that only go away
     }
 
+`finish` is for old things that share a model with another kind: a painted chair and one of metal. It changes the corners of
+that colour which have the finish byte with the most of its surface; a screw or a gasket in the same colour keeps its own. The
+shape, the place on the shared picture and what stops a walker stay the same.
+
 What goes away: best as one table, `take.npz` beside places.json (np.savez or savez_compressed), one row per triangle of
 the published tiles, in any order:
 
     tiles   (k)  str   paths as in public/: "props/2_1_3.bin", "props/cells/1_0_6_1.bin"
     tile    (n)  uint  row of `tiles`
-    face    (n)  uint  number of the triangle in that file as published (commit 5766ad28)
+    face    (n)  uint  number of the triangle in that file, in the state of --listed (default 5766ad28)
     thing   (n)  int   row of "places" for which it goes, or -1: it goes away for good
     corners (k)  uint  number of corners of each file, to be sure that it is the same file
 
@@ -105,6 +117,22 @@ Or in places.json, for few things: "take": [ any of ]
                                        box; ink optional: only with these colours
     {"o":1234}  {"o":1234,"box":[...]}     an object of props-cache/site.json, found in the tiles by its corners (1/8192 m).
                                        Not for what tools/things25 has moved or sunk.
+
+A tile that is another one in --commit than in --listed is searched for the listed triangles by the places of their corners
+(`find.mjs`), whatever their numbers are now. Several in one place are told apart by finish and normals. What left its tile is
+looked for among the new triangles of the other changed tiles. `missing.json` in the result has what was not found:
+
+    {"commit", "listed",
+     "tiles":{"props/2_1_3.bin":{"listed":120, "found":100, "elsewhere":0,   ranges of the numbers in --listed, half open:
+                                 "shrunk":[[a,b]],                           its number is there and has no area any more
+                                 "changed":[[a,b]],                          a new triangle has one of its sides: it was cut
+                                 "gone":[[a,b]]}},
+     "things":[{"place", "kind", "x", "z", "listed", "missing", "share", "written"}]}     share: of its surface
+
+A thing of which more than half of the surface is missing was taken away in that state of the tiles. Neither it nor its parts are
+written, and what is left of it stays as it is. Nothing has to be made anew when the tiles change; read missing.json.
+
+`"box"` and `"o"` work on the tiles of --commit.
 
 ## 5. How different two levels may be
 
@@ -129,16 +157,20 @@ when the first of its things comes within the reach of L1. Under 100 kB packed f
 
 All packed with gzip but the first; code: `src/small-codec.js`.
 
-    props/small/index.json    {"kinds":[{id, own, count, first, reach:[phone, computer], walk, shadow, paint, box, radius, panes}]}
+    props/small/index.json    {"kinds":[{id, own, count, first, reach:[phone, computer], walk, shadow, paint, made, box, radius, panes}]}
                               own: levels in <kind>.bin; count: levels in far.bin from number first on
+                              made: finish byte of the model for each colour of paint, if a place has another one
     props/small/<kind>.bin    the first levels (L0, L1), asked for near the first thing of the kind
     props/small/<kind>.close.bin   LC, of a kind with "close", asked for five metres before it is wanted. Three things at a time
                               have it on a phone, eight on a computer: the nearest in the picture (choice() in small-things.js)
     props/small/sheet*        the shared picture, see 8
     props/small/far.bin       the other levels of all kinds, loaded at the start
-    props/small/places.bin    columns: kind u16, at 3 x i32 (1/4096 m), turn u16, lean 2 x i16, scale 3 x u16 (1/4096), paint 9 x u8
+    props/small/places.bin    columns: kind u16, at 3 x i32 (1/4096 m), turn u16, lean 2 x i16, scale 3 x u16 (1/4096), paint 9 x u8,
+                              made u16: four bits for each colour, 0 as the model, else the finish byte + 1. settle() writes it into
+                              the corners, so there is no shader and no attribute for it
     props/thinned.bin         {"version", "tiles":{"1_0_6_1":[corners before, first gone, how many, first gone, ...]}}
-                              the baked light and the edges of the paving still count the corners as they were
+                              the baked light and the edges of the paving still count the corners as they were. A list that is there
+                              already is read and carried on, also with "gaps":true: [corners before, how many stay, how many went, ...]
 
 A site without small things has {"kinds":[]} and {"version":"","tiles":{}} there.
 

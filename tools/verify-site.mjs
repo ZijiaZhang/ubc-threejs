@@ -11,7 +11,7 @@ import { edgeIndex } from '../src/lawn-edge.js'
 import { oakParts } from '../src/oak-codec.js'
 import { GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES } from '../src/field-pages.js'
 import { suggested } from '../src/destinations.js'
-import { decodeLevels, decodePlaces } from '../src/small-codec.js'
+import { MADE, decodeLevels, decodePlaces } from '../src/small-codec.js'
 
 const root=process.argv[2] || 'dist'
 const files=new Set()
@@ -184,7 +184,7 @@ if (small.length) {
     const b=gunzipSync(readFileSync(root+'/'+path))
     return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)
   }
-  const far=decodeLevels(packed('props/small/far.bin')), {n,kind,at}=decodePlaces(packed('props/small/places.bin'))
+  const far=decodeLevels(packed('props/small/far.bin')), {n,kind,at,made}=decodePlaces(packed('props/small/places.bin'))
   let first=0
   for (const {id,own,count,first:start,reach,box,close=0,sheet} of small) {
     assert.equal(start,first,id)
@@ -208,6 +208,10 @@ if (small.length) {
     assert.equal(blocks,2796288)
   }
   assert(n>0 && kind.every(k=>k<small.length) && at.every(v=>Math.abs(v)<5000*4096))
+  // What a place makes its colours of, four bits each, needs to know what the model has.
+  made.forEach((bits,i)=>{
+    for (let k=0;bits>>4*k;k++) if (bits>>4*k&15) assert(MADE.includes((bits>>4*k&15)-1) && small[kind[i]].made?.[k]!=null,small[kind[i]].id)
+  })
 }
 const thinned=JSON.parse(gunzipSync(readFileSync(root+'/props/thinned.bin'))).tiles
 for (const [id,[all,...runs]] of Object.entries(thinned)) {
