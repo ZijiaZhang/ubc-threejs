@@ -69,7 +69,7 @@ class Relief:
         # what the floor one sees has above the ground: thin covers count with their usual height
         P = N.P
         self.nominal()
-        c = np.append(self.N, 0)[N.cover]
+        c = self.cover_height()
         self.kerbs(entries)
         s = self.step_at(X.ravel(), Z.ravel()).reshape(X.shape)
         s = np.where(N.road, 0, s)
@@ -205,7 +205,9 @@ class Relief:
         P = self.now.P
         self.N = N = np.where(np.isfinite(P.p50), P.p50, 0.)
         m = np.flatnonzero(P.kind == LOOSE)
-        wild = (P.p95-P.p5)[m] > .045
+        # a raised slab that comes down to the road at one end is no wavy one
+        steady = (N[m] > .06) & ((P.p95-P.p50)[m] < .025)
+        wild = ((P.p95-P.p5)[m] > .045) & ~steady
         thick = (N[m] > .06) & ~wild
         thick &= ~P.made[m] & ~P.over[m]
         base = np.where(thick, np.minimum(N[m], .3), np.where(wild | (N[m] < CLEAR), np.clip(P.p5[m], CLEAR, .02), np.clip(N[m], CLEAR, np.where(P.made[m] | P.over[m], .02, .035))))
@@ -234,6 +236,12 @@ class Relief:
             N[m] = N[m][order][np.maximum(pick, begin)][i]
             self.group = g
 
+    def cover_height(self):
+        """of every cell: how high the paving there lies above the ground; a raised slab may come down at its end"""
+        N = self.now
+        c = np.append(self.N, 0)[N.cover]
+        return np.where((c > .06) & np.isfinite(N.top-N.g), np.clip(N.top-N.g, np.minimum(CLEAR, c), c), c)
+
     def kerbs(self, entries):
         """the line between road and walk: where a kerb stands on it, how high the walk lies, and where both meet"""
         N, G, P = self.now, self.now.G, self.now.P
@@ -241,7 +249,7 @@ class Relief:
         q = np.rint(G.v*500).astype('i8')
         _, w = np.unique((q[:, 0]*73856093) ^ (q[:, 1]*19349663) ^ (q[:, 2]*83492791), return_inverse=True)
         self.weld = w
-        self.kerb_tree = self.flush_tree = self.level_tree = self.height = None
+        self.kerb_tree = self.flush_tree = self.level_tree = self.height = self.raised = None
         # the rim of the road triangles, and what lies 6 cm outside of it
         t = t[np.isin(G.kind[t], ROAD)]
         if not len(t):
@@ -275,7 +283,10 @@ class Relief:
         else:
             stone = np.zeros(len(n), bool)
         # the floor one sees on both sides
-        J, I = np.nonzero(N.hard & ~N.road | (np.append(self.N, 0)[N.cover] > .06))
+        high = np.append(self.N, 0)[N.cover]
+        J, I = np.nonzero((high > .06) & (N.k != 255))
+        self.raised = (cKDTree(np.c_[N.X[J, I], N.Z[J, I]]), high[J, I]) if len(J) else None
+        J, I = np.nonzero(N.hard & ~N.road | (high > .06))
         W = cKDTree(np.c_[N.X[J, I], N.Z[J, I]]); wy = N.top[J, I]
         J, I = np.nonzero(N.hard & N.road & (N.cover < 0))
         if not len(J) or not len(wy):
@@ -322,6 +333,11 @@ class Relief:
         for tree, slope in ((self.flush_tree, RAMP), (self.level_tree, GENTLE)):
             if tree is not None:
                 s = np.minimum(s, slope*np.maximum(tree.query(p)[0]-.13, 0))
+        # a raised slab is the step itself, the ground below it need not rise as well
+        if self.raised is not None:
+            d, i = self.raised[0].query(p, distance_upper_bound=.35)
+            m = np.isfinite(d)
+            s[m] = np.maximum(s[m]-self.raised[1][i[m]], 0)
         # far from any kerb the difference does not matter
         return s
 
@@ -335,7 +351,7 @@ class Relief:
             m = m & np.isfinite(y)
             fix[m], w[m] = y[m], how
         base = N.g-s                                        # today's ground as v
-        c = np.append(self.N, 0)[N.cover]
+        c = self.cover_height()
         seen = N.top-c-s
         near = lambda m, r: nd.distance_transform_edt(~m)*STEP < r if m.any() else m
         put(near(N.stair, .8) & ~N.stair, seen, 60.)

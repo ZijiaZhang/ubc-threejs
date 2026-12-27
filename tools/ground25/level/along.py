@@ -41,6 +41,7 @@ class Along:
             self.kerbs()
             self.skins()
             self.together()
+            self.beneath()
             self.sides()
         self.lines()
         self.floors()
@@ -160,13 +161,18 @@ class Along:
         r = np.isin(kind, ROAD)
         most = np.bincount(own, np.where(r, 1., -1.), P.n) > 0      # the piece lies mostly on a road
         self.high = ~most
-        y = np.full(len(c), np.nan)
+        y, side = np.full(len(c), np.nan), np.zeros(len(c), bool)
         for rays, m in ((self.on_road, most[own]), (self.off_road, ~most[own])):
             q = np.flatnonzero(m)
             j, h = rays.down(p[q, 0], p[q, 1])
             e = self.plane(rays, np.maximum(j, 0), x[q], z[q]) if len(rays.t) and len(q) else h
             h = np.where(np.abs(e-h) < .02, e, h)
             y[q] = np.where(j >= 0, h, np.nan)
+            # a corner over the edge of a kerb belongs to the side on which its slab lies
+            q = q[j < 0]
+            if len(q) and len(rays.t):
+                y[q] = near_hit(rays, p[q, 0], p[q, 1], .4)
+                side[q] = np.isfinite(y[q])
         y = np.where(np.isnan(y), self.all.down(p[:, 0], p[:, 1])[1], y)
         old = N.ground.down(p[:, 0], p[:, 1])[1]
         # marks and covers on a road are as good as flush
@@ -174,14 +180,16 @@ class Along:
         self.N[mark] = np.minimum(self.N[mark], .014)
         ok = np.isfinite(y) & np.isfinite(old)
         w = weight(self.entry, x, z)
-        full = y+self.N[own]-V[c, 1]
         moved = self.all.down(p[:, 0], p[:, 1])[1]-old
         # what bridges a hollow of the ground cells goes with the floor one sees, not with the hollow
-        gap = V[c, 1]-old-self.N[own]
+        n = self.N[own]
+        n = np.where((n > .06) & np.isfinite(old) & ~side, np.clip(V[c, 1]-old, np.minimum(.008, n), n), n)
+        gap = np.where(side, 0, V[c, 1]-old-n)
+        full = y+n-V[c, 1]
         seat, was, part = (N.R.at(q, x, z) for q in (self.seat[0], N.top, self.seat[1]))
-        m = ok & (gap > .05) & np.isfinite(seat) & (np.abs(was-V[c, 1]) < .15)
+        m = ok & (gap > .05) & np.isfinite(seat) & (np.abs(was-V[c, 1]) < .15) & (np.abs(y+n-seat) > .05)
         full[m] = (part*(seat-V[c, 1]))[m]; moved[m] = 0
-        self.trust[c] = np.where(m, .02, np.abs(gap)+.005)
+        self.trust[c] = np.where(m, .02, np.where(np.abs(y+n-seat) < .03, .01, np.abs(gap)+.005))
         self.dy[c] = np.where(ok, w*full+(1-w)*moved, 0)
         self.w[c] = np.where(ok, w+.001, 0)
         top = np.zeros(len(V), bool); top[c] = True
@@ -303,6 +311,9 @@ class Along:
         kerb = P.kind[P.of] == KERBS
         d = np.abs(self.dy[a]-self.dy[b])
         ok = (P.of[a] != P.of[b]) & ((kerb[a] == kerb[b]) | (d < .04)) & ((self.high[P.of[a]] == self.high[P.of[b]]) | (d < .04))
+        # only where they part
+        was = V[a, 1]-V[b, 1]
+        ok &= np.abs(was+self.dy[a]-self.dy[b]) > np.abs(was)+.004
         a, b = a[ok], b[ok]
         if not len(a):
             return
@@ -323,6 +334,68 @@ class Along:
             d, k = cKDTree(np.c_[V[c, 0], V[c, 2], P.of[c]*1000.]).query(np.c_[V[rest, 0], V[rest, 2], P.of[rest]*1000.])
             ok = d < 500
             self.dy[rest[ok]] += more[c[k[ok]]]
+
+    def beneath(self):
+        """paving that was hidden by other paving stays hidden, the bed below the slabs as well"""
+        P, V = self.now.P, self.now.T.v
+        sel = np.isin(P.kind[P.piece], (LOOSE, SHEET))
+        k = np.flatnonzero(P.up & sel)
+        t = P.T.t[P.tri[k]]
+        if not len(t):
+            return
+        own, c = P.piece[k], V[t].mean(1)
+        i, h = Rays(V[t]).down(c[:, 0], c[:, 2])
+        under = (i >= 0) & (own[i] != own) & (h > c[:, 1]+.002) & (h < c[:, 1]+.6)
+        area = np.linalg.norm(np.cross(V[t][:, 1]-V[t][:, 0], V[t][:, 2]-V[t][:, 0]), axis=1)/2
+        hidden = np.bincount(own, area*under, P.n) > .6*np.maximum(np.bincount(own, area, P.n), 1e-9)
+        a, b = t[~hidden[own]], t[hidden[own]]
+        if not len(a) or not len(b):
+            return
+        c, p = self.inward(sel & hidden[P.piece])
+        # at the corners
+        v = V.copy(); v[:, 1] += self.dy
+        first = v[:, 1].copy()
+        lid, old = Rays(v[a]), Rays(V[a])
+        i, h = old.down(p[:, 0], p[:, 1])
+        now, gap = near_hit(lid, p[:, 0], p[:, 1], .1), h-V[c, 1]
+        ok = (i >= 0) & (gap > 0) & np.isfinite(now)
+        c, want = c[ok], (now-np.clip(gap, .008, .03))[ok]
+        v[c, 1] = np.minimum(v[c, 1], want)
+        # and between them, where the hidden piece comes through
+        lo, hi = V[b].min((0, 1)), V[b].max((0, 1))
+        x, z = (q.ravel() for q in np.meshgrid(np.arange(lo[0], hi[0], .12), np.arange(lo[2], hi[2], .12)))
+        i, h = old.down(x, z)
+        m = i >= 0
+        x, z, h = x[m], z[m], h[m]
+        j, g = Rays(V[b]).down(x, z, h+.001)
+        m = (j >= 0) & (g < h-.002)
+        x, z, top = x[m], z[m], lid.down(x[m], z[m])[1]
+        used = np.unique(b)
+        q = np.rint(V[used]*1000).astype('i8')
+        same = np.zeros(len(V), 'i8')
+        same[used] = np.unique((q[:, 0]*73856093) ^ (q[:, 1]*19349663) ^ (q[:, 2]*83492791), return_inverse=True)[1]
+        for _ in range(8):
+            i, h = Rays(v[b]).down(x, z, top+.3)
+            k = np.flatnonzero((i >= 0) & (h > top-.004))
+            if not len(k):
+                break
+            c = b[i[k]]
+            q = v[c]
+            A = np.stack([q[..., 0], q[..., 2], np.ones(c.shape)], 1)
+            good = np.abs(np.linalg.det(A)) > 1e-6
+            c, k = c[good], k[good]
+            w = np.clip(np.linalg.solve(A[good], np.stack([x[k], z[k], np.ones(len(k))], 1)[..., None])[..., 0], 0, 1)
+            down = np.zeros(same.max()+1)
+            np.maximum.at(down, same[c].ravel(), (w*((h[k]-top[k]+.006)/(w**2).sum(1))[:, None]).ravel())
+            v[used, 1] = np.minimum(v[used, 1], np.maximum(v[used, 1]-down[same[used]], first[used]-.25))
+        c = np.flatnonzero(first-v[:, 1] > 1e-5)
+        if not len(c):
+            return
+        self.dy[c] = v[c, 1]-V[c, 1]
+        up = np.zeros(len(V), bool); up[c] = True
+        m = np.zeros(P.n, bool); m[P.of[c]] = True
+        self.lower(sel & m[P.piece] & (P.kind[P.piece] == LOOSE), up)
+        self.notes.append(f'{int(m.sum())} pieces stay hidden below other paving')
 
     def sides(self):
         """upright faces, rims and joints that are pieces of their own (ends of kerbs, edges of slabs, thin things in the paving)
