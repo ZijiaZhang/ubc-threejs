@@ -11,6 +11,9 @@ the walls to walk along and the tiles of tools/ground25 and tools/things25 stay 
 
 public: the site's data, several folders with ";" between them, the first that has a file wins.
 inventory: the folder of tools/ground25/inventory. out: gets props/ with the new tiles and the three lists.
+--taken is the list of the small things (tools/lod-small), which have levels of their own for the distance. When the
+tiles have changed since the inventory, <public> stays the older ones; a second call with --lists <newer folders> does
+nothing but add the stand-ins of <out> to the lists of those.
 See things.md for the settings."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -54,6 +57,8 @@ def ground(objects):
 def lost(objects, name, row, tiles=None):
     """what the layers 1 and 2 have of an object, split by the layer that ends it"""
     t, c, n, layer, piece = objects.object(name, tiles)
+    if not len(t):
+        return []
     if row.get('only'):
         # x0, z0, x1, z1: a part of it
         x0, z0, x1, z1 = row['only']
@@ -127,7 +132,7 @@ def start(args):
 
 
 def open_objects(args):
-    o = Objects(args[0].split(';'), args[1], args[2])
+    o = Objects(args[0].split(';'), *args[1:])
     o.index()
     o.pieces = int(np.load(o.inventory/'w/pieces.npz')['object'].size)
     return o
@@ -165,10 +170,21 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('public'), p.add_argument('inventory'), p.add_argument('out')
     p.add_argument('--work', default=None), p.add_argument('--only', action='append'), p.add_argument('--table', default=str(HERE/'things.json'))
-    p.add_argument('--jobs', type=int, default=4)
+    p.add_argument('--jobs', type=int, default=4), p.add_argument('--taken'), p.add_argument('--lists')
     a = p.parse_args()
     out = Path(a.out)
-    args = a.public, a.inventory, a.work or str(out)+'-work'
+    write = lambda path, value: (out/path).write_text(json.dumps(value, separators=(',', ':')), encoding='utf8', newline='')
+    if a.lists:
+        own = [json.loads((out/f'props/{f}.json').read_text()) for f in ('index', 'cells/heights')]
+        k = sum(980 <= r[1] < 990 for r in own[0])
+        for f, rows in zip(('index', 'cells/heights', 'cells/index'), (*own, None)):
+            new = json.loads(next(q for p in a.lists.split(';') if (q := Path(p)/f'props/{f}.json').is_file()).read_text())
+            if f == 'index' and any(980 <= r[1] < 990 for r in new):
+                raise SystemExit('there are stand-ins already')
+            write(f'props/{f}.json', new+rows[-k:] if rows else new)
+        print(k, 'tiles added to the lists')
+        return
+    args = a.public, a.inventory, a.work or str(out)+'-work', a.taken
     began = time.time()
     objects = open_objects(args)
     ground(objects)
@@ -203,7 +219,6 @@ def main():
         number[layer] += 1
         for r in got:
             told[r[4]] = told.get(r[4], 0)+len(r[1])
-    write = lambda path, value: (out/path).write_text(json.dumps(value, separators=(',', ':')), encoding='utf8', newline='')
     write('props/index.json', index)
     write('props/cells/heights.json', heights)
     (out/'props/cells/index.json').write_bytes(objects.file('props/cells/index.json').read_bytes())

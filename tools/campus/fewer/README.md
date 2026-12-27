@@ -97,5 +97,10 @@ a smaller `hidden` in `levels.json` and prints their numbers and squares; `work.
 * Every changed file has a row in `thinned.bin`, also without baked light: the page asks for those files under a new
   address. Files that only `paving/` changed get theirs from `address.py`, a row with the number of corners and no gap:
   `python address.py "<out>/public;<paving out>;<public>" "<public of the release>" <out>/public`, as the last step.
+  Tiles that are gone or new since the release are allowed.
+* **Order when more than one tool runs**: the small things first (`tools/lod-small/pack.mjs`, it goes by the numbers of the
+  triangles and writes gaps in the form that the paving reads), then `paving/`, then this tool, then the rows of the stand-ins
+  (`tools/lod/things.py --taken ... --lists ...`), then `address.py`, at last `node tools/shader-kinds.mjs`. Each reads the
+  folders of those before it, the newest first. Tiles that lost everything are deleted; `gone.txt` of the first step names them.
 * `solids.py` reads `public/ground/cells/lawn-edge.bin` of its own work copy; a sparse one needs that file. `stand.py`
   takes the open ground floors from `src/rooms.json`, or from `--src`.

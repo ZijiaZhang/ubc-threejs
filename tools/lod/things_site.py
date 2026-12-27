@@ -28,9 +28,10 @@ def swatch(c):
 
 
 class Objects:
-    """layers: folders like public/, the first that has a file wins. inventory: its folder. work: for what is kept between runs"""
+    """layers: folders like public/, the first that has a file wins. inventory: its folder. work: for what is kept between runs.
+    taken: the list of tools/lod-small, triangles that went out of these tiles into the pool of the small things"""
 
-    def __init__(self, layers, inventory, work):
+    def __init__(self, layers, inventory, work, taken=None):
         self.layers, self.inventory, self.work = [Path(p) for p in layers], Path(inventory), Path(work)
         self.names = json.loads((self.inventory/'names.json').read_text(encoding='utf8'))
         self.number = {n: i for i, n in enumerate(self.names)}
@@ -44,7 +45,12 @@ class Objects:
             piece.tofile(self.work/'corner-piece.u4')
         self.of = np.memmap(flat, '<u2', 'r')
         self.piece = np.memmap(self.work/'corner-piece.u4', '<u4', 'r')
-        self.kept = {}
+        self.taken = {}
+        if taken:
+            z = np.load(taken)
+            order = np.argsort(z['tile'], kind='stable')
+            at = np.searchsorted(z['tile'][order], np.arange(len(z['tiles'])+1))
+            self.taken = {str(t): z['face'][order[at[k]:at[k+1]]] for k, t in enumerate(z['tiles'])}
 
     def file(self, path):
         for p in self.layers:
@@ -86,6 +92,9 @@ class Objects:
                 if tiles is not None:
                     tiles[k] = xyz, rgba, ns, index, of, piece
             m = of[index[:, 0]] == o
+            gone = self.taken.get(self.files[k]['path'])
+            if gone is not None:
+                m[gone] = False
             i = index[m]
             layer = int(self.files[k]['path'].split('/')[-1].split('_')[0])
             out.append((xyz[i], rgba[i[:, 0]], ns[i], np.full(len(i), layer), piece[i[:, 0]]))

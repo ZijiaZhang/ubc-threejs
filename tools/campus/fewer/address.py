@@ -1,4 +1,4 @@
-"""A row in thinned.bin for every tile that differs from a release and has none: those that only got flat paving. The
+"""A row in thinned.bin for every tile that differs from a release (or had one there) and has none: those that only got flat paving. The
 page then asks for them under a new address, and nobody gets an old tile from the cache with a new table. The row holds
 the number of corners and no gap. The word of the list is made from what all these files hold.
 
@@ -18,14 +18,19 @@ from light import thinned
 
 def make(after, before, out):
     A, B, S = Site(before), Site(after), hashlib.sha1()
-    assert [f['path'] for f in A.tiles()] == [f['path'] for f in B.tiles()], 'other tiles than in the release'
-    thin, new = thinned(B), 0
+    was = {f['path']: k for k, f in enumerate(A.tiles())}
+    left = [was[f['path']] for f in B.tiles() if f['path'] in was]
+    assert left == sorted(left), 'the tiles are in another order than in the release'
+    print('tiles', len(B.tiles()), 'of', len(was), 'in the release, new ones', len(B.tiles())-len(left))
+    thin, had, new = thinned(B), thinned(A), 0
     for f in B.tiles():
-        a, b = A.file(f['path']), B.file(f['path'])
+        a, b = A.file(f['path']) if f['path'] in was else None, B.file(f['path'])
         now = b.read_bytes()
-        if a == b or a.read_bytes() == now:
-            assert f['id'] not in thin or f['id'] in thinned(A), f['id']+': a row for a tile as in the release'
-            continue
+        if a and (a == b or a.read_bytes() == now):
+            assert f['id'] not in thin or f['id'] in had, f['id']+': a row for a tile as in the release'
+            # without its row it would go back to the address that an older state had
+            if f['id'] not in had or f['id'] in thin:
+                continue
         n, t = struct.unpack_from('<I', gzip.decompress(now))[0], thin.get(f['id'])
         if t is None:
             thin[f['id']] = [n]

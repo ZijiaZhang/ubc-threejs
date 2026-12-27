@@ -21,6 +21,11 @@ about two minutes the first time); without `--work` it is `<out>-work`. The firs
     # all stand-ins: about 45 s
     python tools/lod/things.py <public> <inventory> <out> --work <work>
 
+    # when small things (tools/lod-small) and the planting (tools/campus/fewer) have changed the tiles since: the stand-ins
+    # from the older tiles without what went into the pool, then their rows for the lists of the newest state
+    python tools/lod/things.py <older public> <inventory> <out> --work <work> --taken <take.npz>
+    python tools/lod/things.py <older public> <inventory> <out> --lists "<newest>;<public>"
+
     # one object: picture and numbers in about 10 s, <out> is not touched
     python tools/lod/things_look.py <public> <inventory> <out> <pictures> "OASW | Groundcover" --work <work>
 

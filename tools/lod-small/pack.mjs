@@ -597,9 +597,10 @@ for (const [path,set] of out) {
   const packed=encode(record({position,finish,normal,index:index.map(v=>number[v])}))
   sums.after+=packed.length
   put('public/'+path,packed)
-  const [l,z,x,q]=file.box
+  const [l,z,x,q]=file.box, left=Math.max(l,Math.floor(box[0])), top=Math.max(z,Math.floor(box[2]))
+  // One upright face on a whole metre is as wide as nothing, and a part without a width is an empty one.
   change.set(file,{triangles:index.length/3,bytes:packed.length,span:Math.ceil(box[4]-box[1]),
-    box:[Math.max(l,Math.floor(box[0])),Math.max(z,Math.floor(box[2])),Math.min(x,Math.ceil(box[3])),Math.min(q,Math.ceil(box[5]))]})
+    box:[left,top,Math.max(left+1,Math.min(x,Math.ceil(box[3]))),Math.max(top+1,Math.min(q,Math.ceil(box[5])))]})
 }
 
 // ---- the four tables
