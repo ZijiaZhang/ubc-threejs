@@ -1,6 +1,6 @@
 // The far version of one building, from its near version.
 import {takeApart} from './parts.mjs'
-import {dot,paint,parallel,project} from './raster.mjs'
+import {dot,paint,parallel,project,tie} from './raster.mjs'
 import {apart,linear,screen,shade,soften,spans} from './look.mjs'
 import {convex,fans,frameOf,picture} from './plane.mjs'
 import {lift,thicken} from './lift.mjs'
@@ -25,6 +25,7 @@ export const defaults={
   scatter:true,     // fewer and larger leaves and twigs
   panels:true,      // rectangles for skins of small pieces with nothing behind them
   rounds:3,         // how often to look again for what is missing most
+  later:false,      // of two faces in one plane the later one counts, where the page shows that one
 }
 // How deep a skin may be and the finest picture, in metres, and how many places
 // a metre has for the far vertices.
@@ -237,6 +238,7 @@ function whole(s,g,bounds) {
 
 export function build(g,bounds,settings={},glass=null,fixed=new Set(),say=()=>{}) {
   const o={...defaults,...settings}, tries=[]
+  tie.later=o.later ? .0002 : 0
   // The number of triangles follows from what one of them has to do. Try again
   // with another price until it is the wanted one.
   for (let round=0;round<4;round++) {

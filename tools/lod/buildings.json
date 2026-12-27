@@ -206,7 +206,7 @@
     "LAX": {"triangles":1810,"hand":"hand/LAX.bin"},
     "LGCY": {"triangles":14820,"hand":"hand/LGCY.bin"},
     "LIFE": {"triangles":10100,"hand":"hand/LIFE.bin"},
-    "LIU": {"triangles":5530,"least":0.00854},
+    "LIU": {"triangles":5500,"least":0.00854,"later":true},
     "LMHH": {"triangles":2720,"least":0.012,"hedges":false},
     "LMPF": {"triangles":1520},
     "LMRS": {"triangles":7100},

@@ -1,7 +1,10 @@
 // A small z-buffer. Screen x and y are in pixels, s is larger for what is
 // nearer and linear on the screen (minus the distance for a parallel view,
-// one over it for a camera).
+// one over it for a camera). Of two faces in one plane the earlier one stays, or
+// the later one if tie.later is a small length, see "later" in shell.mjs.
+export const tie={later:0}
 export function paint(X,Y,S,index,from,to,W,H,depth,ids,offset=0,skip) {
+  const {later}=tie
   for (let t=from;t<to;t++) {
     if (skip && skip[t]) continue
     const a=index[3*t], b=index[3*t+1], c=index[3*t+2]
@@ -21,7 +24,7 @@ export function paint(X,Y,S,index,from,to,W,H,depth,ids,offset=0,skip) {
       if ((cy<=py)!==(ay<=py)) {const x=cx+(py-cy)*(ax-cx)/(ay-cy); if (x<l) l=x; if (x>r) r=x}
       const x0=Math.max(0,Math.ceil(l-.5)), x1=Math.min(W-1,Math.ceil(r-.5)-1)
       let k=y*W+x0, s=sa+sx*(x0+.5-ax)+sy*(py-ay)
-      for (let x=x0;x<=x1;x++,k++,s+=sx) if (s>depth[k]) {
+      for (let x=x0;x<=x1;x++,k++,s+=sx) if (s>depth[k]-later) {
         depth[k]=s
         ids[k]=t+offset
       }

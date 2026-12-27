@@ -49,6 +49,7 @@ new word behind `?v=` in `src/buildings.js`.
 | `scatter` | true | fewer, larger leaves. false where pieces of lamps or screens are left lying about |
 | `panels` | true | rectangles for skins with nothing behind them |
 | `rounds` | 3 | how often to look again for what is missing |
+| `later` | false | of two faces in one plane the later one counts. For LIU, whose round hall has boards and concrete in one plane at its foot: the page shows the boards |
 | `reach` | 1 | factor on the distance at which this building changes over, read by `src/buildings.js` |
 | `hand` | | a mesh made by hand, `hand/FRAS.bin`. The numbers beside it are those of the automatic version |
 
