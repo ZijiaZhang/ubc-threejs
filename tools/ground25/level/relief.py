@@ -132,7 +132,7 @@ class Relief:
         free = np.isin(lab, np.setdiff1d(np.unique(lab[given]), 0)) | given
         self.lid = np.isfinite(N.lid) & ~free
         self.floor = nd.binary_opening(self.lid | N.inside, np.ones((3, 3))) & self.lid & ~(N.slab & ~N.inside)
-        seen = N.hard & ~self.floor
+        seen = N.hard & ~self.floor & ~N.stair & ~np.append(N.P.made, False)[N.cover]
         i, _ = N.ground.down(N.X[seen], N.Z[seen])
         c = np.bincount(i[i >= 0], minlength=len(N.stand))
         self.shown = np.zeros(len(G.v), bool)
@@ -159,7 +159,7 @@ class Relief:
         unseen = k[self.floor[q] | made]
         near[unseen] = True
         most[unseen] = np.maximum(most[unseen], self.y[unseen]-G.v[unseen, 1])
-        least = k[self.shown[k] & ~(self.floor & N.inside)[q] & ~made]
+        least = k[self.shown[k] & ~(self.floor & N.inside | N.stair)[q] & ~made]
         most[least] = np.minimum(most[least], .03)
         A = np.stack([G.v[c, 0], G.v[c, 2], np.ones(c.shape)], 1)
         det = np.linalg.det(A)
