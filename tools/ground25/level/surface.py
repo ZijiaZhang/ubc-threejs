@@ -49,7 +49,7 @@ class Now:
     """What is there today: ground, floor one sees, classes"""
     everything = False                                       # breaks.py: also the lawn of laid.bin
 
-    def __init__(self, site, box, stay=(), follow=()):
+    def __init__(self, site, box, stay=(), follow=(), outdoors=()):
         self.box, self.R = box, Raster(box)
         self.G, self.T, self.house = Ground(site, box, self.everything), Things(site, box), houses(site, box)
         G = self.G
@@ -77,6 +77,7 @@ class Now:
         r = P.rays((STAY,), up=False)
         j, h = r.down(x, z, flat+3.)
         self.wall = ((j >= 0) & (h > flat+.02)).reshape(shp)
+        self.foot = np.where(j >= 0, np.append(P.lo[:, 1], np.nan)[r.own[j]], np.nan).reshape(shp)      # how deep it stands
         # paving that stays, at the height of the floor
         q = (j >= 0) & P.up[np.flatnonzero(np.isin(P.kind[P.piece], (STAY,)))][np.maximum(j, 0)] if len(r.t) else j >= 0
         self.held = np.where(q & (h < flat+.5), h, np.nan).reshape(shp)
@@ -92,6 +93,8 @@ class Now:
                     if len(ring) >= 3:
                         q ^= sh.contains_xy(sh.make_valid(sh.Polygon(ring)), X, Z)
                 self.inside |= q
+        for q in outdoors:                                  # a coarse outline that covers a yard as well
+            self.inside &= ~sh.contains_xy(q, X, Z)
         self.stairs()
         # the lowest face above the ground of what never moves: buildings, steps, walls (looked at from below)
         t = np.concatenate([self.house, P.T.v[P.T.t[P.tri[P.kind[P.piece] == STAY]]]])

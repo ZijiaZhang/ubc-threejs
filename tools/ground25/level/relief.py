@@ -75,6 +75,7 @@ class Relief:
         s = np.where(N.road, 0, s)
         data = N.top-c-s
         fix, fixw = self.fasten(entries, doors, s)
+        self.lids(fixw == 400)
         self.v, self.reach = {}, {}
         for r in want:
             m = lab == r
@@ -116,11 +117,26 @@ class Relief:
         self.lift[J, I] = d
         self.corners()
         self.under(J, I, y+d-.012, .15, .3)
-        J, I = np.nonzero(np.isfinite(N.lid))
+        J, I = np.nonzero(self.lid)
         y = np.maximum(N.lid[J, I]-.01, N.g[J, I])
         self.under(J, I, y, .8, .3)
         self.under(J, I, y, .1, 1.)
         self.under(J, I, y, .03, 9.)
+
+    def lids(self, given):
+        """the lids that count: floors and undersides of what never moves. A sheet of a building on the walk (slab) gives way
+        where the entry names a level for it. A corner under a real floor goes down as far as need be, but below the foot of a
+        wall or beside ground one walks on it goes by 3 cm at most, or there would be a pit in front of the wall"""
+        N, G = self.now, self.now.G
+        lab, n = nd.label(N.slab)
+        free = np.isin(lab, np.setdiff1d(np.unique(lab[given]), 0)) | given
+        self.lid = np.isfinite(N.lid) & ~free
+        self.floor = nd.binary_opening(self.lid | N.inside, np.ones((3, 3))) & self.lid & ~(N.slab & ~N.inside)
+        seen = N.hard & ~self.floor
+        i, _ = N.ground.down(N.X[seen], N.Z[seen])
+        c = np.bincount(i[i >= 0], minlength=len(N.stand))
+        self.shown = np.zeros(len(G.v), bool)
+        self.shown[np.unique(G.t[N.stand[c >= 3]])] = True
 
     def under(self, J, I, y, most, reach):
         """the ground stays below what lies on it: corners within `reach` of these cells go down, at most by `most`"""
@@ -139,9 +155,12 @@ class Relief:
         # a corner nobody sees need not have risen at all
         most = np.full(len(G.v), most)
         q = N.R.cell(G.v[k, 0], G.v[k, 2])
-        unseen = k[(np.isfinite(N.lid) | np.append(N.P.made, False)[N.cover])[q]]
+        made = np.append(N.P.made, False)[N.cover][q]
+        unseen = k[self.floor[q] | made]
         near[unseen] = True
         most[unseen] = np.maximum(most[unseen], self.y[unseen]-G.v[unseen, 1])
+        least = k[self.shown[k] & ~(self.floor & N.inside)[q] & ~made]
+        most[least] = np.minimum(most[least], .03)
         A = np.stack([G.v[c, 0], G.v[c, 2], np.ones(c.shape)], 1)
         det = np.linalg.det(A)
         q = np.abs(det) > 1e-5
@@ -425,8 +444,8 @@ class Relief:
         L = np.where(inside, L, -1)
         up = np.abs(N.nrm[t, 1]) > .15
         ok = (L >= 0) & (up & ~G.buried[t])[:, None]
-        # lawn counts as hard only where paving lies on most of it
-        ok &= ~np.isin(G.kind[t], LAWN+BED)[:, None] | ((L >= 0).mean(1) > .6)[:, None]
+        # lawn counts as hard only where paving lies on most of it (thin lawn triangles reach into cells of the road)
+        ok &= ~np.isin(G.kind[t], LAWN+BED)[:, None] | (((L >= 0) & (N.cover[j, i] >= 0)).mean(1)[:, None] > .6)
         # votes: corner, area, by surface
         c = np.repeat(G.t[t], len(W), 0).reshape(len(t), len(W), 3)
         w = np.broadcast_to((N.area[t, None, None]/len(W)).clip(1e-6), c.shape)
@@ -477,10 +496,37 @@ class Relief:
         # the other corners on edges of others, unless a kerb stands between
         rc, re = np.isin(kind[c], ROAD), np.isin(kind[a], ROAD)
         stone = self.kerb_near(v[c, 0], v[c, 2])
+        # a long edge of lawn beside a road that moved: its ends go along, together with all corners at their place
+        m = (area[c] >= 0) & ((area[a] < 0) | (area[b] < 0)) & ~((rc != re) & stone)
+        self.ends(y, area, c[m], a[m], b[m], f[m])
         for _ in range(3):
             e = y[a]*(1-f)+y[b]*f
             m = (np.abs(y[c]-e) < .05) & ~((rc != re) & stone)
             y[c[m]] = e[m]
+
+    def ends(self, y, area, c, a, b, f):
+        """moves the soft ends of edges until the edges meet the hard corners c that lie on them"""
+        hard = np.zeros(self.weld.max()+1, bool)
+        hard[self.weld[area >= 0]] = True
+        wa, wb = (~hard[self.weld[q]] for q in (a, b))
+        first, n = y.copy(), len(hard)
+        for _ in range(30):
+            off = y[c]-y[a]*(1-f)-y[b]*f
+            m = np.abs(off) > .004
+            if not m.any():
+                break
+            s = (1-f)**2*wa+f**2*wb
+            q = np.where(m & (s > .02), off/np.maximum(s, .02), 0)
+            i = np.r_[self.weld[a], self.weld[b]]
+            d = np.r_[q*(1-f)*wa, q*f*wb]
+            g = np.r_[(1-f)*wa, f*wb]*np.r_[m, m]
+            move = np.bincount(i, d*g, n)/np.maximum(np.bincount(i, g, n), 1e-9)
+            go = np.flatnonzero((area < 0) & self.near)
+            y[go] += .8*move[self.weld[go]]
+        # never by more than the hard ground itself moved there
+        d = y-first
+        big = np.flatnonzero(np.abs(d) > .6)
+        y[big] = first[big]+np.sign(d[big])*.6
 
     def seams(self, t, near):
         """corners that lie on an edge of other triangles: corner, both ends of the edge, place between them"""
@@ -548,10 +594,25 @@ class Relief:
         D = np.full(N.X.shape, np.nan)
         D[J, I] = np.where(np.isfinite(self.lift[J, I]), self.lift[J, I], new-N.g[J, I])
         # cells with corners that were given a height count as well
-        b = np.zeros(N.X.shape, bool); b[N.stair | N.wall | (N.lid < N.g+.4)] = True
+        b = np.zeros(N.X.shape, bool); b[N.stair | N.wall | self.lid & (N.lid < N.g+.4)] = True
         cd, stay = coarse(D), coarse(b, how='any') & ~coarse(np.isfinite(D), how='any')
-        know = np.isfinite(cd) | stay
         val = np.where(np.isfinite(cd), cd, 0)
+        # below a floor the ground may not rise, but go down with the ground beside it; below a wall as deep as the wall stands
+        firm = coarse(N.stair | N.wall & ~(N.foot < N.g-.3), how='any')
+        out = self.fade(np.isfinite(cd) | stay & firm, val)
+        out = self.fade(np.isfinite(cd) | stay & (firm | (out > 0)), val)
+        self.D = Raster((R.x0, R.z0), COARSE, cd.shape), out
+        k = np.flatnonzero(near & (area < 0))
+        y[k] += self.D[0].at(self.D[1], G.v[k, 0], G.v[k, 2])
+        wgt = np.zeros(len(y))
+        k = np.flatnonzero(near)
+        wgt[k] = weight(self.entry, G.v[k, 0], G.v[k, 2])
+        self.y, self.w, self.near = y, wgt, near
+
+    @staticmethod
+    def fade(know, val):
+        """known cells keep their value, the others lie evenly between, less with every metre"""
+        cd = val
         h, w = cd.shape
         n = np.arange(h*w).reshape(h, w)
         L2 = (COARSE/3.)**2                                 # fades with e per 3 m
@@ -566,10 +627,4 @@ class Relief:
         out = val.ravel().copy()
         if len(free) and len(have):
             out[free] = splu(A[free][:, free].tocsc(), permc_spec='MMD_AT_PLUS_A', options=dict(SymmetricMode=True)).solve(-A[free][:, have]@out[have])
-        self.D = Raster((R.x0, R.z0), COARSE, (h, w)), out.reshape(h, w)
-        k = np.flatnonzero(near & (area < 0))
-        y[k] += self.D[0].at(self.D[1], G.v[k, 0], G.v[k, 2])
-        wgt = np.zeros(len(y))
-        k = np.flatnonzero(near)
-        wgt[k] = weight(self.entry, G.v[k, 0], G.v[k, 2])
-        self.y, self.w, self.near = y, wgt, near
+        return out.reshape(h, w)

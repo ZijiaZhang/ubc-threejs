@@ -28,6 +28,7 @@ or stays out. The numbers do not see everything: look at the pictures of every p
 | `cut` | lines that part two surfaces the tool joined, `[[[x, z], [x, z]], ...]` |
 | `keep` | polygons that stay at the present height |
 | `stay`, `lay` | polygons: objects in them that must not move (walls), or that are paving and have to lie on the ground |
+| `open` | polygons that lie outdoors although the coarse outline of a building covers them (yards, lanes, arcades) |
 | `look` | views for the pictures: `[[x, z, heading, tilt], ...]`, heading 0 = north, 90 = east |
 | `off` | true: leave the entry out |
 

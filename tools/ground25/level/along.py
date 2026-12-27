@@ -184,6 +184,11 @@ class Along:
         # what bridges a hollow of the ground cells goes with the floor one sees, not with the hollow
         n = self.N[own]
         n = np.where((n > .06) & np.isfinite(old) & ~side, np.clip(V[c, 1]-old, np.minimum(.008, n), n), n)
+        n, m = self.crest(c, own, n, V[c, 1]-old, side)
+        if len(m):                                          # above the road before it, or level with the walk behind it
+            R, W = near_hit(self.on_road, x[m], z[m], .4), near_hit(self.hard, x[m], z[m], .25)
+            top = np.where(W-R > .03, W+.006, R+np.clip(n[m], .04, .16))
+            y[m] = np.where(np.isfinite(top), top-n[m], y[m])
         gap = np.where(side, 0, V[c, 1]-old-n)
         full = y+n-V[c, 1]
         seat, was, part = (N.R.at(q, x, z) for q in (self.seat[0], N.top, self.seat[1]))
@@ -196,6 +201,42 @@ class Along:
         self.clear(sel & P.up)
         self.lower(sel, top)
         self.done[(P.kind == LOOSE) & ~P.made] = True
+
+    def crest(self, c, own, n, high, side):
+        """a kerb and the gutter before it in one piece: right above a lower corner of the paving lies the top of the kerb, it
+        and the face behind it keep their height. n: usual height of every corner c, high: that of today. Returns the
+        heights and which corners those are"""
+        P, V, none = self.now.P, self.now.T.v, np.zeros(0, 'i8')
+        up = (high-n > .05) & (high < .3)
+        k = np.flatnonzero(up & ~side)
+        if not len(k):
+            return n, none
+        low = np.flatnonzero(high < .04)
+        if not len(low):
+            return n, none
+        near = cKDTree(V[c[low]][:, [0, 2]]).query_ball_point(V[c[k]][:, [0, 2]], .07)
+        k = k[[(V[c[low[j]], 1] < V[c[i], 1]-.05).any() for i, j in zip(k, near)]]
+        if not len(k):
+            return n, none
+        # faces that hang together
+        t = P.T.t[P.tri[P.up & np.isin(P.piece, np.unique(own[k]))]]
+        q = np.unique(t)
+        r = np.rint(V[q]*2000).astype('i8')
+        w = np.zeros(len(V), 'i8')
+        w[q] = np.unique((r[:, 0]*73856093) ^ (r[:, 1]*19349663) ^ (r[:, 2]*83492791) ^ (P.of[q]*2654435761), return_inverse=True)[1]
+        g = np.full(len(V), -1, 'i8')
+        g[q] = number(np.r_[w[t[:, 0]], w[t[:, 0]]], np.r_[w[t[:, 1]], w[t[:, 2]]], w.max()+1)[w[q]]
+        g = g[c]
+        # an even crest, not a wide walk that hangs over a hollow
+        q = np.unique(g[k])
+        q = q[[r >= 0 and np.ptp(np.percentile(high[(g == r) & ~side], (10, 90))) < .06 and np.percentile(high[(g == r) & ~side], 10) > .05 for r in q]]
+        m = up & np.isin(g, q)
+        if not m.any():
+            return n, none
+        u, i = np.unique(g[m], return_inverse=True)
+        n = n.copy()
+        n[m] = np.array([np.median(high[m & ~side][g[m & ~side] == j]) for j in u])[i]
+        return n, np.flatnonzero(m)
 
     def clear(self, m):
         """wide paving with few corners rises where the ground would come through between them"""

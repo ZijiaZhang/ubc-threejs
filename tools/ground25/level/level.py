@@ -17,7 +17,7 @@ warnings.filterwarnings('ignore', category=RuntimeWarning)
 
 
 # ---- entries
-KEYS = {'name', 'polygon', 'mode', 'stiff', 'kerb', 'levels', 'cut', 'keep', 'stay', 'lay', 'reason', 'off', 'look', 'zone'}
+KEYS = {'name', 'polygon', 'mode', 'stiff', 'kerb', 'levels', 'cut', 'keep', 'stay', 'lay', 'open', 'reason', 'off', 'look', 'zone'}
 
 
 def entries(folder):
@@ -56,7 +56,7 @@ def doors(box):
 
 def now_of(site, e, near):
     f = lambda k: [polygon(q) for o in near for q in o.get(k, [])]
-    return Now(site, around(e), f('stay'), f('lay'))
+    return Now(site, around(e), f('stay'), f('lay'), f('open'))
 
 
 # ---- phases, each for one place in one process
