@@ -186,18 +186,27 @@ if (small.length) {
   }
   const far=decodeLevels(packed('props/small/far.bin')), {n,kind,at}=decodePlaces(packed('props/small/places.bin'))
   let first=0
-  for (const {id,own,count,first:start,reach,box} of small) {
+  for (const {id,own,count,first:start,reach,box,close=0,sheet} of small) {
     assert.equal(start,first,id)
     first+=count
     assert(count>0 && reach.every(list=>list.length===own+count && list.every((d,i)=>!i || d>list[i-1])),id)
-    const levels=[...own ? decodeLevels(packed('props/small/'+id+'.bin')) : [],...far.slice(start,start+count)]
+    const levels=[...close ? decodeLevels(packed('props/small/'+id+'.close.bin')) : [],...own ? decodeLevels(packed('props/small/'+id+'.bin')) : [],
+      ...far.slice(start,start+count)]
     assert.equal(levels.length,own+count,id)
-    for (const {n,m,index,position} of levels) {
-      assert(m>0 && m%3===0 && index.every(v=>v<n),id)
+    assert.equal(levels.some(l=>l.uv),sheet===true,id)
+    for (const {n,m,index,position,uv} of levels) {
+      assert(m>0 && m%3===0 && index.every(v=>v<n) && (!uv || uv.length===2*n),id)
       for (let i=0;i<3*n;i++) assert(position[i]>=box[i%3]-.01 && position[i]<=box[3+i%3]+.01,id)
     }
   }
   assert.equal(far.length,first)
+  // Their shared picture, for computers and for phones (tools/lod-small/pack-sheet.py).
+  if (small.some(k=>k.sheet)) {
+    for (const name of ['colour','last','across','along']) check('props/small/sheet-'+name+'.webp')
+    let blocks=0
+    for (let i=0;i<8;i++) blocks+=packed('props/small/sheet.astc.'+i+'.bin').byteLength
+    assert.equal(blocks,2796288)
+  }
   assert(n>0 && kind.every(k=>k<small.length) && at.every(v=>Math.abs(v)<5000*4096))
 }
 const thinned=JSON.parse(gunzipSync(readFileSync(root+'/props/thinned.bin'))).tiles

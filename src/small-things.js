@@ -1,6 +1,7 @@
 // The small things of the campus: racks, bollards, benches, lamps, bins, signs.
-// Each kind is one model with up to four levels, stored once, and a list says
+// Each kind is one model with up to five levels, stored once, and a list says
 // where its copies stand (small-codec.js, made by tools/lod-small/pack.mjs).
+// The two finest lie on one shared picture, see small-sheet.js.
 //
 // Drawn as instances every kind and level would be a draw call, thirty to sixty at
 // a dense place, and instances need shaders of their own. So the wanted level of
@@ -8,7 +9,8 @@
 // metres, in the very layout of the street tiles. A strip is a mesh that lists
 // triangles of the pool: one for each square of the map, whatever kinds stand
 // there. It has the material of the tiles, so light, finishes and evening are
-// theirs, and there is no new shader. A thing that changes its level writes its
+// theirs, and there is no new shader: the four numbers that say to a paver how far
+// its edges are say to a small thing where it lies on the shared picture. A thing that changes its level writes its
 // own few hundred corners and nothing else. Turning the head writes nothing.
 //
 // Nothing jumps: the old level and the new one are drawn together for half a
@@ -19,7 +21,8 @@ import { mobile } from './device.js'
 import { gpuMode } from './gpu-mode.js'
 import { levels } from './lod.js'
 import { solidTiles, tilePairs } from './fast.js'
-import { NONE, decodeLevels, decodePlaces, frame, settle } from './small-codec.js'
+import { NONE, decodeLevels, decodePlaces, frame, lay, settle } from './small-codec.js'
+import { askForSheet, sheet, showSheet } from './small-sheet.js'
 
 const VERSION='?v=1', FOLDER='./props/small/'
 // Squares of the map in metres: one draw call for each that is in view, and one
@@ -28,6 +31,9 @@ const VERSION='?v=1', FOLDER='./props/small/'
 const CELL=mobile ? 192 : 64
 // The model of a kind is asked for so many metres before its second level begins.
 const LEAD=mobile ? 22 : 40
+// The one for a hand's breadth away is large and has a file of its own.
+// Eight metres of these are walked before anybody asks again.
+const CLOSE=mobile ? 14 : 18
 // A coarser level comes that much later than the finer one goes, so nothing goes back and forth.
 const KEEP=1.07
 // Milliseconds of a change, the most corners written in one picture.
@@ -108,28 +114,32 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
 
   // ---- the pool
   const room=new Room(mobile ? 98304 : 262144)
-  let position, finish, normal, normals, reach
+  let position, finish, normal, normals, reach, place
   function pool(size) {
-    const old=position && {p:position.array,f:finish.array,n:normals.array}
+    const old=position && {p:position.array,f:finish.array,n:normals.array,q:place.array}
     position=new T.BufferAttribute(new Float32Array(3*size),3)
     finish=new T.BufferAttribute(new Uint8Array(4*size),4,true)
     // Four bytes for a normal of three: the card wants whole words, and three.js
     // would widen the whole pool for every change of it.
     normals=new T.InterleavedBuffer(new Int8Array(4*size),4)
     normal=new T.InterleavedBufferAttribute(normals,3,0,true)
+    place=new T.BufferAttribute(new Uint16Array(4*size),4,gpuMode)
     // No fade with the distance here. The node renderers read one number of it.
     reach=new T.BufferAttribute(new Uint8Array(gpuMode ? 1 : size).fill(255),1)
     if (!old) return
     position.array.set(old.p)
     finish.array.set(old.f)
     normals.array.set(old.n)
+    place.array.set(old.q)
   }
   pool(room.size)
-  function dress(g) {
+  // sheet: with the places on the picture. Shadows and clear panes have the corners of a plain tile.
+  function dress(g,sheet) {
     g.setAttribute('position',position)
     g.setAttribute('finish',finish)
     g.setAttribute('normal',normal)
     g.setAttribute('siteRange',reach)
+    if (sheet) g.setAttribute('paverEdge',place)
     // Or three.js would go through all corners of the pool for one.
     g.boundingSphere=new T.Sphere(new T.Vector3(),1e5)
     return g
@@ -150,14 +160,17 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     constructor(name,source,{layer=0,box}={}) {
       this.items=new Map()
       this.live=0
+      this.holes=0
+      this.sheet=layer===0 && source!==pane
       this.room=new Room(3072)
-      const g=dress(new T.BufferGeometry())
+      const g=dress(new T.BufferGeometry(),this.sheet)
       g.setIndex(new T.BufferAttribute(new Uint32Array(3072),1))
       this.mesh=new T.Mesh(g,source)
       this.mesh.name=name
       this.mesh.layers.set(layer)
       this.mesh.castShadow=layer===1
       this.mesh.receiveShadow=true
+      this.mesh.userData.small=this.sheet
       this.mesh.matrixAutoUpdate=false
       this.mesh.visible=false
       this.box=box
@@ -174,7 +187,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     // the old geometry still has when it is disposed. The mesh lets go first: the
     // renderer would delete the pool with a geometry that is still in use.
     renew(index,all=false) {
-      const old=this.mesh.geometry, g=dress(new T.BufferGeometry())
+      const old=this.mesh.geometry, g=dress(new T.BufferGeometry(),this.sheet)
       g.setIndex(index)
       g.setDrawRange(0,this.room.end)
       if (this.box) this.bound(g)
@@ -184,7 +197,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       else old.attributes={}
       old.dispose()
     }
-    put(key,index,from,to,start) {
+    put(key,index,from,to,start,holes=false) {
       const n=to-from
       if (!n) return
       // More gaps than triangles are not worth drawing.
@@ -203,7 +216,8 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         at=this.room.take(n)
       }
       for (let i=from,j=at;i<to;i++,j++) a.array[j]=index[i]+start
-      this.items.set(key,[at,n])
+      this.items.set(key,[at,n,holes])
+      if (holes) this.holes++
       touch(a,at,n)
       this.live+=n
       this.show()
@@ -212,7 +226,8 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       const item=this.items.get(key)
       if (!item) return
       this.items.delete(key)
-      const [at,n]=item, a=this.mesh.geometry.index
+      const [at,n,holes]=item, a=this.mesh.geometry.index
+      if (holes) this.holes--
       this.live-=n
       this.room.give(at,n)
       if (at<this.room.end) {
@@ -223,7 +238,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     }
     clear() {
       this.items.clear()
-      this.live=0
+      this.live=this.holes=0
       this.room=new Room(this.room.size)
       this.show()
     }
@@ -238,19 +253,22 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
   // street tiles is at least t, with side -1 where it is below. The two meshes of a
   // change share t: no pixel is empty and none is drawn twice.
   // The original renderer sets uniforms by material, so there each has its own.
+  function own(fade) {
+    if (gpuMode) return material
+    const source=material.clone()
+    source.onBeforeCompile=material.plainCompile
+    source.defaultAttributeValues=material.defaultAttributeValues
+    source.defines={...source.defines,SMALL_THING:''}
+    source.userData={...material.userData,fade}
+    attach(source)
+    return source
+  }
   function fader(name,side) {
-    let source=material
-    if (!gpuMode) {
-      source=material.clone()
-      source.onBeforeCompile=material.plainCompile
-      source.defaultAttributeValues=material.defaultAttributeValues
-      attach(source)
-    }
-    const strip=new Strip(name,source), fade=new T.Vector2(1,side)
+    const fade=new T.Vector2(1,side), strip=new Strip(name,own(fade))
     strip.mesh.userData.fade=fade
-    if (!gpuMode) source.userData.fade=fade
     return strip
   }
+  let seen
   let coming, going, panes, change=null
 
   function cell(i) {
@@ -261,7 +279,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
   }
   function strip(c,part) {
     if (c[part+'Strip']) return c[part+'Strip']
-    const shade=part!=='main', s=new Strip('Small things '+part+' '+c.x+' '+c.z,material,{layer:shade ? 1 : 0,box:shade ? c[part] : c.box})
+    const shade=part!=='main', s=new Strip('Small things '+part+' '+c.x+' '+c.z,shade ? material : seen??=own(),{layer:shade ? 1 : 0,box:shade ? c[part] : c.box})
     if (shade) casters?.(s.mesh,s.box,part==='tall')
     return c[part+'Strip']=s
   }
@@ -269,12 +287,13 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
   // ---- one thing at one level
   function model(i,l) {
     const kind=kinds[rows.kind[i]]
-    return l<kind.own ? kind.models?.[l] : far[kind.first+l-kind.own]
+    return l<kind.close ? kind.fine : l<kind.own ? kind.models?.[l-kind.close] : far[kind.first+l-kind.own]
   }
   // The finest level that is here, from the wanted one on.
   function ready(i,l) {
     const kind=kinds[rows.kind[i]]
-    return l!==NONE && l<kind.own && !kind.models ? kind.own : l
+    if (l<kind.close && !kind.fine) l=1
+    return l!==NONE && l>=kind.close && l<kind.own && !kind.models ? kind.own : l
   }
   function matrix(i) {
     let m=frames.get(i)
@@ -283,7 +302,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
   }
   let written=0
   function hold(i,l) {
-    const key=4*i+l, known=blocks.get(key)
+    const key=8*i+l, known=blocks.get(key)
     if (known) {
       known.uses++
       return known
@@ -295,6 +314,9 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       start=room.take(g.n)
     }
     settle(g,matrix(i),kind.paint,rows.paint.subarray(9*i,9*i+9),position.array,normals.array,finish.array,start)
+    // Ten racks in a row are not worn alike.
+    lay(g,(i*.618034)%1,place.array,start)
+    touch(place,4*start,4*g.n)
     touch(position,3*start,3*g.n)
     touch(normals,4*start,4*g.n)
     touch(finish,4*start,4*g.n)
@@ -304,12 +326,12 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     return block
   }
   function drop(i,l) {
-    const key=4*i+l, block=blocks.get(key)
+    const key=8*i+l, block=blocks.get(key)
     if (--block.uses) return
     blocks.delete(key)
     room.give(block.start,block.g.n)
   }
-  function draw(strip,i,block) {strip.put(i,block.g.index,0,block.g.solid,block.start)}
+  function draw(strip,i,block) {strip.put(i,block.g.index,0,block.g.solid,block.start,block.g.holes)}
   function appear(i,l,into) {
     const block=hold(i,l)
     draw(into,i,block)
@@ -343,7 +365,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       if (old!==NONE) {
         strip(cell(i),'main').cut(i)
         panes?.cut(i)
-        draw(going,i,blocks.get(4*i+old))
+        draw(going,i,blocks.get(8*i+old))
       }
       if (l!==NONE) appear(i,l,coming)
       now[i]=l
@@ -359,7 +381,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     coming.clear()
     going.clear()
     for (const [i,l,old] of list) {
-      if (l!==NONE) draw(strip(cell(i),'main'),i,blocks.get(4*i+l))
+      if (l!==NONE) draw(strip(cell(i),'main'),i,blocks.get(8*i+l))
       if (old!==NONE) drop(i,old)
     }
   }
@@ -385,7 +407,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
       if (l!==old) changes.push([d,i,l])
       // The shadow comes from the plainer level, close by too, and changes with the map of
       // the sun, which is drawn anew after every few steps anyway.
-      let s=d>kind.cast*grown || !kind.shadow.length ? NONE : ready(i,d>limit[1]*(cast[i]===kind.shadow[0] ? KEEP : 1) ? kind.shadow.at(-1) : kind.shadow[0])
+      let s=d>kind.cast*grown || !kind.shadow.length ? NONE : ready(i,d>limit[1+kind.close]*(cast[i]===kind.shadow[0] ? KEEP : 1) ? kind.shadow.at(-1) : kind.shadow[0])
       if (s!==cast[i]) {
         if (!jump && written>WORK) left=true
         else {
@@ -423,6 +445,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         list.push(i)
         next.add(i)
       }
+      if (kind.sheet) kind.beside=Math.min(kind.beside,d)
       if (kind.own && d<limit[kind.own-1]) kind.near=Math.min(kind.near,d)
       else if (kind.own && d<limit[kind.own-1]+LEAD) kind.near=Math.min(kind.near,d+1000)
       if (d<WALK && kind.walk>=0) stop(i)
@@ -442,10 +465,18 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     return kind.pending??=unpack(FOLDER+kind.id+'.bin'+VERSION,priority).then(buffer=>{
       kind.models=decodeLevels(buffer)
       stale=true
-    },error=>{
-      console.warn('Could not load the small things. Retrying later.',kind.id,error)
-      kind.again=performance.now()+15000
-    }).finally(()=>{kind.pending=null})
+    },error=>later(kind,error)).finally(()=>{kind.pending=null})
+  }
+  function fetchFine(kind,priority) {
+    if (kind.fine) return null
+    return kind.coming??=unpack(FOLDER+kind.id+'.close.bin'+VERSION,priority).then(buffer=>{
+      kind.fine=decodeLevels(buffer)[0]
+      stale=true
+    },error=>later(kind,error)).finally(()=>{kind.coming=null})
+  }
+  function later(kind,error) {
+    console.warn('Could not load the small things. Retrying later.',kind.id,error)
+    kind.again=performance.now()+15000
   }
 
   // ---- who walks into them
@@ -489,7 +520,8 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     now=new Uint8Array(rows.n).fill(NONE)
     cast=new Uint8Array(rows.n).fill(NONE)
     for (const kind of kinds) {
-      kind.near=Infinity
+      kind.near=kind.beside=Infinity
+      kind.close??=0
       kind.tall=kind.high>2.5
       kind.limits=limits(kind)
       // Low things have short shadows; on a phone they are only in the near half of the map.
@@ -519,7 +551,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         for (const kind of kinds) kind.limits=limits(kind)
       }
       at={x:point.x,z:point.z}
-      for (const kind of kinds) kind.near=Infinity
+      for (const kind of kinds) kind.near=kind.beside=Infinity
       gather(point)
       const first=[]
       for (const kind of kinds) {
@@ -531,6 +563,18 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         }
         const job=fetchKind(kind,jump ? 0 : kind.near<1000 ? 1 : 2)
         if (jump && kind.near<1000) first.push(job)
+        if (kind.close) {
+          const far=kind.beside-kind.limits[0]
+          if (far<CLOSE) {
+            const job=fetchFine(kind,jump ? 0 : far<3 ? 1 : 2)
+            if (jump && far<0) first.push(job)
+          } else if (!near.some(i=>kinds[rows.kind[i]]===kind && now[i]===0)) kind.fine=null
+        }
+      }
+      const beside=Math.min(...kinds.map(kind=>kind.beside))
+      if (beside<sheet.gone+LEAD) {
+        const job=askForSheet(jump ? 0 : beside<sheet.gone+8 ? 1 : 2)
+        if (jump && beside<sheet.gone) first.push(job)
       }
       if (jump) {
         eye.set(Infinity,0,0)
@@ -541,8 +585,9 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     frame(camera,jump) {
       if (!rows) return
       clock=performance.now()
+      showSheet(clock,jump)
       const solid=tilePairs ? solidTiles() : undefined
-      for (const c of cells.values()) if (c.mainStrip) c.mainStrip.mesh.userData.solidSite=solid
+      for (const c of cells.values()) if (c.mainStrip) c.mainStrip.mesh.userData.solidSite=solid && !c.mainStrip.holes
       if (change) {
         const share=(clock-change.since)/FADE
         if (jump || share>=1) finished()
@@ -568,7 +613,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         triangles+=s.live/3
         holes+=(s.room.end-s.live)/3
       }
-      const free=room.free.reduce((sum,[,n])=>sum+n,0), by=[0,0,0,0]
+      const free=room.free.reduce((sum,[,n])=>sum+n,0), by=[0,0,0,0,0]
       if (rows) for (const i of near) if (now[i]!==NONE) by[now[i]]++
       return {rows:rows?.n ?? 0,near:near.length,levels:by,strips:strips.size,draws,triangles,holes,corners:room.size-free,pool:room.size,changing:change?.list.length ?? 0}
     },

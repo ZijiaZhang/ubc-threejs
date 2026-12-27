@@ -50,15 +50,18 @@ function uploaded(texture) {
 }
 
 export async function loadPacked(key,priority,unpack) {
-  if (!enabled || !Object.hasOwn(astcMaps,key)) return null
-  const [width,height,depth,files]=astcMaps[key]
+  return Object.hasOwn(astcMaps,key) ? packedTexture(key,astcMaps[key],priority,unpack) : null
+}
+// block: pixels along the side of a block, 4 or 8. All sizes belong to the same extension.
+export async function packedTexture(key,[width,height,depth,files,block=4],priority,unpack) {
+  if (!enabled) return null
   if (depth>1 && !arrays) return null
   try {
     const mips=[]
     let size=0
     for (let w=width,h=height;;w=Math.max(1,w>>1),h=Math.max(1,h>>1)) {
       mips.push({width:w,height:h,offset:size})
-      size+=Math.ceil(w/4)*Math.ceil(h/4)*16*depth
+      size+=Math.ceil(w/block)*Math.ceil(h/block)*16*depth
       if (w===1 && h===1) break
     }
     let bytes=files.length>1 ? new Uint8Array(size) : null
@@ -76,7 +79,7 @@ export async function loadPacked(key,priority,unpack) {
     }
     if (offset!==size) throw Error('Invalid ASTC texture data length')
     for (let i=0;i<mips.length;i++) mips[i].data=bytes.subarray(mips[i].offset,mips[i+1]?.offset)
-    const format=T.RGBA_ASTC_4x4_Format
+    const format=block===8 ? T.RGBA_ASTC_8x8_Format : T.RGBA_ASTC_4x4_Format
     const texture=depth===1 ? new T.CompressedTexture(mips,width,height,format) :
       new T.CompressedArrayTexture(mips,width,height,depth,format)
     texture.minFilter=T.LinearMipmapLinearFilter

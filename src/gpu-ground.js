@@ -41,14 +41,15 @@ function noise(p,site=false) {
 // Individually modelled slabs sit above the terrain grid in Main Mall and
 // the library courts. Match weatherPaver in paver-finish.js. The original
 // four edge distances survive clipping at the streaming tile boundaries.
-export function gpuPaver({paver,base,n,edges,stone,stoneN,stoneMean,wearMap}) {
+// small: 1 for a small thing, which has something else in place of the distances.
+export function gpuPaver({paver,base,n,edges,small,stone,stoneN,stoneMean,wearMap}) {
   const bump = property('vec3','slabRelief'), rough = property('float','slabRoughness')
   const color = Fn(()=>{
     const result = base.toVar()
     const p = positionWorld, g = garden(p.xz.mul(vec2(1,-1)).sub(vec2(10.44009164,55.54872128)))
     const px = p.dFdx().toVar(), py = p.dFdy().toVar()
     const gx = garden(px.xz.mul(vec2(1,-1))), gy = garden(py.xz.mul(vec2(1,-1)))
-    const edge = edges ? attribute('paverEdge','vec4').mul(65535*.0001) : null
+    const edge = edges ? attribute('paverEdge','vec4').mul(small ? small.oneMinus().mul(65535*.0001) : 65535*.0001) : null
     const dx = edge?.xz.dFdx().toVar(), dy = edge?.xz.dFdy().toVar()
     // Use the triangle plane, not the smooth normals interpolated across
     // a whole stone from the bevel vertices. Keep the underside double sided.

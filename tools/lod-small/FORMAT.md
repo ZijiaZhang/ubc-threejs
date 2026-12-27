@@ -1,10 +1,11 @@
 # Small things: from the models to the site
 
-Racks, bollards, benches, lamps, bins and signs are one model for each kind, with up to four levels, stored once and
+Racks, bollards, benches, lamps, bins and signs are one model for each kind, with up to five levels, stored once and
 placed many times. `pack.mjs` turns models and places into the files of the site and takes the old things out of the
 street tiles; `src/small-things.js` draws them.
 
     node tools/lod-small/pack.mjs <models and lists> <result> [--public <folder>] [--commit <name>] [--cache <folder>]
+    python tools/lod-small/pack-sheet.py <folder of the shared picture> <result>                      see 8
 
 The input folder holds models/<kind>.bin, kinds.json (or one models/<kind>.json for each), places.json and take.npz.
 The result is laid over public/; afterwards `node tools/shader-kinds.mjs` and `node tools/verify-site.mjs public`.
@@ -13,6 +14,7 @@ The page copies the wanted level of every thing near the visitor into one shared
 tiles, drawn by the material of the street tiles. So:
 
 - light, finishes, evening, night and shadow are those of the tiles. Nothing to match, no new shader.
+- the finest levels lie on one shared picture (8), read only within a few metres. No picture of its own for a kind.
 - a level costs its triangles and its corners. Share corners wherever the normal is the same, split them at hard edges
   only. Good: corners <= 0.7 x triangles in L0, <= 1 x triangles in L1.
 - draws do not grow with the number of kinds: 150 kinds are as good as 20.
@@ -29,13 +31,14 @@ Triangles counter-clockwise seen from outside. The material is two-sided, but sh
 
 little endian:
 
-    u32  0x314b4d53  ("SMK1")
-    u32  number of levels, 1 to 4 (L0, L1, L2, L3)
+    u32  0x314b4d53  ("SMK1"), or 0x324b4d53 ("SMK2") for a model with places on the shared picture
+    u32  number of levels, 1 to 4 (L0, L1, L2, L3), with "close":1 up to 5 (LC, L0, L1, L2, L3)
     then for each level
       u32  n corners      u32  m = 3 x triangles
       f32  position [n][3]
       i8   normal   [n][4]     round(127*n), fourth byte: with which colour of "paint" the corner is painted, 1, 2, 3, else 0
       u8   finish   [n][4]     r g b sRGB as in the tiles, then the finish byte
+      u16  uv       [n][2]     only SMK2: place on the shared picture in eighths of a pixel from its upper left, 0 0 for none
       u32  index    [m]
 
 Finish byte (all the street tiles know, src/props.js):
@@ -53,7 +56,9 @@ colours of the old thing, not of a photo.
     {"kinds":[
       {"id":"loop-rack",
        "phone":[12,45,120,230], "desktop":[20,80,200,400],     metres to which L0, L1, L2, L3 reach
-       "walk":1,                level that stops the walker (default the second, 1). -1: nothing stops him
+       "close":1,               optional: the first level is LC, the one for a hand's breadth away, with a file of its own.
+                                phone and desktop then have five distances, the first usually 4 and 6
+       "walk":1,                level that stops the walker (default L1). -1: nothing stops him
        "shadow":[1,2],          levels that may throw the shadow (default L1 near, L2 further on). []: no shadow
        "paint":[[43,101,158]]   optional, up to three: colours of the model that a place may replace, see the fourth byte of the normal
       }, ...]}
@@ -124,6 +129,8 @@ All packed with gzip but the first; code: `src/small-codec.js`.
     props/small/index.json    {"kinds":[{id, own, count, first, reach:[phone, computer], walk, shadow, paint, box, radius, panes}]}
                               own: levels in <kind>.bin; count: levels in far.bin from number first on
     props/small/<kind>.bin    the first levels (L0, L1), asked for near the first thing of the kind
+    props/small/<kind>.close.bin   LC, of a kind with "close", asked for some ten metres before it is wanted
+    props/small/sheet*        the shared picture, see 8
     props/small/far.bin       the other levels of all kinds, loaded at the start
     props/small/places.bin    columns: kind u16, at 3 x i32 (1/4096 m), turn u16, lean 2 x i16, scale 3 x u16 (1/4096), paint 9 x u8
     props/thinned.bin         {"version", "tiles":{"1_0_6_1":[corners before, first gone, how many, first gone, ...]}}
@@ -133,3 +140,28 @@ A site without small things has {"kinds":[]} and {"version":"","tiles":{}} there
 
 The distances of index.json belong to the usual setting, "low" on a phone and "high" on a computer; the other settings
 stretch them (stretch() in small-things.js). A coarser level comes 7 % later than the finer one goes.
+
+## 8. The shared picture
+
+Boards, paint, zinc, steel, rust, concrete, plastic, and marks such as chips, screws, stickers and streaks: all small things
+have ONE picture of 2048 x 2048, about a millimetre a pixel. Page: `src/small-sheet.js` (loading, strength of each effect, GLSL)
+and `src/gpu-small.js` (WebGPU). The input folder holds sheet/sheet.json:
+
+    {"size":2048, "strips":[72,1552], "areas":{name:{"rect":[x,y,w,h], "metres":[along,across], "repeat":true,
+                                                     "mean":[r,g,b], "cut":true, "fades":true}}}
+
+- It holds factors, not colours: 128 leaves the colour of the corner as it is. So one strip of boards serves every bench in every
+  colour. The corners have the mean colour of what they lie on (`mean`, 128 for all strips), and so have the further levels, which
+  do not read the picture: nothing jumps where it ends.
+- repeat: a strip over the whole width, u may run on to 8191 pixels. The rows `strips` are moved along by another length for
+  every thing, so ten racks in a row are not worn alike.
+- cut: the part has holes. fades: it is a mark that goes with the distance; a net or the figure of a sign stays.
+- Different parts share no corners. Mirrored and turned faces are right by themselves.
+- It shows wholly up to 5 m on a phone and 6.5 m on a computer, and nothing of it from 9 and 12 m on.
+- Within that reach every small thing, with or without a place on it, also gets dust where it faces the sky and marks of water
+  down its sides, from the soil map of the paving.
+
+`pack-sheet.py` takes colour.png (RGBA: factor, coverage) and surface.png (RGB: slope along u, along v, roughness) and writes four webp
+for computers and eight files of ASTC blocks for phones, about 1.5 MB each. One texture of two layers, so one place among the
+sixteen of a shader; 2.8 MB on a phone's card. The original renderer has no place left for it on a computer in the
+material of the tiles: there the small things have a copy of that material, SMALL_THING in `src/props.js`.

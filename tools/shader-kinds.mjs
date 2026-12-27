@@ -92,11 +92,15 @@ async function main() {
     // The edges of the paving do not reach the shader of a pane.
     if (pane) clear[name==='receiver' ? name : 'plain'].push(box)
   }
-  // The small things have the layout of a plain tile, and some of them a clear pane.
+  // The small things say in the numbers of a paver's edges where they lie on their shared picture, and some have a clear pane.
   const things=root+'/public/props/small/', small=existsSync(things+'index.json') ? open('props/small/index.json').kinds : []
-  if (small.some(kind=>kind.panes)) {
+  if (small.length) {
     const raw=gunzipSync(readFileSync(things+'places.bin')), {n,kind,at}=decodePlaces(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.length))
-    for (let i=0;i<n;i++) if (small[kind[i]].panes) clear.plain.push(around(at[3*i]/4096,at[3*i+2]/4096,small[kind[i]].radius))
+    for (let i=0;i<n;i++) {
+      const box=around(at[3*i]/4096,at[3*i+2]/4096,small[kind[i]].radius)
+      site.paver.push(box)
+      if (small[kind[i]].panes) clear.plain.push(box)
+    }
   }
   sorted('site',site)
   sorted('site-pane',clear)

@@ -6,9 +6,16 @@ import { restoreTile } from './tile-codec.js'
 const LEVELS=0x314c4d53, PLACES=0x31504d53
 export const NONE=255, PAINTS=3
 
-// Several levels in one file: how many, the length of each and whether it can be
-// painted, then the levels. A byte for each corner of one that can says with which
-// colour of its kind, 0 for none.
+// Several levels in one file: how many, the length of each and what it has besides, then the
+// levels. COAT: it can be painted, a byte for each corner says with which colour of its
+// kind, 0 for none. SHEET: its place on the shared picture (small-sheet.js), u and v in eighths of
+// a pixel, 0 0 for none; all low bytes of u, all high ones, then v. HOLES: some of it has holes.
+const COAT=1, SHEET=2, HOLES=4
+// In v. CUT: this part of the picture has holes. FADES: a mark that lies on something, chips or
+// a sticker, and goes with the distance; a net or the figure of a sign stays.
+export const CUT=0x4000, FADES=0x8000
+// Rows of the picture that repeat along u over its whole width. Each thing begins elsewhere in them.
+const STRIPS=[72*8,1552*8], TURN=2048*8
 export function decodeLevels(buffer) {
   const [magic,count]=new Uint32Array(buffer,0,2)
   if (magic!==LEVELS) throw Error('Not a file of small models')
@@ -16,10 +23,21 @@ export function decodeLevels(buffer) {
   let at=8+8*count
   for (let k=0;k<count;k++) {
     const g=level(restoreTile(buffer.slice(at,at+=sizes[2*k])))
-    if (sizes[2*k+1]) {
+    const has=sizes[2*k+1]
+    if (has&COAT) {
       g.coat=new Uint8Array(buffer,at,g.n)
       at+=Math.ceil(g.n/4)*4
     }
+    if (has&SHEET) {
+      const b=new Uint8Array(buffer,at,4*g.n)
+      g.uv=new Uint16Array(2*g.n)
+      for (let i=0,n=g.n;i<n;i++) {
+        g.uv[2*i]=b[i]|b[n+i]<<8
+        g.uv[2*i+1]=b[2*n+i]|b[3*n+i]<<8
+      }
+      at+=4*g.n
+    }
+    g.holes=(has&HOLES)>0
     list.push(g)
   }
   if (at!==buffer.byteLength) throw Error('File of small models is cut short')
@@ -33,19 +51,29 @@ function level(data) {
   while (solid && finish[4*index[solid-1]+3]===0x81) solid-=3
   return {n,m,solid,position:new Float32Array(data,8,3*n),finish,normal:new Int8Array(data,8+16*n,3*n),index}
 }
-// levels: [{record, coat}], the record as tile-codec.js reads it.
+// levels: [{record, coat, uv}], the record as tile-codec.js reads it.
 export function encodeLevels(levels) {
   const wide=coat=>coat ? Math.ceil(coat.length/4)*4 : 0
-  const out=new Uint8Array(8+levels.reduce((sum,{record,coat})=>sum+8+record.byteLength+wide(coat),0))
+  const out=new Uint8Array(8+levels.reduce((sum,{record,coat,uv})=>sum+8+record.byteLength+wide(coat)+(uv ? 2*uv.length : 0),0))
   new Uint32Array(out.buffer,0,2).set([LEVELS,levels.length])
   let at=8+8*levels.length
-  levels.forEach(({record,coat},i)=>{
+  levels.forEach(({record,coat,uv},i)=>{
     if (record.byteLength%4) throw Error('A level must end on four bytes')
-    new Uint32Array(out.buffer,8+8*i,2).set([record.byteLength,coat ? 1 : 0])
+    new Uint32Array(out.buffer,8+8*i,2).set([record.byteLength,(coat ? COAT : 0)|(uv ? SHEET : 0)|(uv?.some((v,k)=>k%2 && v&CUT) ? HOLES : 0)])
     out.set(new Uint8Array(record),at)
     at+=record.byteLength
     if (coat) out.set(coat,at)
     at+=wide(coat)
+    if (uv) {
+      const n=uv.length/2
+      for (let k=0;k<n;k++) {
+        out[at+k]=uv[2*k]&255
+        out[at+n+k]=uv[2*k]>>8
+        out[at+2*n+k]=uv[2*k+1]&255
+        out[at+3*n+k]=uv[2*k+1]>>8
+      }
+      at+=4*n
+    }
   })
   return out
 }
@@ -134,5 +162,18 @@ export function settle({n,position:p,normal:q,finish:f,coat},m,paints,paint,posi
     finish[k]=table[finish[k]]
     finish[k+1]=table[256+finish[k+1]]
     finish[k+2]=table[512+finish[k+2]]
+  }
+}
+// Its places on the shared picture, four numbers a corner from corner `at` on: u, v, how far along the strip this
+// thing begins, and 0, or 1 where there are holes, 2 where they belong to a mark that fades.
+export function lay({n,uv},turn,place,at) {
+  if (!uv) return place.fill(0,4*at,4*(at+n))
+  const along=Math.floor(turn*TURN)
+  for (let i=0,k=4*at;i<n;i++,k+=4) {
+    const v=uv[2*i+1]&0x3fff
+    place[k]=uv[2*i]
+    place[k+1]=v
+    place[k+2]=v>=STRIPS[0] && v<STRIPS[1] ? along : 0
+    place[k+3]=uv[2*i+1]&CUT ? uv[2*i+1]&FADES ? 2 : 1 : 0
   }
 }

@@ -6,6 +6,8 @@ import { gpuSkins, hash, brickFace } from './gpu-outer-skins.js'
 import { gpuLeaf } from './gpu-outer-leaf.js'
 import { gpuShops } from './gpu-outer-shops.js'
 import { gpuPanes } from './gpu-outer-panes.js'
+import { gpuSmall } from './gpu-small.js'
+import { strength as strong, dustColour, roughness, FLOOR } from './small-sheet.js'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, dFdx, dFdy, faceDirection, float, fract, fwidth,
   interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, property, screenCoordinate,
@@ -185,6 +187,9 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   const n=attribute('normal','vec3').normalize()
   let panes, gloss=float(.113)
   const facingEye=facing(n), grazing=facingEye.oneMinus().pow(4)
+  // Tiles of paving and the small things have the same corners. What a slab says of its edges is
+  // the place on the shared picture for a small thing.
+  const near=site && edges && !source.transparent ? gpuSmall({wear:u.paverWear?.value,n,distance:cameraPosition.sub(positionWorld).length()}) : null
   if (site) {
     // Every vertex has the same tile radius. Keep it as an object uniform
     // rather than uploading a widened Uint32 per vertex on WebGPU.
@@ -197,7 +202,8 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     // fade: two levels of a small thing share the pixels, see small-things.js.
     if (!solid) {
       const fade=ofObject(new Vector2(0,1)).onObjectUpdate(({object})=>object.userData.fade ?? steady)
-      m.maskNode=interleavedGradientNoise(screenCoordinate.xy).sub(max(cutoff,fade.x)).mul(fade.y).greaterThanEqual(0)
+      const shown=interleavedGradientNoise(screenCoordinate.xy).sub(max(cutoff,fade.x)).mul(fade.y).greaterThanEqual(0)
+      m.maskNode=near ? near.there.greaterThan(.5).and(shown) : shown
     }
     // Shadow passes bind the cascade camera, hundreds of metres from the
     // walker. Reusing the view fade there makes nearby roofs stop casting
@@ -404,7 +410,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     }
   }
 
-  const slab=gpuPaver({paver,base,n,edges,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
+  const slab=gpuPaver({paver,base,n,edges,small:near?.small,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
   if (!outer) {
     // They are poured in one piece and washed by the rain: less dirt than on a slab.
     // Asphalt is grey all through, its grain comes from the relief of the slab.
@@ -422,6 +428,24 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   }
   bump=mix(bump,slab.bump,paver)
   rough=mix(rough,slab.rough,paver)
+  let shine=float(.32)
+  if (near) {
+    // In place of the scans, not on top of them.
+    const {factor,on,dust,water}=near, own=mix(mix(mix(roughness[0],roughness[1],metal),roughness[2],is(kind,4)),roughness[3],cedar).mul(near.gloss)
+    // A scratch in dark paint is as pale as one in light paint: what brightens has a least colour to begin from.
+    color=mix(color,base,on)
+    color=color.mul(factor.min(1)).add(max(color,vec3(FLOOR)).mul(factor.sub(1).max(0)))
+    bump=mix(bump,near.bump,on.min(1))
+    rough=mix(rough,own,on)
+    shine=mix(shine,own,on)
+    clear=clear.mul(factor)
+    gloss=gloss.mul(near.gloss)
+    // Not on lamps that glow, on water or leaves.
+    const dry=step(tag,5.5).mul(glass.mul(.6).oneMinus()), soiled=dust.mul(strong.dust,dry).toVar(), wet=water.mul(strong.water,dry).toVar()
+    color=mix(color,vec3(...dustColour),soiled.add(wet)).mul(wet.mul(.4).oneMinus())
+    rough=rough.add(soiled.add(wet).mul(.5))
+    shine=shine.add(soiled.add(wet).mul(.5))
+  }
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
   bump=bump.add(T.mul(warp.x).add(B.mul(warp.y)).mul(glass).mul(.004))
   color=mix(color,clear,glass)
@@ -446,7 +470,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     m.receivedShadowPositionNode=positionWorld.add(n.mul(paver.mul(.065)))
   }
   m.emissiveNode=emission
-  m.roughnessNode=mix(mix(mix(rough,.32,metal),.34,coat),gloss,glass).clamp(.065,1)
+  m.roughnessNode=mix(mix(mix(rough,shine,metal),.34,coat),gloss,glass).clamp(.065,1)
   m.metalnessNode=metallic
   if (!outer) reflections?.apply(m,normal,glass,site?water:null,!site,site ? null : {N:n,side:T,up:B,turn,distance,evening,night})
   // With ?fast=1 the shadow shader of such a material leaves its colour out,

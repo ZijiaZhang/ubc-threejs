@@ -4,10 +4,12 @@
 //   node tools/lod-small/pack.mjs <models and lists> <folder for the result> [--public <folder>] [--commit <name>]
 //
 // <models and lists>: models/<kind>.bin, kinds.json, places.json and, if there is one, take.npz, as
-// FORMAT.md beside this file describes them. The result is laid over public/:
+// FORMAT.md beside this file describes them; with models that lie on the shared picture sheet/sheet.json, and the packed
+// picture is laid beside them by pack-sheet.py. The result is laid over public/:
 //
 //   props/small/index.json    the kinds: distances, sizes, which levels are where
 //   props/small/<kind>.bin    the first two levels, asked for near the first of its things
+//   props/small/<kind>.close.bin   one before these, for a hand's breadth away, if the kind has it ("close":1)
 //   props/small/far.bin       all other levels
 //   props/small/places.bin    where they stand
 //   props/thinned.bin         which corners went out of a tile, for its light map (props.js thin)
@@ -22,7 +24,7 @@ import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, w
 import { dirname, join } from 'node:path'
 import { gunzipSync, gzipSync, inflateRawSync } from 'node:zlib'
 import { decode, encode } from './../prop-codec.mjs'
-import { decodeLevels, decodePlaces, encodeLevels, encodePlaces, PAINTS } from '../../src/small-codec.js'
+import { CUT, FADES, decodeLevels, decodePlaces, encodeLevels, encodePlaces, PAINTS } from '../../src/small-codec.js'
 
 const args=process.argv.slice(2), option=(name,usual)=>{
   const k=args.indexOf('--'+name)
@@ -99,34 +101,49 @@ function npz(file) {
   }
   return out
 }
+// The parts of the shared picture that have holes, and those of them that are marks and fade with the distance.
+const pierced=existsSync(join(from,'sheet/sheet.json')) ? Object.entries(read('sheet/sheet.json').areas).filter(([,a])=>a.cut).map(([,a])=>a) : []
+function placed(uv,all) {
+  const out=Uint16Array.from(uv)
+  for (let i=0;i<all.length;i+=3) {
+    const three=[...all.subarray(i,i+3)], u=three.reduce((sum,k)=>sum+uv[2*k],0)/24, v=three.reduce((sum,k)=>sum+uv[2*k+1],0)/24
+    const part=pierced.find(({rect:[x,y,w,h],repeat})=>v>y && v<y+h && (repeat && w>1900 || u%2048>x && u%2048<x+w))
+    if (part) for (const k of three) out[2*k+1]=uv[2*k+1]|CUT|(part.fades ? FADES : 0)
+  }
+  return out
+}
 function kit(file) {
   const b=readFileSync(file), buffer=b.buffer.slice(b.byteOffset,b.byteOffset+b.length), [magic,count]=new Uint32Array(buffer,0,2), list=[]
-  if (magic!==0x314b4d53) throw Error(file+' is not a model')
+  const wide=magic===0x324b4d53
+  if (!wide && magic!==0x314b4d53) throw Error(file+' is not a model')
   for (let k=0,at=8;k<count;k++) {
     const [n,m]=new Uint32Array(buffer,at,2)
     at+=8
     const position=Float32Array.from(new Float32Array(buffer,at,3*n),v=>Math.round(v*8192)/8192+0)
     at+=12*n
     // The fourth byte: with which colour of the kind the corner is painted, from 1 on.
-    const wide=new Uint8Array(buffer,at,4*n), normal=new Uint8Array(3*n), coat=new Uint8Array(n)
+    const bytes=new Uint8Array(buffer,at,4*n), normal=new Uint8Array(3*n), coat=new Uint8Array(n)
     for (let i=0;i<n;i++) {
-      normal.set(wide.subarray(4*i,4*i+3),3*i)
-      coat[i]=wide[4*i+3]
+      normal.set(bytes.subarray(4*i,4*i+3),3*i)
+      coat[i]=bytes[4*i+3]
     }
     at+=4*n
     const finish=new Uint8Array(buffer,at,4*n)
     at+=4*n
+    let uv=wide ? new Uint16Array(buffer,at,2*n) : null
+    if (wide) at+=4*n
     const all=new Uint32Array(buffer,at,m), solid=[], clear=[]
+    if (uv) uv=uv.some(Boolean) ? placed(uv,all) : null
     at+=4*m
     for (let i=0;i<m;i+=3) (finish[4*all[i]+3]===0x81 ? clear : solid).push(...all.subarray(i,i+3))
-    list.push({position,finish,normal,coat,index:solid.concat(clear)})
+    list.push({position,finish,normal,coat,uv,index:solid.concat(clear)})
   }
   return list
 }
-const PIXEL=[.0011,.0008], FIRST=[[12,45,120],[20,80,200]]
+const PIXEL=[.0011,.0008], FIRST=[[12,45,120],[20,80,200]], CLOSEST=[4,6]
 // To which distance each level reaches where kinds.json does not say it: as engine.md has it, the last to where
 // the thing is three pixels high or wide, five on a phone.
-function distances(kind,levels,size) {
+function distances(kind,levels,size,near) {
   const seen=Math.max(size[1],Math.max(size[0],size[2])*.6)
   return ['phone','desktop'].map((device,d)=>{
     if (kind[device]) {
@@ -135,7 +152,7 @@ function distances(kind,levels,size) {
       const list=[...kind[device]], end=list.pop()
       return [...list,d ? end : Math.round(Math.min(end,Math.max(seen/(5*PIXEL[d]),(list.at(-1) ?? 0)*1.3)))]
     }
-    const last=Math.round(Math.min([400,600][d],seen/([5,3][d]*PIXEL[d]))), list=FIRST[d].slice(0,levels-1)
+    const last=Math.round(Math.min([400,600][d],seen/([5,3][d]*PIXEL[d]))), list=[...CLOSEST.slice(d,d+near),...FIRST[d]].slice(0,levels-1)
     return [...list.map((v,i)=>Math.min(v,Math.round(last*(i+1)/(levels+1)))),last]
   })
 }
@@ -158,15 +175,15 @@ for (const kind of described) {
     continue
   }
   if ((kind.paint?.length ?? 0)>PAINTS) throw Error(kind.id+' has more than '+PAINTS+' colours')
-  const levels=kit(file), close=Math.min(2,levels.length-1), box=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity]
+  const levels=kit(file), near=beside(kind.id).close ? 1 : 0, close=Math.min(2+near,levels.length-1), box=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity]
   for (const {position:p} of levels) for (let i=0;i<p.length;i++) {
     box[i%3]=Math.min(box[i%3],p[i])
     box[3+i%3]=Math.max(box[3+i%3],p[i])
   }
-  const [phone,desktop]=distances(kind,levels.length,[0,1,2].map(c=>box[3+c]-box[c]))
-  kinds.set(kind.id,{kind,used:0,levels,row:{id:kind.id,own:close,count:levels.length-close,first:0,reach:[phone,desktop],
+  const [phone,desktop]=distances(kind,levels.length,[0,1,2].map(c=>box[3+c]-box[c]),near)
+  kinds.set(kind.id,{kind,used:0,levels,row:{id:kind.id,...(near ? {close:near} : {}),...(levels.some(l=>l.uv) ? {sheet:true} : {}),own:close,count:levels.length-close,first:0,reach:[phone,desktop],
     radius:Math.max(...[0,3].flatMap(a=>[2,5].map(b=>Math.hypot(box[a],box[b])))),high:box[4],box:box.map(v=>Math.round(v*1000)/1000),
-    walk:Math.min(kind.walk ?? 1,levels.length-1),shadow:(kind.shadow ?? [1,2]).map(l=>Math.min(l,levels.length-1)),
+    walk:Math.min(kind.walk ?? 1+near,levels.length-1),shadow:(kind.shadow ?? [1+near,2+near]).map(l=>Math.min(l,levels.length-1)),
     ...(kind.paint?.length ? {paint:kind.paint} : {}),...(levels.some(({index:q,finish:f})=>f[4*q.at(-1)+3]===0x81) ? {panes:true} : {})}})
 }
 
@@ -181,8 +198,9 @@ let first=0
 const used=[...kinds.values()].filter(k=>k.used)
 used.forEach((k,n)=>{
   k.number=n
-  const packed=k.levels.map(l=>({record:planes(record(l)),coat:k.row.paint && l.coat}))
-  nearFiles.push(k.row.own ? put('public/props/small/'+k.row.id+'.bin',zip(encodeLevels(packed.slice(0,k.row.own)))) : 0)
+  const packed=k.levels.map(l=>({record:planes(record(l)),coat:k.row.paint && l.coat,uv:l.uv})), near=k.row.close ?? 0
+  nearFiles.push(k.row.own ? put('public/props/small/'+k.row.id+'.bin',zip(encodeLevels(packed.slice(near,k.row.own)))) : 0)
+  if (near) nearFiles.push(put('public/props/small/'+k.row.id+'.close.bin',zip(encodeLevels(packed.slice(0,1)))))
   k.row.first=first
   first+=k.row.count
   far.push(...packed.slice(k.row.own))

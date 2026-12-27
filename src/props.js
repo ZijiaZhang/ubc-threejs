@@ -26,6 +26,7 @@ import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 import { campusFlag, removeStaticFlag } from './campus-flag.js';
 import { createSmallThings } from './small-things.js';
+import { sheet, sheetShader } from './small-sheet.js';
 import { crossings } from './crossing.js';
 import opened from './open-ground.json' with {type:'json'};
 import pits from './step-pits.json' with {type:'json'};
@@ -49,7 +50,7 @@ async function siteMaterial(renderer, reflection, fountain) {
   const steady=new THREE.Vector2(0,1);
   material.onBeforeCompile = function(shader) {
     Object.assign(shader.uniforms, fountain.uniforms, {
-      siteFade:{value:this.userData.fade ?? steady},
+      siteFade:{value:this.userData.fade ?? steady}, smallSheet:sheet.map, smallShare:sheet.share,
       stone, wood, stoneN, woodN, paverWear:{value:wear}, seconds:now, siteDetail, evening:reflection.evening,
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       ...reflection.uniforms
@@ -81,6 +82,11 @@ async function siteMaterial(renderer, reflection, fountain) {
       uniform vec3 stoneMean, woodMean;
       ${reflectionShader}
       ${paverShader}
+      // The copy of this material for small-things.js. A computer has no place left for one more texture,
+      // so that copy does without water and hedges, and this one without the shared picture.
+      #ifdef SMALL_THING
+      ${sheetShader}
+      #endif
       ${bakedReflections?'':'uniform sampler2D basinMap; uniform mat4 basinView;'}
       uniform float basinHeight, basinWeight;
       ${poolShader}
@@ -94,6 +100,15 @@ async function siteMaterial(renderer, reflection, fountain) {
         float coverage = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
         if ((coverage<outer)==(siteFade.y>0.)) discard;
       }
+      #ifdef SMALL_THING
+      // Of a small thing the four numbers are its place on the shared picture, see small-sheet.js.
+      vec4 smallAt = vPaverEdge*10000., slabEdge = vec4(0.);
+      vec2 smallUv = vec2(smallAt.x+smallAt.z,smallAt.y)/16384., smallDu = dFdx(smallUv), smallDv = dFdy(smallUv);
+      vec3 sitePx = dFdx(vSite), sitePy = dFdy(vSite);
+      if (smallHole(vSite,smallAt,smallUv,smallDu,smallDv)) discard;
+      #else
+      vec4 slabEdge = vPaverEdge;
+      #endif
       `).replace('#include <normal_fragment_maps>', `
       int tag = int(round(vSurface.w));
       int finishId = tag & 15;
@@ -103,6 +118,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       bool inBasin = finishId==6 && abs(vSite.y-basinHeight)<.015 &&
                      all(lessThan(abs(vSite.xz-vec2(29.68,-45.45)),vec2(5.5,6.2)));
       if (plant == 1) {
+        #ifndef SMALL_THING
         // Scale the leaf relief in metres on the top and both flanks.
         vec3 axis = abs(vPlane);
         vec3 T = axis.x > max(axis.y,axis.z) ? vec3(0.,0.,1.) : vec3(1.,0.,0.);
@@ -115,6 +131,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         normal = normalize(normal+bend-normal*dot(bend,normal));
         diffuseColor.rgb *= mix(vec3(.66,.83,.82),vec3(1.17,1.04,.73),growth)*leaf.b*1.67;
         roughnessFactor = .66-.19*growth;
+        #endif
       } else if (plant == 2) {
         roughnessFactor = .54;
       } else if (plant == 3) {
@@ -125,16 +142,20 @@ async function siteMaterial(renderer, reflection, fountain) {
         normal=normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
         roughnessFactor=.96;
       } else if (finishId == 6) {
+        #ifndef SMALL_THING
         vec2 slope;
         poolSurface(vSite,inBasin,cameraPosition-vSite,diffuseColor.rgb,slope,roughnessFactor);
         if (inBasin) normal = mat3(viewMatrix)*vec3(0.,1.,0.);
         normal = normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
         metalnessFactor = 0.;
+        #endif
       } else if (finishId == 7) {
+        #ifndef SMALL_THING
         vec2 spray=currentAt(spillUv(vSite)*.56+vec2(.017,-.042)*seconds,1.).rg;
         float foam = smoothstep(-.42,.42,spray.x+spray.y);
         diffuseColor.rgb = mix(vec3(.09,.18,.21),vec3(.69,.82,.84),foam);
         roughnessFactor = .12+.15*foam;
+        #endif
       } else if (finishId == 1) {
         // A clear guard has two exposed surfaces. Opaque spandrels and the
         // windows use the underlying finish and a recessed room projection.
@@ -154,7 +175,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         metalnessFactor = .57;
         roughnessFactor = .34;
       } else if (finishId == 9 || finishId == 11 || walked) {
-        weatherPaver(vSite,vPaverEdge,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
+        weatherPaver(vSite,slabEdge,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
         if (walked) pouredPaving(vSurface.rgb,finishId==0,normal,diffuseColor.rgb);
       } else if (finishId == 0 || finishId == 4 || finishId == 5) {
         vec3 N = normalize(vPlane);
@@ -169,6 +190,9 @@ async function siteMaterial(renderer, reflection, fountain) {
         normal = normalize(normal+mat3(viewMatrix)*(T*bump.x+B*bump.y)*mask);
         roughnessFactor = cedar ? .55 : .77;
       }
+      #ifdef SMALL_THING
+      if (tag<16) smallFinish(vSite,sitePx,sitePy,normalize(vPlane),smallAt,smallUv,smallDu,smallDv,finishId,vSurface.rgb,paverWear,diffuseColor.rgb,normal,roughnessFactor);
+      #endif
       `).replace('#include <opaque_fragment>', `
       if (evening>0. && tag<64)
         outgoingLight += evening*diffuseColor.rgb*entranceSpill(vSite,(vec4(normal,0.)*viewMatrix).xyz);
@@ -206,6 +230,7 @@ async function siteMaterial(renderer, reflection, fountain) {
           vec3 reflected=localEnvironment(R,1.32,vec3(0.));
           outgoingLight=mix(outgoingLight,totalDiffuse*(1.-fresnel)+sunGlint,hasReflection)+reflected*fresnel;
         }
+        #ifndef SMALL_THING
         if (inBasin && basinWeight>0.) {
           ${bakedReflections ? `
           // Keep the measured ripples, view direction and Fresnel term.
@@ -231,6 +256,7 @@ async function siteMaterial(renderer, reflection, fountain) {
           vec3 surface = mix(totalDiffuse,mirrored,fresnel) + sunGlint;
           outgoingLight = mix(outgoingLight,surface,fade*basinWeight);
         }
+        #endif
       }
       #include <opaque_fragment>`);
   };
