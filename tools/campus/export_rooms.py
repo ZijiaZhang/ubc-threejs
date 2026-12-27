@@ -553,11 +553,8 @@ def match(ours, theirs, shell):
     return tag
 
 def walls(code, centre, out):
-    """The building around a finished room: its triangles, which of them stand
-    in its distant mesh too, and which stop the light.
-
-    The far mesh of export_buildings.py has the faces above a certain size.
-    Its indices follow in that order, so the choice can be repeated here.
+    """The building around a finished room: its triangles, which of them are
+    large enough to cast a shadow on a phone, and which stop the light.
     """
     import atlas_meshes
     import room_casters
@@ -568,7 +565,7 @@ def walls(code, centre, out):
     listed = next(r for r in json.loads((ROOT/'public/buildings/index.json').read_text(encoding='utf8')) if r['code'] == code)
     _, area = room_casters.normals(shell)
     coarse = area >= np.minimum(np.where(ink[:, 3] == 1, .09, .32), area.max()*.025)
-    assert len(shell) == listed['triangles'] and coarse.sum() == listed['proxy'], 'The distant shell was made differently'
+    assert len(shell) == listed['triangles'], 'The shell has changed since the web export'
     # Neither opened panes nor clear glass cast a shadow.
     keep = np.frombuffer(gzip.decompress((out/'shell.bin').read_bytes()), 'u1') == 0
     keep[len(keep)-sum(q[1] for q in listed.get('glazing', [])):] = False

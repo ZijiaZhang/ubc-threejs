@@ -641,8 +641,8 @@ const shellLayout={position:'f32x3',finish:'u8x4n',normal:'i8x3n'};
 
 export async function createBuildings(scene, renderer, reflection, camera) {
   const [rows, material, walls, blocks] = await Promise.all([
-    json(structures+'index.json?v=barber'), facade(renderer,reflection), json(finishes+'walls.json'),
-    json(structures+'horizon/index.json?v=barber'),
+    json(structures+'index.json?v=shells'), facade(renderer,reflection), json(finishes+'walls.json'),
+    json(structures+'horizon/index.json?v=shells'),
   ]);
   // Houses of the outer map wear the same skin and some of their own, lit per
   // vertex. The clone is made before irradiance.js binds the original, or it
@@ -659,7 +659,9 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   // transfers shared independently of the completed packet cache.
   const cache=new Map(), transfers=new Map();
   let cacheBytes=0;
-  const horizon=key=>structures+'horizon/'+key+'.bin'+(key===blocks.VBL10080[0]?'?v=barber':key===blocks.VBL10086[0]?'?v=beaty':'');
+  // The far versions of tools/lod/buildings.mjs. Give the two tables above and
+  // the packets a new name together: the table holds the places in the packets.
+  const horizon=key=>structures+'horizon/'+key+'.bin?v=shells';
   const shell=row=>structures+row.uid+'.bin'+({BETY:'?v=beaty',IBLC:'?v=stone',CLCK:'?v=barber'}[row.code] ?? '');
   const windows=row=>roomCodes[row.code]===row.uid ? roomFile(row.code.toLowerCase()+'/shell.bin') : null;
   async function silhouette(row,priority) {
@@ -748,7 +750,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       const opacities = row.glazing?.map(([opacity])=>opacity) ?? [];
       if (clear) {
         row.clear = new Set(clear.colours.map(hex=>parseInt(hex,16)));
-        row.ranges = clear.ranges;
+        row.ranges = clear.ranges && [clear.ranges[0],row.farPanes ?? clear.ranges[1]];
         opacities.push(clear.opacity);
       }
       row.panes = opacities.map(opacity=>{
@@ -823,7 +825,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       const resident=row.mesh && row.full;
       // Keep the existing skyline mesh instead of upgrading distant walls
       // during each turn. Leave the resident shell a short exit margin.
-      if (!features.facades || row.d>radius+(resident ? 15 : 0)) continue;
+      if (!features.facades || row.d>radius*(row.reach ?? 1)+(resident ? 15 : 0)) continue;
       if (row.front) {
         row.lastSeen=now;
         if (turning) row.visibleSince=null;
@@ -1009,7 +1011,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         // iOS selects again on each turn. Only desktop decides here, so its
         // preset range cannot restrict a longer mobile facade selection.
         if (!mobile) {
-          row.fullTarget=features.facades ? d < radius + (row.full && row.mesh ? 35 : 0)
+          row.fullTarget=features.facades ? d < radius*(row.reach ?? 1) + (row.full && row.mesh ? 35 : 0)
                                          : d < entranceRadius;
           if (row.mesh && row.full===row.fullTarget) continue;
         }
