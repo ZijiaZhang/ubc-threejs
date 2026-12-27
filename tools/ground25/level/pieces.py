@@ -116,5 +116,5 @@ class Pieces:
         if up:
             m &= self.up
         r = Rays(self.T.v[self.T.t[self.tri[m]]])
-        r.own = self.piece[m]
+        r.own = np.append(self.piece[m], -1)                    # -1 for "no triangle"
         return r

@@ -106,7 +106,7 @@ class Now:
         t = np.nan_to_num(self.top, nan=-99.)
         steep = np.hypot(nd.sobel(t, 0), nd.sobel(t, 1))/8/STEP > .45
         steep &= nd.maximum_filter(t, 9)-nd.minimum_filter(np.where(t > -90, t, 1e4), 9) > .9
-        hard &= ~(steep & (self.cover >= 0) & P.made[np.maximum(self.cover, 0)])
+        hard &= ~(steep & (self.cover >= 0) & np.append(P.made, False)[self.cover])
         self.hard = hard & ~self.wall & ~self.stair & ~self.hidden & np.isfinite(self.top)
 
     def stairs(self):

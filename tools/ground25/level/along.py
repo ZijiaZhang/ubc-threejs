@@ -40,9 +40,52 @@ class Along:
             self.kerbs()
             self.skins()
             self.sides()
+        self.lines()
         self.floors()
         if P.n:
             self.things()
+
+    def lines(self):
+        """paint that belongs to the ground (kind 21) stays as high above the road as it was"""
+        N, G = self.now, self.now.G
+        t = G.t[np.flatnonzero(N.near & G.paint)]
+        self.paint = np.unique(t)
+        if not len(t):
+            return
+        v, c = G.v, t.ravel()
+        d = (np.repeat(v[t].mean(1), 3, 0)-v[c])[:, [0, 2]]
+        q = v[c][:, [0, 2]]+d*np.minimum(.02/np.maximum(np.hypot(*d.T), 1e-9), .5)[:, None]
+        old, new = (r.down(q[:, 0], q[:, 1], h)[1] for r, h in ((N.ground, v[c, 1]+.05), (self.all, 400.)))
+        gap = v[c, 1]-old
+        ok = np.isfinite(gap) & np.isfinite(new) & (gap > -.03) & (gap < .05)
+        near = ok & (np.abs(new-v[c, 1]) < 1.5)
+        u, k = np.unique(c[near], return_inverse=True)
+        self.v[u, 1] = np.bincount(k, (new+np.clip(gap, .006, .012))[near])/np.bincount(k)
+        # not below the road between its corners, nor below the flat paving it lay on
+        P, T = N.P, N.T
+        m = P.up & (P.kind[P.piece] == LOOSE) if P.n else np.zeros(0, bool)
+        q = T.t[P.tri[m]] if P.n else np.zeros((0, 3), 'i8')
+        lid = T.v.copy(); lid[:, 1] += self.dy
+        was, now = Rays(T.v[q]), Rays(lid[q])
+        W = np.array([(4, 1, 1), (1, 4, 1), (1, 1, 4), (1, 1, 1), (6, 6, 1), (1, 6, 6), (6, 1, 6)], 'f8')
+        W /= W.sum(1, keepdims=True)
+        p = np.einsum('kc,tcd->tkd', W, v[t])
+        x, z = p[..., 0].ravel(), p[..., 2].ravel()
+        h = was.down(x, z, p[..., 1].ravel())[1]
+        on = h > p[..., 1].ravel()-.03
+        for _ in range(3):
+            p = np.einsum('kc,tcd->tkd', W, self.v[t])
+            g = self.all.down(x, z, p[..., 1].ravel()+.15)[1]
+            b = now.down(x[on], z[on], p[..., 1].ravel()[on]+.06)[1]
+            g[on] = np.fmax(g[on], b)
+            g = g.reshape(p.shape[:2])
+            lack = np.nan_to_num(g+.004-p[..., 1], nan=0.).max(1)
+            up = np.zeros(len(v))
+            np.maximum.at(up, t.ravel(), np.repeat(np.where(lack > .0005, np.minimum(lack, .06), 0), 3))
+            if not up.any():
+                break
+            m = np.isin(np.arange(len(v)), u)
+            self.v[m, 1] += up[m]
 
     # ---- paving
     def stacks(self):
@@ -124,8 +167,8 @@ class Along:
         y = np.where(np.isnan(y), self.all.down(p[:, 0], p[:, 1])[1], y)
         old = N.ground.down(p[:, 0], p[:, 1])[1]
         # marks and covers on a road are as good as flush
-        mark = most & (P.kind == LOOSE) & (self.N < .045) & (P.wide < 8)
-        self.N[mark] = np.minimum(self.N[mark], .01)
+        mark = most & (P.kind == LOOSE) & (self.N < .045) & ((P.wide < 8) | (P.tag != 4))
+        self.N[mark] = np.minimum(self.N[mark], .014)
         ok = np.isfinite(y) & np.isfinite(old)
         w = weight(self.entry, x, z)
         full = y+self.N[own]-V[c, 1]
@@ -246,7 +289,7 @@ class Along:
         c = has[m[P.of[has]]]
         if not len(c) or not len(lead):
             return
-        ink = self.now.T.rgba.astype('i8')@np.array([1 << 24, 1 << 16, 1 << 8, 1])
+        ink = self.now.T.rgba[:, :3].astype('i8')@np.array([1 << 16, 1 << 8, 1])
         _, ink = np.unique(ink, return_inverse=True)
         d, k = cKDTree(np.c_[V[lead], ink[lead]*50.]).query(np.c_[V[c], ink[c]*50.], distance_upper_bound=.12)
         ok = np.isfinite(d)

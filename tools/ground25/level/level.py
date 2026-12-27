@@ -129,7 +129,13 @@ def phase2(k):
     with open(WORK/'ground.pkl', 'rb') as f:
         ground = pickle.load(f)
     a = Along(n, kept, new_heights(n, ground), e)
-    out = dict(tiles={}, plants={}, beds={}, notes=a.notes)
+    out = dict(tiles={}, plants={}, beds={}, notes=a.notes, paint={})
+    changed = np.zeros(len(n.G.v), bool)
+    changed[a.paint] = np.abs(a.v[a.paint, 1]-n.G.v[a.paint, 1]) > 1e-4
+    for c in n.G.cells:
+        i = np.flatnonzero(changed[c['first']:c['first']+c['n']])
+        if len(i):
+            out['paint'][c['path']] = i, a.v[i+c['first'], 1], np.ones(len(i)), np.zeros(len(i), bool)
     for f in n.T.files:
         s = np.s_[f['first']:f['first']+f['n']]
         i = np.flatnonzero((a.w[s] > 0))
@@ -250,6 +256,8 @@ def build(a):
                 pickle.dump(G, f)
             say('ground of', len(all_), 'places')
             got = [r for _, r in sorted(pool.map(phase2, range(len(all_))), key=lambda r: r[0])]
+            for r in got:
+                G.add(r['paint'])
         say('things')
     for e, r in zip(all_, got):
         log['notes'][e['name']] += r['notes']

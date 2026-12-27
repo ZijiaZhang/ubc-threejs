@@ -89,6 +89,18 @@ class State:
         return float((w*(off < -.001)).sum()), float((w*(off > .04)).sum()), float(a[m].sum())
 
 
+def lines_off(s):
+    """m2 of the paint of the ground (lane lines) around the place, under the road, and more than 3 cm above it"""
+    N = s.now
+    t = s.gv[N.G.t[np.flatnonzero(N.near & N.G.paint)]]
+    if not len(t):
+        return None
+    c = t.mean(1)
+    a = np.linalg.norm(np.cross(t[:, 1]-t[:, 0], t[:, 2]-t[:, 0]), axis=1)/2
+    off = c[:, 1]-s.ground.down(c[:, 0], c[:, 2], c[:, 1]+.4)[1]
+    return float(a.sum()), float(a[off < .001].sum()), float(a[off > .03].sum())
+
+
 def wave(h, lab, d):
     """how far the floor is from straight: the middle of a lath of 2 d against its ends, largest of four directions"""
     k = max(int(round(d/STEP)), 1)
@@ -165,6 +177,9 @@ def numbers(s, lab, area, line, doors):
     s.cross = s.crossings(area)
     out['crossings of two surfaces, cells of 0.25 m'] = str(int(s.cross.sum()))+('  '+', '.join(f'{ {0: "ground", 9: "building"}.get(a, NAMES.get(a))}/{ {0: "ground", 9: "building"}.get(b, NAMES.get(b))} {c}' for (a, b), c in sorted(s.pairs.items(), key=lambda q: -q[1])[:4]) if s.pairs else '')
     out['laid paving, m2: under the ground / hanging > 4 cm / all'] = '%.1f / %.1f / %.0f' % s.paving_off()
+    q = lines_off(s)
+    if q:
+        out['painted lines of the ground, m2: all / under the road / hanging > 3 cm'] = '%.1f / %.1f / %.1f' % q
     gap = seam(s, area)
     if gap is not None:
         out['open joints of the ground, m: over 1 cm / over 3 cm'] = '%.0f / %.0f' % gap
