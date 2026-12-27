@@ -37,6 +37,10 @@ export const FLOOR=.045
 // The colour of dust, and how rough a part with the picture is by its finish: paint and plastic, metal, stone, timber.
 export const dustColour=[.155,.149,.137], roughness=[.58,.40,.86,.80]
 
+// Share of the open sky that a face sees, by the height of its normal: a top all of it, an upright side half.
+// The last .08 are those of the baked light (gpu-field.js).
+export const openness=up=>up.mul(.46).add(.54)
+
 // The same for the original renderer, in place of gpu-small.js. wear: the soil of the paving.
 const number=v=>v.toFixed(4), colour=v=>'vec3('+v.map(number).join()+')'
 export const sheetShader=`

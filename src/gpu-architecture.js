@@ -7,7 +7,7 @@ import { gpuLeaf } from './gpu-outer-leaf.js'
 import { gpuShops } from './gpu-outer-shops.js'
 import { gpuPanes } from './gpu-outer-panes.js'
 import { gpuSmall } from './gpu-small.js'
-import { strength as strong, dustColour, roughness, FLOOR } from './small-sheet.js'
+import { strength as strong, dustColour, roughness, FLOOR, openness } from './small-sheet.js'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, dFdx, dFdy, faceDirection, float, fract, fwidth,
   interleavedGradientNoise, max, min, mix, positionLocal, positionWorld, property, screenCoordinate,
@@ -449,6 +449,9 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     color=mix(color,vec3(...dustColour),soiled.add(wet)).mul(wet.mul(.4).oneMinus())
     rough=rough.add(soiled.add(wet).mul(.5))
     shine=shine.add(soiled.add(wet).mul(.5))
+    // No bake knows them, and the field only says how open the sky is above a place. An upright side
+    // sees half of it and an underside none: without this every post in the shade was a grey one.
+    m.aoNode=mix(1,openness(n.y),near.small)
   }
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
   bump=bump.add(T.mul(warp.x).add(B.mul(warp.y)).mul(glass).mul(.004))
