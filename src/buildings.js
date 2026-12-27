@@ -662,7 +662,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   // The far versions of tools/lod/buildings.mjs. Give the two tables above and
   // the packets a new name together: the table holds the places in the packets.
   const horizon=key=>structures+'horizon/'+key+'.bin?v=shells';
-  const shell=row=>structures+row.uid+'.bin'+({BETY:'?v=beaty',IBLC:'?v=stone',CLCK:'?v=barber'}[row.code] ?? '');
+  const shell=row=>structures+row.uid+'.bin'+({BETY:'?v=beaty',IBLC:'?v=stone',CLCK:'?v=barber',NSDC:'?v=fence'}[row.code] ?? '');
   const windows=row=>roomCodes[row.code]===row.uid ? roomFile(row.code.toLowerCase()+'/shell.bin') : null;
   async function silhouette(row,priority) {
     const [key,start,end]=blocks[row.uid];
