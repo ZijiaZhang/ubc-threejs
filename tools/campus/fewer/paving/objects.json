@@ -1,7 +1,6 @@
 {
  "blocks": [
   "AUDI | Passage · staggered grey brick",
-  "Acadia | Commons court",
   "Agricultural | East crossing",
   "Agricultural | Garden walk",
   "Agricultural | Main crossing",
@@ -12,8 +11,6 @@
   "Commons | East Mall pedestrian band",
   "Commons | University Commons field",
   "Fairview | Segmented kerbs",
-  "Focal | Banded boulevard paving",
-  "Gage plaza | East promenade",
   "HENN | Agricultural Road · crossing",
   "HENN | Hennings · approach",
   "Hampton | Segmented kerbs",
@@ -22,13 +19,10 @@
   "Lasserre | Memorial courses",
   "Learners | South running bond",
   "Lower Mall | Segmented kerbs",
-  "Museum gardens | Public approach",
   "N Mall | Walk E1",
   "N Mall | Walk E2",
   "N Mall | Walk W1",
   "N Mall | Walk W2",
-  "Nest | Banded plinth paving and markings",
-  "PAPC | Clay pavers",
   "Paving | Mall · cut to grade",
   "Paving | Plaza · cut to grade",
   "Paving | Pond · cut to grade",
@@ -38,25 +32,13 @@
   "S Mall | Walk W1",
   "S Mall | Walk W2",
   "STAO | Paving",
-  "Somerset | East approach",
-  "Somerset | Lobby terrace",
-  "Southern | Agronomy north pavers",
-  "Southern | Agronomy south pavers",
-  "Southern | Cairn pavers",
   "Southern | Concrete crossings",
-  "Southern | Forestry pavers",
-  "Southern | ICCS pavers",
-  "Southern | MacLeod pavers",
   "Southern | Pole square pavers",
-  "Southern | Stores pavers",
   "Terraces | North and south footways",
   "Theology | Segmented kerbs",
-  "Thunderbird | Basketweave thresholds",
   "Thunderbird | Broomed sidewalk panels",
   "Thunderbird | Crosswalk infill",
   "Thunderbird | Granite border courses",
-  "Village | Mews",
-  "Village | West lane",
   "West crossing | Main Mall return",
   "West crossing | Raised crossing",
   "West crossing | Separated curb returns",
@@ -65,8 +47,14 @@
   "West walk | Kerb sections",
   "West walk | Umber and buff brick"
  ],
- "blocks 13": [
-  "FERC | Staggered forecourt paving"
+ "pale": [
+  "Southern | Agronomy north pavers",
+  "Southern | Agronomy south pavers",
+  "Southern | Cairn pavers",
+  "Southern | Forestry pavers",
+  "Southern | ICCS pavers",
+  "Southern | MacLeod pavers",
+  "Southern | Stores pavers"
  ],
  "strips": [
   "Sidewalk | SEC_003_010",
@@ -130,7 +118,6 @@
  ],
  "boxes": [
   "Terrace | slatted timber tiers and coping",
-  "Terraces | Stepped seating",
-  "Terraces | Timber platform"
+  "Terraces | Stepped seating"
  ]
 }

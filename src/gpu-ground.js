@@ -84,14 +84,16 @@ export function gpuPaver({paver,base,n,edge,stone,stoneN,stoneMean,wearMap}) {
             const d = max(vec2(0),min(edge.xz,edge.yw).add(fine.mul(.0024)))
             const side = sign(edge.xz.sub(edge.yw))
             const chip = fade(vec2(loss).sub(aa),vec2(loss.add(.002)).add(aa),d)
-            damage.assign(max(chip.x,chip.y).mul(smoothstep(.0002,.004,loss)))
+            // Beyond the edge of the top, on the rounding of a drawn joint, nothing lies.
+            const lip = min(edge.xz,edge.yw).div(aa.mul(2)).add(1).saturate(), top = lip.x.mul(lip.y).toVar()
+            damage.assign(max(chip.x,chip.y).mul(smoothstep(.0002,.004,loss),top))
             const r = fade(vec2(loss).sub(aa),vec2(loss.add(width)).add(aa),d)
               .mul(smoothstep(vec2(loss.sub(width)).sub(aa),vec2(loss).add(aa),d),
-                min(vec2(1),vec2(width).div(aa.mul(2))),close)
+                min(vec2(1),vec2(width).div(aa.mul(2))),close,top)
             bevel.assign(max(r.x,r.y))
             tilt.assign(a.mul(side.x,r.x).add(b.mul(side.y,r.y)).mul(damage.mul(-.09).add(.33)))
             const dust = fade(vec2(loss),vec2(loss.add(.021)).add(aa),d)
-            deposit.assign(max(dust.x,dust.y).mul(near))
+            deposit.assign(max(dust.x,dust.y).mul(near,top))
           })
         }
 

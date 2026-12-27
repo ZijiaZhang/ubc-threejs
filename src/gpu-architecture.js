@@ -401,7 +401,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     }
   }
 
-  const joints=site && edges ? jointLanes() : null, joint=joints && drawnJoints(joints).toVar()
+  const joints=site && edges ? jointLanes() : null, joint=joints && drawnJoints(joints,n,sunward).toVar()
   const edge=joints ? joints.distance.sub(joints.shape.x).mul(walked.oneMinus(),jointWorn(joints.shape)).toVar() : edges ? attribute('paverEdge','vec4').mul(65535*.0001) : null
   const slab=gpuPaver({paver,base,n,edge,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
   if (!outer) {

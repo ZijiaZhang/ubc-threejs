@@ -9,6 +9,7 @@ import time
 import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -41,12 +42,11 @@ def find(numbers):
 def change(job):
     name, method, rows = job
     edits = defaultdict(Edit)
-    method, *kind = method.split()      # "blocks 13": all of them with this kind of joint
-    log = METHODS[method](BOOK, rows, edits.__getitem__, **({'joint': int(kind[0])} if kind else {}))
+    log = METHODS[method](BOOK, rows, edits.__getitem__)
     return name, dict(log), {int(t): e.pack() for t, e in edits.items() if e.n or e.drop or e.keep}
 
 
-METHODS = {'blocks': blocks.flatten, 'boxes': boxes.shell, 'strips': strips.simplify}
+METHODS = {'blocks': blocks.flatten, 'pale': partial(blocks.flatten, names='pale'), 'boxes': boxes.shell, 'strips': strips.simplify}
 
 
 def write(job):

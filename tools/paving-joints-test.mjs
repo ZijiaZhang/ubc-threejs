@@ -112,11 +112,11 @@ try {
       vertexShader:'attribute vec4 paverEdge; varying vec4 d, s; varying vec3 p;'+lanes+
         'void main() { jointLanes(paverEdge,d,s); p=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
       fragmentShader:'varying vec4 d, s; varying vec3 p;'+jointShader+
-        'void main() { vec3 tone; vec4 j=s.x>0. ? drawnJoint(p,d,s,tone) : vec4(0.); gl_FragColor=vec4(j.w,jointShade*.5,j.x*.25+.5,1.); }'})
-    const node=new G.MeshBasicNodeMaterial(), joints=jointLanes(), joint=drawnJoints(joints).toVar()
+        'void main() { vec3 tone; vec4 j=s.x>0. ? drawnJoint(p,d,s,vec3(0.,1.,0.),normalize(vec3(.8,.15,.5)),tone) : vec4(0.); gl_FragColor=vec4(j.w,jointShade*.5,j.x*.25+.5,1.); }'})
+    const node=new G.MeshBasicNodeMaterial(), joints=jointLanes(), joint=drawnJoints(joints,S.vec3(0,1,0),S.vec3(.8,.15,.5).normalize()).toVar()
     node.fragmentNode=S.vec4(joint.w,jointShade.mul(.5),joint.x.mul(.25).add(.5),1)
     const out=[]
-    for (const kind of [0,1,4,8,9,12]) for (const [height,back] of [[.45,0],[2,0],[9,0],[.5,.5],[2,3]]) {
+    for (const kind of [0,1,4,5,8,10,12]) for (const [height,back] of [[.45,0],[2,0],[9,0],[.5,.5],[2,3]]) {
       const camera=new T.PerspectiveCamera(50,1,.05,50)
       camera.position.set(back*.6,height,back)
       // Askew, so that a joint meets the pixels in every phase.

@@ -4,7 +4,7 @@ import { joint, jointShapes, jointStart } from './joints.js'
 const number=x=>Number(x).toFixed(6), vector=v=>`vec${v.length}(${v.map(number).join()})`
 // Vertex shader: takes the kind of the joint out of the four distances.
 export const jointLanes = /* glsl */ `
-const vec4 jointShapes[16]=vec4[16](${[[0,0,0,0],...jointShapes].map(vector).join()});
+const vec4 jointShapes[${jointShapes.length+1}]=vec4[](${[[0,0,0,0],...jointShapes].map(vector).join()});
 void jointLanes(vec4 lanes, out vec4 edge, out vec4 shape) {
   vec4 flags=step(32500.,lanes);
   int kind=int(dot(flags,vec4(1.,2.,4.,8.))+.5);
@@ -22,7 +22,7 @@ vec2 jointPart(vec2 at, vec2 foot, vec2 lo, vec2 hi) {
   return max(vec2(0.),min(at+foot,hi)-max(at-foot,lo))/(2.*foot);
 }
 
-vec4 drawnJoint(vec3 p, vec4 d, vec4 shape, out vec3 tone) {
+vec4 drawnJoint(vec3 p, vec4 d, vec4 shape, vec3 up, vec3 sun, out vec3 tone) {
   float half_=shape.x, run=shape.y;
   tone=vec3(1.);
   vec3 px=dFdx(p), py=dFdy(p);
@@ -43,19 +43,25 @@ vec4 drawnJoint(vec3 p, vec4 d, vec4 shape, out vec3 tone) {
   vec2 own=mix((half_-lo)/pitch,jointPart(at,foot,lo,vec2(half_)),fine);
   vec2 other=mix((hi+half_)/pitch,jointPart(at,foot,vec2(-half_),hi),fine);
   float open=1.-(1.-slit.x)*(1.-slit.y);
-  vec2 near=own*mix(vec2(.5),clamp((half_-at)/max(vec2(1.e-5),half_-lo),0.,1.),fine);
-  vec2 far=other*mix(vec2(.5),clamp((at+half_)/max(vec2(1.e-5),hi+half_),0.,1.),fine);
-  float rim=clamp(2.*max(near.x+far.x,near.y+far.y),0.,1.)*(1.-open);
+  float rim=clamp(max(own.x+other.x,own.y+other.y),0.,1.)*(1.-open);
   vec2 across=slit/max(slit.x+slit.y,.0001);
   float shade=(fract(shape.w)-.05)/.9*1.6-.6, deep=mod(floor(shape.w),2.);
-  float steep=max(0.,1.-dot(abs(k),across))*step(.0001,run)*.5;
+  float steep=max(0.,1.-dot(abs(k),across))*.5;
   float bed=max(-1.,shape.z-max(0.,1.-shape.z)*steep);
   tone=mix(${vector(joint.tone[0])},${vector(joint.tone[1])},min(1.,bed))*(1.-.75*max(0.,bed-1.));
+  tone=mix(vec3(1.),tone,mix(${number(joint.older.shallow)},1.,deep));
   float back=open*dot(tone,vec3(.33)), share=back/(1.-open+back);
   float dim=rim*max(${number(joint.older.dim[0])},mix(${joint.older.dim.map(number).join()},shade));
-  jointShade=1.-share*mix(${joint.older.dark.map(number).join()},max(0.,shade))-dim;
+  jointShade=1.-share*min(1.,shape.z+2.)*mix(${joint.older.dark.map(number).join()},max(0.,shade))-dim;
   jointGloss=1.-open-dim;
-  vec2 lean=.4*(own+3.*near-other-3.*far)*side*max(deep,min(1.,.6*shade+.6))+across*sign(k)*side*share*deep*2.5;
+  vec2 wall=across*clamp(k*abs(k),-1.,1.)*side*deep*${number(joint.wall)};
+  float tilt=max(deep,min(1.,.6*shade+.6))*${number(joint.tilt)};
+  vec2 lean=(own-other)*side*tilt+wall*share;
+  float high=max(0.,dot(up,sun));
+  vec2 low=vec2(dot(a,sun),dot(b,sun)), slope=low*side*tilt;
+  float edges=(dot(own,max(vec2(0.),high+slope))+dot(other,max(vec2(0.),high-slope)))/sqrt(1.+tilt*tilt);
+  float lit=mix(mix(high,edges/max(.0001,own.x+own.y+other.x+other.y),rim),max(0.,high+dot(wall,low))*${number(1-joint.sunk)}/sqrt(1.+dot(wall,wall)),share);
+  lean+=low*(lit*sqrt(1.+dot(lean,lean))-high-dot(lean,low))/max(.02,dot(low,low));
   return vec4(a*lean.x+b*lean.y,open);
 }
 `
@@ -130,17 +136,20 @@ void weatherPaver(vec3 p, vec4 edge, sampler2D stone, sampler2D stoneN, vec3 sto
     vec2 d=max(vec2(0.),min(edge.xz,edge.yw)+.0024*fine);
     vec2 side=sign(edge.xz-edge.yw);
     vec2 chip=1.-smoothstep(vec2(loss)-aa,vec2(loss+.002)+aa,d);
-    damage=max(chip.x,chip.y)*smoothstep(.0002,.004,loss);
+    // Beyond the edge of the top, on the rounding of a drawn joint, nothing lies.
+    vec2 lip=clamp(min(edge.xz,edge.yw)/(2.*aa)+1.,0.,1.);
+    float top=lip.x*lip.y;
+    damage=max(chip.x,chip.y)*smoothstep(.0002,.004,loss)*top;
     vec2 r=1.-smoothstep(vec2(loss)-aa,vec2(loss+width)+aa,d);
     // On a spalled edge the chamfer retreats to the fracture line.
     // Keep the exposed bed almost level so a large chip cannot shade
     // as one continuous steep, black facet.
     r*=smoothstep(vec2(loss-width)-aa,vec2(loss)+aa,d);
-    r*=min(vec2(1.),width/(2.*aa))*closeUp;
+    r*=min(vec2(1.),width/(2.*aa))*closeUp*top;
     bevel=max(r.x,r.y);
     tilt=(a*side.x*r.x+b*side.y*r.y)*(.33-.09*damage);
     vec2 dust=1.-smoothstep(vec2(loss),vec2(loss+.021)+aa,d);
-    deposit=max(dust.x,dust.y)*nearView;
+    deposit=max(dust.x,dust.y)*nearView*top;
   }
 
   // Offset neighbouring pieces across the concrete scan to break up form

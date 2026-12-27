@@ -24,7 +24,8 @@ export function jointLanes() {
 export const jointShade=property('float','jointShade'), jointGloss=property('float','jointGloss'), jointTone=property('vec3','jointTone')
 // Whether chips and dirt are drawn along the edges.
 export const jointWorn=shape=>step(shape.w,2)
-export function drawnJoints({distance:d,shape}) {
+// up: the normal of the stone, sun: the way to the sun, both in the world.
+export function drawnJoints({distance:d,shape},up,sun) {
   return Fn(()=>{
     const out=vec4(0).toVar()
     jointShade.assign(1)
@@ -50,26 +51,32 @@ export function drawnJoints({distance:d,shape}) {
         const slit=mix(lo.sub(hi).div(pitch),part(hi,lo),fine)
         const own=mix(half.sub(lo).div(pitch),part(lo,half),fine), other=mix(hi.add(half).div(pitch),part(half.negate(),hi),fine)
         const open=slit.x.oneMinus().mul(slit.y.oneMinus()).oneMinus().toVar()
-        // How far down the rounded edges one looks: steeper and darker there.
-        const down=(way,all)=>mix(vec2(.5),way.div(max(vec2(1e-5),all)).saturate(),fine)
-        const near=own.mul(down(half.sub(at),half.sub(lo))).toVar(), far=other.mul(down(at.add(half),hi.add(half))).toVar()
-        const rim=max(near.x.add(far.x),near.y.add(far.y)).mul(2).saturate().mul(open.oneMinus()).toVar()
+        const rim=max(own.x.add(other.x),own.y.add(other.y)).saturate().mul(open.oneMinus()).toVar()
         const across=slit.div(max(slit.x.add(slit.y),.0001)).toVar()
         // Straight from above one sees less of the dark sides of a deep joint.
         const shade=shape.w.fract().sub(.05).div(.9).mul(1.6).sub(.6).toVar()
-        const rounded=step(.0001,run), steep=max(0,dot(abs(k),across).oneMinus()).mul(rounded,.5).toVar()
+        const steep=max(0,dot(abs(k),across).oneMinus()).mul(.5).toVar()
         const bed=max(-1,shape.z.sub(shape.z.oneMinus().max(0).mul(steep))).toVar()
         const deep=shape.w.floor().mod(2).toVar()
         jointTone.assign(mix(...joint.tone.map(v=>vec3(...v)),min(1,bed)).mul(max(0,bed.sub(1)).mul(.75).oneMinus()))
         // Of the light that the pixel returns this share comes from the joint.
         const back=open.mul(dot(jointTone,vec3(.33))), share=back.div(open.oneMinus().add(back)).toVar()
-        const dim=rim.mul(mix(...joint.dim,shade)).toVar(), dark=mix(shade,steep.mul(deep),rounded).mul(-joint.dark[1]).add(joint.dark[0])
+        const dim=rim.mul(mix(...joint.dim,shade)).toVar(), dark=steep.mul(deep,bed.negate().add(2).min(1),-joint.dark[1]).add(shape.z.add(2).min(1).mul(joint.dark[0]))
         jointShade.assign(share.mul(dark).add(dim).oneMinus())
         jointGloss.assign(open.add(max(0,dim)).oneMinus())
-        // What one sees in a deep joint is the side that faces the eye.
-        const wall=across.mul(sign(k),side).mul(share,deep,2.5)
+        // What one sees in a deep joint is the side that faces the eye, from straight above the bottom.
+        const wall=across.mul(k.mul(abs(k)).clamp(-1,1),side).mul(deep,joint.wall).toVar()
         // Beside a joint full of sand the edges are worn down.
-        const lean=own.add(near.mul(3)).sub(other).sub(far.mul(3)).mul(side,.4,max(deep,shade.mul(.6).add(.6).min(1))).add(wall).toVar()
+        const tilt=max(deep,shade.mul(.6).add(.6).min(1)).mul(joint.tilt).toVar()
+        const lean=own.sub(other).mul(side,tilt).add(wall.mul(share)).toVar()
+        // A pixel holds the top, edges and joint at once, and a low sun gives an edge
+        // that faces it six times the light of the top, the one behind it nothing. That is
+        // not the light of their mean normal: turn it until it gets the mean of their light.
+        const high=max(0,up.dot(sun)).toVar(), low=vec2(a.dot(sun),b.dot(sun)).toVar()
+        const slope=low.mul(side,tilt), long=tilt.mul(tilt).add(1).sqrt()
+        const edges=dot(own,max(vec2(0),slope.add(high))).add(dot(other,max(vec2(0),slope.negate().add(high)))).div(long)
+        const lit=mix(mix(high,edges.div(max(.0001,own.x.add(own.y,other.x,other.y))),rim),max(0,wall.dot(low).add(high)).mul(1-joint.sunk).div(wall.dot(wall).add(1).sqrt()),share)
+        lean.addAssign(low.mul(lit.mul(lean.dot(lean).add(1).sqrt()).sub(high,lean.dot(low)).div(max(.02,low.dot(low)))))
         out.assign(vec4(a.mul(lean.x).add(b.mul(lean.y)),open))
       })
     })

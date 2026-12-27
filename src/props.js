@@ -166,7 +166,11 @@ async function siteMaterial(renderer, reflection, fountain) {
       }
       if (vJoint.x>0.) {
         vec3 tone;
-        vec4 joint=drawnJoint(vSite,vPaverEdge,vJoint,tone);
+        vec3 toSun=vec3(0.,1.,0.);
+        #if NUM_DIR_LIGHTS > 0
+          toSun=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
+        #endif
+        vec4 joint=drawnJoint(vSite,vPaverEdge,vJoint,normalize(vPlane),toSun,tone);
         diffuseColor.rgb=mix(diffuseColor.rgb,vSurface.rgb*tone,joint.w);
         vec3 plane=mat3(viewMatrix)*normalize(vPlane)*(gl_FrontFacing ? 1. : -1.);
         normal=normalize(mix(normal,plane,joint.w)+mat3(viewMatrix)*joint.xyz);

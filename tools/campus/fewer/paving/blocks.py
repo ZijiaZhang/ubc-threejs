@@ -22,15 +22,17 @@ LAP = .0006         # metres that a face reaches past the middle of the joint, s
 REACH = .022        # widest joint
 LEVEL = .0005       # stones that differ by less than this in height are level
 STEP = .0022        # and where one stands this much higher, its side is drawn
+SKEW = .966         # up to 15 degrees an edge runs askew and still has a joint: the wedges of a curved border
 START = .01         # jointStart in src/joints.js
 FAR = 32000         # a distance so great that no wear is drawn: for sides
 
 
 def kind_of(names, gap, run, deep, worn=True):
     """The kind of joint (1 to 15) nearest to a gap, a bevel and a depth in metres, of those for `names`."""
-    worn = worn or run < .0005
+    fit = [(i, k) for i, k in enumerate(KINDS, 1) if k['for'] == names]
+    fit = [(i, k) for i, k in fit if worn == (not k.get('unworn'))] or fit
     return min((2*abs(k['half']-k['run']-gap*500)+abs(k['run']-run*1000)+3*(bool(k.get('shallow')) != (deep < .008)), i)
-               for i, k in enumerate(KINDS, 1) if k['for'] == names and worn == (not k.get('unworn')))[1]
+               for i, k in fit)[1]
 
 
 def nearest(a, x):
@@ -174,11 +176,15 @@ def tops(g):
         if len(keep) < 3:
             left.append(c)
             continue
-        q, line = q[keep], np.array(line)[keep]
+        whole, high, line = q, g.w[line, 1], np.array(line)[keep]
+        q = q[keep]
         r = np.roll(q, -1, 0)-q
         length = np.hypot(*r.T)
         u = r/length[:, None]
         out = np.c_[u[:, 1], -u[:, 0]]
+        # The heights along every edge: over a crease of the ground it is no straight line.
+        edge = [np.arange(a, b+(b <= a)*len(whole)+1) % len(whole) for a, b in zip(keep, np.roll(keep, -1))]
+        edge = [((whole[i]-q[e])@u[e], high[i]) for e, i in enumerate(edge)]
         around = g.w[np.unique(g.f[c])]
         run = ((around[:, [0, 2]]*FLIP@out.T)-(q*out).sum(1)).max(0)
         # The plane of the top, and how far the stone reaches below it.
@@ -186,15 +192,16 @@ def tops(g):
         off = p[0, [0, 2]]
         level = lambda v: np.c_[v[:, [0, 2]]-off, np.ones(len(v))]
         plane = np.linalg.lstsq(level(p), p[:, 1], rcond=None)[0]
-        blocks.append(dict(c=c, t=t, q=q, line=line, u=u, out=out, length=length, run=run, plane=plane, y=g.w[line, 1],
+        blocks.append(dict(c=c, t=t, q=q, line=line, u=u, out=out, length=length, run=run, plane=plane, edge=edge,
                            deep=(level(around)@plane-around[:, 1]).max(), rough=abs(level(p)@plane-p[:, 1]).max(), s=s))
     return blocks, left
 
 
 def neighbours(blocks, step=.02):
     """For every edge of every block: width of the joint, share of the edge that has a neighbour, how much
-    higher this block stands than the lowest and than the highest of them."""
-    at, own, out, height, start = [], [], [], [], []
+    higher this block stands than the lowest and than the highest of them. Gives back the points along the
+    edges that have a neighbour: place, way out, height, width, block and edge, and place, height, block there."""
+    at, own, out, height, start, side_of = [], [], [], [], [], []
     for i, b in enumerate(blocks):
         for e in range(len(b['q'])):
             n = max(1, int(np.ceil(b['length'][e]/step)))
@@ -202,10 +209,10 @@ def neighbours(blocks, step=.02):
             at.append(q)
             own.append(np.full(n, i))
             out.append(np.repeat(b['out'][e][None], n, 0))
-            y = b['y'][[e, (e+1) % len(b['y'])]]
-            height.append(y[0]+(y[1]-y[0])*(np.arange(n)+.5)/n)
+            height.append(np.interp((np.arange(n)+.5)/n*b['length'][e], *b['edge'][e]))
             start.append(n)
-    at, own, out, height = map(np.concatenate, (at, own, out, height))
+            side_of.append(np.full(n, e))
+    at, own, out, height, side_of = map(np.concatenate, (at, own, out, height, side_of))
     d, j = cKDTree(at).query(at, k=10, distance_upper_bound=REACH+step)
     ok = j < len(at)
     j = np.where(ok, j, 0)
@@ -214,9 +221,9 @@ def neighbours(blocks, step=.02):
     ok &= (own[j] != own[:, None]) & ((out[j]*out[:, None]).sum(2) < -.95) & (gap > -.004) & (gap < REACH)
     ok &= (side < step*1.01) & (abs(height[j]-height[:, None]) < .034)
     gap = np.where(ok, gap, 9)
-    near = gap.argmin(1)
+    other = j[np.arange(len(j)), gap.argmin(1)]
     gap = gap.min(1)
-    above = height-height[j[np.arange(len(j)), near]]
+    above = height-height[other]
     k = a = 0
     for b in blocks:
         rows = []
@@ -227,6 +234,9 @@ def neighbours(blocks, step=.02):
             a += start[k]
             k += 1
         b['gap'] = np.array(rows, 'f8')
+    w = np.flatnonzero(gap < 1)
+    o = other[w]
+    return at[w], out[w], height[w], gap[w], own[w], side_of[w], at[o], height[o], own[o]
 
 
 def measure(blocks):
@@ -270,14 +280,16 @@ def worn_edges(g, blocks, book):
         b['worn'] = not np.isin(ink, (9, 11)).any() or any(flag[x][c].any() for x, c in zip(t, corner) if x in flag)
 
 
-def flatten(book, rows, edit, names='paving', joint=None):
-    """Replaces the blocks among the faces `rows` (tile, face) by flat tops. joint: a kind for all of them."""
+def flatten(book, rows, edit, names='paving'):
+    """Replaces the blocks among the faces `rows` (tile, face) by flat tops with a kind of joint for `names`."""
     g = Faces(book, rows)
     blocks, left = tops(g)
     log = Counter(faces=len(rows), blocks=len(blocks), left=sum(map(len, left)))
     if not blocks:
         return log
-    neighbours(blocks)
+    every, points = blocks, neighbours(blocks)
+    for b in every:
+        b['top'], b['under'] = (np.array([b['plane'][0], -b['plane'][1]]), 0.), np.zeros(len(b['q']), '?')
     old = [b for b in blocks if done(g, b, book)]
     if old:
         log['before'], log['blocks'] = sum(len(b['c']) for b in old), len(blocks)-len(old)
@@ -290,9 +302,18 @@ def flatten(book, rows, edit, names='paving', joint=None):
         own = gap
         if uneven and (b['gap'][:, 1] > .5).any():
             own = np.median(b['gap'][b['gap'][:, 1] > .5, 0])-2*run
-        code = joint or kind_of(names, own, run, deep, b['worn'])
-        log[f'kind {code}'] += 1
-        flat(g, b, book, edit, code, log)
+        b['kind'] = kind_of(names, own, run, deep, b['worn'])
+        log[f"kind {b['kind']}"] += 1
+        # Lower than all its neighbours along these edges: there it goes on below them.
+        b['under'] = (b['gap'][:, 2] < -LEVEL) & (b['gap'][:, 1] > .95) & (b['rough'] < LEVEL)
+        b['shape'] = shape(g, b, book)
+    # A block that does not go on below its neighbour may lie lower than before, and bare the edge of the next.
+    while again := covered(every, points):
+        for b in again:
+            b['shape'] = shape(g, b, book)
+        log['not under'] += len(again)
+    for b in blocks:
+        flat(g, b, book, edit, log)
     return log
 
 
@@ -301,16 +322,39 @@ def spell(distances, code):
     return np.clip(np.rint((distances+START)*10000), 0, FAR).astype('i4')+32768*((code >> np.arange(4)) & 1)
 
 
-def flat(g, b, book, edit, code, log):
-    c, t, q, gap = b['c'], b['t'], b['q'], b['gap']
+def covered(blocks, points):
+    """Leaves in `under` only the edges along which the new tops of the neighbours lie over that of the block.
+    Gives back the blocks for which that changes something."""
+    at, out, height, gap, own, side, there, high, other = points
+    slope, lift = (np.array([b['top'][k] for b in blocks]) for k in range(2))
+
+    def level(block, x, start, y):
+        """Height of the new top at x, from a point on the old edge."""
+        return y+((x-start)*slope[block]).sum(1)+lift[block]
+    bare = np.zeros(len(at), '?')
+    for far in (.003, START):
+        x = at+out*(gap/2+far)[:, None]
+        bare |= level(other, x, there, high)-level(own, x, at, height) < .0002
+    changed = set()
+    for i, e in {*zip(own[bare].tolist(), side[bare].tolist())}:
+        if blocks[i]['under'][e]:
+            blocks[i]['under'][e] = False
+            changed.add(i)
+    return [blocks[i] for i in changed]
+
+
+def shape(g, b, book):
+    """The flat top of a block: new corners, triangles, how far the old top lies off, how much higher it lies,
+    the light. Sets b['top']: slope and how much higher the new one lies; for a block that stays modelled the depth
+    of its rounded edge."""
+    c, t, q, gap, code = b['c'], b['t'], b['q'], b['gap'], b['kind']
     half, run = KINDS[code-1]['half']/1000, KINDS[code-1]['run']/1000
     n, joined = len(q), gap[:, 1] > .3
     grow = np.where(joined, np.clip(gap[:, 0], 0, REACH)/2+LAP, b['run'])
     # Under a stone that stands higher it goes on for a bit, or one would look through the crack below its edge
     # from the side. Where it might come out on top, no further than the joint is dark.
-    hidden = (gap[:, 2] < -LEVEL) & (gap[:, 1] > .95) & (b['rough'] < LEVEL)
-    under = np.where(hidden, START, half-run)
-    grow += np.where(joined & (gap[:, 3] < -LEVEL), np.clip(under, 0, half+START-grow), 0)
+    under = np.where(b['under'], START, half-run)
+    grow = grow+np.where(joined & (gap[:, 3] < -LEVEL), np.clip(under, 0, half+START-grow), 0)
     # The new outline: every line moved outward, corners where they meet.
     d, new = (q*b['out']).sum(1)+grow, np.empty_like(q)
     for e in range(n):
@@ -320,10 +364,10 @@ def flat(g, b, book, edit, code, log):
         if far > .03:
             new[e] = q[e]+(new[e]-q[e])*.03/far
     cut = triangles(new)
-    if cut is None or not joined.any() and len(cut) >= len(c):
-        log['left'] += len(c)
-        return
     slope = np.array([b['plane'][0], -b['plane'][1]])
+    b['top'] = slope, -.003
+    if cut is None or not joined.any() and len(cut) >= len(c):
+        return None
     y = g.w[b['line'], 1]+(new-q)@slope
     old = g.w[g.f[t]]
     old = np.concatenate([*old.transpose(1, 0, 2), *((old+np.roll(old, 1, 1))/2).transpose(1, 0, 2), old.mean(1)])
@@ -342,6 +386,20 @@ def flat(g, b, book, edit, code, log):
                 high, low = max(high, off.max()), max(low, -off.min())
         return max(high, low), high
 
+    # Home is the tile with most of the top, rather one that people walk on.
+    tile = g.rows[t, 0]
+    pages = np.unique(tile)
+    home = max(pages, key=lambda x: g.area[t[tile == x]].sum()*(1 if book.tier[x] < 2 else .3))
+    page, mine = book[home], t[tile == home]
+    ref, spot = g.ids[mine].ravel(), g.w[g.f[mine]].reshape(-1, 3)[:, [0, 2]]*FLIP
+    light = page.uv[page.lit[g.rows[mine, 1]]].reshape(-1, 2) if page.uv is not None else np.full((len(ref), 2), NONE)
+    has, zero, fit, split = light[:, 0] != NONE, None, None, False
+    if has.sum() >= 3:
+        zero = spot[has][0]
+        m = np.c_[spot[has]-zero, np.ones(has.sum())]
+        fit, _, rank, _ = np.linalg.lstsq(m, light[has].astype('f8'), rcond=None)
+        # Where another tile has a part of the top, this one has no light for it.
+        split = rank < 3 or abs(m@fit-light[has]).max() > 4 or len(mine) < len(t) or not has.all()
     if n == 4:      # the diagonal that follows a bent top better
         both = [x for x in ([(0, 1, 2), (0, 2, 3)], [(1, 2, 3), (1, 3, 0)]) if all(turn(*new[list(y)]) > 0 for y in x)]
         (off, lift), cut = min(((bend(x), x) for x in both or [cut]), key=lambda x: x[0][0])
@@ -350,36 +408,40 @@ def flat(g, b, book, edit, code, log):
     # Four distances along and across the longest edge.
     e0 = int(np.argmax(b['length']))
     axes = np.array([b['u'][e0], -b['out'][e0]])
-    turned, away = new@axes.T, b['out']@axes.T@SIDES.T > .9995
+    away = b['out']@axes.T@SIDES.T > SKEW
+    lanes = [on[np.argmax(b['length'][on])] if len(on) else -1 for on in map(np.flatnonzero, away.T)]
+    # A joint along a cut at a slant cannot be spelled in four distances: such a stone stays modelled.
+    drawn = [any(on >= 0 and abs((new[on]-new[[e, (e+1) % n]])@b['out'][on]).max() < .001 for on in lanes) for e in range(n)]
+    b['slant'] = b['length'][joined & ~np.array(drawn)].sum() > .03
+    if b['slant']:
+        return None
+
+    # Never below the old top: the ground lies directly beneath.
+    b['top'] = slope, lift+.0002 if off <= .0008 and not split else 0.
+    return joined, half, run, grow, new, cut, y, slope, off, axes, lanes, tile, pages, home, page, ref, spot, light, has, zero, fit, split
+
+
+def flat(g, b, book, edit, log):
+    if b['shape'] is None:
+        log['left'] += len(b['c'])
+        log['cut at a slant'] += int(b.get('slant', False))
+        return
+    c, t, q, gap, n = b['c'], b['t'], b['q'], b['gap'], len(b['q'])
+    (joined, half, run, grow, new, cut, y, slope, off, axes, lanes, tile, pages, home, page, ref, spot, light, has, zero, fit,
+     split) = b['shape']
 
     def distances(points):
-        points = points@axes.T
         o = np.empty((len(points), 4))
-        for j, side in enumerate(SIDES):
-            s, on = points@side, np.flatnonzero(away[:, j])
-            if len(on):
-                on = on[np.argmax(b['length'][on])]
-                # The edge of the top lies `half` from the middle of a joint of this kind, however wide this one is.
-                o[:, j] = turned[on]@side-s+(half-grow[on] if joined[on] else half-run)
+        for j, on in enumerate(lanes):
+            if on < 0:
+                o[:, j] = (new@axes.T@SIDES[j]).max()-points@axes.T@SIDES[j]+.5
             else:
-                o[:, j] = (turned@side).max()-s+.5
-        return spell(o, code)
+                # The edge of the top lies `half` from the middle of a joint of this kind, however wide this one is.
+                o[:, j] = (new[on]-points)@b['out'][on]+(half-grow[on] if joined[on] else half-run)
+        return spell(o, b['kind'])
 
-    # Home is the tile with most of the top, rather one that people walk on.
-    tile = g.rows[t, 0]
-    pages = np.unique(tile)
-    home = max(pages, key=lambda x: g.area[t[tile == x]].sum()*(1 if book.tier[x] < 2 else .3))
-    page, mine = book[home], t[tile == home]
-    ref, spot = g.ids[mine].ravel(), g.w[g.f[mine]].reshape(-1, 3)[:, [0, 2]]*FLIP
-    light = page.uv[page.lit[g.rows[mine, 1]]].reshape(-1, 2) if page.uv is not None else np.full((len(ref), 2), NONE)
-    has, fit, split = light[:, 0] != NONE, None, False
-    if has.sum() >= 3:
-        zero = spot[has][0]
-        m = np.c_[spot[has]-zero, np.ones(has.sum())]
-        fit, _, rank, _ = np.linalg.lstsq(m, light[has].astype('f8'), rcond=None)
-        split = rank < 3 or abs(m@fit-light[has]).max() > 4
     if off > .0008 or split:
-        # Bent over a crease of the ground, or its light lies in several pieces: the old triangles, each in
+        # Bent over a crease of the ground, or its light lies in several pieces or tiles: the old triangles, each in
         # its own file with its own light, only the outer corners move out.
         ids, inv = np.unique(g.f[t], return_inverse=True)
         inv = inv.reshape(-1, 3)
@@ -407,7 +469,7 @@ def flat(g, b, book, edit, code, log):
         log['bent' if off > .0008 else 'split'] += 1
         log['new'] += len(inv)
     else:
-        y = y+lift+.0002        # never below the old top: the ground lies directly beneath
+        y = y+b['top'][1]
         j = nearest(spot, q)
         if fit is not None:
             uv = np.rint(np.clip(np.c_[q-zero, np.ones(n)]@fit, light[has].min(0), light[has].max(0))).astype('i4')
@@ -425,8 +487,15 @@ def flat(g, b, book, edit, code, log):
                 continue
             a = (e+1) % n
             deep = min(b['deep'], gap[e, 2]+.004) if joined[e] else b['deep']
-            p = np.array([[new[e, 0], y[e], -new[e, 1]], [new[a, 0], y[a], -new[a, 1]],
-                          [new[a, 0], y[a]-deep, -new[a, 1]], [new[e, 0], y[e]-deep, -new[e, 1]]])
+            top = np.array([[new[e, 0], y[e], -new[e, 1]], [new[a, 0], y[a], -new[a, 1]]])
+            if off > .0008 and len(b['edge'][e][0]) > 2:        # along the crease
+                far, high = (v[1:-1] for v in b['edge'][e])
+                x = q[e]+far[:, None]*b['u'][e]+grow[e]*b['out'][e]
+                top = np.r_[top[:1], np.c_[x[:, 0], high+grow[e]*(b['out'][e]@slope), -x[:, 1]], top[1:]]
+            k = len(top)
+            p = np.r_[top, top-[0, deep, 0]]
+            i = np.arange(k-1)
+            two = np.r_[np.c_[i, i+k+1, i+1], np.c_[i, i+k, i+k+1]]
             # In the tile where it was, that is where its light is.
             w = w[g.area[w].argsort()[::-1]]
             own = g.rows[w[0], 0]
@@ -435,8 +504,8 @@ def flat(g, b, book, edit, code, log):
             if page.uv is not None:
                 uv = side_light(page.uv[page.lit[g.rows[w, 1]]], g.w[g.f[w]], np.array([-b['out'][e, 1], -b['out'][e, 0]]), p)
             normal = np.rint(127*np.array([b['out'][e, 0], 0, -b['out'][e, 1]])).astype('i1')
-            edit(own).add(p, np.repeat(page.ink[g.ids[w[0], 0]][None], 4, 0), np.repeat(normal[None], 4, 0), uv, np.full((4, 4), FAR),
-                           np.array([[0, 2, 1], [0, 3, 2]]))
-            log['sides'] += 2
+            edit(own).add(p, np.repeat(page.ink[g.ids[w[0], 0]][None], 2*k, 0), np.repeat(normal[None], 2*k, 0), uv,
+                          np.full((2*k, 4), FAR), two)
+            log['sides'] += len(two)
     for x in np.unique(g.rows[c, 0]):
         edit(x).drop.append(g.rows[c[g.rows[c, 0] == x], 1])

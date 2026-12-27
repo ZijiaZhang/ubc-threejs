@@ -1,7 +1,7 @@
 """Slats, seats and boards: of every rounded box the faces that somebody can see, flat to its outer planes.
 
-The page draws the rounded edges and the joints, as for paving (blocks.py). A face that lies against its
-neighbour goes, and the underside of a box near the ground.
+The page draws the rounded edges and the joints, as for paving (blocks.py). Only a face that lies wholly
+against its neighbour goes: from a lower step one sees the undersides.
 """
 from collections import Counter
 
@@ -87,16 +87,14 @@ def shell(book, rows, edit):
     half, run = KINDS[code-1]['half']/1000, KINDS[code-1]['run']/1000
     free = half-.4*run
     log[f'kind {code}'] = len(all_boxes)
-    ground = cKDTree(g.w[:, [0, 2]])
-    for b, hid, near in zip(all_boxes, hidden, gap):
+    for b, hid, near, covered in zip(all_boxes, hidden, gap, share > .95):
         c, axes, lo, hi = b['c'], b['axes'], b['lo'], b['hi']
         along = g.n[c]@axes.T
-        low = g.w[ground.query_ball_point(b['middle'][[0, 2]], 12)][:, 1].min()
         for x in range(3):
             o = [(x+1) % 3, (x+2) % 3]
             for side, sign in enumerate((1, -1)):
                 normal, face = sign*axes[x], c[along[:, x]*sign > .995]
-                if hid[x, side] or not len(face) or normal[1] < -.7 and b['middle'][1] < low+1.5:
+                if covered[x, side] or not len(face):
                     continue
                 tile = g.rows[face, 0]
                 home = max(np.unique(tile), key=lambda t: g.area[face[tile == t]].sum())
@@ -105,7 +103,7 @@ def shell(book, rows, edit):
                 start = lambda k, s: half-run-grow(k, s) if hid[k, s] else free
                 e = [(lo[k]-grow(k, 1), hi[k]+grow(k, 0)) for k in o]
                 p = np.empty((4, 3))
-                p[:, x] = (hi if sign > 0 else lo)[x]
+                p[:, x] = hi[x]+grow(x, 0) if sign > 0 else lo[x]-grow(x, 1)
                 p[:, o[0]], p[:, o[1]] = np.array(e[0])[[0, 1, 1, 0]], np.array(e[1])[[0, 0, 1, 1]]
                 far = np.c_[p[:, o[0]]-e[0][0]+start(o[0], 1), e[0][1]-p[:, o[0]]+start(o[0], 0),
                             p[:, o[1]]-e[1][0]+start(o[1], 1), e[1][1]-p[:, o[1]]+start(o[1], 0)]
@@ -118,7 +116,7 @@ def shell(book, rows, edit):
                     if has.sum() > 2:
                         m = np.c_[(spot[has]-spot[has][0])@axes[o].T, np.ones(has.sum())]
                         fit, _, rank, _ = np.linalg.lstsq(m, uv[has].astype('f8'), rcond=None)
-                        if rank == 3 and abs(m@fit-uv[has]).max() <= 4:
+                        if rank == 3 and abs(m@fit-uv[has]).max() <= 4 and len(mine) == len(face):
                             to = np.c_[(old-spot[has][0])@axes[o].T, np.ones(4)]@fit
                             uv = np.rint(np.clip(to, uv[has].min(0), uv[has].max(0))).astype('i4')
                         else:
