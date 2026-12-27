@@ -93,7 +93,8 @@ export function lift(s,sides) {
     a.glass=false
   }
   // Little by little until all have room: the lower one sinks rather than that the upper
-  // one rises, a pane does neither. Where there is no room for all, as between two
+  // one rises, a pane does neither, and of the two sides of a slab the smaller one
+  // yields: a wall has many ends of beams and floors behind it. Where there is no room for all, as between two
   // panes, the last rounds see to it that at least the order stays.
   const push=(a,b,far,rise,sink)=>{
     if (far<=0 || !(rise+sink)) return
@@ -104,7 +105,7 @@ export function lift(s,sides) {
     const last=round>=rounds/2, room=last ? tight : clear
     for (const [a,b,h] of above) push(a.move,b.move,room-h-a.move.up+b.move.up,a.glass ? 0 : last ? .5 : .1,b.glass ? 0 : 1)
     for (const [a,b,thick] of backs) {
-      const far=Math.min(tight,thick)-thick-a.move.up-b.move.up, x=a.glass ? 0 : 1, y=b.glass ? 0 : 1
+      const far=Math.min(room,thick)-thick-a.move.up-b.move.up, x=a.glass ? 0 : b.size, y=b.glass ? 0 : a.size
       if (far<=0 || !(x+y)) continue
       a.move.up+=far*x/(x+y)
       b.move.up+=far*y/(x+y)
