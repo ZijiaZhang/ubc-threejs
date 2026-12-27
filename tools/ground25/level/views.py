@@ -27,7 +27,9 @@ class State:
         self.id = np.r_[np.zeros(len(g), 'i8'), P.piece[m]+1, P.n+1+self.parts(h[up])]
         self.sort = np.r_[np.zeros(len(g), 'i8'), P.kind[P.piece[m]], np.full(int(up.sum()), 9)]
         f = Rays(np.concatenate([g, self.paving]))
-        self.top = f.down(x, z, np.nan_to_num(self.g.ravel(), nan=300.)+BAND)[1].reshape(N.X.shape)
+        # laid paving beside steps lies high above the ground cells
+        band = np.maximum(BAND, np.where(N.cover >= 0, np.nan_to_num(N.top-N.g)+.3, 0)).ravel()
+        self.top = f.down(x, z, np.nan_to_num(self.g.ravel(), nan=300.)+band)[1].reshape(N.X.shape)
         self.gv, self.tv = gv, tv
 
     @staticmethod

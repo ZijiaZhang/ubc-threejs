@@ -566,7 +566,10 @@ class Along:
         self.floor0 = Rays(np.concatenate([N.G.v[g], T.v[t]]))
         self.floor1 = Rays(np.concatenate([self.v[g], new[t]]))
         x, z = N.X.ravel(), N.Z.ravel()
-        a, b = (r.down(x, z, np.nan_to_num(g, nan=300.)+.4)[1] for r, g in ((self.floor0, N.g.ravel()), (self.floor1, self.all.down(x, z)[1])))
+        # laid paving beside steps lies high above the ground cells: from right above it, there and at its new height
+        lid = np.where(N.cover >= 0, N.top, np.nan)
+        new = lid+self.seat[1]*np.nan_to_num(self.seat[0]-lid)
+        a, b = (r.down(x, z, np.fmax(np.nan_to_num(g, nan=300.)+.4, h.ravel()+.15))[1] for r, g, h in ((self.floor0, N.g.ravel(), lid), (self.floor1, self.all.down(x, z)[1], new)))
         self.top0, self.top1 = a.reshape(N.X.shape), b.reshape(N.X.shape)
         d = (b-a).reshape(N.X.shape)
         d[N.stair | N.wall] = 0
