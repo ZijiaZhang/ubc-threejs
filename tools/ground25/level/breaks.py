@@ -28,6 +28,7 @@ from level import *
 from shapely.ops import split
 sys.path.append(str(HERE.parent/'steps'))
 from stairs import LOOKS, RAIL, Mould, Stair, spread as spread_lines
+from scipy.spatial import cKDTree
 import walls as W_
 import rails as R_
 sys.path.append(str(TOOLS/'campus/fewer/paving'))
@@ -67,6 +68,14 @@ def surface_of(z, N):
             p = np.r_[[p[0]+d0], p, [p[-1]+d1]]
             L = sh.LineString(p[:, :2])
             at = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+        if z.get('rise'):                                  # metres: from the line evenly to the present ground, as behind a wall
+            far, now = z['rise'], np.nan_to_num(N.top, nan=float(np.nanmedian(N.top)))
+
+            def bank(x, y):
+                q = sh.points(x, y)
+                h = np.interp(sh.line_locate_point(L, q), at, p[:, 2])
+                return h+(N.R.at(now, x, y)-h)*np.clip(sh.distance(L, q)/far, 0, 1)
+            return bank
         return lambda x, y: np.interp(sh.line_locate_point(L, sh.points(x, y)), at, p[:, 2])
     if z['y'] == 'fit' or z['y'] == 'level':
         q = polygon(z['polygon'])
@@ -126,7 +135,9 @@ class Place:
         m = self.ease+9
         self.box = (*(p.min(0)-m), *(p.max(0)+m))
         N = self.N = Whole(site, self.box)
-        self.gone = [sh.make_valid(sh.Polygon(q)) for q in e.get('gone', [])]
+        gone = [q if isinstance(q, dict) else dict(polygon=q) for q in e.get('gone', [])]      # old things there go; keep: "paving"
+        self.gone = [sh.make_valid(sh.Polygon(q['polygon'])) for q in gone]
+        self.gone_floor = [g for g, q in zip(self.gone, gone) if q.get('keep') != 'paving']
         self.regions()
         self.change()
         self.ground()
@@ -167,8 +178,10 @@ class Place:
         zones = [Region('zone', polygon(z['polygon']), surface_of(z, N), z) for z in e.get('zones', [])]
         self.walls = []
         for w in e.get('walls', []):
-            line, side, th = np.array(w['line'], 'f8'), w.get('side', 1), w.get('thick', .25)
-            F = W_.Frame(line, side)
+            line, th = np.array(w['line'], 'f8'), w.get('thick', .25)
+            F = W_.Frame(line, 1)                          # line: the face; high: a place on the side of the earth
+            if (F.back(F.length/2)[[0, 2]]*(np.array(w['high'])-F.plan(F.length/2, 0))).sum() < 0:
+                F = W_.Frame(line, -1)
             v = F.v
 
             def level(key, off, F=F, w=w, zones=zones):
@@ -231,7 +244,7 @@ class Place:
     def change(self):
         N, P = self.N, self.N.P
         X, Z = N.X, N.Z
-        self.thick = np.where(np.isfinite(P.p50), np.clip(P.p50, .008, .3), .01)
+        self.thick = np.where(np.isfinite(P.p50), np.clip(P.p50, .008, np.where(P.made | P.over | (P.p95-P.p5 > .045), .015, .3)), .01)
         c = np.where(N.cover >= 0, np.append(self.thick, 0)[N.cover], 0)
         top = N.top-c
         D, know = np.zeros(X.shape), np.zeros(X.shape, bool)
@@ -333,7 +346,7 @@ class Place:
             sh.prepare(r.poly)
             for f in np.flatnonzero(sh.intersects(r.poly, rest)):
                 q = r.poly.intersection(rest[f])
-                if q.area > max(.0015, .0004*area[f]):
+                if q.area > min(max(.0015, .0004*area[f]), .5*area[f]):
                     parts[f].append((i, q))
                     rest[f] = rest[f].difference(r.poly)
         for f in range(len(F)):
@@ -380,6 +393,12 @@ class Place:
         loose = ~np.isfinite(wish[weld])
         k = np.flatnonzero(loose & (v[:, 0] > self.box[0]) & (v[:, 0] < self.box[2]) & (v[:, 2] > self.box[1]) & (v[:, 2] < self.box[3]))
         Y[k] = v[k, 1]+self.move(v[k, 0], v[k, 2])
+        w = self.where(v[k, 0], v[k, 2])                   # an old kerb inside a zone has no height any more
+        for i, r in enumerate(self.R):
+            if r.kind == 'zone' and r.zone.get('y') != 'now' and 'only' not in r.zone and (w == i).any():
+                q = k[w == i]
+                Y[q] = np.minimum(Y[q], r.at(v[q, 0], v[q, 2])-.002)
+        self.seams(F[~laid[F]], Y)
         # faces that show something wrong are laid again, and their own triangle goes below what is laid
         own_ = ~laid[F]
         again = np.zeros(len(F), bool)
@@ -450,6 +469,9 @@ class Place:
         self.changed = np.flatnonzero(np.abs(Y-v[:, 1]) > 2e-4)
         self.changed = self.changed[self.changed < G.own_corners]
         # pieces
+        k = np.flatnonzero((G.kind == KERB) & near & (np.abs(nrm) < .15) & ~laid)
+        e = np.concatenate([t[k][:, [i, (i+1) % 3]] for i in range(3)])
+        lip = {tuple(sorted(map(tuple, np.rint(v[q][:, [0, 2]]*200).astype(int).tolist()))) for q in e}
         rows = {}
         count = m2 = 0
         below = N.stair | N.wall
@@ -462,12 +484,24 @@ class Place:
                 continue
             a = t[F[f]]
             pl = inv[f]@Y[a]
+            # beside a kerb the edge stays straight: the narrow kerb face has no corners between
+            at, c = self.where(v[a, 0], v[a, 2]), v[a][:, [0, 2]]
+            hem = []
+            for j in range(3):
+                k = [j, (j+1) % 3]
+                if not laid[F[f]] and (at[k] == 0).all() and tuple(sorted(map(tuple, np.rint(c[k]*200).astype(int).tolist()))) in lip:
+                    hem.append((c[k[0]], c[k[1]]-c[k[0]], want(f, 0, c[k, 0], c[k, 1])))
             for i, g in parts[f]:
                 r = self.R[i]
                 rule = r.kind in ('flight', 'strip') or self.rules(r, kind[f], cover[f])
                 even = rule and (r.kind != 'zone' or 'line' not in r.zone)
                 for q in triangles_of(g, None if even else .9):
                     h = want(f, i, q[:, 0], q[:, 1])
+                    for o, d, hh in hem if i == 0 else ():
+                        l = np.hypot(*d)
+                        m = np.abs((q[:, 0]-o[0])*d[1]-(q[:, 1]-o[1])*d[0])/l < .003
+                        g_ = ((q[m]-o)@d)/l**2
+                        h[m] = hh[0]*(1-g_)+hh[1]*g_
                     if not laid[F[f]] and np.abs(q[:, 0]*pl[0]+q[:, 1]*pl[1]+pl[2]-h).max() < .0012 and not force[f]:
                         continue
                     n = np.cross([q[1, 0]-q[0, 0], h[1]-h[0], q[1, 1]-q[0, 1]], [q[2, 0]-q[0, 0], h[2]-h[0], q[2, 1]-q[0, 1]])
@@ -487,6 +521,37 @@ class Place:
         self.rows, self.old_rows = rows, sorted(touched)
         self.log.update(pieces=count, laid_m2=round(m2, 1), triangles_again=int(again.sum()), corners=len(self.changed))
         self.new_ground = Rays(np.concatenate([np.c_[v[t[N.stand]].reshape(-1, 3)[:, 0], Y[t[N.stand]].ravel(), v[t[N.stand]].reshape(-1, 3)[:, 2]].reshape(-1, 3, 3)[~laid[N.stand] | (own[N.stand] < 0)], *([np.array(self.sheet)] if self.sheet else [])]))
+
+    def seams(self, f, Y):
+        """a corner on an edge of its neighbour stays on it, or the ground gapes there"""
+        v, t = self.N.G.v, self.N.G.t[f]
+        e = np.unique(np.sort(np.concatenate([t[:, [i, (i+1) % 3]] for i in range(3)]), 1), axis=0)
+        c = np.unique(t)
+        i, j = sh.STRtree(sh.linestrings(np.stack([v[e[:, 0]][:, [0, 2]], v[e[:, 1]][:, [0, 2]]], 1))).query(sh.points(v[c, 0], v[c, 2]), predicate='dwithin', distance=.006)
+        c, a, b = c[i], e[j, 0], e[j, 1]
+        d = v[b][:, [0, 2]]-v[a][:, [0, 2]]
+        l = np.linalg.norm(d, axis=1)
+        g = ((v[c][:, [0, 2]]-v[a][:, [0, 2]])*d).sum(1)/np.maximum(l*l, 1e-12)
+        off = v[c, 1]-v[a, 1]*(1-g)-v[b, 1]*g
+        k = (g*l > .01) & ((1-g)*l > .01) & (np.abs(off) < .06)
+        c, a, b, g, off = c[k], a[k], b[k], g[k], off[k]
+        home = self.where(v[c, 0], v[c, 2])
+        k = (home == self.where(v[a, 0], v[a, 2])) & (home == self.where(v[b, 0], v[b, 2]))
+        c, a, b, g, off = c[k], a[k], b[k], g[k], off[k]
+        for _ in range(3):
+            to = Y[a]*(1-g)+Y[b]*g+off
+            m = np.abs(to-Y[c]) < .015                      # where more is missing both sides are laid again
+            Y[c[m]] = to[m]
+        # the narrow kerb faces between two surfaces go with the corners they hang on
+        G = self.N.G
+        k = np.unique(G.t[(G.kind == KERB) & (G.of < 0)])
+        k = k[(v[k, 0] > self.box[0]) & (v[k, 0] < self.box[2]) & (v[k, 2] > self.box[1]) & (v[k, 2] < self.box[3])]
+        own = np.unique(t)
+        k = np.setdiff1d(k, own)
+        if len(k):
+            d, j = cKDTree(v[own]).query(v[k], distance_upper_bound=.004)
+            m = np.isfinite(d)
+            Y[k[m]] = v[k[m], 1]+Y[own[j[m]]]-v[own[j[m]], 1]
 
     def rules_or_all(self, r, kind, covered):
         return True if r.zone.get('surface') is not None else self.rules(r, kind, covered)
@@ -510,8 +575,9 @@ class Place:
             G_ = sh.union_all(self.gone)
             q = v[T.t[P.tri]].mean(1)
             a = np.linalg.norm(np.cross(v[T.t[P.tri]][:, 1]-v[T.t[P.tri]][:, 0], v[T.t[P.tri]][:, 2]-v[T.t[P.tri]][:, 0]), axis=1)+1e-9
-            inn = sh.contains_xy(G_, q[:, 0], q[:, 2])
-            self.away = np.bincount(P.piece, a*inn, P.n) > .5*np.bincount(P.piece, a, P.n)
+            inn, floor = (sh.contains_xy(k, q[:, 0], q[:, 2]) for k in (G_, sh.union_all(self.gone_floor) if self.gone_floor else sh.Polygon()))
+            self.away, floor = (np.bincount(P.piece, a*k, P.n) > .5*np.bincount(P.piece, a, P.n) for k in (inn, floor))
+            self.away = np.where(P.kind == LOOSE, floor, self.away)
         stiff = np.array([r.kind in ('flight', 'strip') for r in self.R])
         flat = P.kind == LOOSE
         tri = np.flatnonzero(use[P.piece] & ~self.away[P.piece])
@@ -543,6 +609,11 @@ class Place:
             cross |= stiff[home] | stiff[r3].any(1)
             # corners that go down take all faces at them along
             low = np.zeros(len(v), bool); low[ft[cross]] = True
+            both = tt[flat[P.piece[tri]]]
+            for _ in range(40):                            # also the sides of such stones, and what hangs on them
+                n = low.sum(); low[both[low[both].any(1)]] = True
+                if low.sum() == n:
+                    break
             again = low[ft].any(1)
             for k in np.flatnonzero(again):
                 g, src = sh.make_valid(poly[k]), ft[k]
@@ -557,8 +628,6 @@ class Place:
                     if stiff[i] or q.area < .0004:
                         continue
                     self.relaid.append((src, i, q, P.piece[f[k]]))
-            allt = tt[flat[P.piece[tri]]]
-            low[allt[low[allt].any(1) & ~P.up[tri[flat[P.piece[tri]]]]]] = True      # the sides of such stones
             dy[low] = -6
             # the others follow their zone
             k = c[flat[of[c]] & ~low[c] & ~self.away[of[c]]]
@@ -574,6 +643,14 @@ class Place:
         # kerbs, hedges, rails and the layer below paving bend with the floor
         k = c[np.isin(P.kind[of[c]], (KERBS, LONG, SHEET)) & ~self.away[of[c]]]
         dy[k] = self.move(v[k, 0], v[k, 2])
+        k = c[(P.kind[of[c]] == SHEET) & ~self.away[of[c]]]
+        for i, r in enumerate(self.R):
+            if r.kind == 'zone' and r.zone.get('y') != 'now' and 'only' not in r.zone:
+                q = k[reg[k] == i]
+                dy[q] = np.minimum(dy[q], r.at(v[q, 0], v[q, 2])+.004-v[q, 1])
+        q = tt[P.kind[P.piece[tri]] == SHEET]              # the dark layer does not climb over an edge
+        q = q[(stiff[reg[q]].any(1) | (np.ptp(reg[q], axis=1) > 0) & (np.ptp(dy[q], axis=1) > .1))] if len(q) else q
+        dy[q] = -6
         in_ = np.zeros(P.n)
         np.add.at(in_, of[c], stiff[reg[c]])
         size = np.bincount(of[c], minlength=P.n)
@@ -598,11 +675,37 @@ class Place:
                 dy[k[m]] = np.median(d[m & foot])
         dy[(of >= 0) & self.away[np.maximum(of, 0)]] = -6
         self.dy = dy
+        self.houses()
         stay = np.unique(of[c][(P.kind[of[c]] == STAY) & (np.abs(self.move(v[c, 0], v[c, 2])) > .08)])
         say = lambda q: f'{NAMES[int(P.kind[q])]} {T.files[P.file[q]]["id"]} at {(P.lo[q, 0]+P.hi[q, 0])/2:.1f} {(P.lo[q, 2]+P.hi[q, 2])/2:.1f}, {np.ptp([P.lo[q], P.hi[q]], axis=0).round(1).tolist()} m'
         self.log['stays on ground that moves'] = [say(q) for q in stay if not self.away[q]][:12]
         self.log['in the way'] = [say(q) for q in way if P.kind[q] != KERBS][:12]
         self.log['taken away'] = int(self.away.sum())
+
+    def houses(self):
+        """rails and edges of old steps that belong to the file of a building go down below it"""
+        self.parts = {}
+        if not self.gone:
+            return
+        G_ = sh.union_all(self.gone).buffer(.1)
+        for b in self.site.json('buildings/index.json'):
+            o, q = np.array(b['origin']), b['bounds']
+            if meet(G_.bounds, (o[0]+q[0], o[2]+q[2], o[0]+q[3], o[2]+q[5])):
+                t = codec.Tile(self.site.raw(f"buildings/{b['uid']}.bin"))
+                v = t.xyz+o
+                near = np.zeros(t.n, bool)
+                near[t.index] = True
+                c = np.rint(v*2000).astype('i8')
+                w = np.unique((c[:, 0]*73856093) ^ (c[:, 1]*19349663) ^ (c[:, 2]*83492791), return_inverse=True)[1].ravel()
+                lab = number(np.r_[w[t.index[:, 0]], w[t.index[:, 0]]], np.r_[w[t.index[:, 1]], w[t.index[:, 2]]], w.max()+1)[w]
+                g = self.N.R.at(filled(self.N.g), v[:, 0], v[:, 2])
+                ok = sh.contains_xy(G_, v[:, 0], v[:, 2]) & (v[:, 1] > g-1.2) & (v[:, 1] < g+2.2)
+                whole = np.bincount(lab, ~ok & near) == 0
+                i = np.flatnonzero(whole[lab] & near)
+                if len(i):
+                    low = np.full(lab.max()+1, np.inf); np.minimum.at(low, lab[i], v[i, 1])
+                    self.parts[b['uid']] = i, np.minimum(o[1]+q[1]+.02-low[lab[i]], 0)
+        self.log['parts of buildings taken away'] = {k: len(i) for k, (i, _) in self.parts.items()}
 
     def floor(self, i, x, z):
         r = self.R[i]
@@ -658,7 +761,10 @@ class Place:
                 W_.body(T, F, (v[k], v[k+1], float(top[k]), float(top[k+1])), foot, rear, th, mat, self.rng, bool(w.get('cap')))
             y = lambda a: float(np.interp(a, v, top))
             if w.get('rail'):
-                s = np.unique(np.r_[np.arange(.12, F.length-.12, .5), [a for a in v if .2 < a < F.length-.2], F.length-.12])
+                # posts every 1.6 m and at real corners, not at every corner of a round wall
+                turn_ = [a for a in v[1:-1] if (F.back(a-.01)*F.back(a+.01)).sum() < .9]
+                ends = np.r_[.12, turn_, F.length-.12]
+                s = np.unique(np.concatenate([np.linspace(a, b, max(int(round((b-a)/1.6)), 1)+1) for a, b in zip(ends[:-1], ends[1:])]))
                 run = np.array([F.at(a, th/2, y(a)) for a in s])
                 on = np.array([y(a)-foot(a) > .5 or bool(w.get('rail_all')) for a in s])
                 lab, m = nd.label(on)
@@ -749,7 +855,7 @@ class Place:
     # ---- for the files
     def result(self):
         N, G, T = self.N, self.N.G, self.N.T
-        out = dict(name=self.e['name'], log=self.log, cells={}, tiles={}, plants={}, beds={}, new=self.new, ways=self.ways, pushes=self.pushes, laid=(self.old_rows, self.rows))
+        out = dict(name=self.e['name'], log=self.log, cells={}, tiles={}, plants={}, beds={}, new=self.new, parts=self.parts, ways=self.ways, pushes=self.pushes, laid=(self.old_rows, self.rows))
         ch = np.zeros(len(G.v), bool); ch[self.changed] = True
         for c in G.cells:
             s = np.s_[c['first']:c['first']+c['n']]
@@ -940,6 +1046,18 @@ def build_all(a):
         n, k = tile_file(site, out, p, d, np.zeros(len(d)))
         if n:
             size[p], spans[p] = n, k
+    text, index = site.raw('buildings/index.json').decode('utf8'), site.json('buildings/index.json')
+    for uid in {u for r in got for u in r['parts']}:
+        t = codec.Tile(site.raw(f'buildings/{uid}.bin'))
+        d = np.zeros(t.n)
+        for r in got:
+            if uid in r['parts']:
+                d[r['parts'][uid][0]] = r['parts'][uid][1]
+        n = out.save(f'buildings/{uid}.bin', t.raised(d))
+        k = [b['uid'] for b in index].index(uid)
+        assert index[k]['sizes'][0] == len(site.file(f'buildings/{uid}.bin').read_bytes()), 'sizes of buildings'
+        text = edit(text, {(k, 'sizes', 0): n})
+        out.save('buildings/index.json', text.encode('utf8'))
     points(site, out, got, log)
     single(site, out, got, size, crc, spans, log)
     # ground laid again
