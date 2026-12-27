@@ -188,8 +188,9 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   let panes, gloss=float(.113)
   const facingEye=facing(n), grazing=facingEye.oneMinus().pow(4)
   // Tiles of paving and the small things have the same corners. What a slab says of its edges is
-  // the place on the shared picture for a small thing.
-  const near=site && edges && !source.transparent ? gpuSmall({wear:u.paverWear?.value,n,distance:cameraPosition.sub(positionWorld).length()}) : null
+  // the place on the shared picture for a small thing. No small thing is drawn with the copy
+  // for tiles without a fade, and nothing would work out its factors there: they were 0, black.
+  const near=site && edges && !solid && !source.transparent ? gpuSmall({wear:u.paverWear?.value,n,distance:cameraPosition.sub(positionWorld).length()}) : null
   if (site) {
     // Every vertex has the same tile radius. Keep it as an object uniform
     // rather than uploading a widened Uint32 per vertex on WebGPU.
