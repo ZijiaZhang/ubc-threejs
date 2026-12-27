@@ -13,7 +13,9 @@ export const pools = {
   VBL10345:[0x34464100, 1416.19, 1761.61, 1423.24, 1765.54, 76.021, 76.021],
 }
 
-export function buildingWater(g, {uid, code, origin}, opaque, material) {
+// marks: one byte a triangle for what openRoom takes away. They follow their
+// triangles. The water belongs to neither state of the shell, so it is marked too.
+export function buildingWater(g, {uid, code, origin}, opaque, material, marks) {
   const bounds=pools[uid]
   if (!bounds || !material) return
   const [key,x0,z0,x1,z1,y0,y1]=bounds
@@ -38,6 +40,7 @@ export function buildingWater(g, {uid, code, origin}, opaque, material) {
         ids[write]=a
         ids[write+1]=b
         ids[write+2]=c
+        if (marks) marks[write/3]=marks[i/3]
       }
       write+=3
     }
@@ -46,6 +49,9 @@ export function buildingWater(g, {uid, code, origin}, opaque, material) {
   const count=water.length, end=ids.length-count
   ids.copyWithin(write,opaque)
   ids.set(water,end)
+  marks?.copyWithin(write/3,opaque/3)
+  marks?.fill(1,end/3)
+  g.userData.dry=end
   g.setDrawRange(0,end)
   const xyz=new Float32Array(count*3), up=new Int8Array(count*3), finishBytes=new Uint8Array(count*4)
   for (let i=0;i<count;i++) {
