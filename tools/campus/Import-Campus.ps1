@@ -63,6 +63,8 @@ try {
         $tools = Join-Path $root 'tools'
         Invoke-CampusTool node @("$tools/pack-tiles.mjs",'../raw','--geometry-only')
         Invoke-CampusTool node @("$tools/pack-horizon.mjs")
+        Invoke-CampusTool node @("$tools/lod/buildings.mjs",'--from','public','--out','../shells')
+        Copy-Item -Path '../shells/*' -Destination 'public/buildings' -Recurse -Force
         Invoke-CampusTool node @("$tools/pack-terrain.mjs",'../raw/ground')
         Invoke-CampusTool node @("$tools/pack-lawn-edge.mjs")
         Invoke-CampusTool node @("$tools/pack-props.mjs")

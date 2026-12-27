@@ -191,11 +191,18 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     // rather than uploading a widened Uint32 per vertex on WebGPU.
     const reach=ofObject(512).onObjectUpdate(({object})=>
       2*(object.geometry.attributes.siteRange?.array?.[0] || 256))
-    const cutoff=smoothstep(reach.mul(.88),reach,positionWorld.xz.sub(cameraPosition.xz).length())
+    // Stand-ins for what fades out there fade in by the same pattern, see far in
+    // props.js. With zero, which all other tiles have, everything passes.
+    const from=ofObject(0).onObjectUpdate(({object})=>object.userData.siteFrom ?? 0)
+    const metres=positionWorld.xz.sub(cameraPosition.xz).length().toVar()
+    const cutoff=smoothstep(reach.mul(.88),reach,metres), entry=smoothstep(from.mul(.88),from.max(.001),metres)
     // The noise is never below zero, so nothing is discarded inside 88 % of the
     // reach. "solid" is the same material for a tile that lies wholly in there,
     // without the test (?fast=1, see solidTiles in fast.js).
-    if (!solid) m.maskNode=interleavedGradientNoise(screenCoordinate.xy).greaterThanEqual(cutoff)
+    if (!solid) {
+      const noise=interleavedGradientNoise(screenCoordinate.xy).toVar()
+      m.maskNode=noise.greaterThanEqual(cutoff).and(noise.lessThan(entry))
+    }
     // Shadow passes bind the cascade camera, hundreds of metres from the
     // walker. Reusing the view fade there makes nearby roofs stop casting
     // as the view turns. props.js already limits opaque shadow casters.

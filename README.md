@@ -146,6 +146,17 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 | 麦克劳德楼（Hector J. MacLeod Building） | [Main Mall](https://zijiazhang.github.io/ubc-threejs/?view=macleod-door)，另有南门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=macleod)、[走廊](https://zijiazhang.github.io/ubc-threejs/?view=macleod-corridor)、[自习区](https://zijiazhang.github.io/ubc-threejs/?view=macleod-study)、通往二层的楼梯 |
 | 布罗克楼（Brock Hall） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=brock-door)，另有北门 | [中庭](https://zijiazhang.github.io/ubc-threejs/?view=brock)、[北厅](https://zijiazhang.github.io/ubc-threejs/?view=brock-north)、[南厅](https://zijiazhang.github.io/ubc-threejs/?view=brock-south) |
 | 学生康体中心（Student Recreation Centre） | [北门](https://zijiazhang.github.io/ubc-threejs/?view=recreation-door)，另有西门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=recreation)、[前台](https://zijiazhang.github.io/ubc-threejs/?view=recreation-desk)、[二层球馆](https://zijiazhang.github.io/ubc-threejs/?view=recreation-gym) |
+| 弗雷德里克·伍德剧院（Frederic Wood Theatre） | [东门](https://zijiazhang.github.io/ubc-threejs/?view=theatre-door)，另有南门和北门 | [门厅](https://zijiazhang.github.io/ubc-threejs/?view=theatre)、[门厅北端](https://zijiazhang.github.io/ubc-threejs/?view=theatre-north)、[下层门厅](https://zijiazhang.github.io/ubc-threejs/?view=theatre-lower) |
+| 生物科学楼（Biological Sciences Building） | [西侧庭院的门](https://zijiazhang.github.io/ubc-threejs/?view=biology-door)，另有东门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=biology)、[阶梯教室](https://zijiazhang.github.io/ubc-threejs/?view=biology-hall)、[学习区](https://zijiazhang.github.io/ubc-threejs/?view=biology-study) |
+| 水生生态系统研究实验室（AERL） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=aerl-door)，共两处 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=aerl-lobby)、[中庭](https://zijiazhang.github.io/ubc-threejs/?view=aerl-atrium)、[阶梯教室](https://zijiazhang.github.io/ubc-threejs/?view=aerl-hall)、中庭楼梯通往的平台 |
+| 亚洲中心（Asian Centre） | [West Mall](https://zijiazhang.github.io/ubc-threejs/?view=asian-door) | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=asian)、[图书馆](https://zijiazhang.github.io/ubc-threejs/?view=asian-library)、[礼堂](https://zijiazhang.github.io/ubc-threejs/?view=asian-auditorium) |
+| 蔡章阁楼（C.K. Choi Building） | [West Mall](https://zijiazhang.github.io/ubc-threejs/?view=choi-door) | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=choi)、[休息厅](https://zijiazhang.github.io/ubc-threejs/?view=choi-lounge)、[会议室](https://zijiazhang.github.io/ubc-threejs/?view=choi-conference) |
+| Liu 全球议题研究所（Liu Institute for Global Issues） | [北侧庭院的门](https://zijiazhang.github.io/ubc-threejs/?view=liu-door)，另有南侧庭院和 West Mall 的门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=liu)、[多树之厅](https://zijiazhang.github.io/ubc-threejs/?view=liu-trees)、[圆形讨论室](https://zijiazhang.github.io/ubc-threejs/?view=liu-case) |
+| 科纳大学中心（Leon and Thea Koerner University Centre） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=ucen-door)，门廊两侧各一处 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=ucen)、[西侧餐厅](https://zijiazhang.github.io/ubc-threejs/?view=ucen-dining)、[吧台](https://zijiazhang.github.io/ubc-threejs/?view=ucen-bar) |
+| 迈克尔·史密斯实验室（Michael Smith Laboratories） | [East Mall](https://zijiazhang.github.io/ubc-threejs/?view=msl-door) | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=msl)、[阶梯教室](https://zijiazhang.github.io/ubc-threejs/?view=msl-theatre)、[二层中庭](https://zijiazhang.github.io/ubc-threejs/?view=msl-atrium)、通往三层的旋转楼梯 |
+| 麦克米伦楼（H.R. MacMillan Building） | [东侧庭院的门](https://zijiazhang.github.io/ubc-threejs/?view=macmillan-door)，另有西侧咖啡馆的门 | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=macmillan)、[160 教室](https://zijiazhang.github.io/ubc-threejs/?view=macmillan-class)、[咖啡馆](https://zijiazhang.github.io/ubc-threejs/?view=macmillan-cafe) |
+| 化学与生物工程楼（Chemical and Biological Engineering Building） | [南门](https://zijiazhang.github.io/ubc-threejs/?view=chbe-door)，另有东、西门 | [中庭](https://zijiazhang.github.io/ubc-threejs/?view=chbe)、[南门厅](https://zijiazhang.github.io/ubc-threejs/?view=chbe-lobby)、[二层休息区](https://zijiazhang.github.io/ubc-threejs/?view=chbe-lounge) |
+| 韦斯布鲁克社区中心（Wesbrook Community Centre） | [东门](https://zijiazhang.github.io/ubc-threejs/?view=wesbrook-door) | [大厅](https://zijiazhang.github.io/ubc-threejs/?view=wesbrook)、[咖啡馆](https://zijiazhang.github.io/ubc-threejs/?view=wesbrook-cafe)、[体育馆](https://zijiazhang.github.io/ubc-threejs/?view=wesbrook-gym)、[二层走廊](https://zijiazhang.github.io/ubc-threejs/?view=wesbrook-gallery) |
 
 室内随距离加载和释放，未加载时外墙仍显示原来的窗户和关着的门。布局参考公开的平面图、开发申请图纸和照片，来源没有写明的部分按 UBC 常见做法补全，逐栋注明在 ubc-blender 的 `Scripts/GroundPlans/<代号>.py` 开头。照片、海报和招贴都是自制图形，没有复制原作或商标。地球科学楼靠东侧和南侧玻璃的位置误差可达 3 米，测试大厅的实际地面约低 4 米，这里按室外地面高度表示。
 
@@ -166,6 +177,8 @@ WebGPU 和 WebGL 2 对照版的主菜单与漫步设置都提供四档 LOD 预�
 选用实时倒影时，脚下的光滑地面由 `src/room-mirror.js` 把室内再画一遍，离地越高越模糊，手机上也一样。其他反光的表面和预制倒影使用 `Views.bin` 里各空间的全景图。位置在所有空间的范围之外时（壁龛、楼梯），用最近的空间，它的墙按距离往后退。
 
 手机的建筑投影用远景的简化外壳，窗户是实心的，所以能进的楼另有一份 `Shade.bin`：`tools/campus/room_casters.py` 从室内朝三个时段的太阳反向追踪，挑出真正挡光的窗框、楼板和家具。人在室内时，手机把投影范围收到 100 米内，窗格影子才看得清。只改投影时给 `export_rooms.py` 加 `--shade`，约 40 秒，不必重新烘焙。每次重新导出后，把 `src/assets.js` 里 `roomFile` 的版本号加一，否则浏览器缓存可能把新索引和旧文件混用。
+
+434 栋楼的远景外壳由 `tools/lod/buildings.mjs` 从近景精模算出，其中 131 栋用手工制作的网格，每栋一行设置写在 `tools/lod/buildings.json`，用法见 `tools/lod/buildings.md`。手机投影时，这些外壳沿光线方向后移 0.3 米，免得把阴影投在它们所代表的近景墙面上。
 
 ## 海滩
 

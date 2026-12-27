@@ -11,6 +11,7 @@ import { packPositions, decodePosition } from './position-pack.js';
 import { features, bakedReflections } from './features.js';
 import { levels } from './lod.js';
 import { fast, tilePairs, solidTiles } from './fast.js';
+import { gpuMode } from './gpu-mode.js';
 import { note, notes } from './frame-notes.js';
 import { pace, gate } from './arrival.js';
 import { offer, standIn } from './kinds.js';
@@ -42,7 +43,7 @@ async function siteMaterial(renderer, reflection, fountain) {
   const material = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:.78 });
   material.userData.surfaceLight = 'paving';
   material.userData.atlasLight = true;
-  material.defaultAttributeValues = {paverEdge:[0,0,0,0],positionBits:[0]};
+  material.defaultAttributeValues = {paverEdge:[0,0,0,0],positionBits:[0],siteFrom:[0]};
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, fountain.uniforms, {
@@ -50,14 +51,14 @@ async function siteMaterial(renderer, reflection, fountain) {
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       ...reflection.uniforms
     });
-    const vary = 'varying vec4 vSurface, vPaverEdge, vJoint; varying vec3 vSite; varying vec3 vPlane; varying float vSiteRange; uniform float seconds;\n';
-    shader.vertexShader = vary + jointLanes + 'attribute vec4 finish, paverEdge; attribute float siteRange;\n' + shader.vertexShader.replace(
+    const vary = 'varying vec4 vSurface, vPaverEdge, vJoint; varying vec3 vSite; varying vec3 vPlane; varying vec2 vSiteRange; uniform float seconds;\n';
+    shader.vertexShader = vary + jointLanes + 'attribute vec4 finish, paverEdge; attribute float siteRange, siteFrom;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
       vSite = transformed;
       jointLanes(paverEdge,vPaverEdge,vJoint);
       vPlane = normal;
-      vSiteRange = siteRange*2.;
+      vSiteRange = vec2(siteRange,siteFrom)*2.;
       vSurface = vec4(pow(finish.rgb,vec3(2.2)),finish.a*255.);
       if (vSurface.w > 6.5 && vSurface.w < 7.5) {
         // Retain the surveyed nozzle positions and move only the water.
@@ -84,10 +85,13 @@ async function siteMaterial(renderer, reflection, fountain) {
       #include <clipping_planes_fragment>
       // Each tile is an additive layer. Fade only its outermost sliver in
       // horizontal metres, so the whole 96 m cell never blinks in at once.
-      float outer = smoothstep(vSiteRange*.88,vSiteRange,length(vSite.xz-cameraPosition.xz));
-      if (outer>0.) {
+      // A stand-in fades in where the layer it stands for fades out.
+      float metres = length(vSite.xz-cameraPosition.xz);
+      float outer = smoothstep(vSiteRange.x*.88,vSiteRange.x,metres);
+      float inner = vSiteRange.y>0. ? smoothstep(vSiteRange.y*.88,vSiteRange.y,metres) : 1.;
+      if (outer>0. || inner<1.) {
         float coverage = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        if (coverage<outer) discard;
+        if (coverage<outer || coverage>=inner) discard;
       }
       `).replace('#include <normal_fragment_maps>', `
       int tag = int(round(vSurface.w));
@@ -270,7 +274,7 @@ const initial = mobile ? [22,17,3] : [32,26,18];
 const walkRadius=17, fittingBytes=24*1024*1024;
 // The new steps, rails, walls and paving (`solid` in createProps) carry a
 // visitor alone, so they are fetched well before he is there.
-const ring=tile=>tile.solid ? 40 : initial[tile.tier];
+const ring=tile=>tile.far ? -1 : tile.solid ? 40 : initial[tile.tier];
 
 function rangeFor(tile,high) {
   const {tier,density} = tile;
@@ -281,8 +285,13 @@ function rangeFor(tile,high) {
   return 2*Math.round(metres*.5);
 }
 
+// From where the stand-ins of a square are seen: from the end of the layer they
+// stand for, of its densest tile there. Without that layer from 40 metres on.
+const farFrom=(parent,high)=>parent.under.reduce((m,p)=>Math.min(m,rangeFor(p,high)),Infinity);
+
 function casts(parent,high) {
   const {tier,d}=parent;
+  if (parent.far) return false;
   return tier===0 ? d<180 : tier===1 && d<(high ? 116 : 78);
 }
 
@@ -425,6 +434,14 @@ function configure(tile,high) {
   const {mesh,parent} = tile;
   // Keep the detail bands inside the useful depth range of the sun atlas.
   mesh.castShadow = casts(parent,high);
+  if (tile.far && mesh.userData.siteFrom!==parent.from) {
+    mesh.userData.siteFrom = parent.from;
+    const from = mesh.geometry.attributes.siteFrom;
+    if (from) {
+      from.array.fill(parent.from/2);
+      from.needsUpdate = true;
+    }
+  }
   if (tile.high===high && tile.metres===parent.metres) return;
   tile.high = high;
   tile.metres = parent.metres;
@@ -460,7 +477,7 @@ function* siteSteps(data,tile,options) {
   if (options) {
     options.count = tile.thin?.[0] ?? g.attributes.position.count;
     options.light = g.userData.joints?.light;
-    if (tile.thin) options.removed = thinned(tile.thin);
+    if (tile.thin?.length>1) options.removed = thinned(tile.thin);
   }
   // Paving intervals refer to original exported vertices. Apply them before
   // removing old spray, cloth and crown vertices from the same packet.
@@ -474,6 +491,15 @@ function* siteSteps(data,tile,options) {
     }
   }
   yield;
+  if (tile.far) {
+    // Nothing of what follows is in a file of stand-ins.
+    const p=g.attributes.position;
+    g.boundingBox=new THREE.Box3().setFromBufferAttribute(p).expandByScalar(.02);
+    g.boundingSphere=g.boundingBox.getBoundingSphere(new THREE.Sphere());
+    for (const name of gpuMode ? ['siteRange'] : ['siteRange','siteFrom']) g.setAttribute(name,new THREE.BufferAttribute(new Uint8Array(p.count),1));
+    staticUpload(g);
+    return {g,clear:0,shrubs:[],movable:false};
+  }
   const sprayRemoved=removeFountainSpray(g,tile);
   const flagRemoved=removeStaticFlag(g,tile);
   if (tile.left<1866 && tile.right>1841 && tile.top<2226 && tile.bottom>2220) foldGroundcover(g);
@@ -516,7 +542,7 @@ function* siteSteps(data,tile,options) {
 const siteGeometry=(data,tile,options)=>whole(siteSteps(data,tile,options));
 
 function* siteParts(data,tile,material,pane,views) {
-  tile.displayOnly=mobile && tile.tier!==2 && !tile.solid && tile.d>walkRadius;
+  tile.displayOnly=mobile && tile.tier!==2 && !tile.solid && !tile.far && tile.d>walkRadius;
   const options = {
     restore:async()=>siteGeometry(await unpackMesh(tile.url,2),tile).g,
     changed:()=>{ if (!mobile) tile.cells=null; }
@@ -524,10 +550,10 @@ function* siteParts(data,tile,material,pane,views) {
   const {g,clear,shrubs,movable} = yield* siteSteps(data,tile,options);
   // With ?fast=1: the box of these was measured from their own corners, see
   // siteSteps, so reflect() can tell when all of a tile is near.
-  if (tilePairs) tile.exact=!movable;
+  if (tilePairs) tile.exact=!movable && !tile.far;
   yield;
   if (mobile) {
-    if (!tile.displayOnly && tile.tier!==2) tile.collision=walkFaces(g);
+    if (!tile.displayOnly && tile.tier!==2 && !tile.far) tile.collision=walkFaces(g);
     tile.cost=g.index.array.byteLength;
     for (const a of Object.values(g.attributes)) tile.cost+=a.array.byteLength;
     // Film only, see keep(): where the court begins in a tile that is kept
@@ -552,7 +578,7 @@ function* siteParts(data,tile,material,pane,views) {
   mesh.userData.shrubs=shrubs;
   yield;
   if (views && !movable) views.attach(mesh,tile,g.index.count-clear);
-  registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
+  if (!tile.far) registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
   if (mobile && !movable) packPositions(mesh);
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
@@ -710,11 +736,11 @@ export async function createProps(scene,renderer,reflection,attach) {
   const updateJets = fountainJets(scene);
   const updateFlag = campusFlag(scene);
   const [rows, cells, heights, material, paving, thin] = await Promise.all([
-    json('./props/index.json?v=street'), json('./props/cells/index.json?v=street'), json('./props/cells/heights.json?v=street'),
+    json('./props/index.json?v=flat'), json('./props/cells/index.json?v=flat'), json('./props/cells/heights.json?v=flat'),
     siteMaterial(renderer,reflection,fountain),
-    unpack('./props/paving.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))),
+    unpack('./props/paving.bin?v=flat').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))),
     // Without it only the baked light of those tiles is missing.
-    unpack('./props/thinned.bin').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))).then(list=>{
+    unpack('./props/thinned.bin?v=flat').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))).then(list=>{
       if (!list.gaps) throw new Error('An older form of the list');
       return list;
     }).catch(error=>{
@@ -751,13 +777,18 @@ export async function createProps(scene,renderer,reflection,attach) {
     // walking faces for as long as they are here, however far away they
     // arrived: 37 bytes a triangle, a few MiB on a phone.
     const solid = tier!==2 && i>=900 && i<950;
-    const parent = {tier,left,top,right,bottom,density:THREE.MathUtils.smoothstep(count,10000,65000)};
+    // Stand-ins (tools/lod/things.py): large leaves, plain paving and bars in
+    // place of what layer 1 (980) and layer 2 (981) no longer show from where
+    // those end. Seen from afar only, so nobody walks on them, they stop
+    // nobody and cast no shadow.
+    const far = tier===0 && i>=980 && i<990 ? i-979 : 0;
+    const parent = {tier,left,top,right,bottom,far,density:far ? 0 : THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
     parent.parts = parts.map(([left,top,right,bottom],id) => {
       const short=cells[key] ? key+'_'+id : key, without=thin.tiles[short];
       const name='props/'+(cells[key] ? 'cells/'+short : short);
       return {
-      tier,left,top,right,bottom,parent,name,solid,span:tier===2 ? 0 : heights[heightIndex++],
+      tier,left,top,right,bottom,parent,name,solid,far,span:tier===2 ? 0 : heights[heightIndex++],
       // The packer splits at triangle quantiles. Estimate before the
       // first download, then replace with the actual attribute bytes.
       cost:Math.ceil(count/parts.length)*64,
@@ -767,8 +798,13 @@ export async function createProps(scene,renderer,reflection,attach) {
     return parent;
   });
   if (heightIndex!==heights.length) throw new Error('Prop tiles do not match the shadow height data');
+  for (const parent of parents) if (parent.far) {
+    const {left,top,right,bottom}=parent;
+    parent.under = parents.filter(p=>p.tier===parent.far && !p.far && p.left<right && p.right>left && p.top<bottom && p.bottom>top);
+    if (!parent.under.length) parent.under=null;
+  }
   const resident = new Set(), nearby = new Set();
-  const carries = tile=>tile.tier!==2 && !tile.displayOnly && (tile.solid || tile.d<=32);
+  const carries = tile=>tile.tier!==2 && !tile.far && !tile.displayOnly && (tile.solid || tile.d<=32);
   // Where such a file is still on its way there is only the dug out ground,
   // and whoever walked on would end up under the steps. walk.js waits in
   // front of it, and the file goes to the front of the line. step-pits.json
@@ -804,6 +840,10 @@ export async function createProps(scene,renderer,reflection,attach) {
       const dx = box ? Math.max(0,box.min.x-x,x-box.max.x) : Math.max(0,parent.left-x,x-parent.right);
       const dz = box ? Math.max(0,box.min.z-z,z-box.max.z) : Math.max(0,parent.top-z,z-parent.bottom);
       mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
+      if (parent.far && mesh.visible) {
+        const {min,max}=mesh.geometry.boundingBox;
+        mesh.visible=Math.hypot(Math.max(x-min.x,max.x-x),Math.max(z-min.z,max.z-z))>=.88*parent.from;
+      }
       if (tilePairs && exact) {
         // The fade of gpu-architecture.js discards nothing nearer than 88 % of
         // the reach it reads from siteRange. A tile whose farthest corner is
@@ -930,6 +970,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     for (const parent of parents) {
       parent.d = distance(parent,x,z);
       parent.metres = rangeFor(parent,high);
+      if (parent.far) parent.from = parent.under ? farFrom(parent,high) : 40;
       parent.wanted = parent.d<=parent.metres+lead || !!kept && parent.parts.some(tile=>tile.kept);
       const evict = mobile ? !parent.wanted : parent.d>parent.metres+lead+retain[parent.tier];
       for (const tile of parent.parts) {
@@ -954,7 +995,7 @@ export async function createProps(scene,renderer,reflection,attach) {
             tile.collision=null;
             tile.displayOnly=true;
           }
-        } else if (tile.tier!==2) nearby.add(tile);
+        } else if (tile.tier!==2 && !tile.far) nearby.add(tile);
         if (evict) {
           unload(tile);
           changed = true;
