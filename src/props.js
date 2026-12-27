@@ -50,7 +50,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       ...reflection.uniforms
     });
-    const vary = 'varying vec4 vSurface, vPaverEdge; varying vec3 vSite, vJoint; varying vec3 vPlane; varying float vSiteRange; uniform float seconds;\n';
+    const vary = 'varying vec4 vSurface, vPaverEdge, vJoint; varying vec3 vSite; varying vec3 vPlane; varying float vSiteRange; uniform float seconds;\n';
     shader.vertexShader = vary + jointLanes + 'attribute vec4 finish, paverEdge; attribute float siteRange;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
       #include <begin_vertex>
@@ -149,7 +149,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         metalnessFactor = .57;
         roughnessFactor = .34;
       } else if (finishId == 9 || finishId == 11 || walked) {
-        weatherPaver(vSite,walked ? vec4(0.) : vPaverEdge-vJoint.x,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
+        weatherPaver(vSite,walked || vJoint.w>1.5 ? vec4(0.) : vPaverEdge-vJoint.x,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
         if (walked) pouredPaving(vSurface.rgb,finishId==0,normal,diffuseColor.rgb);
       } else if (finishId == 0 || finishId == 4 || finishId == 5) {
         vec3 N = normalize(vPlane);

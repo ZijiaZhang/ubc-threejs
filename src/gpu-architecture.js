@@ -1,6 +1,6 @@
 import { MeshStandardNodeMaterial, Vector3 } from 'three/webgpu'
 import { gpuPaver } from './gpu-ground.js'
-import { drawnJoints, jointGloss, jointLanes, jointShade, jointTone } from './gpu-joints.js'
+import { drawnJoints, jointGloss, jointLanes, jointShade, jointTone, jointWorn } from './gpu-joints.js'
 import { gpuMuseum } from './gpu-museum.js'
 import { gpuRooms } from './gpu-rooms.js'
 import { gpuSkins, hash, brickFace } from './gpu-outer-skins.js'
@@ -402,7 +402,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   }
 
   const joints=site && edges ? jointLanes() : null, joint=joints && drawnJoints(joints).toVar()
-  const edge=joints ? joints.distance.sub(joints.shape.x).mul(walked.oneMinus()).toVar() : edges ? attribute('paverEdge','vec4').mul(65535*.0001) : null
+  const edge=joints ? joints.distance.sub(joints.shape.x).mul(walked.oneMinus(),jointWorn(joints.shape)).toVar() : edges ? attribute('paverEdge','vec4').mul(65535*.0001) : null
   const slab=gpuPaver({paver,base,n,edge,stone,stoneN,stoneMean,wearMap:u.paverWear?.value})
   if (!outer) {
     // They are poured in one piece and washed by the rain: less dirt than on a slab.

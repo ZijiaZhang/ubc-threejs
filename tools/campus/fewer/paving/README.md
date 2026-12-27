@@ -8,7 +8,7 @@ shade are drawn by `src/gpu-joints.js` (WebGPU) and `drawnJoint()` in `src/paver
 |---|---|
 | `convert.py` | takes street tiles in any state and writes those that change |
 | `objects.json` | which object is treated in which way |
-| `blocks.py` | `blocks`: stones, flags, segmented kerbs |
+| `blocks.py`, `worn.mjs` | `blocks`: stones, flags, segmented kerbs; which of them have worn edges today |
 | `strips.py`, `strips.mjs` | `strips`: sidewalks and kerbs in one piece, same corners, fewer triangles, 4 mm |
 | `boxes.py` | `boxes`: slats, seats, decks, only the sides that somebody can see |
 | `scene.py`, `tiles.py`, `book.py` | scene of the export, format of the tiles and of their light, shared access |
@@ -57,6 +57,9 @@ the row says: the joint is as wide as it was modelled, the row only gives the ro
   and changes corners has to carry the added part along (`tiles.py` reads and writes it).
 - A stone that lies bent over the ground (more than 0.8 mm) or whose light lies in several pieces keeps its
   triangles and loses only bevels and sides.
-- Sides without a neighbour, or that stand more than 3 mm above it, stay.
+- Sides without a neighbour, or that stand more than 2.2 mm above it, stay. Where the difference is smaller,
+  the lower stone goes on up to 10 mm under the higher one, or one would look through the crack between them.
+- Chips and dirt are drawn along the edges only where the page finds edges today (`worn.mjs` asks
+  `src/paver-edges.js`); the other stones get a kind of joint that is `unworn`.
 - Brick linings, ashlar and other walls are not in the list: people stand beside them.
 - Where tiles meet, the corners of `strips` do not move.

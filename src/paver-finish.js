@@ -4,8 +4,8 @@ import { joint, jointShapes, jointStart } from './joints.js'
 const number=x=>Number(x).toFixed(6), vector=v=>`vec${v.length}(${v.map(number).join()})`
 // Vertex shader: takes the kind of the joint out of the four distances.
 export const jointLanes = /* glsl */ `
-const vec3 jointShapes[16]=vec3[16](${[[0,0,0],...jointShapes].map(vector).join()});
-void jointLanes(vec4 lanes, out vec4 edge, out vec3 shape) {
+const vec4 jointShapes[16]=vec4[16](${[[0,0,0,0],...jointShapes].map(vector).join()});
+void jointLanes(vec4 lanes, out vec4 edge, out vec4 shape) {
   vec4 flags=step(32500.,lanes);
   int kind=int(dot(flags,vec4(1.,2.,4.,8.))+.5);
   edge=(lanes-32768.*flags)*.0001-(kind>0 ? ${number(jointStart)} : 0.);
@@ -22,7 +22,7 @@ vec2 jointPart(vec2 at, vec2 foot, vec2 lo, vec2 hi) {
   return max(vec2(0.),min(at+foot,hi)-max(at-foot,lo))/(2.*foot);
 }
 
-vec4 drawnJoint(vec3 p, vec4 d, vec3 shape, out vec3 tone) {
+vec4 drawnJoint(vec3 p, vec4 d, vec4 shape, out vec3 tone) {
   float half_=shape.x, run=shape.y;
   tone=vec3(1.);
   vec3 px=dFdx(p), py=dFdy(p);
@@ -52,7 +52,8 @@ vec4 drawnJoint(vec3 p, vec4 d, vec3 shape, out vec3 tone) {
   float dim=rim*max(${number(joint.older.dim[0])},mix(${joint.older.dim.map(number).join()},bed));
   jointShade=1.-share*mix(${joint.older.dark.map(number).join()},bed)-dim;
   jointGloss=1.-open-dim;
-  vec2 lean=(own-other)*side+across*sign(k)*side*share*(1.-shape.z);
+  float deep=shape.w>1.5 ? shape.w-2. : shape.w;
+  vec2 lean=(own-other)*side*max(deep,.6*shape.z+.4)+across*sign(k)*side*share*deep;
   return vec4(a*lean.x+b*lean.y,open);
 }
 `

@@ -10,18 +10,20 @@ import { joint, jointShapes, jointStart } from './joints.js'
 const fade = (a,b,x) => smoothstep(a,b,x).oneMinus()
 
 // distance: metres from the middle of the joint, or from the edge of the top where
-// the stone is modelled as it is. shape: half width, rounded edge, bed; zero then.
+// the stone is modelled as it is. shape: a row of jointShapes, zero then.
 export function jointLanes() {
   const lanes=attribute('paverEdge','vec4').mul(65535), flags=step(vec4(32500),lanes)
   const kind=dot(flags,vec4(1,2,4,8))
   return {distance:varying(lanes.sub(flags.mul(32768)).mul(.0001).sub(step(.5,kind).mul(jointStart))),
-    shape:varying(jointShapes.reduce((sum,row,i)=>sum.add(vec3(...row).mul(step(abs(kind.sub(i+1)),.5))),vec3(0)))}
+    shape:varying(jointShapes.reduce((sum,row,i)=>sum.add(vec4(...row).mul(step(abs(kind.sub(i+1)),.5))),vec4(0)))}
 }
 
 // Result: the tilt of the normal in xyz, in w the share of the pixel that is open joint.
 // Besides what is left of the sky and of its mirror image, and the colour of what one
 // sees in the joint as a share of the stone's own.
 export const jointShade=property('float','jointShade'), jointGloss=property('float','jointGloss'), jointTone=property('vec3','jointTone')
+// Whether chips and dirt are drawn along the edges.
+export const jointWorn=shape=>step(shape.w,1.5)
 export function drawnJoints({distance:d,shape}) {
   return Fn(()=>{
     const out=vec4(0).toVar()
@@ -60,8 +62,9 @@ export function drawnJoints({distance:d,shape}) {
         jointShade.assign(share.mul(pair(joint.dark)).add(dim).oneMinus())
         jointGloss.assign(open.add(dim).oneMinus())
         // What one sees in a deep joint is the side that faces the eye.
-        const wall=across.mul(sign(k),side).mul(share,shape.z.oneMinus())
-        const lean=own.sub(other).mul(side).add(wall).toVar()
+        const deep=shape.w.sub(jointWorn(shape).oneMinus().mul(2)), wall=across.mul(sign(k),side).mul(share,deep)
+        // Beside a joint full of sand the edges are worn down.
+        const lean=own.sub(other).mul(side,max(deep,shape.z.mul(.6).add(.4))).add(wall).toVar()
         out.assign(vec4(a.mul(lean.x).add(b.mul(lean.y)),open))
       })
     })

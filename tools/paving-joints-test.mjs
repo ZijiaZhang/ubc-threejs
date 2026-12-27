@@ -109,9 +109,9 @@ try {
     await gpu.init()
     for (const r of [old,gpu]) { r.setSize(size,size,false); r.outputColorSpace=T.LinearSRGBColorSpace }
     const classic=new T.ShaderMaterial({
-      vertexShader:'attribute vec4 paverEdge; varying vec4 d; varying vec3 s, p;'+lanes+
+      vertexShader:'attribute vec4 paverEdge; varying vec4 d, s; varying vec3 p;'+lanes+
         'void main() { jointLanes(paverEdge,d,s); p=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-      fragmentShader:'varying vec4 d; varying vec3 s, p;'+jointShader+
+      fragmentShader:'varying vec4 d, s; varying vec3 p;'+jointShader+
         'void main() { vec3 tone; vec4 j=s.x>0. ? drawnJoint(p,d,s,tone) : vec4(0.); gl_FragColor=vec4(j.w,jointShade*.5,j.x*.25+.5,1.); }'})
     const node=new G.MeshBasicNodeMaterial(), joints=jointLanes(), joint=drawnJoints(joints).toVar()
     node.fragmentNode=S.vec4(joint.w,jointShade.mul(.5),joint.x.mul(.25).add(.5),1)

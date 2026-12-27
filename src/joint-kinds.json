@@ -8,10 +8,10 @@
   {"for": "paving", "half": 4.6, "run": 2.63, "bed": -0.4, "shallow": true},
   {"for": "paving", "half": 5, "run": 3, "bed": 1, "shallow": true},
   {"for": "paving", "half": 6, "run": 3.2, "bed": 0.15, "shallow": true},
-  {"for": "paving", "half": 3, "run": 0, "bed": 0.3},
-  {"for": "paving", "half": 4, "run": 0, "bed": 0.3},
+  {"for": "paving", "half": 3.5, "run": 0, "bed": 0.3},
   {"for": "paving", "half": 5, "run": 0, "bed": 0.3},
-  {"for": "boxes", "half": 10, "run": 6, "bed": 0},
+  {"for": "paving", "half": 3.75, "run": 1.93, "bed": 0, "unworn": true},
+  {"for": "paving", "half": 5, "run": 0, "bed": 0.3, "unworn": true},
   {"for": "boxes", "half": 8.3, "run": 5, "bed": 0},
   {"for": "boxes", "half": 3.5, "run": 0, "bed": 0.3}
 ]

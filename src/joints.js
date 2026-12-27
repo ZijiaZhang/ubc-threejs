@@ -6,8 +6,10 @@ import kinds from './joint-kinds.json' with {type:'json'}
 // paver-finish.js. Lengths in joint-kinds.json are millimetres: half the way from
 // top to top, width of the rounded edge. bed: about 0 where one looks at the sides
 // of a deep joint, 1 where dark ground lies a few millimetres below, less than 0
-// for joints filled with light sand. The tools read `shallow`.
-export const jointShapes=kinds.map(({half,run,bed})=>[half/1000,run/1000,bed])
+// for joints filled with light sand. shallow: no sides to look at. unworn: stones
+// whose edges have no chips and no dirt. The last number is 1 for a deep joint, and
+// 2 more for unworn stones.
+export const jointShapes=kinds.map(({half,run,bed,shallow,unworn})=>[half/1000,run/1000,bed,(shallow ? 0 : 1)+(unworn ? 2 : 0)])
 
 // A tile with such stones counts their distances from this far beyond the joint.
 export const jointStart=.01
