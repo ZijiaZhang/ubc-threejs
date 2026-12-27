@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
+from see import SUNS
+
 STEP = 8192.
 
 
@@ -173,9 +175,15 @@ def strip(X):
     return out
 
 
+def shade(x):
+    """how light a leaf is in the picture when x is the cosine to the sun; as in compare.py"""
+    c = .15*(.14+2.6*np.maximum(x, 0))
+    return (c/(c+.6)*1.35)**(1/2.2)
+
+
 def judge(P, num, V, tri):
     """how far a cut is from the old leaf. num pieces, V (m,k) places of the outline, tri (m,t,3) into it.
-    Gives error (m), the corner records (m,t,3), the largest new triangle, the old triangle that each new one covers most, and how far the surface moves (m)"""
+    Gives error (m), the corner records (m,t,3), the largest new triangle, the old triangle that each new one covers most, how far the surface moves (m), the share of the leaf that gets another light, and how much its surface turns (radians)"""
     m, T = len(num), tri.shape[1]
     F = int(P.cnt[num].max())
     f = P.first[num][:, None]+np.arange(F)
@@ -227,17 +235,27 @@ def judge(P, num, V, tri):
     n /= np.maximum(np.linalg.norm(n, axis=2), 1e-6)[:, :, None]
     col = (P.rc[x]*y).sum(2)
     A = np.maximum(w.sum(1), 1e-12)
-    E = (np.linalg.norm(n-P.fn[f], axis=2)*w).sum(1)/A
+    turn = np.linalg.norm(n-P.fn[f], axis=2)
+    E = (turn*w).sum(1)/A
+    # share of the leaf that gets clearly lighter or darker, for the sun and the side where that is most
+    bent = np.zeros(m)
+    for s_ in SUNS:
+        x, y = (n*s_).sum(2), (P.fn[f]*s_).sum(2)
+        for t_ in (1, -1):
+            bent = np.maximum(bent, ((np.abs(shade(t_*x)-shade(t_*y)) > .08)*w).sum(1)/A)
     K = (np.abs(col-P.fc[f]).mean(2)*w).sum(1)/A
     # how far the leaf sinks or rises in the middle of an old triangle
     pn = own/np.maximum(np.linalg.norm(own, axis=2), 1e-12)[:, :, None]
     base = P.x[g.reshape(m, T, 3)[:, :, 0]]
     sink = (np.abs(((P.mid[f]-base[r, of])*pn[r, of]).sum(2))*(w > 0)).max(1)
+    # and how much its surface turns: seen along the leaves of a hedge this decides between the light upper and the dark lower side
+    old = P.face[f]
+    tilt = (np.minimum(np.linalg.norm(pn[r, of]-old, axis=2), np.linalg.norm(pn[r, of]+old, axis=2))*w).sum(1)/A
     # triangles turned over or folded back
     turned = ((own*N[:, None]).sum(2) < -.02*2*size).any(1) | (size < 1e-10).any(1)
     # a leaf must not get larger than it was
     more = size.sum(1)/A-1
-    return np.where(turned, 9, E+2*K+np.maximum(np.abs(more)-.04, 0)), rec, size.max(1), f[r, cov.argmax(1)], sink
+    return np.where(turned, 9, E+2*K+np.maximum(np.abs(more)-.04, 0)), rec, size.max(1), f[r, cov.argmax(1)], sink, bent, tilt
 
 
 def allowed(long, fold=1.):
@@ -246,8 +264,9 @@ def allowed(long, fold=1.):
     return fold*np.interp(long, [.02, .04, .08, .16], [.45, .30, .15, .10])
 
 
-def fewer(P, on, edge=.0012, fold=1., area=.06, sink=.003, big=None, coarse=None):
-    """leaves of the pieces `on` cut anew. edge: how far the outline may move (m), sink: the surface; big: pieces whose new triangles must stay
+def fewer(P, on, edge=.0012, fold=1., area=.06, sink=.003, bend=.05, tilt=.1, big=None, coarse=None):
+    """leaves of the pieces `on` cut anew. edge: how far the outline may move (m), sink: the surface, bend: which share of a leaf of 8 cm
+    and more may get visibly lighter or darker, tilt: how much its surface may turn (radians); big: pieces whose new triangles must stay
     below 74 cm2 (the page takes larger ones in the colour of a hedge for its body); coarse: pieces nobody sees that only
     give shade. Gives (piece numbers, triangles of each, corner records (n,3), old triangle covered most) and why the others stayed"""
     per = lambda v, num: v[num] if isinstance(v, np.ndarray) else np.full(len(num), v)
@@ -256,7 +275,7 @@ def fewer(P, on, edge=.0012, fold=1., area=.06, sink=.003, big=None, coarse=None
         for a in range(0, len(num), 60000):
             nu, v = num[a:a+60000], V[a:a+60000]
             e, fo = per(edge, nu), per(fold, nu)
-            ar, si = per(area, nu), per(sink, nu)
+            ar, si, be, ti = per(area, nu), per(sink, nu), per(bend, nu), per(tilt, nu)
             long = ends(P.x[v])[2]
             if coarse is not None:
                 e, fo, ar = np.where(coarse[nu], .1*long, e), np.where(coarse[nu], 9, fo), np.where(coarse[nu], .4, ar)
@@ -272,8 +291,8 @@ def fewer(P, on, edge=.0012, fold=1., area=.06, sink=.003, big=None, coarse=None
                 best, rec, top, src = np.full(len(i), np.inf), np.zeros((len(i), q-2, 3), 'i8'), np.zeros(len(i)), np.zeros((len(i), q-2), int)
                 ways = [np.broadcast_to(np.array(f), (len(i), q-2, 3)) for f in cuts(0, q-1)] if q <= 7 else [strip(P.x[w])]
                 for tri in ways:
-                    E, r, s, o, h = judge(P, m, w, tri)
-                    E = np.where((h > si[i]) & (E < 9) & ~loose[i], 8, E)
+                    E, r, s, o, h, t, g = judge(P, m, w, tri)
+                    E = np.where(((h > si[i]) | (t > np.interp(long[i], [.03, .08], [1, 0])+be[i]) | (g > np.interp(long[i], [.03, .08], [.4, 0])+ti[i])) & (E < 9) & ~loose[i], 8, E)
                     z = E < best
                     best[z], rec[z], top[z], src[z] = E[z], r[z], s[z], o[z]
                 ok = best < allowed(long[i], fo[i])

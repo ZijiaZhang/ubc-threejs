@@ -65,6 +65,8 @@ def one(site, light, tl, T, gone, corner, key, src, shift, write=None):
     miss = corner < 0
     used[corner[~miss]] = True
     id = path.rsplit('/', 1)[1][:-4]
+    more = site.joints(path)
+    light.of(id, more)
     L = light.tile(id)
     org = original(site, path, len(p))                                       # light may be older than another tool's work
     size = len(L[0]) if L else len(p)
@@ -111,6 +113,15 @@ def one(site, light, tl, T, gone, corner, key, src, shift, write=None):
     tri = np.concatenate([where[live], corner])[order]
     assert tri.min() >= 0
     data = packed(P[o]/8192, C[o], N[o], tri)
+    was = np.r_[old, np.full(len(u), -1)][o]                                 # which old corner each one is
+    if more:
+        # the distances to the joints go with their corners
+        first, edges, *own = more
+        far = np.zeros((len(p)+1, 4), 'u2')
+        far[first:first+len(edges)] = edges
+        w = np.flatnonzero((was >= first) & (was < first+len(edges)))
+        a, b = (int(w[0]), int(w[-1])+1) if len(w) else (len(P), len(P))
+        data = gzip.compress(with_joints(gzip.decompress(data), a, far[was[a:b]], *own), 9, mtime=0)
     f = write/'public'/path
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(data)
@@ -123,8 +134,7 @@ def one(site, light, tl, T, gone, corner, key, src, shift, write=None):
     else:
         off = np.arange(max(size, len(P))) >= len(P)
     thin = [len(off), *(runs(off) if off.any() else [])]
-    # which old corner each one is, for the lists that go by numbers and for the next tool
-    was = np.r_[old, np.full(len(u), -1)][o]
+    # for the lists that go by numbers and for the next tool
     t = write/'trace'/(id+'.npy')
     t.parent.mkdir(exist_ok=True)
     np.save(t, was.astype('i4'))

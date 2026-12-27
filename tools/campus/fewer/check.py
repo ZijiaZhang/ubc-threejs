@@ -1,5 +1,5 @@
 """Reads the packed files again, without any of the numbers pack.py kept: everything that is not planting must be
-there as before, with the same place, colour, shading, paving mark and baked light, in the same order; the tables must
+there as before, with the same place, colour, shading, paving mark, joints and baked light, in the same order; the tables must
 fit the files."""
 from concurrent.futures import ProcessPoolExecutor
 import json
@@ -15,6 +15,8 @@ _kept = {}
 
 def _full(S, light, f, paving):
     p, c, n, i = S.tile(f['path'])
+    more = S.joints(f['path'])
+    light.of(f['id'], more)
     L = light.tile(f['id'])
     uv = np.full((len(p), 2), -1)
     if L:
@@ -25,7 +27,10 @@ def _full(S, light, f, paving):
     if f['id'] in paving:
         assert paving[f['id']][0] == len(p), f['id']+': paving.bin does not fit'
         m = spread(paving[f['id']][1:], len(p))
-    rows = np.concatenate([p, n, c, uv, m[:, None]], 1).astype('i8')
+    far = np.zeros((len(p), 4), 'i8')                                        # distances to the joints of the paving
+    if more:
+        far[more[0]:more[0]+len(more[1])] = more[1]
+    rows = np.concatenate([p, n, c, uv, m[:, None], far], 1).astype('i8')
     h = np.zeros(len(p), 'u8')
     with np.errstate(over='ignore'):
         for a in range(rows.shape[1]):
@@ -33,7 +38,7 @@ def _full(S, light, f, paving):
             h ^= h >> np.uint64(29)
         t = h[i]
         t = (t[:, 0]*np.uint64(3) ^ t[:, 1])*np.uint64(5) ^ t[:, 2]*np.uint64(0x9E3779B97F4A7C15)
-    return p, c, n, i, uv, t
+    return p, c, n, i, uv, t, more[2:] if more else None
 
 
 def _run(q):
@@ -50,12 +55,12 @@ def _run(q):
         assert f['path'] == g['path']
         if A.file(f['path']) == B.file(f['path']):
             continue
-        p, c, n, i, uv, t = _full(A, light, f, _kept['pa'])
-        q, d, m, j, uw, s = _full(B, light, g, _kept['pb'])
+        p, c, n, i, uv, t, la = _full(A, light, f, _kept['pa'])
+        q, d, m, j, uw, s, lb = _full(B, light, g, _kept['pb'])
         ours = P.ask(p[i], c[i]) >= 0
         keep = t[~ours]
         w = np.isin(s, keep)
-        same = np.array_equal(s[w], keep)
+        same = np.array_equal(s[w], keep) and la == lb
         # light of new triangles: as many texels to a metre as those of the file before, or none
         lit = (uw[j] >= 0).all((1, 2))
         half = (uw[j] >= 0).all(2).any(1) & ~lit

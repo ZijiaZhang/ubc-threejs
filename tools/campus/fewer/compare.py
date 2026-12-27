@@ -14,9 +14,20 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-LIGHT = dict(day=(SUNS[0], (1.25, 1.15, 1.), (.42, .47, .55), (169, 192, 216)), gold=(SUNS[1], (1.45, .60, .22), (.36, .36, .42), (226, 190, 170)))
+# fitted to pictures of the page on a phone: what faces away from the sun is nearly black there
+LIGHT = dict(day=(SUNS[0], (3., 2.3, 1.5), (.12, .14, .15), (169, 192, 216)), gold=(SUNS[1], (4., 1.5, .45), (.13, .15, .16), (226, 190, 170)))
+SELF = 1.                                                                    # its shadow map is too coarse for leaf on leaf (m)
 VIEWS = ((1.5, .0022), (5., .0018))
 _kept = {}
+
+
+def shine(n, l, v, nl, a2=.78**4):
+    """white rim against the sun: GGX of a rough surface, as three.js has it, times pi"""
+    h = l+v
+    h /= np.maximum(np.linalg.norm(h, axis=1), 1e-6)[:, None]
+    nv, nh, vh = (np.clip((x*y).sum(1), 0, 1) for x, y in ((n, v), (n, h), (v, h)))
+    g = .5/np.maximum(nl*np.sqrt(a2+(1-a2)*nv*nv)+nv*np.sqrt(a2+(1-a2)*nl*nl), 1e-4)
+    return a2/((nh*nh*(a2-1)+1)**2)*g*(.04+.96*(1-vh)**5)*nl
 
 
 def lin(c):
@@ -73,13 +84,13 @@ class Scene:
                 f = np.where((f*d[g]).sum(1)[:, None] > 0, -f, f)
                 O = P+f*.002
                 nl = np.maximum((N*L).sum(1), 0)
-                lit = self.hit(O+L*.004, np.broadcast_to(L, O.shape)) < 0
+                lit = self.hit(O+L*SELF, np.broadcast_to(L, O.shape)) < 0
                 b = dd[g]+f
                 b /= np.maximum(np.linalg.norm(b, axis=1), 1e-6)[:, None]
                 m = self.hit(O, b)
                 far = np.linalg.norm(self.t[np.maximum(m, 0)].mean(1)-O, axis=1)
                 occ = np.where((m >= 0) & (far < .7), 1-far/.7, 0)
-                c = (self.c[i[g]]*W).sum(1)*(np.array(amb)*(.65+.35*N[:, 1:2])*(1-ao*occ)[:, None]+np.array(sun)*(nl*lit)[:, None]+self.leaf[i[g]][:, None]*np.array([.12, .14, .09]))
+                c = shine(N, L, -d[g], nl)[:, None]*lit[:, None]*np.array(sun)+(self.c[i[g]]*W).sum(1)*(np.array(amb)*(.65+.35*N[:, 1:2])*(1-ao*occ)[:, None]+np.array(sun)*(nl*lit)[:, None])
                 col[g] = c
             acc += np.clip(col/(col+.6)*1.35, 0, 1)**(1/2.2)
         return (acc/spp).reshape(h, w, 3), first

@@ -34,13 +34,25 @@ def thinned(site):
 
 class Light:
     """thin: the rows of thinned.bin, for tiles that lost corners after their light was made. With them a tile is asked by
-    the numbers its corners have now, without them by the numbers in the light"""
+    the numbers its corners have now, without them by the numbers in the light. own: file -> name and number of its own
+    light coordinates, for tiles that got new ones (tools/campus/fewer/paving). folder: several with ; between them"""
 
-    def __init__(self, folder, thin=None):
-        self.thin = thin or {}
-        self.folder = Path(folder)
-        self.by = {m[0]: m for m in json.loads(gzip.decompress((self.folder/'index.bin').read_bytes()))['meshes']}
+    def __init__(self, folder, thin=None, own=None):
+        self.thin, self.own = thin or {}, own or {}
+        self.folders = [Path(q) for q in str(folder).split(';') if q]
+        self.by = {m[0]: m for m in json.loads(gzip.decompress(self.read('index.bin')))['meshes']}
         self.kept = {}
+
+    def read(self, path):
+        for q in self.folders:
+            if (q/path).is_file():
+                return (q/path).read_bytes()
+        raise FileNotFoundError(path)
+
+    def of(self, id, joints):
+        """tells which light a file has, see joints() in street.py"""
+        if joints and joints[2]:
+            self.own[id] = [int(joints[2]), int(joints[3])]
 
     def tile(self, id):
         """place in quarter texels (n,2), -1 without light; corners on the border of two pictures. None: no light for this tile"""
@@ -49,7 +61,10 @@ class Light:
         m = self.by.get('props/cells/'+id) or self.by.get('props/'+id)
         r = None
         if m:
-            raw = gzip.decompress(b''.join((self.folder/str(m[1])/f'uv-{i}.bin').read_bytes() for i in range(m[2])))
+            stem, many = 'uv-', m[2]
+            if id in self.own:
+                stem, many = f'uv-{self.own[id][0]:08x}-', self.own[id][1]
+            raw = gzip.decompress(b''.join(self.read(f'{m[1]}/{stem}{i}.bin') for i in range(many)))
             n, more, k, _ = struct.unpack_from('<4I', raw)
             s = n+more
             b = np.frombuffer(raw, 'u1', 4*s, 16).reshape(4, s).cumsum(1, dtype='u1').astype('i4')

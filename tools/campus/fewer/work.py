@@ -24,18 +24,37 @@ _kept = {}
 
 
 class Rules:
-    """plants.json: numbers for all, and for single models or groups of them"""
+    """plants.json: numbers for all, and for single models or groups of them; between the two levels.json: how freely the
+    leaves of each model may be cut, as levels.py measured it"""
 
     def __init__(self, file):
         r = json.loads(Path(file).read_text(encoding='utf8'))
+        f = HERE/r['levels'] if r.get('levels') else None
+        self.level = {}
+        for q in json.loads(f.read_text(encoding='utf8')) if f and f.exists() else []:
+            for m in q['models']:
+                self.level.setdefault(m, {}).update({k: v for k, v in q.items() if k != 'models'})
         self.all, self.own = r['all'], [(re.compile(k), v) for k, v in r['models'].items()]
 
     def of(self, name):
-        out = dict(self.all)
+        out = dict(self.all, **self.level.get(name, {}))
         for k, v in self.own:
             if k.search(name):
                 out.update(v)
         return out
+
+
+def sides(P, t, s):
+    """how wide the sides of each stem are, about half its thickness: the height of its triangles; a tenth of them are
+    flatter. s: triangles to look at"""
+    q, l = t[s].astype('f8'), P.l[s]
+    long = np.max([np.linalg.norm(q[:, i]-q[:, i-1], axis=1) for i in range(3)], 0)
+    high = 2*P.area[s]/np.maximum(long, 1e-9)
+    o = np.lexsort((high, l))
+    k, at, n = np.unique(l[o], return_index=True, return_counts=True)
+    out = np.zeros(P.n)
+    out[k] = high[o][at+n//10]
+    return out
 
 
 class Simplifier:
@@ -43,23 +62,34 @@ class Simplifier:
         self.at = folder.resolve()/name
         self.job = subprocess.Popen(['node', str(HERE/'simplify.mjs')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=TOOLS.parent)
 
-    def __call__(self, x, n, c, index, error):
-        o = x.min(0)
-        size = float(np.ptp(x[np.unique(index)], axis=0).max())
-        (x-o).astype('<f4').tofile(f'{self.at}.p')
-        np.c_[n, c].astype('<f4').tofile(f'{self.at}.a')
-        index.astype('<u4').tofile(f'{self.at}.i')
-        # a normal off by .15 counts like a surface off by 1.2 mm, a colour off by .05 like 1 mm
-        self.job.stdin.write(json.dumps(dict(name=str(self.at), error=error, normal=.008/size, colour=.02/size))+'\n')
+    def __call__(self, x, n, c, index, piece, error):
+        """x, n, c: places, normals, colours of corners; index: triangles; piece: which piece each belongs to;
+        error: how far the surface of each piece may move, in metres"""
+        o = np.argsort(piece, kind='stable')
+        index, piece = index[o], piece[o]
+        k, first, count = np.unique(piece, return_index=True, return_counts=True)
+        # corners of each piece one after another, from the middle of the piece
+        nr = np.repeat(np.arange(len(k)), count)
+        key = np.repeat(nr, 3)*len(x)+index.reshape(-1)
+        u, at = np.unique(key, return_inverse=True)
+        v, of = u % len(x), u//len(x)
+        corners = np.bincount(of, minlength=len(k))
+        start = np.r_[0, np.cumsum(corners)[:-1]]
+        mid = np.add.reduceat(x[v], start)/corners[:, None]
+        (x[v]-mid[of]).astype('<f4').tofile(f'{self.at}.p')
+        np.c_[n[v], c[v]].astype('<f4').tofile(f'{self.at}.a')
+        (at.reshape(-1, 3)-start[nr][:, None]).astype('<u4').tofile(f'{self.at}.i')
+        np.c_[corners, count, error[k]].astype('<f8').tofile(f'{self.at}.s')
+        self.job.stdin.write(f'{self.at}\n')
         self.job.stdin.flush()
         if self.job.stdout.readline() != 'done\n':
             raise RuntimeError('simplify.mjs stopped')
-        return np.fromfile(f'{self.at}.o', '<u4').reshape(-1, 3).astype('i8')
+        return v[np.fromfile(f'{self.at}.o', '<u4').reshape(-1, 3).astype('i8')]
 
     def end(self):
         self.job.stdin.close()
         self.job.wait()
-        for e in 'paio':
+        for e in 'paiso':
             Path(f'{self.at}.{e}').unlink(missing_ok=True)
 
 
@@ -71,7 +101,7 @@ def start(work, light, rules):
         now = Now(work)
         s = Simplifier(Path(work), f'job-{os.getpid()}')
         atexit.register(s.end)
-        _kept.update(now=now, light=Light(light, json.loads((Path(work)/'thin.json').read_text())), rules=Rules(rules), simple=s)
+        _kept.update(now=now, light=Light(light, *(json.loads((Path(work)/f).read_text()) if (Path(work)/f).exists() else None for f in ('thin.json', 'own.json'))), rules=Rules(rules), simple=s)
         L = json.loads((Path(work)/'swatches.json').read_text())
         _kept['hedge'] = np.array(sorted(L['hedge']), 'u4')
         _kept['boards'] = Boards(_kept['light'], now.tiles)
@@ -138,20 +168,17 @@ def square(k):
         flat[num] = True
     cut = flat & ~out[0]
     P.outlines = lambda on: {q: (n[on[n]], V[on[n]]) for q, (n, V) in lines.items()}
-    I, C, rec, src, why = fewer(P, cut, edge=per('edge'), fold=per('fold'), area=per('area'), sink=per('sink'), big=hedged, coarse=shade)
+    I, C, rec, src, why = fewer(P, cut, edge=per('edge'), fold=per('fold'), area=per('area'), sink=per('sink'), bend=per('bend'), tilt=per('tilt'), big=hedged, coarse=shade)
     # ---- stems and masses
     solid = ~flat & ~planter & ~leave & ~paged & ~out[0]
     s = np.flatnonzero(solid[P.l] & np.isin(P.l, np.flatnonzero(P.cnt >= 6)))
     num2, rec2, src2 = np.zeros(0, int), np.zeros((0, 3), 'i8'), np.zeros(0, int)
-    parts = {}
-    for e in np.unique(per('stem')):
-        q = s[per('stem')[P.l[s]] == e]
-        if len(q) and e > 0:
-            r = _kept['simple'](P.x[P.rg], P.rn, P.rc, P.r[q], float(e))
-            r = r[(P.rg[r[:, 0]] != P.rg[r[:, 1]]) & (P.rg[r[:, 1]] != P.rg[r[:, 2]]) & (P.rg[r[:, 2]] != P.rg[r[:, 0]])]
-            parts[e] = r
-    if parts:
-        rec2 = np.concatenate(list(parts.values()))
+    # 1.5 mm would make a thread of a twig of 3 mm: a stem may lose no more than a tenth of its thickness
+    may = np.minimum(per('stem'), .2*sides(P, t, s))
+    s = s[may[P.l[s]] > 1e-5]
+    if len(s):
+        rec2 = _kept['simple'](P.x[P.rg], P.rn, P.rc, P.r[s], P.l[s], may)
+        rec2 = rec2[(P.rg[rec2[:, 0]] != P.rg[rec2[:, 1]]) & (P.rg[rec2[:, 1]] != P.rg[rec2[:, 2]]) & (P.rg[rec2[:, 2]] != P.rg[rec2[:, 0]])]
         of = P.l[P.rat//3]
         num2 = of[rec2[:, 0]]
         c2 = np.bincount(num2, minlength=P.n)

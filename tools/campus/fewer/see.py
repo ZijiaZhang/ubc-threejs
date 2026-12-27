@@ -9,8 +9,8 @@ from solids import Solids
 from stand import Rays, STEP, X0, Z0, NX, NZ, LEVELS, EYE
 import numpy as np
 
-SUNS = np.array([[.45, .75, .5], [-.93, .22, -.29]])                # by day and in the evening
-SUNS /= np.linalg.norm(SUNS, axis=1)[:, None]
+_a = np.radians([[159, 32], [204.50202, 7.54718]])                  # LIGHTS of tools/campus/bounce.py: by day, in the evening
+SUNS = np.stack([np.cos(_a[:, 0])*np.cos(_a[:, 1]), np.sin(_a[:, 1]), np.sin(_a[:, 0])*np.cos(_a[:, 1])], 1)
 
 
 class Now:

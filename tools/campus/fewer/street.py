@@ -5,6 +5,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+import struct
 import sys
 
 for _k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
@@ -17,6 +18,7 @@ TOOLS = HERE.parents[1]
 sys.path[1:1] = [str(TOOLS/'things25'), str(TOOLS/'ground25')]
 import codec
 
+JOINTS = 0x544e494a
 INK = np.array([1 << 24, 1 << 16, 1 << 8, 1], 'u4')
 
 
@@ -38,10 +40,30 @@ def ink(c):
     return c.astype('u4')@INK
 
 
+def joints(raw):
+    """what tools/campus/fewer/paving hangs behind the triangles of a file: the first corner with distances to the joints
+    around its stone, the distances (m,4), the name of the light coordinates that belong to the file (0: those of the
+    bake) and in how many files they lie. None when there is nothing"""
+    n, m = struct.unpack_from('<II', raw)
+    at = 8+19*n+n % 4+m*(2 if n < 65536 else 4)
+    at += -at % 4
+    if at+20 > len(raw) or struct.unpack_from('<I', raw, at)[0] != JOINTS:
+        return None
+    _, first, m, light, files = struct.unpack_from('<5I', raw, at)
+    b = np.frombuffer(raw, 'u1', 8*m, at+20).reshape(4, 2, m).astype('u2')
+    return first, np.cumsum(b[:, 0] | b[:, 1] << 8, axis=1, dtype='u2').T, light, files
+
+
+def with_joints(raw, first, edges, light, files):
+    d = np.diff(edges.astype('i8').T, axis=1, prepend=0).astype('<u2')
+    planes = np.stack([d & 255, d >> 8], 1).astype('u1')
+    return raw+bytes(-len(raw) % 4)+struct.pack('<5I', JOINTS, first, len(edges), light, files)+planes.tobytes()
+
+
 class Site:
     def __init__(self, layers):
         self.layers = [Path(q) for q in str(layers).split(';') if q]
-        self.kept, self.size = collections.OrderedDict(), 0
+        self.kept, self.size, self.more = collections.OrderedDict(), 0, {}
 
     def file(self, path):
         for p in self.layers:
@@ -81,13 +103,21 @@ class Site:
         if path in self.kept:
             self.kept.move_to_end(path)
             return self.kept[path]
-        t = codec.Tile(self.raw(path))
+        raw = self.raw(path)
+        t = codec.Tile(raw)
+        self.more[path] = joints(raw)
         r = np.rint(t.xyz*8192).astype('i4'), np.array(t.rgba), np.array(t.ns), t.index.astype('i4')
         self.kept[path] = r
         self.size += sum(a.nbytes for a in r)
         while self.size > getattr(self, "cap", 900e6) and len(self.kept) > 1:
-            self.size -= sum(a.nbytes for a in self.kept.popitem(last=False)[1])
+            old, a = self.kept.popitem(last=False)
+            self.size -= sum(x.nbytes for x in a)
+            self.more.pop(old)
         return r
+
+    def joints(self, path):
+        self.tile(path)
+        return self.more[path]
 
 
 def keys(p, c):

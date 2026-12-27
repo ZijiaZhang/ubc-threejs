@@ -17,9 +17,16 @@ What it does to each of the 861 models:
   to the old leaf; that is the cut along the fold. If the light would still change too much for the size of the leaf, the
   leaf stays as it was: a leaf of 8 cm fills fifty dots of a phone at 1.5 m, there one sees its fold. The outline may move
   by 1.2 mm; a dot of a phone at 1.5 m is 1.65 mm. The surface may sink by 5 mm where the outline stays, more lets other
-  leaves poke through. Every corner keeps its colour (dark foot, light tip) and shading.
+  leaves poke through, and on a leaf of 8 cm it may turn by 0.1 radian. The last one decides most: one looks along the
+  leaves of a hedge at the height of the eyes, and there the arch of a leaf decides whether one sees its light upper or
+  its nearly black lower side. That is the strict form. `levels.py` tries three freer ones on every model and measures the
+  picture; a model gets the freest one that changes no more than 2 % of its picture (`levels.json`). Many beds take the
+  freest because their leaves are small, dark or seen from above, the clipped evergreens stay strict.
+  Every corner keeps its colour (dark foot, light tip) and shading.
 * **Stems, trunks, closed bodies**: single triangles that no look reaches go (the ends inside, the undersides). What
-  remains gets lighter where the surface moves by less than 1.5 mm.
+  remains gets lighter where the surface moves by less than 1.5 mm and by less than a tenth of the thickness. Every
+  stem is reckoned in its own frame: over a square of 24 m the simplifier is off by several millimetres and closes the
+  ends of twigs.
 * **Planters**: boards with rounded edges have 44 triangles instead of 188, wires 20 instead of 236, posts 44 instead of
   332, screws 22 instead of 332, and only sides that can be seen. The baked light stays: a new triangle uses corners of
   the old board in one and the same light picture.
@@ -44,10 +51,11 @@ a work folder that has done `find` before. All further steps know planting by pl
 | gather | `gather.py` | all planting, cut into leaves and stems, in squares of 24 m |
 | solids | `solids.py` | ground and buildings that stand in the way of a look |
 | stand | `stand.py` | where a visitor can stand, every half metre, up to five floors above one another; roofs with gardens; windows; film |
+| levels | `levels.py` | only with `--levels`: how freely the leaves of each model may be cut, by pictures before and after. Its result, `levels.json`, goes by the names of the models and stays valid for other states of the tiles. `--keep`: only models that are not in it yet |
 | work | `work.py` | `see.py` (looks), `leaf.py` (leaves), `simplify.mjs` (stems), `planter.py`; one file for each square |
 | pack | `pack.py` | puts it into the tiles |
 | check | `check.py` | everything that is not planting is there as before: place, colour, shading, paving mark, light, order |
-| compare | `compare.py` | draws every model before and after by rays, 1.5 and 5 m away, by day and in the evening |
+| compare | `compare.py` | draws every model before and after by rays, 1.5 and 5 m away, by day and in the evening. Sun, shade and sheen are fitted to pictures of the page on a phone; there the same three views differed by 5.4, 5.8 and 1.6 %, here by 5.0, 5.1 and 1.4 % |
 
 A second run on its own result takes out another 1 % and leaves the rest alone. On the tiles without the small things
 (`tools/lod-small`, their corners have other numbers) it finds the same triangles as on the published ones.
@@ -57,11 +65,17 @@ Squares that fail are tried once more, one at a time, because that is mostly a l
 
 ## Settings for single models
 
-`plants.json` has numbers for all models and, by name, for single ones (a pattern; later ones win). `leave`: do not
+`plants.json` has numbers for all models and, by name, for single ones (a pattern; later ones win, and all of them win over
+`levels.json`). `leave`: do not
 touch. `hidden`: the share of what one sees of a model that may get lost from any side, 0 keeps everything. `edge`: how far
-the outline of a leaf may move, in metres, `sink`: its surface. `fold`: factor for how much its light may change, less
+the outline of a leaf may move, in metres, `sink`: its surface. `tilt`: how much
+that surface may turn, in radians. `bend`: share of a leaf that may get visibly lighter or darker. `fold`: factor for how much its light may change, less
 than 1 is stricter. `area`: share of a leaf that may go with its corners. `stem`: how
 far the surface of a stem may move, in metres; 0 leaves stems alone. `table.csv` has the result for every model.
+
+After a whole run with `--compare`, `levels.py ... --tighten <work>/look` gives the models that still change by more than 2 %
+a smaller `hidden` in `levels.json` and prints their numbers and squares; `work.py --squares ...`, `pack.py`, `check.py` and
+`compare.py --models ...` then do only those again.
 
 ## What hangs on the numbers of the corners
 
@@ -73,6 +87,10 @@ far the surface of a stem may move, in metres; 0 leaves stems alone. `table.csv`
 * Leaves have no baked light. A leaf that gets a corner in a file where it had none takes a number without light, so it
   does not matter in how many files a leaf lies. A file without a free number of that kind (the marsh, where nearly
   everything has light) hands the triangle to another file of the same leaf.
+* Tiles that `paving/` changed before have a part of their own behind the triangles: the distances to the joints, corner by
+  corner, and the name of their own light coordinates. The distances move with their corners and the name stays; name both
+  light folders then, `"<paving out>/light;<ubc-lightmaps>/v2"`. Run the paving first: its reader takes gaps in
+  `thinned.bin` in the other form.
 * `props/paving.bin` is written anew for changed files, as are boxes, sizes and heights.
 * `<out>/trace/<file>.npy` has for each corner its number in the input file, -1 for a new one. Tools that go by the
   numbers of the inventory (`tools/lod/things_site.py`) need it.

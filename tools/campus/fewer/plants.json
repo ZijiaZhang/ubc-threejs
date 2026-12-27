@@ -1,5 +1,6 @@
 {
-  "all": {"leave": false, "hidden": 0.008, "edge": 0.0012, "fold": 0.7, "sink": 0.005, "area": 0.06, "stem": 0.0015},
+  "levels": "levels.json",
+  "all": {"leave": false, "hidden": 0.008, "edge": 0.0012, "fold": 0.7, "sink": 0.005, "bend": 0.05, "tilt": 0.1, "area": 0.06, "stem": 0.0015},
   "models": {
     "^TRF29 \\| Low green edge$": {"leave": true, "why": "the page folds these blades itself and knows them by their corners (src/groundcover.js)"},
     "\\| Clipped canopy shade$": {"stem": 0.008, "why": "the dark body under a closed coat of leaves; its own outline is never seen"}

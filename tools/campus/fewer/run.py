@@ -18,6 +18,7 @@ def main():
         a.add_argument(k, help=h)
     a.add_argument('--from', dest='start', default='find', choices=['find', 'gather', 'solids', 'stand', 'work', 'pack', 'check'], help='begin with this step; what comes before is in the work folder')
     a.add_argument('--learn', help='the tiles that the inventory was made for, when the input is another state')
+    a.add_argument('--levels', action='store_true', help='find out again how freely the leaves of each model may be cut, about an hour and a half')
     a.add_argument('--compare', action='store_true', help='also draw every model before and after, about 40 minutes')
     a = a.parse_args()
     w, after = a.work, f'{a.out}/public;{a.layers}'
@@ -29,6 +30,8 @@ def main():
         f.write_text(subprocess.run(['node', '--input-type=module', '-e', code], check=True, capture_output=True, text=True).stdout)
     steps = [('find', [a.learn or a.layers, a.inventory, a.export, w]), ('gather', [a.layers, w]), ('solids', [a.layers, w]), ('stand', [a.layers, w]), ('work', [w, a.light]),
              ('pack', [a.layers, a.light, w, a.out]), ('check', [a.layers, after, a.light, w])]
+    if a.levels:
+        steps.insert(4, ('levels', [a.layers, a.light, w]))
     if a.compare:
         steps.append(('compare', [a.layers, after, w, f'{w}/look']))
     begin = [s for s, _ in steps].index(a.start)

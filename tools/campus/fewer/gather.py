@@ -22,12 +22,14 @@ def _tile(a):
         full_speed()
         _kept.update(site=Site(layers), plants=Plants(work))
     p, c, n, i = _kept['site'].tile(path)
+    x = _kept['site'].joints(path)
+    own = [int(x[2]), int(x[3])] if x and x[2] else None
     if not len(i):
-        return k, None, np.zeros((0, 3, 3), 'f4')
+        return k, None, np.zeros((0, 3, 3), 'f4'), own
     q, w = p[i], c[i]
     o = _kept['plants'].ask(q, w)
     m = np.flatnonzero(o >= 0)
-    return k, (q[m], n[i[m]], ink(w[m]), o[m].astype('u2'), m.astype('u4'), i[m].astype('u4')), (q[o < 0]/8192).astype('f4')
+    return k, (q[m], n[i[m]], ink(w[m]), o[m].astype('u2'), m.astype('u4'), i[m].astype('u4')), (q[o < 0]/8192).astype('f4'), own
 
 
 def pieces(p):
@@ -74,10 +76,12 @@ def _cut(a):
 def make(layers, work, jobs=4):
     work, S = Path(work), Site(layers)
     tl = S.tiles()
-    P, rest = [], []
+    P, rest, own = [], [], {}
     with ProcessPoolExecutor(jobs) as e:
-        for k, a, r in e.map(_tile, [(layers, str(work), k, f['path']) for k, f in enumerate(tl)], chunksize=16):
+        for k, a, r, x in e.map(_tile, [(layers, str(work), k, f['path']) for k, f in enumerate(tl)], chunksize=16):
             rest.append(r)
+            if x:
+                own[tl[k]['id']] = x
             if a:
                 P.append((*a, np.full(len(a[0]), k, 'u2')))
         rest = np.concatenate(rest)
@@ -111,6 +115,7 @@ def make(layers, work, jobs=4):
     u, a = np.unique(block[s], return_index=True)
     np.savez(work/'blocks.npz', block=u, first=np.r_[a, len(p)])
     (work/'thin.json').write_text(json.dumps(thinned(S)))
+    (work/'own.json').write_text(json.dumps(own))
     (work/'tiles.json').write_text(json.dumps([f['path'] for f in tl]))
     return len(p), int(new[-1])+1, len(u), many
 
