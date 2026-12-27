@@ -16,7 +16,7 @@ import { smallTextures } from './detail-size.js'
 import { features } from './features.js'
 import { packedTexture } from './astc-textures.js'
 
-const FOLDER='./props/small/', VERSION='?v=1', PHONE=8, SIDE=2048
+const FOLDER='./props/small/', VERSION='?v=2', PHONE=8, SIDE=2048
 const nothing=new T.DataArrayTexture(new Uint8Array([128,128,128,128,128,128,128,128]),1,1,2)
 nothing.needsUpdate=true
 

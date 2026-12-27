@@ -148,7 +148,8 @@ have ONE picture of 2048 x 2048, about a millimetre a pixel. Page: `src/small-sh
 and `src/gpu-small.js` (WebGPU). The input folder holds sheet/sheet.json:
 
     {"size":2048, "strips":[72,1552], "areas":{name:{"rect":[x,y,w,h], "metres":[along,across], "repeat":true,
-                                                     "mean":[r,g,b], "cut":true, "fades":true}}}
+                                                     "mean":[r,g,b], "cut":true, "fades":true,
+                                                     "round":.0035, "rim":.0032}}}
 
 - It holds factors, not colours: 128 leaves the colour of the corner as it is. So one strip of boards serves every bench in every
   colour. The corners have the mean colour of what they lie on (`mean`, 128 for all strips), and so have the further levels, which
@@ -156,7 +157,13 @@ and `src/gpu-small.js` (WebGPU). The input folder holds sheet/sheet.json:
 - repeat: a strip over the whole width, u may run on to 8191 pixels. The rows `strips` are moved along by another length for
   every thing, so ten racks in a row are not worn alike.
 - cut: the part has holes. fades: it is a mark that goes with the distance; a net or the figure of a sign stays.
+- round, rim: edges are not modelled, their rounding is in the slopes of the picture. `round`: both long borders of the strip turn
+  over so many metres from flat to 45 degrees, for a face that is laid on it from border to border. `rim`: a strip 8 or 16 mm wide for
+  the edge of a wider face: its LOWER border is the edge itself and leans outwards by 45 degrees, its upper border is flat. Both
+  faces at an edge do this, each its own half, with flat normals and corners of their own; so they meet in the same direction.
+- slope = v*|v| with v = (byte-128)/127, 1 = 45 degrees; the normal of the face less slope along u and slope along v.
 - Different parts share no corners. Mirrored and turned faces are right by themselves.
+- Most kinds have one near level: L0 with places on the picture, no "close". Only kinds with hundreds of thin parts keep LC.
 - It shows wholly up to 5 m on a phone and 6.5 m on a computer, and nothing of it from 9 and 12 m on.
 - Within that reach every small thing, with or without a place on it, also gets dust where it faces the sky and marks of water
   down its sides, from the soil map of the paving.
