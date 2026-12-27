@@ -1,0 +1,7 @@
+[
+  {"name": "lasserre", "flights": [{"id": "front", "foot": [[-152.1, -110.2], [-150.86, -107.9], [-184.0, -89.95]], "top": [[-149.26, -111.22], [-146.83, -106.73], [-182.6, -87.35]], "steps": 9, "y": [86.51, 87.6], "sides": ["none", "cheek"]}],
+   "zones": [{"polygon": [[-152.1, -110.2], [-150.86, -107.9], [-184.0, -89.95], [-184.7, -91.3], [-152.5, -108.8], [-153.0, -109.7]], "y": 86.51},
+             {"polygon": [[-149.26, -111.22], [-146.83, -106.73], [-182.6, -87.35], [-180.6, -83.5], [-165.4, -91.8], [-144.0, -103.3], [-143.2, -105.2], [-147.4, -112.2]], "y": 87.6}],
+   "gone": [[[-152.35, -110.5], [-148.6, -111.7], [-148.4, -109.6], [-151.9, -109.6]]],
+   "estimated by eye": "9 steps as in the east stair beside it, whose levels go on", "reason": "the long stair of the sunken plaza goes round the corner and along the whole front of the Lasserre Building; the model had a slanted sheet of paving there", "look": [[-165, -108, 150], [-158, -112, 170], [-176, -100, 110]]}
+]

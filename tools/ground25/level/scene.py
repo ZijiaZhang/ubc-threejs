@@ -32,10 +32,46 @@ def cells(site):
     return site._cells
 
 
-class Ground:
-    """All cells that touch the box: corners v, triangles t (numbers in v), kind and paint of each, first corner of each cell"""
+LAID_GROUND = 'ground/cells/laid.bin'
 
-    def __init__(self, site, box):
+
+def laid_rows(site):
+    """rows of laid.bin [cell, triangle of its file, its three corners, surface], first piece of each and their end, pieces (m, 3, 3)"""
+    if not hasattr(site, '_laid'):
+        try:
+            raw = site.raw(LAID_GROUND)
+        except FileNotFoundError:
+            raw = b''
+        rows, first, xyz, i, n = [], [0], [np.zeros((0, 3, 3))], 0, 0
+        while i < len(raw):
+            name = 'SEC_%03d_%03d.%d' % (raw[i], raw[i+1], struct.unpack_from('<H', raw, i+2)[0])
+            m, k = struct.unpack_from('<II', raw, i+4)
+            for s, a, b, c, q in np.frombuffer(raw, '<u4', 5*m, i+12).reshape(-1, 5).tolist():
+                rows.append((name, s, a, b, c, q >> 24)); n += q & 0xffffff; first.append(n)
+            xyz.append(np.frombuffer(raw, '<f4', 9*k, i+12+20*m).reshape(-1, 3, 3).astype('f8'))
+            i += 12+20*m+36*k
+        site._laid = rows, np.array(first), np.concatenate(xyz)
+    return site._laid
+
+
+def laid_hard(site):
+    """which pieces of laid.bin are hard ground: only breaks.py makes them, all others are lawn and earth"""
+    rows, first, xyz = laid_rows(site)
+    return np.repeat(np.array([r[5] in ROAD+HARD+GRAVEL for r in rows], bool), np.diff(first))
+
+
+def laid_below(site):
+    """and which lie below its steps and walls: nobody sees them, they stay"""
+    rows, first, xyz = laid_rows(site)
+    return np.repeat(np.array([r[5] == KERB for r in rows], bool), np.diff(first))
+
+
+class Ground:
+    """All cells that touch the box: corners v, triangles t (numbers in v), kind and paint of each, first corner of each cell.
+    The hard pieces of laid.bin are one more "cell"; the triangles below them are `buried`. everything: also its lawn and
+    earth, but only what lies in the box; rows, of (row of each triangle, -1: a file of its own) and parent for breaks.py"""
+
+    def __init__(self, site, box, everything=False):
         self.cells, V, T, K, P, n = [], [], [], [], [], 0
         for c in cells(site):
             if meet(box, c['box']):
@@ -45,6 +81,37 @@ class Ground:
                 V.append(q.xyz.astype('f8')); T.append(q.index+n); K.append(k)
                 P.append(np.arange(len(k)) >= len(k)-q.paint//3)
                 n += q.n
+        self.own_corners = n
+        faces_ = np.cumsum([0]+[len(k) for k in K])
+        self.buried = np.zeros(faces_[-1], bool)
+        rows, first, xyz = laid_rows(site)
+        hard = laid_hard(site)
+        if everything:
+            use = (xyz[..., 0].max(1) > box[0]) & (xyz[..., 0].min(1) < box[2]) & (xyz[..., 2].max(1) > box[1]) & (xyz[..., 2].min(1) < box[3]) if len(xyz) else hard
+        else:
+            use = hard
+        self.of, self.rows, self.parent = np.full(faces_[-1]+int(use.sum()), -1, 'i8'), rows, np.full(len(rows), -1, 'i8')
+        if use.any() or everything or laid_below(site).any():
+            where = {}
+            for c, f in zip(self.cells, faces_):
+                c.update(face=int(f), source=c['cell'].order())
+                where[c['name']] = c['face'], dict(zip(c['source'].tolist(), range(len(c['source']))))
+            for k, r in enumerate(rows):
+                if r[0] in where and r[1] in where[r[0]][1]:
+                    self.parent[k] = where[r[0]][0]+where[r[0]][1][r[1]]
+            kinds = np.concatenate(K+[np.zeros(1, 'u1')])
+            own = np.repeat(np.arange(len(rows)), np.diff(first))
+            s = np.array([r[5] for r in rows]+[0])
+            s = np.where(s == 255, kinds[np.append(self.parent, -1)], s)
+            q = self.parent[np.unique(own[hard | laid_below(site)])]
+            self.buried[q[q >= 0]] = True
+            if use.any():
+                m = int(use.sum())
+                self.cells.append(dict(path=LAID_GROUND, name='laid', first=n, n=3*m))
+                V.append(xyz[use].reshape(-1, 3)); T.append(np.arange(3*m).reshape(-1, 3)+n)
+                K.append(s[own[use]].astype('u1')); P.append(np.zeros(m, bool))
+                self.of[faces_[-1]:] = own[use]
+                self.buried = np.r_[self.buried, np.zeros(m, bool)]
         self.v = np.concatenate(V) if V else np.zeros((0, 3))
         self.t = np.concatenate(T) if T else np.zeros((0, 3), 'i8')
         self.kind = np.concatenate(K) if K else np.zeros(0, 'u1')

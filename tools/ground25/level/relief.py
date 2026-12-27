@@ -245,7 +245,7 @@ class Relief:
     def kerbs(self, entries):
         """the line between road and walk: where a kerb stands on it, how high the walk lies, and where both meet"""
         N, G, P = self.now, self.now.G, self.now.P
-        t = np.flatnonzero(N.near & ~G.paint & (G.kind != KERB) & (np.abs(N.nrm[:, 1]) > .15))
+        t = np.flatnonzero(N.near & ~G.paint & ~G.buried & (G.kind != KERB) & (np.abs(N.nrm[:, 1]) > .15))
         q = np.rint(G.v*500).astype('i8')
         _, w = np.unique((q[:, 0]*73856093) ^ (q[:, 1]*19349663) ^ (q[:, 2]*83492791), return_inverse=True)
         self.weld = w
@@ -424,7 +424,7 @@ class Relief:
         inside = (p[..., 0] > R.x0) & (p[..., 0] < R.x0+R.w*STEP) & (p[..., 2] > R.z0) & (p[..., 2] < R.z0+R.h*STEP)
         L = np.where(inside, L, -1)
         up = np.abs(N.nrm[t, 1]) > .15
-        ok = (L >= 0) & up[:, None]
+        ok = (L >= 0) & (up & ~G.buried[t])[:, None]
         # lawn counts as hard only where paving lies on most of it
         ok &= ~np.isin(G.kind[t], LAWN+BED)[:, None] | ((L >= 0).mean(1) > .6)[:, None]
         # votes: corner, area, by surface

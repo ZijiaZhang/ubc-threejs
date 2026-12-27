@@ -283,7 +283,7 @@ def build(a):
                 size[p], spans[p] = n, k
     say(len(crc), 'ground cells,', len(spans), 'object files')
     points(site, out, got, log)
-    single(site, out, got, size, crc, spans, log)
+    single(site, out, got, size, crc, spans, log, G)
     say('all other files')
     log['files'] = sorted(p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file())
     (target/'level.json').write_text(json.dumps(log, indent=1, ensure_ascii=False)+'\n', encoding='utf8')
@@ -322,7 +322,7 @@ def points(site, out, got, log):
     log['moved'] = count
 
 
-def single(site, out, got, size, crc, spans, log):
+def single(site, out, got, size, crc, spans, log, ground=None):
     """files of which there is one for the whole campus"""
     fields = [r['field'] for r in got if r['field']]
     F = Field(fields)
@@ -361,12 +361,22 @@ def single(site, out, got, size, crc, spans, log):
         out.save(p, edit(site.raw(p).decode('utf8'), q).encode('utf8'))
     # lawn and earth laid beside steps
     raw = bytearray(site.raw('ground/cells/laid.bin')) if (lambda: any((p/'ground/cells/laid.bin').is_file() for p in site.layers))() else b''
-    i = n = 0
+    hard = laid_hard(site)                                   # hard pieces have their own new heights
+    given = laid_rows(site)[2][hard][..., 1].ravel()
+    given = ground.of(LAID_GROUND, given)[0]-given if ground and hard.any() else None
+    below = np.repeat(laid_below(site), 3)
+    i = n = done = at_hard = 0
     while i < len(raw):
         rows, m = struct.unpack_from('<II', raw, i+4)
         at = i+12+20*rows
         v = np.frombuffer(raw, '<f4', 9*m, at).reshape(-1, 3).copy()
         d = F.at(v[:, 0], v[:, 2])
+        if given is not None:
+            q = np.repeat(hard[done:done+m], 3)
+            d[q] = given[at_hard:at_hard+q.sum()]
+            at_hard += int(q.sum())
+        d[below[3*done:3*(done+m)]] = 0
+        done += m
         k = np.abs(d) > 5e-4
         if k.any():
             v[k, 1] += d[k].astype('f4')

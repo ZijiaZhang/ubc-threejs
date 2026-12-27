@@ -47,10 +47,11 @@ def smooth(t):
 
 class Now:
     """What is there today: ground, floor one sees, classes"""
+    everything = False                                       # breaks.py: also the lawn of laid.bin
 
     def __init__(self, site, box, stay=(), follow=()):
         self.box, self.R = box, Raster(box)
-        self.G, self.T, self.house = Ground(site, box), Things(site, box), houses(site, box)
+        self.G, self.T, self.house = Ground(site, box, self.everything), Things(site, box), houses(site, box)
         G = self.G
         self.nrm, self.area = faces(G.v, G.t)
         near = (G.v[G.t].max(1)[:, 0] > box[0]-1) & (G.v[G.t].min(1)[:, 0] < box[2]+1) & (G.v[G.t].max(1)[:, 2] > box[1]-1) & (G.v[G.t].min(1)[:, 2] < box[3]+1)
