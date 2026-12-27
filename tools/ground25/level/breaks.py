@@ -643,10 +643,16 @@ class Place:
         # kerbs, hedges, rails and the layer below paving bend with the floor
         k = c[np.isin(P.kind[of[c]], (KERBS, LONG, SHEET)) & ~self.away[of[c]]]
         dy[k] = self.move(v[k, 0], v[k, 2])
+
+        def waits(k, low):                                 # what stands higher than the ground, as on a wall, waits for the ground
+            free = low-N.R.at(np.nan_to_num(N.g), v[k, 0], v[k, 2])
+            d = self.move(v[k, 0], v[k, 2])
+            return np.where((d > .3) & (free > .3), np.maximum(d-free, 0), d)
+        dy[k] = waits(k, P.lo[of[k], 1])
         k = c[(P.kind[of[c]] == SHEET) & ~self.away[of[c]]]
         q = k[reg[k] == 0]                                 # where it hangs over a hole it waits for the ground
-        free = v[q, 1]-N.R.at(np.nan_to_num(N.g), v[q, 0], v[q, 2])
-        dy[q] = np.where((free > .12) & (dy[q] > 0), np.maximum(dy[q]-free+.004, 0), dy[q])
+        over = v[q, 1]-N.R.at(np.nan_to_num(N.g), v[q, 0], v[q, 2])
+        dy[q] = np.where((over > .12) & (dy[q] > 0), np.maximum(dy[q]-over+.004, 0), dy[q])
         for i, r in enumerate(self.R):
             if r.kind == 'zone' and r.zone.get('y') != 'now' and 'only' not in r.zone:
                 q = k[reg[k] == i]
@@ -680,8 +686,8 @@ class Place:
             lab = number(A[A != B], B[A != B], P.n)
             low = np.full(P.n, np.inf); np.minimum.at(low, lab[of[k]], v[k, 1])
             foot = v[k, 1] < low[lab[of[k]]]+.25
-            d = self.move(v[k, 0], v[k, 2])
             o = lab[of[k]]
+            d = waits(k, low[o])
             for j in np.unique(o):
                 m = o == j
                 dy[k[m]] = np.median(d[m & foot])

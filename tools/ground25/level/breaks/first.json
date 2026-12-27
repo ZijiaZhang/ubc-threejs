@@ -122,5 +122,56 @@
     {"polygon": [[118.6, 487.0], [122, 485.2], [124.2, 487.0], [130.6, 499.6], [131.0, 497.9], [131.5, 501.1], [127.7, 503.2]], "line": [[124.2, 487.0, 95.36], [130.6, 499.6, 95.3]], "on": 0, "rise": 3.7, "all": true, "surface": 6}],
    "estimated by eye": "three rows of seat walls of 0.45 m; their lines from the 2025 air photo",
    "reason": "mound beside the red stone globe: grass instead of slabs, three stepped rows of seat walls on its north and east side, a low wall in the south",
-   "look": [[133, 482, 210], [136, 494, 290]]}
+   "look": [[133, 482, 210], [136, 494, 290]]},
+  {"name": "scarfe-court",
+   "ease": 3,
+   "flights": [
+    {"id": "upper steps", "foot": [[220.869, 652.438], [226.142, 662.364]], "top": [[220.004, 652.897], [225.276, 662.824]], "steps": 3, "y": [95.284, 95.73], "look": "brick", "sides": ["cheek", "cheek"], "rails": []}],
+   "zones": [
+    {"polygon": [[205.5, 647.5], [208.5, 645.2], [215.5, 643.8], [218.6, 648.6], [220.004, 652.897], [225.276, 662.824], [222.6, 665.0], [217.5, 667.5], [213.5, 662], [209, 653.6]], "y": 95.73, "all": true},
+    {"polygon": [[220.925, 652.499], [226.122, 662.284], [230.873, 659.761], [225.676, 649.975]], "line": [[223.506, 657.401, 95.262], [228.275, 654.868, 95.123]], "on": 0, "all": true}],
+   "estimated by eye": "street view: about 4 steps; three of 0.15 m fill the height between the landing of the building and the court",
+   "reason": "court of the Scarfe building: level, with the upper steps down to the landing of the building instead of a slope",
+   "look": [[230, 653, 250], [214, 650, 120]]},
+  {"name": "eton-garage",
+   "ease": 3,
+   "walls": [
+    {"id": "south", "line": [[1703.0, 1471.9], [1698, 1472.0], [1681.6, 1472.05]], "high": [1690, 1475], "thick": 0.22, "foot": [75.62, 75.33, 73.4], "top": [75.9, 76.1, 76.1], "m": "concrete", "rail": "dark", "rail_all": true},
+    {"id": "north front", "line": [[1692.6, 1465.0], [1701.2, 1464.86]], "high": [1697, 1460], "thick": 0.22, "foot": [74.6, 75.3], "top": [76.55, 76.05], "m": "concrete", "rail": "dark"},
+    {"id": "door", "line": [[1681.75, 1472.2], [1681.75, 1465.0]], "high": [1679, 1468], "thick": 0.3, "foot": 73.4, "top": 76.6, "m": "concrete"}],
+   "gone": [[[1691.7, 1465.02], [1703, 1464.9], [1703, 1471.9], [1691.7, 1472.0]]],
+   "zones": [
+    {"polygon": [[1681.7, 1465.0], [1703.2, 1464.8], [1703.2, 1471.95], [1681.7, 1472.1]], "line": [[1702.8, 1468, 75.68], [1682.3, 1468, 73.42]], "on": 0, "all": true, "surface": 17},
+    {"polygon": [[1679.6, 1472.05], [1703.0, 1471.9], [1705.5, 1472.2], [1705.5, 1475.5], [1699, 1477.5], [1698, 1475.3], [1679.6, 1480]], "y": 75.62, "all": true, "surface": 17},
+    {"polygon": [[1676.0, 1472.4], [1681.7, 1472.4], [1681.7, 1468.2], [1676.5, 1468.2]], "y": 76.0, "all": true}],
+   "estimated by eye": "south wall 0.8 to 1 m with railing, fall about 1 in 10; wall and door in line with the ends of the present ramp",
+   "reason": "garage ramp of Eton: one even concrete ramp between two walls, level walk beside the building",
+   "look": [[1706, 1468, 270], [1699, 1475, 265]]},
+  {"name": "echo-garage",
+   "ease": 3,
+   "walls": [
+    {"id": "west", "line": [[1507.6, 1580.8], [1511.2, 1595.5], [1514.2, 1607.5]], "high": [1507, 1597], "thick": 0.25, "foot": [76.6, 75.3, 74.15], "top": [77.35, 76.75, 76.75], "m": "concrete", "rail": "tube", "rail_all": true},
+    {"id": "east", "line": [[1515.3, 1578.9], [1518.6, 1591.0], [1521.02, 1599.6]], "high": [1521, 1590], "thick": 0.25, "foot": [76.6, 75.6, 74.9], "top": [76.95, 76.6, 76.62], "m": "concrete", "rail": "tube", "rail_all": true},
+    {"id": "portal", "line": [[1514.2, 1607.5], [1522.95, 1606.0]], "high": [1519, 1610], "thick": 0.3, "foot": 74.1, "top": 76.72, "m": "concrete", "rail": "tube"}],
+   "gone": [[[1507.6, 1580.8], [1511.2, 1595.5], [1514.2, 1607.5], [1522.95, 1606.0], [1521.02, 1599.6], [1518.6, 1591.0], [1515.3, 1578.9]]],
+   "zones": [
+    {"polygon": [[1507.6, 1580.8], [1511.2, 1595.5], [1514.2, 1607.5], [1522.95, 1606.0], [1521.02, 1599.6], [1518.6, 1591.0], [1515.3, 1578.9]], "line": [[1511.3, 1579.4, 76.95], [1518.6, 1606.7, 74.3]], "on": 0, "all": true, "surface": 17},
+    {"polygon": [[1507.6, 1580.8], [1511.2, 1595.5], [1514.2, 1607.5], [1513.5, 1608.2], [1511.5, 1605], [1507.4, 1595.5], [1505, 1585], [1505.5, 1581.5]], "line": [[1507, 1581, 77.12], [1513.2, 1607.5, 76.32]], "on": 0, "all": true},
+    {"polygon": [[1515.3, 1578.9], [1518.6, 1591.0], [1521.02, 1599.6], [1523.0, 1599.6], [1520.2, 1588], [1517.6, 1579.6]], "line": [[1516.4, 1579.5, 76.75], [1522, 1599.6, 76.28]], "on": 0, "all": true},
+    {"polygon": [[1514.2, 1607.5], [1522.95, 1606.0], [1523.4, 1607.0], [1514.6, 1609.6]], "y": 76.3, "all": true}],
+   "estimated by eye": "fall about 1 in 10; walls and portal in line with the 2025 air photo and the present wall at the stair",
+   "reason": "garage ramp of Echo: one even concrete ramp between two walls to a portal under the courtyard",
+   "look": [[1510, 1575, 170], [1512, 1590, 165]]},
+  {"name": "mathematics-delivery",
+   "ease": 2,
+   "walls": [
+    {"id": "ramp side", "line": [[-125.75, 2.3], [-123.12, 7.32], [-120.05, 13.15]], "high": [-126, 7], "thick": 0.22, "foot": [85.8, 84.6, 85.9], "top": [86.82, 86.84, 86.95], "m": "concrete", "rail": "white", "rail_all": true},
+    {"id": "bed kerb", "line": [[-125.75, 2.3], [-126.4, 2.0], [-127.2, 2.35], [-127.75, 3.2], [-127.4, 4.8], [-125.9, 7.6], [-123.6, 11.4], [-121.9, 14.6]], "high": [-125, 5], "thick": 0.16, "foot": [86.2, 86.2, 86.25, 86.3, 86.4, 86.45, 86.5, 86.55], "top": [86.78, 86.78, 86.78, 86.78, 86.78, 86.78, 86.78, 86.85], "m": "concrete"}],
+   "gone": [[[-123.35, 7.2], [-122.75, 6.9], [-120.0, 12.2], [-120.6, 12.5]]],
+   "zones": [
+    {"polygon": [[-127.0, -0.8], [-124.0, -4.0], [-121.35, -2.6], [-120.4, 0.2], [-118.9, 3.6], [-118.75, 5.0], [-123.12, 7.32], [-125.75, 2.3]], "line": [[-125.35, -2.5, 86.5], [-120.95, 5.9, 84.76]], "on": 0, "all": true, "only": "road"},
+    {"polygon": [[-125.75, 2.3], [-123.12, 7.32], [-120.05, 13.15], [-121.9, 14.6], [-123.6, 11.4], [-125.9, 7.6], [-127.4, 4.8], [-127.75, 3.2], [-127.2, 2.35], [-126.4, 2.0]], "y": 86.72, "all": true, "surface": 6}],
+   "estimated by eye": "kerb of the bed 0.35 m; outline of bed and wall from the 2025 air photo",
+   "reason": "delivery ramp behind Mathematics: one even slope from a clear line, wall with white railing and raised bed between lane and ramp",
+   "look": [[-128, -6, 160], [-130, 8, 70]]}
 ]
