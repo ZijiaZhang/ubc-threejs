@@ -23,7 +23,7 @@ export function jointLanes() {
 // sees in the joint as a share of the stone's own.
 export const jointShade=property('float','jointShade'), jointGloss=property('float','jointGloss'), jointTone=property('vec3','jointTone')
 // Whether chips and dirt are drawn along the edges.
-export const jointWorn=shape=>step(shape.w,1.5)
+export const jointWorn=shape=>step(shape.w,2)
 export function drawnJoints({distance:d,shape}) {
   return Fn(()=>{
     const out=vec4(0).toVar()
@@ -50,21 +50,26 @@ export function drawnJoints({distance:d,shape}) {
         const slit=mix(lo.sub(hi).div(pitch),part(hi,lo),fine)
         const own=mix(half.sub(lo).div(pitch),part(lo,half),fine), other=mix(hi.add(half).div(pitch),part(half.negate(),hi),fine)
         const open=slit.x.oneMinus().mul(slit.y.oneMinus()).oneMinus().toVar()
-        const rim=max(own.x.add(other.x),own.y.add(other.y)).saturate().mul(open.oneMinus()).toVar()
+        // How far down the rounded edges one looks: steeper and darker there.
+        const down=(way,all)=>mix(vec2(.5),way.div(max(vec2(1e-5),all)).saturate(),fine)
+        const near=own.mul(down(half.sub(at),half.sub(lo))).toVar(), far=other.mul(down(at.add(half),hi.add(half))).toVar()
+        const rim=max(near.x.add(far.x),near.y.add(far.y)).mul(2).saturate().mul(open.oneMinus()).toVar()
         const across=slit.div(max(slit.x.add(slit.y),.0001)).toVar()
         // Straight from above one sees less of the dark sides of a deep joint.
-        const steep=max(0,dot(abs(k),across).oneMinus()).mul(step(.0001,run),.5)
-        const bed=max(-.6,shape.z.sub(shape.z.oneMinus().mul(steep))).toVar(), pair=([deep,near])=>mix(deep,near,bed)
-        jointTone.assign(pair(joint.tone.map(v=>vec3(...v))))
+        const shade=shape.w.fract().sub(.05).div(.9).mul(1.6).sub(.6).toVar()
+        const rounded=step(.0001,run), steep=max(0,dot(abs(k),across).oneMinus()).mul(rounded,.5).toVar()
+        const bed=max(-1,shape.z.sub(shape.z.oneMinus().max(0).mul(steep))).toVar()
+        const deep=shape.w.floor().mod(2).toVar()
+        jointTone.assign(mix(...joint.tone.map(v=>vec3(...v)),min(1,bed)).mul(max(0,bed.sub(1)).mul(.75).oneMinus()))
         // Of the light that the pixel returns this share comes from the joint.
         const back=open.mul(dot(jointTone,vec3(.33))), share=back.div(open.oneMinus().add(back)).toVar()
-        const dim=rim.mul(max(joint.dim[0],pair(joint.dim))).toVar()
-        jointShade.assign(share.mul(pair(joint.dark)).add(dim).oneMinus())
-        jointGloss.assign(open.add(dim).oneMinus())
+        const dim=rim.mul(mix(...joint.dim,shade)).toVar(), dark=mix(shade,steep.mul(deep),rounded).mul(-joint.dark[1]).add(joint.dark[0])
+        jointShade.assign(share.mul(dark).add(dim).oneMinus())
+        jointGloss.assign(open.add(max(0,dim)).oneMinus())
         // What one sees in a deep joint is the side that faces the eye.
-        const deep=shape.w.sub(jointWorn(shape).oneMinus().mul(2)), wall=across.mul(sign(k),side).mul(share,deep)
+        const wall=across.mul(sign(k),side).mul(share,deep,2.5)
         // Beside a joint full of sand the edges are worn down.
-        const lean=own.sub(other).mul(side,max(deep,shape.z.mul(.6).add(.4))).add(wall).toVar()
+        const lean=own.add(near.mul(3)).sub(other).sub(far.mul(3)).mul(side,.4,max(deep,shade.mul(.6).add(.6).min(1))).add(wall).toVar()
         out.assign(vec4(a.mul(lean.x).add(b.mul(lean.y)),open))
       })
     })

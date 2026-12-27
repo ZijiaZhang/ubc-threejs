@@ -149,7 +149,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         metalnessFactor = .57;
         roughnessFactor = .34;
       } else if (finishId == 9 || finishId == 11 || walked) {
-        weatherPaver(vSite,walked || vJoint.w>1.5 ? vec4(0.) : vPaverEdge-vJoint.x,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
+        weatherPaver(vSite,walked || vJoint.w>2. ? vec4(0.) : vPaverEdge-vJoint.x,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
         if (walked) pouredPaving(vSurface.rgb,finishId==0,normal,diffuseColor.rgb);
       } else if (finishId == 0 || finishId == 4 || finishId == 5) {
         vec3 N = normalize(vPlane);

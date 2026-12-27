@@ -43,17 +43,19 @@ vec4 drawnJoint(vec3 p, vec4 d, vec4 shape, out vec3 tone) {
   vec2 own=mix((half_-lo)/pitch,jointPart(at,foot,lo,vec2(half_)),fine);
   vec2 other=mix((hi+half_)/pitch,jointPart(at,foot,vec2(-half_),hi),fine);
   float open=1.-(1.-slit.x)*(1.-slit.y);
-  float rim=clamp(max(own.x+other.x,own.y+other.y),0.,1.)*(1.-open);
+  vec2 near=own*mix(vec2(.5),clamp((half_-at)/max(vec2(1.e-5),half_-lo),0.,1.),fine);
+  vec2 far=other*mix(vec2(.5),clamp((at+half_)/max(vec2(1.e-5),hi+half_),0.,1.),fine);
+  float rim=clamp(2.*max(near.x+far.x,near.y+far.y),0.,1.)*(1.-open);
   vec2 across=slit/max(slit.x+slit.y,.0001);
+  float shade=(fract(shape.w)-.05)/.9*1.6-.6, deep=mod(floor(shape.w),2.);
   float steep=max(0.,1.-dot(abs(k),across))*step(.0001,run)*.5;
-  float bed=max(-.6,shape.z-(1.-shape.z)*steep);
-  tone=mix(${vector(joint.tone[0])},${vector(joint.tone[1])},bed);
+  float bed=max(-1.,shape.z-max(0.,1.-shape.z)*steep);
+  tone=mix(${vector(joint.tone[0])},${vector(joint.tone[1])},min(1.,bed))*(1.-.75*max(0.,bed-1.));
   float back=open*dot(tone,vec3(.33)), share=back/(1.-open+back);
-  float dim=rim*max(${number(joint.older.dim[0])},mix(${joint.older.dim.map(number).join()},bed));
-  jointShade=1.-share*mix(${joint.older.dark.map(number).join()},bed)-dim;
+  float dim=rim*max(${number(joint.older.dim[0])},mix(${joint.older.dim.map(number).join()},shade));
+  jointShade=1.-share*mix(${joint.older.dark.map(number).join()},max(0.,shade))-dim;
   jointGloss=1.-open-dim;
-  float deep=shape.w>1.5 ? shape.w-2. : shape.w;
-  vec2 lean=(own-other)*side*max(deep,.6*shape.z+.4)+across*sign(k)*side*share*deep;
+  vec2 lean=.4*(own+3.*near-other-3.*far)*side*max(deep,min(1.,.6*shade+.6))+across*sign(k)*side*share*deep*2.5;
   return vec4(a*lean.x+b*lean.y,open);
 }
 `

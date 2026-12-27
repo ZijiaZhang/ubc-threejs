@@ -41,7 +41,8 @@ def find(numbers):
 def change(job):
     name, method, rows = job
     edits = defaultdict(Edit)
-    log = METHODS[method](BOOK, rows, edits.__getitem__)
+    method, *kind = method.split()      # "blocks 13": all of them with this kind of joint
+    log = METHODS[method](BOOK, rows, edits.__getitem__, **({'joint': int(kind[0])} if kind else {}))
     return name, dict(log), {int(t): e.pack() for t, e in edits.items() if e.n or e.drop or e.keep}
 
 

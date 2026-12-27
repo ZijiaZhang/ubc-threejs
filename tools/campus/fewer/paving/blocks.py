@@ -20,7 +20,7 @@ KINDS = json.loads((Path(__file__).resolve().parents[4]/'src/joint-kinds.json').
 UNIT = 8192.
 LAP = .0006         # metres that a face reaches past the middle of the joint, so that no pinhole shows
 REACH = .022        # widest joint
-LEVEL = .0004       # stones that differ by less than this in height are level
+LEVEL = .0005       # stones that differ by less than this in height are level
 STEP = .0022        # and where one stands this much higher, its side is drawn
 START = .01         # jointStart in src/joints.js
 FAR = 32000         # a distance so great that no wear is drawn: for sides
@@ -28,6 +28,7 @@ FAR = 32000         # a distance so great that no wear is drawn: for sides
 
 def kind_of(names, gap, run, deep, worn=True):
     """The kind of joint (1 to 15) nearest to a gap, a bevel and a depth in metres, of those for `names`."""
+    worn = worn or run < .0005
     return min((2*abs(k['half']-k['run']-gap*500)+abs(k['run']-run*1000)+3*(bool(k.get('shallow')) != (deep < .008)), i)
                for i, k in enumerate(KINDS, 1) if k['for'] == names and worn == (not k.get('unworn')))[1]
 
@@ -185,8 +186,8 @@ def tops(g):
         off = p[0, [0, 2]]
         level = lambda v: np.c_[v[:, [0, 2]]-off, np.ones(len(v))]
         plane = np.linalg.lstsq(level(p), p[:, 1], rcond=None)[0]
-        blocks.append(dict(c=c, t=t, q=q, line=line, u=u, out=out, length=length, run=run, plane=plane, off=off,
-                           deep=(level(around)@plane-around[:, 1]).max(), s=s))
+        blocks.append(dict(c=c, t=t, q=q, line=line, u=u, out=out, length=length, run=run, plane=plane, y=g.w[line, 1],
+                           deep=(level(around)@plane-around[:, 1]).max(), rough=abs(level(p)@plane-p[:, 1]).max(), s=s))
     return blocks, left
 
 
@@ -201,7 +202,8 @@ def neighbours(blocks, step=.02):
             at.append(q)
             own.append(np.full(n, i))
             out.append(np.repeat(b['out'][e][None], n, 0))
-            height.append(np.c_[q[:, 0]-b['off'][0], -q[:, 1]-b['off'][1], np.ones(n)]@b['plane'])
+            y = b['y'][[e, (e+1) % len(b['y'])]]
+            height.append(y[0]+(y[1]-y[0])*(np.arange(n)+.5)/n)
             start.append(n)
     at, own, out, height = map(np.concatenate, (at, own, out, height))
     d, j = cKDTree(at).query(at, k=10, distance_upper_bound=REACH+step)
@@ -305,8 +307,9 @@ def flat(g, b, book, edit, code, log):
     n, joined = len(q), gap[:, 1] > .3
     grow = np.where(joined, np.clip(gap[:, 0], 0, REACH)/2+LAP, b['run'])
     # Under a stone that stands higher it goes on for a bit, or one would look through the crack below its edge
-    # from the side; under others too, but no further than their own drawn joint hides it.
-    under = np.where(gap[:, 2] < LEVEL, START, half*.8)
+    # from the side. Where it might come out on top, no further than the joint is dark.
+    hidden = (gap[:, 2] < -LEVEL) & (gap[:, 1] > .95) & (b['rough'] < LEVEL)
+    under = np.where(hidden, START, half-run)
     grow += np.where(joined & (gap[:, 3] < -LEVEL), np.clip(under, 0, half+START-grow), 0)
     # The new outline: every line moved outward, corners where they meet.
     d, new = (q*b['out']).sum(1)+grow, np.empty_like(q)

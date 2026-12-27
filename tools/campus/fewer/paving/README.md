@@ -7,7 +7,7 @@ shade are drawn by `src/gpu-joints.js` (WebGPU) and `drawnJoint()` in `src/paver
 | file | what it does |
 |---|---|
 | `convert.py` | takes street tiles in any state and writes those that change |
-| `objects.json` | which object is treated in which way |
+| `objects.json` | which object is treated in which way; `blocks 13`: with this kind of joint, whatever is measured |
 | `blocks.py`, `worn.mjs` | `blocks`: stones, flags, segmented kerbs; which of them have worn edges today |
 | `strips.py`, `strips.mjs` | `strips`: sidewalks and kerbs in one piece, same corners, fewer triangles, 4 mm |
 | `boxes.py` | `boxes`: slats, seats, decks, only the sides that somebody can see |
@@ -46,7 +46,7 @@ of their files, all u32, then four columns of u16 as differences in two byte pla
 The distances are those of `src/paver-edges.js` in 0.1 mm to the four edges of the stone. The top bits of
 the four spell the kind of joint, 1 to 15, a row of `src/joint-kinds.json`. For a stone with a kind they
 count from 10 mm beyond the middle of the joint, and they are shifted so that the edge of the top lies where
-the row says: the joint is as wide as it was modelled, the row only gives the rounding and the shade.
+the row says: the joint is as wide as it was modelled, the row only gives the rounding, the colour and the shade.
 
 ## Rules
 
@@ -62,4 +62,7 @@ the row says: the joint is as wide as it was modelled, the row only gives the ro
 - Chips and dirt are drawn along the edges only where the page finds edges today (`worn.mjs` asks
   `src/paver-edges.js`); the other stones get a kind of joint that is `unworn`.
 - Brick linings, ashlar and other walls are not in the list: people stand beside them.
+- Slabs with square edges and an open gap in which one sees the ground, sunlit concrete or grass are not in the
+  list either (76 small objects, 0.15 million triangles): no drawn line looks like that. Where the gap is dark
+  from every side they are.
 - Where tiles meet, the corners of `strips` do not move.
