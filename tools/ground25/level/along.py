@@ -472,6 +472,23 @@ class Along:
         sheet = P.kind[P.of[c]] == SHEET
         new, was = (self.now.R.at(q, V[c, 0], V[c, 2]) for q in (self.seat[0], N.top))
         m = top[c] & np.isfinite(new) & (np.abs(was-y) < .15)
+        # an edge over the lawn: the plane through the corners beside it, which know their height
+        a, b = np.flatnonzero(m & ~sheet), np.flatnonzero(top[c] & ~np.isfinite(new) & ~sheet)
+        if len(a) > 8 and len(b):
+            xz = V[c][:, [0, 2]]
+            _, u = np.unique(np.rint(xz[a]*50).astype('i8'), axis=0, return_index=True)
+            a = a[u]
+            k = min(12, len(a))
+            r, i = cKDTree(np.c_[xz[a], y[a]*2]).query(np.c_[xz[b], y[b]*2], k=k)
+            i = a[i]
+            w = np.exp(-(r/.5)**2)*(r < 1.2)
+            A = np.concatenate([np.ones((*i.shape, 1)), xz[i]-xz[b][:, None]], 2)
+            h = part[i]*(new[i]-y[i])+y[i]
+            W = w[..., None]*A
+            M = A.transpose(0, 2, 1) @ W+np.diag([1e-9, .02, .02])
+            z = np.linalg.solve(M, (W*h[..., None]).sum(1)[..., None])[:, 0, 0]
+            ok = (w.sum(1) > .5) & (np.abs(z-y[b]-d[b]) < .06)
+            d[b[ok]] = (z-y[b])[ok]
         d = np.where(m, part*(new-.008*sheet-y), d)
         s = weight(self.entry, V[c, 0], V[c, 2])
         self.dy[c], self.w[c] = d*s, .001+s
