@@ -1,0 +1,26 @@
+<!doctype html><script type="importmap">{"imports":{"three":"/nm/three/build/three.module.js"}}</script>
+<script type="module">
+// Draws many small things into the cells of one sheet, each from the same side and light, with a post of 1 m beside it.
+import * as T from 'three'
+const r=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});r.setClearColor(0,0)
+const mat=new T.ShaderMaterial({side:T.DoubleSide,vertexShader:`attribute vec4 finish;varying vec4 f;varying vec3 n,p;void main(){f=finish;n=normal;p=position;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+ fragmentShader:`varying vec4 f;varying vec3 n,p;void main(){vec3 c=pow(f.rgb,vec3(2.2));vec3 v=normalize(cameraPosition-p),N=normalize(n);float s=max(0.,dot(N,normalize(vec3(.45,.75,.5))));vec3 o=c*(vec3(.42,.47,.55)*(.65+.35*N.y)+vec3(1.25,1.15,1.)*s);o=o/(o+.6)*1.35;gl_FragColor=vec4(pow(o,vec3(1./2.2)),1.);}`})
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(18,1,.05,500),line=new T.LineBasicMaterial({color:0xc02020})
+window.draw=async({bin,cells,columns,size,text=3,az=.55,tilt=.3,title})=>{
+ const b=await (await fetch(bin)).arrayBuffer(),n=new Uint32Array(b,0,1)[0],P=new Float32Array(b,4,9*n),N=new Int8Array(b,4+36*n,9*n),C=new Uint8Array(b,4+45*n,4*n)
+ const lab=15*text+4,top=title?34:0,rows=Math.ceil(cells.length/columns),out=document.createElement('canvas');out.width=columns*(size+6);out.height=top+rows*(size+lab+6);const q=out.getContext('2d')
+ q.fillStyle='#fff';q.fillRect(0,0,out.width,out.height);r.setSize(size,size,false);if(title){q.fillStyle='#000';q.font='bold 20px sans-serif';q.fillText(title,8,24)}
+ cells.forEach((c,k)=>{
+  const [a,m]=c.at,g=new T.BufferGeometry(),p=P.slice(9*a,9*(a+m)),col=new Uint8Array(12*m)
+  for(let i=0;i<m;i++)for(let j=0;j<3;j++)col.set(C.subarray(4*(a+i),4*(a+i)+4),12*i+4*j)
+  g.setAttribute('position',new T.BufferAttribute(p,3));g.setAttribute('normal',new T.BufferAttribute(N.slice(9*a,9*(a+m)),3,true));g.setAttribute('finish',new T.BufferAttribute(col,4,true));g.computeBoundingBox();g.computeBoundingSphere()
+  const B=g.boundingBox,s=g.boundingSphere,R=Math.max(s.radius,.12),d=R/Math.sin(9*Math.PI/180)*1.02,mesh=new T.Mesh(g,mat)
+  const l=new T.LineSegments(new T.BufferGeometry().setFromPoints([new T.Vector3(B.min.x-.06*R,B.min.y,B.min.z),new T.Vector3(B.min.x-.06*R,B.min.y+1,B.min.z)]),line)
+  const A=c.az??az;cam.position.set(s.center.x+d*Math.sin(A)*Math.cos(tilt),s.center.y+d*Math.sin(tilt),s.center.z+d*Math.cos(A)*Math.cos(tilt));cam.lookAt(s.center);cam.near=d-R*2.5>.02?d-R*2.5:.02;cam.far=d+R*4;cam.updateProjectionMatrix();cam.updateMatrixWorld()
+  scene.clear();scene.add(mesh,l);r.render(scene,cam)
+  const x=(k%columns)*(size+6),y=top+Math.floor(k/columns)*(size+lab+6);q.fillStyle=c.back??'#cfd8df';q.fillRect(x,y,size,size);q.drawImage(r.domElement,x,y)
+  q.fillStyle='#000';q.font='12px sans-serif';c.label.slice(0,text).forEach((t,i)=>q.fillText(t,x+2,y+size+13+15*i,size))
+  g.dispose();l.geometry.dispose()})
+ return out.toDataURL('image/jpeg',.86).slice(23)}
+window.ready=true
+</script>
