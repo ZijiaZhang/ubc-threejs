@@ -644,6 +644,9 @@ class Place:
         k = c[np.isin(P.kind[of[c]], (KERBS, LONG, SHEET)) & ~self.away[of[c]]]
         dy[k] = self.move(v[k, 0], v[k, 2])
         k = c[(P.kind[of[c]] == SHEET) & ~self.away[of[c]]]
+        q = k[reg[k] == 0]                                 # where it hangs over a hole it waits for the ground
+        free = v[q, 1]-N.R.at(np.nan_to_num(N.g), v[q, 0], v[q, 2])
+        dy[q] = np.where((free > .12) & (dy[q] > 0), np.maximum(dy[q]-free+.004, 0), dy[q])
         for i, r in enumerate(self.R):
             if r.kind == 'zone' and r.zone.get('y') != 'now' and 'only' not in r.zone:
                 q = k[reg[k] == i]
@@ -658,8 +661,17 @@ class Place:
         for q in way:
             if P.kind[q] == KERBS:
                 dy[of == q] = -6
+        # the sides of paving stones go with the stone
+        rim = np.zeros(P.n, bool)
+        k, q = c[(P.kind[of[c]] == RIGID) & ~self.away[of[c]]], c[flat[of[c]]]
+        if len(k) and len(q):
+            a, j = cKDTree(v[q]*[1, .02, 1]).query(v[k]*[1, .02, 1])
+            on = (a < .008) & (np.abs(v[k, 1]-v[q[j], 1]) < .13)
+            rim = (np.bincount(of[k], on, P.n) == np.bincount(of[k], minlength=P.n)) & (np.bincount(of[k], minlength=P.n) > 0)
+            m = rim[of[k]]
+            dy[k[m]] = dy[q[j[m]]]
         # everything else moves as one with what it touches
-        g = np.flatnonzero(use & (P.kind == RIGID) & ~self.away)
+        g = np.flatnonzero(use & (P.kind == RIGID) & ~self.away & ~rim)
         if len(g):
             k = c[np.isin(of[c], g)]
             tree = cKDTree(v[k])
