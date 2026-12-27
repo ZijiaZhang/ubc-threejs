@@ -186,6 +186,9 @@ async function siteMaterial(renderer, reflection, fountain) {
         vec3 albedo = cedar ? texture2D(wood,uv).rgb/woodMean : texture2D(stone,uv).rgb/stoneMean;
         vec2 bump = (cedar ? texture2D(woodN,uv).rg : texture2D(stoneN,uv).rg)-.5;
         float mask = (1.-smoothstep(32.,134.,length(vViewPosition))) * (finishId == 0 ? .23 : .61);
+        #ifdef SMALL_THING
+        if (finishId != 4) mask = 0.;
+        #endif
         diffuseColor.rgb *= mix(vec3(1.),clamp(albedo,.28,2.3),mask);
         normal = normalize(normal+mat3(viewMatrix)*(T*bump.x+B*bump.y)*mask);
         roughnessFactor = cedar ? .55 : .77;

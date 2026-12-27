@@ -43,8 +43,8 @@ little endian:
 
 Finish byte (all the street tiles know, src/props.js):
 
-    0 plain paint, plastic, render (faint concrete grain close up)    2 metal, sheen of the sky
-    4 stone, concrete, masonry scan        5 timber scan              9 loose paver (only faces that look up)
+    0 plain paint, plastic, render         2 metal, sheen of the sky
+    4 stone, concrete, masonry scan        5 timber                   9 loose paver (only faces that look up)
     8 leaves, no scan                      1 dark glass of a lamp head or shelter, opaque
     64 lens of a lamp: glows at dusk and at night                     129 clear pane (own pass, only L0 and L1; count it dear)
 
@@ -64,7 +64,8 @@ colours of the old thing, not of a photo.
       }, ...]}
 
 phone / desktop may be missing: the packer then takes them from the size (see 5). A last level ends where the thing is about
-three pixels high. On a phone the packer ends it at five pixels: hundreds of them stand around a visitor.
+three pixels high. On a phone the packer ends it at five pixels: hundreds of them stand around a visitor. Parts that sit on
+another thing ("of" in places.json) keep the distance of their file, on a rack the eye would see a sleeve go.
 
 A file models/<kind>.json with the same keys wins over kinds.json: its distances are measured. Without kinds.json these files
 are the list.
@@ -77,6 +78,8 @@ are the list.
        "up":[0.01,0.9998,0.02],        optional: leaning with the slope (unit vector), default upright
        "scale":[1,1,1],                optional, factors along the model's own axes (kept to 1/4096)
        "paint":[[132,44,38]],          optional, in the order of the kind's "paint". Taken as a factor of light: corner * wanted / own
+       "of":1565,                      optional, for a part put on another thing (a sleeve on a rack): the row of that thing. Both
+                                       are written only when the models of the thing and of all its parts are there
        "take":[ ... ]                  what goes away from the street tiles for it, see below
       }, ...],
      "take":[ ... ]                    the same for things that only go away
@@ -129,7 +132,8 @@ All packed with gzip but the first; code: `src/small-codec.js`.
     props/small/index.json    {"kinds":[{id, own, count, first, reach:[phone, computer], walk, shadow, paint, box, radius, panes}]}
                               own: levels in <kind>.bin; count: levels in far.bin from number first on
     props/small/<kind>.bin    the first levels (L0, L1), asked for near the first thing of the kind
-    props/small/<kind>.close.bin   LC, of a kind with "close", asked for some ten metres before it is wanted
+    props/small/<kind>.close.bin   LC, of a kind with "close", asked for five metres before it is wanted. Three things at a time
+                              have it on a phone, eight on a computer: the nearest in the picture (choice() in small-things.js)
     props/small/sheet*        the shared picture, see 8
     props/small/far.bin       the other levels of all kinds, loaded at the start
     props/small/places.bin    columns: kind u16, at 3 x i32 (1/4096 m), turn u16, lean 2 x i16, scale 3 x u16 (1/4096), paint 9 x u8
@@ -153,7 +157,8 @@ and `src/gpu-small.js` (WebGPU). The input folder holds sheet/sheet.json:
 
 - It holds factors, not colours: 128 leaves the colour of the corner as it is. So one strip of boards serves every bench in every
   colour. The corners have the mean colour of what they lie on (`mean`, 128 for all strips), and so have the further levels, which
-  do not read the picture: nothing jumps where it ends.
+  do not read the picture: nothing jumps where it ends. An area that is darker as a whole and no mark (the end of a board) is
+  kept at 128 all the same, its own mean stands beside it as `ink`: a factor of light that the corners on it take over.
 - repeat: a strip over the whole width, u may run on to 8191 pixels. The rows `strips` are moved along by another length for
   every thing, so ten racks in a row are not worn alike.
 - cut: the part has holes. fades: it is a mark that goes with the distance; a net or the figure of a sign stays.

@@ -277,7 +277,10 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   const coat=outer ? is(kind,15) : float(0)
   const surface=glass.add(metal,coat).add(water).add(jet).add(paver).oneMinus()
   const fade=smoothstep(site?32:90,site?134:290,distance).oneMinus()
-  const amount=mix(strength,.66,cedar).mul(fade).mul(surface)
+  let amount=mix(strength,.66,cedar).mul(fade).mul(surface)
+  // The scans are for walls. On the paint and the boards of a small thing they drew upright streaks,
+  // which went away one level nearer. Concrete keeps its own.
+  if (near) amount=amount.mul(near.small.mul(is(kind,4).oneMinus()).oneMinus())
   let color=base.mul(mix(vec3(1),tint,amount))
   let bump=T.mul(texel.r.sub(.5)).add(B.mul(texel.g.sub(.5))).mul(amount)
   let rough=mix(.81,.55,cedar).add(texel.b.sub(.81).mul(amount))

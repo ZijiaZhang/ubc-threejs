@@ -29,13 +29,13 @@ export const strength={
   relief:1,          // slopes of the picture: grain, cracks, orange peel, welds
   colour:1,          // its light and dark
   gloss:1,           // its scratches and rubbed places in the reflection
-  dust:.34,          // on faces that look up
-  water:.18,         // marks down upright faces
+  dust:.18,          // on faces that look up. More turns tyres and saddles brown
+  water:.14,         // marks down upright faces
 }
 // A scratch in dark paint is as pale as one in light paint: what brightens starts from this colour at least.
 export const FLOOR=.045
 // The colour of dust, and how rough a part with the picture is by its finish: paint and plastic, metal, stone, timber.
-export const dustColour=[.165,.152,.130], roughness=[.58,.40,.86,.80]
+export const dustColour=[.155,.149,.137], roughness=[.58,.40,.86,.80]
 
 // The same for the original renderer, in place of gpu-small.js. wear: the soil of the paving.
 const number=v=>v.toFixed(4), colour=v=>'vec3('+v.map(number).join()+')'

@@ -31,9 +31,12 @@ const VERSION='?v=1', FOLDER='./props/small/'
 const CELL=mobile ? 192 : 64
 // The model of a kind is asked for so many metres before its second level begins.
 const LEAD=mobile ? 22 : 40
-// The one for a hand's breadth away is large and has a file of its own.
-// Eight metres of these are walked before anybody asks again.
-const CLOSE=mobile ? 14 : 18
+// The one for a hand's breadth away is large and has a file of its own, asked for
+// so many metres before its first thing wants it, ten metres from it on a phone.
+const CLOSE=5
+// Only so many things at a time have it, the nearest in the picture. One that has it keeps
+// it until another is nearer by HOLD metres; three beside one another do not take turns.
+const MOST=mobile ? 3 : 8, HOLD=.8
 // A coarser level comes that much later than the finer one goes, so nothing goes back and forth.
 const KEEP=1.07
 // Milliseconds of a change, the most corners written in one picture.
@@ -109,7 +112,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
 
   // now, cast: the level of each thing that is drawn, and the one that throws its shadow.
   let kinds=[], rows=null, far=[], opening, now, cast, near=new Int32Array(0)
-  let at=null, grown=1, stale=true, clock=0, casting=null
+  let at=null, grown=1, stale=true, clock=0, casting=null, crowd=false, looked=0
   const eye=new T.Vector3(Infinity,0,0), frames=new Map(), blocks=new Map(), cells=new Map(), stops=new Map()
 
   // ---- the pool
@@ -395,14 +398,37 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     const flat=Math.max(0,Math.hypot(rows.at[3*i]/4096-x,rows.at[3*i+2]/4096-z)-kind.radius)
     return Math.hypot(flat,Math.max(0,foot-y,y-foot-kind.high))
   }
+  // Which things have the level for a hand's breadth away.
+  function choice(camera) {
+    const {x,y,z}=camera.position, list=[]
+    looked=camera.rotation.y
+    crowd=false
+    for (const i of near) {
+      const kind=kinds[rows.kind[i]]
+      if (!kind.close) continue
+      const d=away(i,x,y,z), has=now[i]<kind.close, end=kind.limits[0]
+      if (d<end+CLOSE && !(kind.again>clock)) fetchFine(kind,d<end+1 ? 1 : 2)
+      if (d>end*(has ? KEEP : 1)) continue
+      const px=rows.at[3*i]/4096, pz=rows.at[3*i+2]/4096, r=kind.radius
+      list.push([d-(has ? HOLD : 0)+(inView(camera,px-r,pz-r,px+r,pz+r,.5) ? 0 : 1000),i])
+    }
+    if (list.length>MOST) {
+      crowd=true
+      list.sort((a,b)=>a[0]-b[0])
+      list.length=MOST
+    }
+    return new Set(list.map(row=>row[1]))
+  }
   function choose(camera,jump) {
     const {x,y,z}=camera.position, changes=[]
     written=0
     let left=false
+    const finest=choice(camera)
     for (let k=0;k<near.length;k++) {
       const i=near[k], kind=kinds[rows.kind[i]], limit=kind.limits, d=away(i,x,y,z), old=now[i]
       let l=0
       while (l<limit.length && d>limit[l]*(l>=old ? KEEP : 1)) l++
+      if (l<kind.close && !finest.has(i)) l=kind.close
       l=ready(i,l===limit.length ? NONE : l)
       if (l!==old) changes.push([d,i,l])
       // The shadow comes from the plainer level, close by too, and changes with the map of
@@ -563,12 +589,11 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         }
         const job=fetchKind(kind,jump ? 0 : kind.near<1000 ? 1 : 2)
         if (jump && kind.near<1000) first.push(job)
+        // On the way choice() asks for it. Here for somebody who arrives beside it.
         if (kind.close) {
           const far=kind.beside-kind.limits[0]
-          if (far<CLOSE) {
-            const job=fetchFine(kind,jump ? 0 : far<3 ? 1 : 2)
-            if (jump && far<0) first.push(job)
-          } else if (!near.some(i=>kinds[rows.kind[i]]===kind && now[i]===0)) kind.fine=null
+          if (jump && far<0) first.push(fetchFine(kind,0))
+          else if (far>CLOSE+2*GATHER && !near.some(i=>kinds[rows.kind[i]]===kind && now[i]===0)) kind.fine=null
         }
       }
       const beside=Math.min(...kinds.map(kind=>kind.beside))
@@ -594,7 +619,9 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         else progress(T.MathUtils.smootherstep(share,0,1))
       }
       const far=eye.distanceToSquared(camera.position)
-      if (!stale && far<STEP*STEP) return
+      // More things beside one another than may have the finest level: who turns to others gives it to them.
+      const turned=crowd && Math.abs(Math.sin((camera.rotation.y-looked)/2))>.12
+      if (!stale && far<STEP*STEP && !turned) return
       eye.copy(camera.position)
       choose(camera,jump || far>24*24)
     },
