@@ -11,6 +11,7 @@ import { edgeIndex } from '../src/lawn-edge.js'
 import { oakParts } from '../src/oak-codec.js'
 import { GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES } from '../src/field-pages.js'
 import { suggested } from '../src/destinations.js'
+import { MADE, decodeLevels, decodePlaces } from '../src/small-codec.js'
 
 const root=process.argv[2] || 'dist'
 const files=new Set()
@@ -175,6 +176,43 @@ for (const [tier,x,y] of read('props/index.json')) {
   if (tier<2) casters+=cells[key]?.length??1
 }
 assert.equal(read('props/cells/heights.json').length,casters)
+// The small things (tools/lod-small/pack.mjs): every level of every model, every place.
+const small=read('props/small/index.json').kinds
+if (small.length) {
+  const packed=path=>{
+    check(path)
+    const b=gunzipSync(readFileSync(root+'/'+path))
+    return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)
+  }
+  const far=decodeLevels(packed('props/small/far.bin')), {n,kind,at,made}=decodePlaces(packed('props/small/places.bin'))
+  let first=0
+  for (const {id,own,count,first:start,reach,box,close=0,sheet} of small) {
+    assert.equal(start,first,id)
+    first+=count
+    assert(count>0 && reach.every(list=>list.length===own+count && list.every((d,i)=>!i || d>list[i-1])),id)
+    const levels=[...close ? decodeLevels(packed('props/small/'+id+'.close.bin')) : [],...own ? decodeLevels(packed('props/small/'+id+'.bin')) : [],
+      ...far.slice(start,start+count)]
+    assert.equal(levels.length,own+count,id)
+    assert.equal(levels.some(l=>l.uv),sheet===true,id)
+    for (const {n,m,index,position,uv} of levels) {
+      assert(m>0 && m%3===0 && index.every(v=>v<n) && (!uv || uv.length===2*n),id)
+      for (let i=0;i<3*n;i++) assert(position[i]>=box[i%3]-.01 && position[i]<=box[3+i%3]+.01,id)
+    }
+  }
+  assert.equal(far.length,first)
+  // Their shared picture, for computers and for phones (tools/lod-small/pack-sheet.py).
+  if (small.some(k=>k.sheet)) {
+    for (const name of ['colour','last','across','along']) check('props/small/sheet-'+name+'.webp')
+    let blocks=0
+    for (let i=0;i<8;i++) blocks+=packed('props/small/sheet.astc.'+i+'.bin').byteLength
+    assert.equal(blocks,2796288)
+  }
+  assert(n>0 && kind.every(k=>k<small.length) && at.every(v=>Math.abs(v)<5000*4096))
+  // What a place makes its colours of, four bits each, needs to know what the model has.
+  made.forEach((bits,i)=>{
+    for (let k=0;bits>>4*k;k++) if (bits>>4*k&15) assert(MADE.includes((bits>>4*k&15)-1) && small[kind[i]].made?.[k]!=null,small[kind[i]].id)
+  })
+}
 // Tiles that tools took corners out of after the light was baked: what is left must fit the list.
 const thinned=existsSync(root+'/props/thinned.bin') ? JSON.parse(gunzipSync(readFileSync(root+'/props/thinned.bin'))) : {gaps:true,tiles:{}}
 assert(thinned.gaps,'props/thinned.bin has an older form')

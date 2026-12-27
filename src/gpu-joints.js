@@ -11,8 +11,9 @@ const fade = (a,b,x) => smoothstep(a,b,x).oneMinus()
 
 // distance: metres from the middle of the joint, or from the edge of the top where
 // the stone is modelled as it is. shape: a row of jointShapes, zero then.
-export function jointLanes() {
-  const lanes=attribute('paverEdge','vec4').mul(65535), flags=step(vec4(32500),lanes)
+// small: 1 for a small thing, whose four numbers are a place on its shared picture.
+export function jointLanes(small) {
+  const all=attribute('paverEdge','vec4').mul(65535), lanes=small ? all.mul(small.oneMinus()) : all, flags=step(vec4(32500),lanes)
   const kind=dot(flags,vec4(1,2,4,8))
   return {distance:varying(lanes.sub(flags.mul(32768)).mul(.0001).sub(step(.5,kind).mul(jointStart))),
     shape:varying(jointShapes.reduce((sum,row,i)=>sum.add(vec4(...row).mul(step(abs(kind.sub(i+1)),.5))),vec4(0)))}

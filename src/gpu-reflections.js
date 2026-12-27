@@ -86,7 +86,8 @@ function wallNodes(walls) {
       const weight=vec2(0).toVar(), layer=vec2(0).toVar()
       Loop({start:0,end:count,type:'int'},({i})=>{
         const id=i.mul(int(4)), offset=origin.sub(rows.element(id.add(int(2))).xyz)
-        If(offset.dot(offset).lessThan(.001),()=>{
+        // A third of a metre: crossing.js sets a building back by a hair while it changes.
+        If(offset.dot(offset).lessThan(.1),()=>{
           const normalLayer=rows.element(id.add(int(1))), plane=normalLayer.xyz, center=rows.element(id)
           const delta=positionWorld.sub(center.xyz), size=rows.element(id.add(int(3)))
           const align=normal.dot(plane).abs(), gap=delta.dot(plane).abs()

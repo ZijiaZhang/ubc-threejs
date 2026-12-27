@@ -27,7 +27,8 @@ export const wallShader=/* glsl */ `
     for(int i=0;i<24;i++){
       if(i>=wallCount) break;
       vec3 offset=origin-wallOrigins[i].xyz;
-      if(dot(offset,offset)>.001) continue;
+      // A third of a metre: crossing.js sets a building back by a hair while it changes.
+      if(dot(offset,offset)>.1) continue;
       vec3 plane=wallNormals[i].xyz;
       vec3 delta=P-wallCenters[i].xyz;
       float alignment=abs(dot(N,plane));

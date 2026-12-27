@@ -10,6 +10,7 @@ import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
 import { note } from './frame-notes.js';
 import { gate } from './arrival.js';
+import { createCrossing } from './crossing.js';
 import { projects, sunSlices } from './props.js';
 import { levels } from './lod.js';
 import { behindCrest, shadesNobody } from './shore-crest.js';
@@ -716,7 +717,8 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         // On a phone the far version throws the shadow of a near facade, and
         // some of its faces lie a hand before the wall they stand for. Moved
         // down the light its shadow falls where it fell, but not on that wall.
-        if (row.shadowMesh) {
+        // Not while one still sees it go, see crossing.js.
+        if (row.shadowMesh && !crossing.has(row.shadowMesh)) {
           row.shadowMesh.position.fromArray(row.origin).addScaledVector(dir,-.3);
           row.shadowMesh.updateMatrix();
           row.shadowMesh.updateMatrixWorld();
@@ -794,7 +796,9 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   // They share one shader, but three.js writes its text for each material.
   offer('pane',()=>[...panes].map(([opacity,pane])=>standIn('Pane '+opacity,pane,shellLayout,{casts:true,lit:true,...seen})));
   offer('outer-house',()=>[standIn('Outer house',outerMaterial,{position:'f32x3',normal:'i8x4n',finish:'u8x4n',bakedLight:'u8x4n'},{casts:true})]);
+  const crossing = await createCrossing(scene);
   function disposeMesh(mesh) {
+    crossing.end(mesh);
     scene.remove(mesh);
     mesh.traverse(part=>{
       part.geometry.dispose();
@@ -894,9 +898,9 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     // Downgrading restores the exact mesh that cast the shadows. Its
     // window groups, packed positions and material bindings are still live.
     if (!full && row.shadowMesh && !row.fullTarget) {
-      const proxy=row.shadowMesh;
-      row.shadowMesh=null;
-      remove(row);
+      const proxy=row.shadowMesh, old=row.mesh;
+      crossing.end(old);
+      row.shadowMesh=row.mesh=row.treads=null;
       proxy.position.fromArray(row.origin);
       proxy.updateMatrix();
       proxy.layers.set(0);
@@ -905,6 +909,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       proxy.name=row.code;
       row.mesh=proxy;
       row.full=false;
+      crossing.begin(old,proxy,row.world,()=>disposeMesh(old));
       stairs=null;
       dirty=true;
       return;
@@ -931,19 +936,25 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       place(mesh,shadowBuffer);
     }).finally(()=>{row.pending=null;});
     function place(mesh,shadowBuffer) {
-      const since=performance.now();
-      let proxy=useProxy ? row.mesh : null;
-      if (proxy) row.mesh=null; // Keep the existing silhouette on the GPU.
-      else if (shadowBuffer) {
+      const since=performance.now(), old=row.mesh;
+      if (old) crossing.end(old);
+      row.mesh=row.treads=null;
+      let proxy=useProxy ? old : null; // Keep the existing silhouette on the GPU.
+      if (!proxy && shadowBuffer) {
         proxy=meshFor(row,shadowBuffer,material,false,reflection.siteMaterial);
         packPositions(proxy);
         scene.add(proxy);
       }
       remove(row);
-      if (proxy) {
+      const shadowOnly=()=>{
         proxy.layers.set(1);
         proxy.name=row.code+' shadow';
         proxy.receiveShadow=false;
+        // The sun's map once more, now that it may be moved down the light.
+        dirty=true;
+      };
+      if (proxy) {
+        if (!old) shadowOnly();
         row.shadowMesh=proxy;
         mesh.castShadow=false;
       }
@@ -962,6 +973,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       row.mesh=mesh;
       row.full=full;
       scene.add(mesh);
+      if (old) crossing.begin(old,mesh,row.world,proxy ? shadowOnly : ()=>disposeMesh(old));
       stairs=null;
       dirty=true;
       note('house',since);

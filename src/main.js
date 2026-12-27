@@ -543,7 +543,7 @@ async function setup(options,openMenu) {
     }
   }
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {beaty,rooms,shore,outer,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats,debug};
+    window.campus = {beaty,rooms,shore,outer,props,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats,debug};
   }
 
   await go(first,true);

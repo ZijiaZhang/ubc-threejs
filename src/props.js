@@ -26,6 +26,9 @@ import { roundCrowns } from './round-crowns.js';
 import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 import { campusFlag, removeStaticFlag } from './campus-flag.js';
+import { createSmallThings } from './small-things.js';
+import { sheet, sheetShader } from './small-sheet.js';
+import { crossings } from './crossing.js';
 import opened from './open-ground.json' with {type:'json'};
 import pits from './step-pits.json' with {type:'json'};
 
@@ -45,8 +48,10 @@ async function siteMaterial(renderer, reflection, fountain) {
   material.userData.atlasLight = true;
   material.defaultAttributeValues = {paverEdge:[0,0,0,0],positionBits:[0],siteFrom:[0]};
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
-  material.onBeforeCompile = shader => {
+  const steady=new THREE.Vector2(0,1);
+  material.onBeforeCompile = function(shader) {
     Object.assign(shader.uniforms, fountain.uniforms, {
+      siteFade:{value:this.userData.fade ?? steady}, smallSheet:sheet.map, smallShare:sheet.share,
       stone, wood, stoneN, woodN, paverWear:{value:wear}, seconds:now, siteDetail, evening:reflection.evening,
       stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
       ...reflection.uniforms
@@ -56,7 +61,12 @@ async function siteMaterial(renderer, reflection, fountain) {
       '#include <begin_vertex>', `
       #include <begin_vertex>
       vSite = transformed;
+      #ifdef SMALL_THING
+      vPaverEdge = paverEdge*.0001;
+      vJoint = vec4(0.);
+      #else
       jointLanes(paverEdge,vPaverEdge,vJoint);
+      #endif
       vPlane = normal;
       vSiteRange = vec2(siteRange,siteFrom)*2.;
       vSurface = vec4(pow(finish.rgb,vec3(2.2)),finish.a*255.);
@@ -72,12 +82,18 @@ async function siteMaterial(renderer, reflection, fountain) {
       uniform sampler2D stone, wood, stoneN, woodN;
       uniform highp sampler2DArray siteDetail;
       uniform float evening;
+      uniform vec2 siteFade;
       ${entranceLight}
       ${nightGlazing}
       uniform vec3 stoneMean, woodMean;
       ${reflectionShader}
       ${paverShader}
       ${jointShader}
+      // The copy of this material for small-things.js. A computer has no place left for one more texture,
+      // so that copy does without water and hedges, and this one without the shared picture.
+      #ifdef SMALL_THING
+      ${sheetShader}
+      #endif
       ${bakedReflections?'':'uniform sampler2D basinMap; uniform mat4 basinView;'}
       uniform float basinHeight, basinWeight;
       ${poolShader}
@@ -86,13 +102,23 @@ async function siteMaterial(renderer, reflection, fountain) {
       // Each tile is an additive layer. Fade only its outermost sliver in
       // horizontal metres, so the whole 96 m cell never blinks in at once.
       // A stand-in fades in where the layer it stands for fades out.
+      // siteFade: two levels of a small thing share the pixels, see small-things.js.
       float metres = length(vSite.xz-cameraPosition.xz);
-      float outer = smoothstep(vSiteRange.x*.88,vSiteRange.x,metres);
+      float outer = max(siteFade.x,smoothstep(vSiteRange.x*.88,vSiteRange.x,metres));
       float inner = vSiteRange.y>0. ? smoothstep(vSiteRange.y*.88,vSiteRange.y,metres) : 1.;
-      if (outer>0. || inner<1.) {
+      if (outer>0. || inner<1. || siteFade.y<0.) {
         float coverage = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        if (coverage<outer || coverage>=inner) discard;
+        if ((coverage<outer)==(siteFade.y>0.) || coverage>=inner) discard;
       }
+      #ifdef SMALL_THING
+      // Of a small thing the four numbers are its place on the shared picture, see small-sheet.js.
+      vec4 smallAt = vPaverEdge*10000., slabEdge = vec4(0.);
+      vec2 smallUv = vec2(smallAt.x+smallAt.z,smallAt.y)/16384., smallDu = dFdx(smallUv), smallDv = dFdy(smallUv);
+      vec3 sitePx = dFdx(vSite), sitePy = dFdy(vSite);
+      if (smallHole(vSite,smallAt,smallUv,smallDu,smallDv)) discard;
+      #else
+      vec4 slabEdge = vPaverEdge;
+      #endif
       `).replace('#include <normal_fragment_maps>', `
       int tag = int(round(vSurface.w));
       int finishId = tag & 15;
@@ -102,6 +128,7 @@ async function siteMaterial(renderer, reflection, fountain) {
       bool inBasin = finishId==6 && abs(vSite.y-basinHeight)<.015 &&
                      all(lessThan(abs(vSite.xz-vec2(29.68,-45.45)),vec2(5.5,6.2)));
       if (plant == 1) {
+        #ifndef SMALL_THING
         // Scale the leaf relief in metres on the top and both flanks.
         vec3 axis = abs(vPlane);
         vec3 T = axis.x > max(axis.y,axis.z) ? vec3(0.,0.,1.) : vec3(1.,0.,0.);
@@ -114,6 +141,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         normal = normalize(normal+bend-normal*dot(bend,normal));
         diffuseColor.rgb *= mix(vec3(.66,.83,.82),vec3(1.17,1.04,.73),growth)*leaf.b*1.67;
         roughnessFactor = .66-.19*growth;
+        #endif
       } else if (plant == 2) {
         roughnessFactor = .54;
       } else if (plant == 3) {
@@ -124,16 +152,20 @@ async function siteMaterial(renderer, reflection, fountain) {
         normal=normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
         roughnessFactor=.96;
       } else if (finishId == 6) {
+        #ifndef SMALL_THING
         vec2 slope;
         poolSurface(vSite,inBasin,cameraPosition-vSite,diffuseColor.rgb,slope,roughnessFactor);
         if (inBasin) normal = mat3(viewMatrix)*vec3(0.,1.,0.);
         normal = normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
         metalnessFactor = 0.;
+        #endif
       } else if (finishId == 7) {
+        #ifndef SMALL_THING
         vec2 spray=currentAt(spillUv(vSite)*.56+vec2(.017,-.042)*seconds,1.).rg;
         float foam = smoothstep(-.42,.42,spray.x+spray.y);
         diffuseColor.rgb = mix(vec3(.09,.18,.21),vec3(.69,.82,.84),foam);
         roughnessFactor = .12+.15*foam;
+        #endif
       } else if (finishId == 1) {
         // A clear guard has two exposed surfaces. Opaque spandrels and the
         // windows use the underlying finish and a recessed room projection.
@@ -153,7 +185,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         metalnessFactor = .57;
         roughnessFactor = .34;
       } else if (finishId == 9 || finishId == 11 || walked) {
-        weatherPaver(vSite,walked || vJoint.w>2. ? vec4(0.) : vPaverEdge-vJoint.x,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
+        weatherPaver(vSite,walked || vJoint.w>2. ? vec4(0.) : slabEdge-vJoint.x,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
         if (walked) pouredPaving(vSurface.rgb,finishId==0,normal,diffuseColor.rgb);
       } else if (finishId == 0 || finishId == 4 || finishId == 5) {
         vec3 N = normalize(vPlane);
@@ -164,10 +196,16 @@ async function siteMaterial(renderer, reflection, fountain) {
         vec3 albedo = cedar ? texture2D(wood,uv).rgb/woodMean : texture2D(stone,uv).rgb/stoneMean;
         vec2 bump = (cedar ? texture2D(woodN,uv).rg : texture2D(stoneN,uv).rg)-.5;
         float mask = (1.-smoothstep(32.,134.,length(vViewPosition))) * (finishId == 0 ? .23 : .61);
+        #ifdef SMALL_THING
+        if (finishId != 4) mask = 0.;
+        #endif
         diffuseColor.rgb *= mix(vec3(1.),clamp(albedo,.28,2.3),mask);
         normal = normalize(normal+mat3(viewMatrix)*(T*bump.x+B*bump.y)*mask);
         roughnessFactor = cedar ? .55 : .77;
       }
+      #ifdef SMALL_THING
+      if (tag<16) smallFinish(vSite,sitePx,sitePy,normalize(vPlane),smallAt,smallUv,smallDu,smallDv,finishId,vSurface.rgb,paverWear,diffuseColor.rgb,normal,roughnessFactor);
+      #else
       if (vJoint.x>0.) {
         vec3 tone;
         vec3 toSun=vec3(0.,1.,0.);
@@ -179,6 +217,7 @@ async function siteMaterial(renderer, reflection, fountain) {
         vec3 plane=mat3(viewMatrix)*normalize(vPlane)*(gl_FrontFacing ? 1. : -1.);
         normal=normalize(mix(normal,plane,joint.w)+mat3(viewMatrix)*joint.xyz);
       }
+      #endif
       `).replace('#include <lights_physical_fragment>', `
       #include <lights_physical_fragment>
       material.specularColor*=jointGloss;
@@ -221,6 +260,7 @@ async function siteMaterial(renderer, reflection, fountain) {
           vec3 reflected=localEnvironment(R,1.32,vec3(0.));
           outgoingLight=mix(outgoingLight,totalDiffuse*(1.-fresnel)+sunGlint,hasReflection)+reflected*fresnel;
         }
+        #ifndef SMALL_THING
         if (inBasin && basinWeight>0.) {
           ${bakedReflections ? `
           // Keep the measured ripples, view direction and Fresnel term.
@@ -246,6 +286,7 @@ async function siteMaterial(renderer, reflection, fountain) {
           vec3 surface = mix(totalDiffuse,mirrored,fresnel) + sunGlint;
           outgoingLight = mix(outgoingLight,surface,fade*basinWeight);
         }
+        #endif
       }
       #include <opaque_fragment>`);
   };
@@ -417,6 +458,19 @@ function mobilePropViews(sun) {
       if (group===groups[groups.length-1]) geometry.groups=main;
     };
   }
+  // The same test for the casters of small-things.js, a square of the map at
+  // once. Low ones are only in the near half of the map.
+  function square(mesh,box,tall) {
+    if (!sun?.castShadow) return;
+    const nearFrustum=sun.shadow.getFrustum(0),farFrustum=sun.shadow.getFrustum(1);
+    mesh.intersectsFrustum=frustum=>{
+      if (!frustum.intersectsBox(box)) return false;
+      const outer=frustum===farFrustum;
+      if (!outer && frustum!==nearFrustum) return true;
+      const dir=sun.position;
+      return (tall || !outer) && projects(box,(outer?slices.far:slices.close).planes,dir,(box.max.y-box.min.y+2)/Math.max(.1,dir.y));
+    };
+  }
   // Whether the sun's map, as it was last drawn, holds any part of this tile:
   // the very test of the two shadow passes, asked outside of them.
   function casting(mesh) {
@@ -427,7 +481,7 @@ function mobilePropViews(sun) {
         (shadow.getCamera(1).layers.mask!==0 && mesh.intersectsFrustum(shadow.getFrustum(1)));
     } finally {g.groups=kept;}
   }
-  return {fit,attach,casting};
+  return {fit,attach,casting,square};
 }
 
 function configure(tile,high) {
@@ -457,10 +511,10 @@ function whole(steps) {
   return step.value;
 }
 
-// Things and leaves went out of the tiles after the light was baked
-// (tools/campus/fewer/pack.py). The light map still counts their corners: one bit
-// for each corner of the tile it was made for, from [all, how many stay, how many
-// went, how many stay, ...].
+// Small things and leaves went out of the tiles after the light was baked
+// (tools/lod-small/pack.mjs, tools/campus/fewer/pack.py). The light map still counts
+// their corners: one bit for each corner of the tile it was made for, from [all, how
+// many stay, how many went, how many stay, ...].
 function thinned([count,...runs]) {
   const removed = new Uint8Array(Math.ceil(count/8));
   for (let k=0,i=0; k<runs.length; k+=2) {
@@ -643,9 +697,9 @@ function walkFaces(g) {
 // Bin just the meshes around the walker. Desktop shares render buffers.
 function localSurfaces(tile) {
   if (tile.cells) return tile.cells;
-  const {attributes,index} = tile.mesh.geometry;
-  const p = tile.collision?.p ?? attributes.position.array;
-  const ink = tile.collision?.tags ?? attributes.finish.array, idx = tile.collision ? null : index.array;
+  const {collision,mesh} = tile, {attributes,index} = mesh?.geometry ?? {};
+  const p = collision?.p ?? attributes.position.array;
+  const ink = collision?.tags ?? attributes.finish.array, idx = collision ? null : index.array;
   const length=idx ? idx.length : p.length/3;
   const cells = new Map();
   for (let i=0; i<length; i+=3) {
@@ -736,11 +790,11 @@ export async function createProps(scene,renderer,reflection,attach) {
   const updateJets = fountainJets(scene);
   const updateFlag = campusFlag(scene);
   const [rows, cells, heights, material, paving, thin] = await Promise.all([
-    json('./props/index.json?v=flat'), json('./props/cells/index.json?v=flat'), json('./props/cells/heights.json?v=flat'),
+    json('./props/index.json?v=things'), json('./props/cells/index.json?v=things'), json('./props/cells/heights.json?v=things'),
     siteMaterial(renderer,reflection,fountain),
-    unpack('./props/paving.bin?v=flat').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))),
+    unpack('./props/paving.bin?v=things').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))),
     // Without it only the baked light of those tiles is missing.
-    unpack('./props/thinned.bin?v=flat').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))).then(list=>{
+    unpack('./props/thinned.bin?v=things').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))).then(list=>{
       if (!list.gaps) throw new Error('An older form of the list');
       return list;
     }).catch(error=>{
@@ -755,6 +809,8 @@ export async function createProps(scene,renderer,reflection,attach) {
   pane.opacity = .105;
   pane.depthWrite = false;
   pane.forceSinglePass = true;
+  // For copies made later: attach() wraps the function above.
+  material.plainCompile = material.onBeforeCompile;
   // A streamed tile can be reflected before the next scene-wide bind.
   attach(material);
   attach(pane);
@@ -784,11 +840,13 @@ export async function createProps(scene,renderer,reflection,attach) {
     const far = tier===0 && i>=980 && i<990 ? i-979 : 0;
     const parent = {tier,left,top,right,bottom,far,density:far ? 0 : THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
-    parent.parts = parts.map(([left,top,right,bottom],id) => {
-      const short=cells[key] ? key+'_'+id : key, without=thin.tiles[short];
-      const name='props/'+(cells[key] ? 'cells/'+short : short);
+    parent.parts = parts.flatMap(([left,top,right,bottom],id) => {
+      const short=cells[key] ? key+'_'+id : key, span=tier===2 ? 0 : heights[heightIndex++];
+      const name='props/'+(cells[key] ? 'cells/'+short : short), without=thin.tiles[short];
+      // A part whose things all went to small-things.js. The others keep their numbers.
+      if (right===left) return [];
       return {
-      tier,left,top,right,bottom,parent,name,solid,far,span:tier===2 ? 0 : heights[heightIndex++],
+      tier,left,top,right,bottom,parent,name,solid,far,span,
       // The packer splits at triangle quantiles. Estimate before the
       // first download, then replace with the actual attribute bytes.
       cost:Math.ceil(count/parts.length)*64,
@@ -804,6 +862,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     if (!parent.under.length) parent.under=null;
   }
   const resident = new Set(), nearby = new Set();
+  const small = createSmallThings(scene,{material,pane,attach,casters:views?.square,nearby});
   const carries = tile=>tile.tier!==2 && !tile.far && !tile.displayOnly && (tile.solid || tile.d<=32);
   // Where such a file is still on its way there is only the dug out ground,
   // and whoever walked on would end up under the steps. walk.js waits in
@@ -827,6 +886,8 @@ export async function createProps(scene,renderer,reflection,attach) {
     return missing;
   }
   function reflect(camera,high,gold,defer,warm=false) {
+    small.frame(camera,warm);
+    crossings(camera,warm);
     updateJets(camera,warm);
     updateFlag(camera,warm);
     // A prefetched or retained tile can sit entirely beyond the last visible
@@ -957,6 +1018,7 @@ export async function createProps(scene,renderer,reflection,attach) {
   }
 
   async function update({x,z},high) {
+    const things = small.update({x,z},high);
     const current = ++generation;
     quality=high;
     updating=true;
@@ -1023,7 +1085,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       }
     }
     try {
-      await Promise.all(Array.from({length:Math.min(mobile ? 2 : 5,first.length)},worker));
+      await Promise.all([things,...Array.from({length:Math.min(mobile ? 2 : 5,first.length)},worker)]);
       return changed;
     } finally {
       if (current===generation) updating=false;
@@ -1058,6 +1120,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     dirty=false;
     shaded=cast;
     cast=false;
+    if (small.casting()) changed=shaded=true;
     if (updating || quality!==high) return changed;
     const {x,z}=camera.position;
     const sun=scene.children.find(o=>o.isSunLight && o.castShadow)?.position;
@@ -1214,5 +1277,5 @@ export async function createProps(scene,renderer,reflection,attach) {
     return found.sort((a,b)=>a.order-b.order).map(row=>row.url);
   }
 
-  return {update, stream, reflect, keep, along, awaited, shaded:()=>shaded, ...collisions(nearby)};
+  return {update, stream, reflect, keep, along, awaited, small, shaded:()=>shaded, ...collisions(nearby)};
 }

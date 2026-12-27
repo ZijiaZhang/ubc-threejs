@@ -37,6 +37,7 @@
     "test:gpu-time": "node tools/gpu-time-test.mjs",
     "test:switch": "node tools/filter-switch-test.mjs",
     "test:exposure": "node tools/exposure-test.mjs",
+    "test:small": "node tools/small-things-test.mjs",
     "test:curve": "node tools/frame-history-test.mjs",
     "test:joints": "node tools/paving-joints-test.mjs",
     "test:film": "node tools/film-rail-test.mjs && node tools/film-run-test.mjs"
