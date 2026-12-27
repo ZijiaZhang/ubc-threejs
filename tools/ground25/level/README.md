@@ -7,7 +7,10 @@ is an overlay with the changed files.
     python level.py build SITE OVERLAY [--only NAME ...] [--jobs 4]                    all places, OVERLAY/public and /src
     python level.py check SITE OVERLAY [--only NAME ...] [--out FOLDER]                numbers and pictures of a built overlay
 
-SITE is a public folder, or several, best first: `"a;b"`. Python with numpy, scipy, shapely, embreex, pillow. `preview` and
+    bash all.sh SITE OUT                                       steps and walls, places, crossings and all that has to follow
+
+SITE is a public folder, or several, best first: `"a;b"`; together they need ground, props, trees, beds, buildings, shore,
+finishes/street-lamps.json and places.json. Python with numpy, scipy, shapely, embreex, pillow. `preview` and
 `check` write `FOLDER/level/NAME.txt`, `NAME-top.jpg` (before and after from above, heights three times, a line every 5 cm,
 red = two surfaces go through one another) and `NAME-eye1.jpg` (plain view from eye height). The last lines of the numbers
 begin with `WORSE` where a place is no better than before, with the spots; such a place needs `keep`, `cut` or a smaller polygon,
@@ -42,7 +45,8 @@ Places may overlap or touch; they are joined softly and the order of the entries
    Drops of more than 20 cm part surfaces; lawns and beds follow and are as before after some metres.
 2. Paving, marks and kerbs lie on the new ground at one height; rigid things move as one by the change below their feet; rails and
    hedges bend with it; walls, steps and buildings stay. Slabs that met still meet, rims and joints go with their slab, layers that
-   were hidden stay hidden, painted lines lie 6 to 12 mm above the road.
+   were hidden stay hidden, painted lines lie 6 to 12 mm above the road. The files 980 to 989 (stand-ins drawn only from afar) are
+   no floor, they follow it.
 3. Plants, beds, laid lawn, lamps, light charts, barriers, floors under roofs, landing heights, stand-in ground, small things
    (props/small), lists, sizes and checksums follow. Corners, colours and light coordinates stay as they are.
 
@@ -53,5 +57,17 @@ Places may overlap or touch; they are joined softly and the order of the entries
 - Slopes with steps in them and several layers of paving (the hill at the Museum of Anthropology) come out torn at the foot of the
   steps, worse than before. Leave them out or put `keep` around the steps.
 - Where paving meets the floor plate of a building within a few mm, the two may still cross.
+- A building may have a floor sheet of its own under the slabs before it (Brock Commons South). It stays, so slabs above it
+  cannot go down: `keep`.
 - No corners are added. Where triangles are 8 m long a surface can only bend at their corners.
 - Heights only; a wrong border between road and walk stays wrong.
+
+## Everything at once: all.sh
+
+`bash all.sh SITE OUT` runs `breaks.py`, `level.py` and `crossings.py`, each on the site with the overlays before it, and joins them
+in `OUT/public` and `OUT/src` (changed files only). Then it gives the changed object files a new address (`props/thinned.bin`),
+lowers the stand-in ground where it would show, lists the hollows below the steps anew (`src/step-pits.json`) and checks lists, sizes,
+checksums and tables (`overlay.py check`) and the walking tests of the site (`over.mjs` runs them on the site with the overlay on
+top, without a copy). A step whose input is as in the last run is not done again, so a second run takes about three minutes.
+Barriers move with the ground; `BARRIERS=1` finds them anew, needed when things were taken away. No light is baked.
+Before publishing: the words behind `?v=` for the lists and ground cells in `src/` have to change, or browsers may mix old and new files.

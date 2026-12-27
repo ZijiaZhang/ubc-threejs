@@ -5,6 +5,7 @@
     stay     flights of steps, retaining walls, large walls: never move, the ground is fastened to them
     long     rails, hedges, fences and other things longer than 3 m: every corner takes the softened change at its place
     sheet    the dark layer that lies below laid paving: it goes with the paving on it
+    far      stand-ins of paving, leaves and bars that are drawn only from afar, in place of the others: no floor, they follow it
     rigid    everything else: the pieces that touch each other are one thing and move as one by the change below their feet"""
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -13,8 +14,9 @@ from scene import *
 
 LAID = (*range(920, 928), *range(940, 948))          # paving that the builders of steps and walls laid again
 FLIGHT = tuple(range(900, 908))
-LOOSE, KERBS, STAY, LONG, RIGID, SHEET = 1, 2, 3, 4, 5, 6
-NAMES = {1: 'loose', 2: 'kerb', 3: 'stay', 4: 'long', 5: 'rigid', 6: 'sheet'}
+STANDIN = tuple(range(980, 990))
+LOOSE, KERBS, STAY, LONG, RIGID, SHEET, FAR = 1, 2, 3, 4, 5, 6, 7
+NAMES = {1: 'loose', 2: 'kerb', 3: 'stay', 4: 'long', 5: 'rigid', 6: 'sheet', 7: 'far'}
 
 
 def number(a, b, n):
@@ -100,12 +102,34 @@ class Pieces:
         kind[laid & flat & (self.p50 < 1.) & np.isin(self.tag, (0, 4, 9, 11)) & (self.hi[:, 1]-self.lo[:, 1] < .6+.12*wide) & ((self.tag == 9) | (self.tag == 11) | (self.flat > .45*total))] = LOOSE
         # what holds earth: a long solid thing with its foot deep in the ground
         kind[(kind == LONG) & (plant == 0) & np.isin(self.tag, (0, 4)) & ((self.low < -.35) | (size[:, 1] > .9)) & (total > 2)] = STAY
+        kind[np.isin(cell, STANDIN)] = FAR
+        # but the rims and undersides of slabs, which keep to the ground everywhere and share corners with the paving, go with it
+        self.rim = np.zeros(n, bool)
+        k = np.flatnonzero(kind == STAY)
+        k = k[(self.low[k] > -.3) & (self.low[k] < -.1) & (size[k, 1] < .15+.2*wide[k])]
+        l = np.unique(tt[self.up & np.isin(kind[p], (LOOSE, KERBS))])
+        if len(k) and len(l):
+            q = c[np.isin(of[c], k)]
+            y = v[q, 1]-ground.down(v[q, 0], v[q, 2])[1]
+            m = np.bincount(of[q], minlength=n).clip(1)
+            low = np.bincount(of[q], np.nan_to_num(y, nan=1.) < .3, n)/m
+            met = np.bincount(of[q], cKDTree(v[l]).query(v[q], distance_upper_bound=.02)[0] < .02, n)/m
+            self.rim[k] = (low[k] > .98) & (met[k] > .05)
+            kind[self.rim] = LONG
         # flights stay, but not the paving around them (surface.stairs() knows what belongs to the steps)
         flight = np.isin(cell, FLIGHT)
         kind[flight] = STAY
         kind[flight & flat & np.isin(self.tag, (9, 11)) & (self.p50 < 2.)] = LOOSE
         kind[(flight | laid) & (self.tag == 0) & (self.ink[:, :3] == (63, 59, 53)).all(1) & (self.flat > .3*total)] = SHEET
         self.made = flight | laid                                # by the tools for steps and walls
+        # bricks of the paving around it that lie on what they laid belong to that
+        k = np.flatnonzero(self.made[p] & self.up & np.isin(self.tag[p], (0, 4, 9, 11)) & np.isin(kind[p], (LOOSE, SHEET)))
+        q = np.flatnonzero(self.up & (flat & ~self.made & (size[:, 1] < .1+.1*wide) & (self.p50 > .1) & np.isin(kind, (LOOSE, RIGID, LONG)))[p])
+        if len(k) and len(q):
+            m = v[tt[q]].mean(1)
+            on = m[:, 1]-Rays(v[tt[k]]).down(m[:, 0], m[:, 2], m[:, 1]+.005)[1] < .04
+            on = np.bincount(p[q], area[q]*on, n) > .5*np.maximum(self.flat, 1e-9)
+            kind[on], self.made[on] = LOOSE, True
         # their paving is a skin that also hangs over the edges of drops
         self.skin = self.made & (np.isin(self.tag, (9, 11)) & np.isin(kind, (LOOSE, RIGID, LONG)) | (kind == LOOSE) | (kind == SHEET))
         # a slab that bridges a hollow of the ground cells belongs to the paving if it joins it at two corners or more

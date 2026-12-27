@@ -46,6 +46,7 @@ class Along:
         self.lines()
         self.floors()
         if P.n:
+            self.afar()
             self.things()
 
     def lines(self):
@@ -194,6 +195,12 @@ class Along:
         seat, was, part = (N.R.at(q, x, z) for q in (self.seat[0], N.top, self.seat[1]))
         m = ok & (gap > .05) & np.isfinite(seat) & (np.abs(was-V[c, 1]) < .15) & (np.abs(y+n-seat) > .05)
         full[m] = (part*(seat-V[c, 1]))[m]; moved[m] = 0
+        # a corner of a single tile over a hole: with the other corners, not down into the hole
+        q = ok & ~m & (gap > .05) & (P.wide[own] < 1.2)
+        has = np.bincount(own[m], minlength=P.n)
+        mean = np.bincount(own[m], full[m], P.n)/np.maximum(has, 1)
+        full = np.where(q & (has[own] > 0), mean[own], np.where(q & (gap > .3), moved, full))
+        m |= q & (has[own] > 0)
         self.trust[c] = np.where(m, .02, np.where(np.abs(y+n-seat) < .03, .01, np.abs(gap)+.005))
         self.dy[c] = np.where(ok, w*full+(1-w)*moved, 0)
         self.w[c] = np.where(ok, w+.001, 0)
@@ -456,7 +463,7 @@ class Along:
         go with the edge of the paving they touch"""
         N, P, V = self.now, self.now.P, self.now.T.v
         may = np.isin(P.kind, (RIGID, LONG)) & (P.tag >> 4 & 3 == 0) & (P.tag < 64) & ~self.done
-        m = may & (P.flat < .1*P.total) & (P.low < .06) & (P.hi[:, 1]-P.lo[:, 1] < .5)
+        m = may & (P.rim | (P.flat < .1*P.total) & (P.low < .06) & (P.hi[:, 1]-P.lo[:, 1] < .5))
         has = np.flatnonzero(P.of >= 0)
         # what nowhere stands up from the paving
         c = has[(may & ~m & (P.hi[:, 1]-P.lo[:, 1] < 1.5))[P.of[has]]]
@@ -490,6 +497,11 @@ class Along:
             q = np.flatnonzero(~ok)
             d, l = cKDTree(p).query(V[c[q]], distance_upper_bound=.12)
             k[q], ok[q] = l, np.isfinite(d)
+        # the underside of a slab goes with the paving above it
+        q = np.flatnonzero(~ok & P.rim[P.of[c]])
+        if len(q):
+            d, l = cKDTree(p*[1, .5, 1]).query(V[c[q]]*[1, .5, 1], distance_upper_bound=.4)
+            k[q], ok[q] = np.where(np.isfinite(d), l, 0), np.isfinite(d)
         good = np.bincount(P.of[c], ok, P.n) >= .5*np.maximum(np.bincount(P.of[c], minlength=P.n), 1)
         good &= m
         ok &= good[P.of[c]]
@@ -585,6 +597,19 @@ class Along:
         d = b-a
         s = self.now.R.at(self.soft, x, z)
         return a, np.where(np.isfinite(d) & (np.abs(d-s) < .2), d, s)
+
+    def afar(self):
+        """what is drawn only from afar takes the change of the floor below it, and wide paving clears the ground"""
+        N, P, V = self.now, self.now.P, self.now.T.v
+        c = np.flatnonzero(P.of >= 0)
+        c = c[P.kind[P.of[c]] == FAR]
+        self.done |= P.kind == FAR
+        if not len(c):
+            return
+        x, y, z = V[c].T
+        w = weight(self.entry, x, z)
+        self.dy[c], self.w[c] = np.nan_to_num(self.change(x, y, z)[1]), .001+w
+        self.clear(P.up & (P.kind[P.piece] == FAR) & (P.tag[P.piece] < 16))
 
     def things(self):
         N, P, T, V = self.now, self.now.P, self.now.T, self.now.T.v

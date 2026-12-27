@@ -231,6 +231,10 @@ def begin_write(site, out):
     OUT = out
 
 
+NEEDS = ('ground/cells/index.json', 'ground/cells/base.bin', 'ground/covered.bin', 'ground/barriers.bin', 'props/index.json', 'buildings/index.json',
+         'beds/index.json', 'trees/cells/index.json', 'trees/cells/trunks.bin', 'finishes/street-lamps.json', 'places.json', 'shore/index.json', 'shore/ground/base.bin')
+
+
 def build(a):
     t0, all_ = time.time(), entries(a.places)
     if a.only:
@@ -239,6 +243,9 @@ def build(a):
             raise SystemExit(f'no place with the name {", ".join(miss)}')
         all_ = [e for e in all_ if e['name'] in a.only]
     site, target = Site(a.site), Path(a.overlay)
+    miss = [p for p in NEEDS if not any((q/p).is_file() for q in site.layers)]
+    if miss:
+        raise SystemExit(f'the site has no {", ".join(miss)}: name a second folder that has them, "a;b"')
     if target.exists() and any(target.iterdir()):
         if not (target/'level.json').is_file():
             raise SystemExit(f'{target} holds something else')
