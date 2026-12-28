@@ -16,7 +16,7 @@ import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
 import { menuPhotos } from './menu-photos.js'
 import { menuPlaces, menuSwipe } from './menu-places.js'
 import { menuGraphics, suggestedGraphics } from './menu-graphics.js'
-import { fast, keepFast, whole } from './fast.js'
+import { fast, keepFast, forFilm } from './fast.js'
 import { filmMode } from './film-mode.js'
 import './menu.css'
 
@@ -283,8 +283,10 @@ async function playFilm(which,options,clicked) {
 $('play-film').onclick=()=>{
   const clicked=performance.now()
   save()
-  // The film through the houses has its own way of loading, which a page has from its first moment (fast.js).
-  if (needsReload() || gpuMode && (!fast || whole)) return reload('inside')
+  // The film through the houses has its own way of loading (fast.js). Nothing is opened yet, so it can
+  // still be chosen here; a new page would have no click, and some browsers would keep its music silent.
+  if (needsReload() || gpuMode && !fast) return reload('inside')
+  forFilm()
   playFilm('inside',draft,clicked)
 }
 // The film through the houses is made for a computer: it holds two or three

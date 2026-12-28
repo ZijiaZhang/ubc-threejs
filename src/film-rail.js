@@ -104,7 +104,7 @@ function bySecond(keys) {
     return line.at((2*u3-3*u2+1)*s[i]+(u3-2*u2+u)*h*m[i]+(3*u2-2*u3)*s[i+1]+(u3-u2)*h*m[i+1])
   }
 }
-// Directions by the second: [[second, yaw, pitch],...] in degrees, on one smooth
+// Directions by the second: [[second, yaw, pitch, roll],...] in degrees, on one smooth
 // line through all of them. Yaw is written without jumps at 180.
 function directions(keys) {
   const slope=(i,k)=>i<=0 || i>=keys.length-1 ? 0 : (keys[i+1][k]-keys[i-1][k])/(keys[i+1][0]-keys[i-1][0])
@@ -112,7 +112,7 @@ function directions(keys) {
     let i=0
     while (i<keys.length-2 && second>keys[i+1][0]) i++
     const h=keys[i+1][0]-keys[i][0], u=clamp((second-keys[i][0])/h,0,1), u2=u*u, u3=u2*u
-    return [1,2].map(k=>(2*u3-3*u2+1)*keys[i][k]+(u3-2*u2+u)*h*slope(i,k)+(3*u2-2*u3)*keys[i+1][k]+(u3-u2)*h*slope(i+1,k))
+    return [1,2,3].map(k=>(2*u3-3*u2+1)*keys[i][k]+(u3-2*u2+u)*h*slope(i,k)+(3*u2-2*u3)*keys[i+1][k]+(u3-u2)*h*slope(i+1,k))
   }
 }
 // A number, [from, to] over the whole shot, or keys by the second.
@@ -175,8 +175,8 @@ export function pose(shot,t,base=shot.datum?.y ?? 0,{still=false}={}) {
   t=clamp(t,0,shot.seconds)
   const u=shot.seconds ? t/shot.seconds : 1, s=way(t)
   const [x,h,z]=path.at(s)
-  let yaw, pitch
-  if (look) [yaw,pitch]=look(t).map(v=>v*RAD)
+  let yaw, pitch, bank=0
+  if (look) [yaw,pitch,bank]=look(t).map(v=>v*RAD)
   else if (aim) {
     // The target moves on its own line with its own gentle easing.
     const [ax,ah,az]=aim.at(smoother(u)*aim.length), dx=ax-x, dy=ah-h, dz=az-z
@@ -204,7 +204,7 @@ export function pose(shot,t,base=shot.datum?.y ?? 0,{still=false}={}) {
     yaw+=dy
     pitch+=dp
   }
-  const fov=value(shot.fov,t,u,55), roll=value(shot.roll,t,u,0)*RAD
+  const fov=value(shot.fov,t,u,55), roll=value(shot.roll,t,u,0)*RAD+bank
   return {x,y:base+h,z,yaw,pitch:clamp(pitch,-1.47,1.47),roll,fov,u}
 }
 

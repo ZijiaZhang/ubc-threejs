@@ -542,5 +542,10 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     const room=rooms.find(room=>room.code===code)
     return !!room?.group?.visible && !room.pending
   }
-  return {update,around,prepare,setSky,sync,floor,mood,reflect,ready,mirror,list:rooms}
+  // Is it loaded, whether or not its shell stands open yet? A shell opens only near the visitor.
+  const loaded=code=>{
+    const room=rooms.find(room=>room.code===code)
+    return !!room?.group && !room.pending
+  }
+  return {update,around,prepare,setSky,sync,floor,mood,reflect,ready,loaded,mirror,list:rooms}
 }

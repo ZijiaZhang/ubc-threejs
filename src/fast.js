@@ -15,7 +15,9 @@ export const fast=asked && gpuMode
 // (gpu-prepare.js). Not on a page opened for the film through the houses: it
 // meets few of them, and they are made beside it, before the mesh that needs
 // them comes (gpu-gate.js).
-export const whole=fast && params.get('demo')!=='inside'
+export let whole=fast && params.get('demo')!=='inside'
+// The same for a page that has opened nothing yet and is asked for that film from the menu.
+export const forFilm=()=>{whole=false}
 
 // Leaves and other plants that can discard are drawn after everything solid.
 // The chip of a phone shades a pixel of such a shader as soon as it is drawn,

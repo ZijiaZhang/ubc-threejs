@@ -400,6 +400,8 @@ async function setup(options,openMenu) {
     // its flight asks for no walker's rings (film-mode.js flying()).
     keepStreet:(names,fittings,inside)=>props.keep(names,fittings,inside),
     ahead:(points,names,side)=>fetchAhead(points && props.along(points,names),side),
+    // The names of all files of the street that a visitor on this way would have around him.
+    streetAlong:points=>props.names(points),
     aimGround:(points,reach)=>aimGround(points,reach),
     groundAwaited:()=>groundAwaited(),
     aloft(on) { filmCamera(!!film,on); },
@@ -417,6 +419,7 @@ async function setup(options,openMenu) {
         .catch(error=>console.warn('Could not load a house of the film. Asked again.',error));
     },
     houseReady:code=>code==='BETY' ? beaty.ready() : rooms.ready(code),
+    houseLoaded:code=>code==='BETY' ? beaty.ready() : rooms.loaded(code),
     tileMesh:name=>props.mesh(name),
     shellMesh:uid=>buildings.shell(uid),
     loadAt(point) { filmPoint=point ? (filmPoint ?? new T.Vector3()).set(point.x,0,point.z) : null; },

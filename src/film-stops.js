@@ -80,6 +80,9 @@ export function stopsOf(stage,take,at) {
   let held=null, asked=0, looked=0, share=1, windowed=-Infinity
   const doors=new Map()              // mesh → what puts its leaves back
   const missing=stop=>[...(stage.phone ? [stop.house ?? []].flat() : roomsOf(stop)).filter(code=>!stage.houseReady(code)),...(stop.tiles ?? []).filter(name=>!stage.tileMesh(name))]
+  // Everything along the way is made ready behind the title card and stays (take.whole, computers only).
+  const whole=!!take.whole && !stage.phone
+  let street=[]
   const point=t=>{
     const {x,z}=at(Math.min(t,take.seconds))
     return {x,z}
@@ -112,17 +115,30 @@ export function stopsOf(stage,take,at) {
     if (t>=windowed+take.window/3 || t<windowed) {
       windowed=t
       const rail=[]
-      for (let s=t-3;s<=t+take.window;s+=.5) rail.push(point(Math.max(0,s)))
+      for (let s=whole ? 0 : t-3;s<=(whole ? take.seconds : t+take.window);s+=.5) rail.push(point(Math.max(0,s)))
       stage.aimGround(rail,take.ground)
-      stage.keepStreet(list.filter(stop=>t>=stop.fetch && t<stop.drop).flatMap(stop=>stop.tiles ?? []),true)
+      stage.keepStreet([...new Set([...street,...list.filter(stop=>t>=stop.fetch && t<stop.drop).flatMap(stop=>stop.tiles ?? [])])],true)
     }
   }
   return {
+    whole,
+    // Behind the title card, before the way is looked over.
+    gather() {
+      const way=[]
+      for (let s=0;s<=take.seconds;s+=.5) way.push(point(s))
+      street=stage.streetAlong?.(way) ?? []
+      windowed=-Infinity
+    },
+    loaded:()=>list.flatMap(roomsOf).every(code=>stage.houseLoaded(code)),
+    // The share of the street that is there.
+    street:()=>street.length ? 1-street.filter(name=>!stage.tileMesh(name)).length/street.length : 1,
     begin(t=0) {
       const rail=[]
       for (let s=t;s<=take.seconds;s+=1) rail.push(point(s))
       stage.ahead(rail,list.filter(stop=>stop.fetch<=t).flatMap(stop=>stop.tiles ?? []),3)
       windowed=-Infinity
+      // What was seen behind the title card is not on the film's clock.
+      for (const fact of facts) fact.ready=null
     },
     // Every frame: loads, doors, and what the walk is told of being indoors.
     tick(t,now) {

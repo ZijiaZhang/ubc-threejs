@@ -28,6 +28,7 @@ import {settle} from './film-take.js'
 import {pose,track,standing,uprightFov} from './film-rail.js'
 import {stopsOf} from './film-stops.js'
 import {recorder,transfers} from './film-stats.js'
+import {filmMusic} from './film-music.js'
 import {watcher,work,label,LOADING} from './film-ready.js'
 import {resultPanel} from './film-result.js'
 import './film.css'
@@ -35,6 +36,7 @@ import './film.css'
 const EYE=1.66                     // the walker's eyes over the ground (walk.js)
 // A first picture that cannot become complete is shown all the same, and the result says so:
 const CAP=12000                    // ms behind the title card at most
+const ROUND=12000                  // ms at most for loading the way and again for the look along it, on computers, see survey()
 const STUCK=4000                   // ms in which nothing that is waited for got anywhere
 const UNSETTLED=3000               // ms the picture kept changing after the last load
 // The film's clock. It keeps the time on the wall and does not jump:
@@ -51,6 +53,7 @@ function build(words) {
     <div class="film-bar"></div><div class="film-bar"></div>
     <div class="film-black"></div>
     <p class="film-live" aria-hidden="true"></p>
+    <button type="button" class="film-sound" hidden><svg aria-hidden="true"><use/></svg><span></span></button>
     <p class="film-caption" aria-hidden="true"><b></b><span></span></p>
     <p class="film-skip">Any key or a tap ends the film</p>
     <div class="film-card" role="status"><div class="film-inner">
@@ -135,6 +138,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
   let rec=recorder(), travel=null, ended=null, bar=0, shown=null, liveDue=0, liveFrames=0, refreshDue=0
   // The seek of the test tools (?inspect=1): the clock stands at this second.
   let still=null, halt=Infinity, lately=[]
+  const music=take.music ? filmMusic(take.music,sounding) : null, sound=el('sound')
   // The court of the pass: 0 nothing asked, 1 its large tiles, 2 its small pieces too, 3 given back.
   let court=0
 
@@ -151,6 +155,9 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
   addEventListener('resize',frame)
   document.addEventListener('visibilitychange',hidden)
   root.addEventListener('click',tap)
+  root.addEventListener('pointermove',aim)
+  sound.addEventListener('click',event=>{ event.stopPropagation(); music?.toggle(); sound.blur() })
+  sounding()
   awake()
   stage.take(step)
   // Only with ?inspect=1: tools/film-look.mjs sets the clock to a second, holds
@@ -173,6 +180,8 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     // What is still on its way at this second.
     open:()=>({houses:stops?.waiting(t) ?? [],files:backlog(),area:!!stage.pending,ground:stage.groundAwaited?.() ?? 0}),
     doors:()=>stops?.report(t) ?? null,
+    // Where the music is, and whether it can be heard.
+    music:()=>music && {at:music.at,sounds:music.sounds,there:music.there},
     result:()=>ended && collect(),
   }
 
@@ -185,7 +194,23 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     lock?.release().catch(()=>{})
     lock=null
   }
+  // The button of the music, and the hand that looks for it.
+  function sounding() {
+    if (!sound || !music) return
+    const heard=music.sounds
+    sound.hidden=!music.there
+    sound.querySelector('use').setAttribute('href',heard ? '#speaker' : '#silent')
+    sound.lastElementChild.textContent=heard ? 'Sound on' : 'Sound off'
+    sound.setAttribute('aria-label',heard ? 'Turn the music off (M)' : 'Turn the music on (M)')
+  }
+  let aimed=0
+  function aim() {
+    root.classList.add('aim')
+    clearTimeout(aimed)
+    aimed=setTimeout(()=>root.classList.remove('aim'),2000)
+  }
   function hidden() {
+    music?.pause(document.hidden)
     if (document.hidden) away=true
     else if (phase==='prepare' || phase==='play' || phase==='hold') awake()
   }
@@ -321,6 +346,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       began=now
       t=0
       levels.clear()
+      round=stops?.whole ? {at:null,since:now,stood:0,n:-1} : null
     }
     // The ground under a place that has only just loaded may only just be there.
     relevel(false)
@@ -332,13 +358,14 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       guard.reset(now)
       return
     }
+    if (round && !survey(now)) return
     const here=now-began, end=verdict(now,here)
     if (!end) {
       // The card says what it is waiting for.
       if (now>=liveDue) {
         const open=guard.open(now)
         el('status').textContent='Making the first picture ready'+(open.length ? ' · '+label(open[0]) : '')
-        el('track').firstElementChild.style.width=Math.round(100*Math.min(.95,here/CAP))+'%'
+        el('track').firstElementChild.style.width=Math.round(100*Math.min(.98,stops?.whole ? .95+.03*here/CAP : here/CAP))+'%'
         liveDue=now+250
       }
       return
@@ -346,6 +373,59 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     opened=end.gave ? {name:take.captions[0].name,seconds:here/1000,...end} : null
     el('track').firstElementChild.style.width='100%'
     begin(now)
+  }
+  // On a computer a film through houses has all of its way made ready behind the
+  // title card. First the houses and the street along it are loaded, then the
+  // camera stands at one place of the way after the other, from its end to its
+  // beginning, each for a few pictures: what these places show goes to the
+  // graphics card, with its shaders and light, before the film and not in it.
+  // True when that is done or has taken as long as it may.
+  let round=null
+  function survey(now) {
+    const spent=now-round.since, points=Math.ceil(take.seconds/2)
+    const over=()=>{
+      round=null
+      t=0
+      began=now
+      show()
+      light.invalidate(true)
+      guard.reset(now)
+      return false
+    }
+    if (round.n<0) {
+      if (!spent) return false
+      if (!round.at) {
+        round.at=now
+        stops.gather()
+      }
+      const share=stops.street()
+      progress(now,'Loading the houses and the street',.45*share)
+      if ((stops.loaded() && share===1 || spent>ROUND) && now-round.at>300) {
+        round.n=0
+        round.stood=now
+        round.walk=now
+        round.pictures=0
+      }
+      return false
+    }
+    round.pictures++
+    const calmed=!backlog() && !stage.pending
+    if (round.pictures>=4 && (calmed || now-round.stood>450)) {
+      round.n++
+      round.stood=now
+      round.pictures=0
+    }
+    if (round.n>points || now-round.walk>ROUND) return over()
+    // The next picture is of that place.
+    t=take.seconds*(1-round.n/points)
+    progress(now,'Looking over the way',.45+.5*round.n/points)
+    return false
+  }
+  function progress(now,text,share) {
+    if (now<liveDue) return
+    liveDue=now+150
+    el('status').textContent=text
+    el('track').firstElementChild.style.width=Math.round(100*share)+'%'
   }
   // May the first picture be shown? Nothing: not yet. {}: it is complete.
   // {gave,what}: it is shown although `what` was not done.
@@ -440,12 +520,14 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     if (still!=null) {
       t=still
       owed=0
-    }
+      music?.still()
+    } else music?.follow(Math.min(t,take.seconds))
     if (t>=take.seconds) {
       t=take.seconds
       show()
       watch(now)
       phase='hold'
+      music?.ring()
       holdUntil=now+1000*hold
       return
     }
@@ -584,6 +666,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     if (travel && travel.arrived==null) closeTravel('stopped',null)
     phase='result'
     asleep()
+    if (!complete) music?.fade()
     root.className='result'
     refreshDue=0
     panel.show(collect())
@@ -600,6 +683,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       return
     }
     event.preventDefault()
+    if (music && event.key.toLowerCase()==='m') return music.toggle()
     finish(phase==='hold','key')
   }
   function tap() {
@@ -610,6 +694,8 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
   // way with reflection maps.
   function release() {
     phase='gone'
+    music?.close()
+    clearTimeout(aimed)
     unasked()
     stage.take(null)
     stage.holdPanorama?.(null)
@@ -629,6 +715,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
   function again() {
     if (phase!=='result') return
     phase='prepare'
+    music?.fade(.3)
     panel.close()
     closeTravel('stopped',null)
     run++
