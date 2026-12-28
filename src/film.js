@@ -413,6 +413,11 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       visit()
       return false
     }
+    // The last step: nothing begins before the graphics card is through with it.
+    if (round.last) {
+      if (round.last==='open' && now-round.stood<WAY/4) return false
+      return arrive()
+    }
     round.pictures++
     progress(now,round.way.length ? 'Getting the way ready' : 'Opening the houses',.95*Math.max(1-round.way.length/round.all,Math.min(1,(now-round.at)/WAY)**1.5))
     const over=now-round.at>WAY
@@ -426,16 +431,23 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       if (!stops.loaded()) return false
     }
     Object.assign(way,{left:round.way.length,seconds:(now-round.at)/1000,houses:stops.loaded()})
-    round=null
     surveyed=!over
-    stage.mirrors?.()
-    stage.gather?.(false)
-    t=0
-    began=now
-    show()
-    light.invalidate(true)
-    guard.reset(now)
+    const mine=round
+    round.last='open'
+    round.stood=now
+    Promise.resolve(stage.mirrors?.()).finally(()=>{mine.last='done'})
     return false
+
+    function arrive() {
+      round=null
+      stage.gather?.(false)
+      t=0
+      began=now
+      show()
+      light.invalidate(true)
+      guard.reset(now)
+      return false
+    }
 
     function visit() {
       const room=round.rooms.length && stops.loaded(), here=t=(room ? round.rooms : round.way).pop(), stop=round

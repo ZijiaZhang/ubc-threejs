@@ -425,9 +425,13 @@ async function setup(options,openMenu) {
       return Promise.all([ground.update(at,state.distant),buildings.update(at,state.distant),props.update(at,state.distant),
         trees.prepare(at,state.distant),beds.prepare(at,state.distant,gpuMode ? state.lod!=='low' : state.high),shore.update(at),outer.update(at)]);
     },
-    // The shaders of the live reflections for all that is there now.
-    mirrors() {
-      try {light.reflection.rehearse?.()} catch (error) {console.warn('The reflections of the way',error)}
+    // The shaders of the live reflections for all that is there now. The graphics card
+    // can take seconds over them: the promise ends when it is through.
+    async mirrors() {
+      try {
+        light.reflection.rehearse?.()
+        await renderer.backend?.device?.queue?.onSubmittedWorkDone()
+      } catch (error) {console.warn('The reflections of the way',error)}
     },
     met:()=>(light.met?.() ?? 0)+(light.attach?.(camera.position) ?? 0),
     // The film's ways with loading. Tiles of the street that it names stay
