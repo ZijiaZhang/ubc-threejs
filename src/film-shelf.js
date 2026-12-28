@@ -8,10 +8,19 @@
 //
 //   if (stays()) return shelve(row,()=>mesh.dispose(),...)
 //
-// Computers only. clear() empties all shelves when the film leaves the page.
-let on=false
+// Computers only. The shelves are emptied when the film leaves the page.
+//
+// In a walk (?fast=1, WebGPU, computers) the same shelves hold what was let go of last,
+// up to a number of bytes: whoever turns round finds the houses, tiles, ground and
+// lawns behind him without another download. What has been there longest goes first.
+// Another light or other settings empty them, see show() in main.js.
+//
+// stays(): a film keeps all of its way. keeps(): something goes on a shelf.
+let on=false, room=0, used=0
 const shelves=new Map()
 export const stays=()=>on
+export const keeps=()=>on || room>0
+export function shelfRoom(bytes) {room=bytes}
 // The camera of a film zooms a little in every picture. What is chosen by the
 // opening of its lens is not chosen anew for a hundredth of it.
 export const sameLens=(a,b)=>a===b || on && Math.abs(a-b)<.03*Math.abs(b)
@@ -24,29 +33,50 @@ export function staying(value) {
   on=!!value
   if (on) return
   hurry=1
-  for (const [holder,{drop}] of shelves) {
-    shelves.delete(holder)
-    drop()
-  }
+  clearShelves()
+}
+export function clearShelves() {
+  for (const holder of [...shelves.keys()]) discard(holder)
+}
+function discard(holder) {
+  const {drop}=take(holder)
+  drop()
+}
+function take(holder) {
+  const row=shelves.get(holder)
+  shelves.delete(holder)
+  used-=row.bytes
+  return row
+}
+// What the corners of these meshes take on the graphics card.
+function sizeOf(meshes) {
+  let bytes=0
+  const count=a=>{bytes+=(a?.isInterleavedBufferAttribute ? a.data : a)?.array?.byteLength ?? 0}
+  for (const mesh of meshes) mesh?.traverse(({geometry,instanceMatrix,instanceColor})=>{
+    if (geometry) for (const name in geometry.attributes) count(geometry.attributes[name])
+    count(geometry?.index)
+    count(instanceMatrix)
+    count(instanceColor)
+  })
+  return bytes
 }
 // holder: an object or a string that names the thing. what: anything. drop(): lets go of it for good.
-export function shelve(holder,what,drop) {
-  shelves.get(holder)?.drop()
-  shelves.set(holder,{what,drop})
+// mesh: what of it is on the graphics card.
+export function shelve(holder,what,drop,mesh) {
+  if (shelves.has(holder)) discard(holder)
+  // Shelves of thousands of empty lawn patches would not be bytes, but not nothing either.
+  const bytes=1024+sizeOf([mesh])
+  shelves.set(holder,{what,drop,bytes})
+  used+=bytes
+  if (!on) while (used>room) discard(shelves.keys().next().value)
 }
 export const shelved=holder=>shelves.size>0 && shelves.has(holder)
 export function unshelve(holder) {
   if (!shelves.size) return null
-  const row=shelves.get(holder)
-  if (!row) return null
-  shelves.delete(holder)
-  return row.what
+  return shelves.has(holder) ? take(holder).what : null
 }
 // Things of one kind are no longer what they were.
 export function forget(start) {
-  for (const [holder,{drop}] of shelves) if (typeof holder==='string' && holder.startsWith(start)) {
-    shelves.delete(holder)
-    drop()
-  }
+  for (const holder of [...shelves.keys()]) if (typeof holder==='string' && holder.startsWith(start)) discard(holder)
 }
-export const onShelves=()=>shelves.size
+export const onShelves=()=>({count:shelves.size,bytes:used})

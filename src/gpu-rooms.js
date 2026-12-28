@@ -99,6 +99,9 @@ export function gpuRooms(reflections,standard) {
     const m=type==='Glass' || type==='Lamp'
       ? panesAndFixtures(source,type,reflections,type==='Glass' && roomNodes(source)) : surface(source,type,standard)
     m.name='GPU Room '+type
+    // The mirror in the floor hands each mesh its own numbers in every picture
+    // (gpu-room-mirror.js): never drawn from a record, see gpu-steady.js.
+    m.userData.restless=true
     cache.set(source,m)
     source.addEventListener('dispose',function release() {
       source.removeEventListener('dispose',release)

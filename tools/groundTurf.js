@@ -7,7 +7,7 @@ import { levels } from '../src/lod.js'
 import { dryGrass } from '../src/shore-reliefs.js'
 import { note } from '../src/frame-notes.js'
 import { dress, offer } from '../src/kinds.js'
-import { stays, shelve, shelved, unshelve, forget } from '../src/film-shelf.js'
+import { keeps, shelve, shelved, unshelve, forget } from '../src/film-shelf.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -303,7 +303,7 @@ export async function createTurf(scene) {
     for (const [key, mesh] of cells) {
       if (keep?.has(key)) continue
       mesh?.removeFromParent()
-      if (keep && stays()) shelve('lawn/' + key, mesh, () => mesh?.dispose())
+      if (keep && keeps()) shelve('lawn/' + key, mesh, () => mesh?.dispose(), mesh)
       else mesh?.dispose()
       cells.delete(key)
     }

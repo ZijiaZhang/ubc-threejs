@@ -175,7 +175,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   countPipelines(renderer.backend,fast && (()=>renderer._pipelines?.caches))
   // With ?fast=1 and WebGPU: fewer questions before each draw call.
   if (fast && native) swiftDraws(renderer)
-  // And fewer still while a film plays.
+  // And hardly any for what is as it was in the last picture.
   const steady=fast && native ? steadyDraws(renderer) : null
   // With ?fast=1 and WebGPU: vertex data is widened for the card in less time.
   if (fast && native) quickPadding(renderer)
@@ -259,6 +259,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   function invalidate(probes=false) {
     shadow.needsUpdate=sun.castShadow
     if (probes) {
+      steady?.()
       post.reset()
       reflection.invalidate()
     }
@@ -274,6 +275,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   }
   // Returns a promise where an effect is still being prepared.
   function configurePost(walking) {
+    steady?.()
     const far=sun.castShadow && features.farShadows!==false
     if (far!==display.farShadows) {
       // Keep one stable depth atlas and pipeline. Clearing the second
@@ -429,10 +431,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
         invalidate(true)
       }
     },
-    // For a film: the short way of draws that stay the same (gpu-steady.js), and
-    // behind its title card pictures of nothing but what is new (gpu-meet.js).
-    steady(on) {steady?.(on)},
+    // The draws that were repeated from the picture before, see gpu-steady.js.
     steadyCounts:()=>steady?.counts,
+    // For a film, behind its title card: pictures of nothing but what is new (gpu-meet.js).
     meet(on) {meeting?.on(on)},
     met:()=>meeting?.next() ?? 0,
     attach:point=>atlas.attach(point),

@@ -10,7 +10,7 @@ import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
 import { note } from './frame-notes.js';
 import { gate } from './arrival.js';
-import { stays, shelve, unshelve, shelved, lanes } from './film-shelf.js';
+import { keeps, shelve, unshelve, shelved, lanes } from './film-shelf.js';
 import { createCrossing } from './crossing.js';
 import { projects, sunSlices } from './props.js';
 import { levels } from './lod.js';
@@ -805,8 +805,8 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       part.geometry.dispose();
       part.dispose();
     });
-    // A film has the near and the far version of a house again and again, see film-shelf.js.
-    if (stays() && mesh.userData.version) shelve(mesh.userData.version,mesh,drop);
+    // The near and the far version of a house may be wanted again, see film-shelf.js.
+    if (keeps() && mesh.userData.version) shelve(mesh.userData.version,mesh,drop,mesh);
     else drop();
   }
   const versionOf=(row,full)=>'house/'+row.uid+(full ? '/near' : '/far');
@@ -944,6 +944,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
     function place(mesh,shadowBuffer,again=false) {
       const since=performance.now(), old=row.mesh;
       mesh.userData.version=versionOf(row,full);
+      if (again) mesh.visible=true;
       if (old) crossing.end(old);
       row.mesh=row.treads=null;
       let proxy=useProxy ? old : null; // Keep the existing silhouette on the GPU.

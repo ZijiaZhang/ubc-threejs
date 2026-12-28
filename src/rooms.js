@@ -440,7 +440,8 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
         room.index??=await json(roomFile(room.path+'index.json'),2)
         room.floor??=decks(room.index)
         const d=gap(room,point), reach=named ? Infinity : mobile ? 46 : Math.min(150,levels?.museum ?? 120)
-        if (d>reach+25) return release(room)
+        // A computer keeps it for longer, or whoever turns round fetches all of it again.
+        if (d>reach+(fast && !mobile ? 55 : 25)) return release(room)
         // Not from the flight of the demo film: nobody looks into a ground floor from there.
         if (d<=reach && !room.group && !flying()) {
           room.pending??=load(room,d<20 ? 0 : 1,closeUp(room,d)).finally(()=>{room.pending=null})
