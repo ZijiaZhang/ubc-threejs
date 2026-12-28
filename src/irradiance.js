@@ -8,7 +8,6 @@ import { receiverLight } from './receiver-light.js';
 import { atlasLight, atlasFragment, atlasVertex, atlasUniforms } from './atlas-light.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
-import { mended } from './film-mode.js';
 
 const fallback=mobile ? 0 : BASE;
 
@@ -53,8 +52,8 @@ export function irradiance(scene, lighting, renderer) {
     receiverMap:{value:null}, receiverActive:{value:0},
     groundDetailPages:{value:null}, campusField:{value:null}, fieldCoverage:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:atlasUniforms.atlasBounce,
     pavementGrid:{value:new T.Vector4()}, bakeAmount:{value:1},
-    // 1 with a film on the page, else 0: see coveredGround in the shader below.
-    coveredGround:{get value() { return mended() ? 1 : 0 }},
+    // 1: covered ground keeps the light it has without a page, see the shader below.
+    coveredGround:{value:1},
     chartFrame:{value:new T.Vector4()},chartScale:{value:1},
   };
   if (mobile) uniforms.fieldSlots={value:null};

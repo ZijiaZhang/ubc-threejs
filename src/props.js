@@ -790,11 +790,11 @@ export async function createProps(scene,renderer,reflection,attach) {
   const updateJets = fountainJets(scene);
   const updateFlag = campusFlag(scene);
   const [rows, cells, heights, material, paving, thin] = await Promise.all([
-    json('./props/index.json?v=things'), json('./props/cells/index.json?v=things'), json('./props/cells/heights.json?v=things'),
+    json('./props/index.json?v=level'), json('./props/cells/index.json?v=level'), json('./props/cells/heights.json?v=level'),
     siteMaterial(renderer,reflection,fountain),
     unpack('./props/paving.bin?v=things').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))),
     // Without it only the baked light of those tiles is missing.
-    unpack('./props/thinned.bin?v=things').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))).then(list=>{
+    unpack('./props/thinned.bin?v=level').then(buffer=>JSON.parse(new TextDecoder().decode(buffer))).then(list=>{
       if (!list.gaps) throw new Error('An older form of the list');
       return list;
     }).catch(error=>{

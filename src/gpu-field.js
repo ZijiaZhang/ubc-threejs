@@ -16,7 +16,6 @@ import {
 } from './field-pages.js'
 import { features } from './features.js'
 import { mobile } from './device.js'
-import { mended } from './film-mode.js'
 
 const pageSize=vec2(W,H), extent=vec2(WIDTH,HEIGHT)
 const ring=mobile?3:4, group=mobile?1:2
@@ -171,8 +170,8 @@ export function gpuField(scene,renderer) {
 
   const applied=new WeakSet()
   let atlas,revision=0
-  // 1 with a film on the page or ?fast=1, else 0: see `lit` in apply().
-  const covered=uniform(0).onRenderUpdate(()=>mended() ? 1 : 0)
+  // 1: ground the bake found covered keeps the light it has without a page, see `lit` in apply().
+  const covered=uniform(1)
   function apply(material,source=material,mesh) {
     if (!material?.isNodeMaterial || !material.lights || material.fragmentNode) return material
     const data=source?.userData??{}
@@ -224,9 +223,8 @@ export function gpuField(scene,renderer) {
         // Ground that the bake found under a slab or a court of pavers has
         // neither sky nor bounce on its page: sky 0 or 1 of 255, colour 5 at
         // most. It is in the picture only while the street tile above it is
-        // late, and was black then. With a film or ?fast=1 such ground keeps
-        // the light it has without a page. Without them `covered` is 0 and the
-        // weight is multiplied by exactly 1.
+        // late, or for good where the old road sheet above it is gone. Such
+        // ground keeps the light it has without a page until the next bake.
         const lit=ground && !paving ? weight.mul(mix(1,smoothstep(1.5/255,4/255,incident.a)
           .max(smoothstep(6/255,14/255,incident.r.max(incident.g).max(incident.b))),covered)) : weight
         access.assign(mix(access,incident.a.mul(.92).add(.08),lit))

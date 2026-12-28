@@ -592,9 +592,9 @@ export async function createTrees(scene, renderer, camera) {
       }
       if (compact) {
         cells.push(cell)
-        once(cell.name, () => unpack(plantPath + cell.name + '.bin?v=eleven', d > radius ? 1 : 0))
+        once(cell.name, () => unpack(plantPath + cell.name + '.bin?v=level', d > radius ? 1 : 0))
       } else if (!cell.loaded) cells.push(once(cell.name, async () => {
-        const input = await unpack(plantPath + cell.name + '.bin?v=eleven', d > radius ? 1 : 0)
+        const input = await unpack(plantPath + cell.name + '.bin?v=level', d > radius ? 1 : 0)
         const original = restoreRows(data, manifest, input)
         reseat(original, roots)
         for (const id of original) register(id)

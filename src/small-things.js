@@ -539,7 +539,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
   async function open() {
     const index=await json(FOLDER+'index.json'+VERSION)
     if (!index.kinds.length) return
-    const [list,models]=await Promise.all([unpack(FOLDER+'places.bin'+VERSION),unpack(FOLDER+'far.bin'+VERSION)])
+    const [list,models]=await Promise.all([unpack(FOLDER+'places.bin?v=level'),unpack(FOLDER+'far.bin'+VERSION)])
     far=decodeLevels(models)
     kinds=index.kinds
     rows=decodePlaces(list)

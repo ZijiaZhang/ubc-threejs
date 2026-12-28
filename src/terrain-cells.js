@@ -348,8 +348,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   groundAwaited = awaited
 
   function load(cell, priority) {
-    const version = /^SEC_(004_013\.(15|23)|005_011\.0)$/.test(cell.name) ? '?v=street' : cell.name.startsWith('SEC_005_011.') ? '?v=beaty' : cell.name.startsWith('SEC_005_010.') ? '?v=cairn' : ''
-    const path = './ground/cells/' + cell.name + '.bin' + version
+    const path = './ground/cells/' + cell.name + '.bin?v=level'
     if (cell.request) {
       // assets.js promotes a queued prefetch when it becomes a footstep.
       if (priority < cell.priority) {
@@ -367,7 +366,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       throw error
     })
     // A site without new steps and walls has no laid ground and no such file.
-    laid ??= unpack('./ground/cells/laid.bin?v=street', 0).then(laidIndex).catch(error => {
+    laid ??= unpack('./ground/cells/laid.bin?v=level', 0).then(laidIndex).catch(error => {
       if (!/HTTP 404/.test(error.message)) console.warn('The ground beside new steps stays low', error)
       return new Map()
     })
