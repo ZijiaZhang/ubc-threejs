@@ -9,10 +9,9 @@ import { fast } from './fast.js'
 // held one of two places for good, small fittings went before the large tile
 // they stand on, and ground whose light page was baked under paving turned
 // black while that paving was late. The cures of these are on for as long as a
-// film is on the page. On a walk they are on only with ?fast=1 (fast.js),
-// where they are compared like the other remedies: each is written as
-// `mended() && ...` beside the code it replaces, and without the switch and
-// without a film none of them runs.
+// film is on the page, and on a walk like the other remedies (fast.js): always
+// but with ?fast=0 or the original renderer. Each is written as
+// `mended() && ...` beside the code it replaces.
 let on=false
 export function filmMode(value) {
   on=!!value

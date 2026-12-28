@@ -133,7 +133,7 @@ export async function createGround(scene, renderer) {
   const oaks = oakBeds()
   const surface = groundMaterial(renderer, oaks.uniforms)
   const [rows, material, turf, fallback] = await Promise.all([
-    json('./ground/cells/index.json?v=level'), surface,
+    json('./ground/cells/index.json?v=level2'), surface,
     features.grass ? createTurf(scene) : {clear(){},update(){}},
     createFallback(scene, surface),
   ])

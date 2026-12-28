@@ -235,7 +235,10 @@ export function gpuField(scene,renderer) {
         If(receiverActive.greaterThan(.5).and(uv.z.greaterThan(.9999))
           .and(normalWorldGeometry.y.greaterThan(.94)).and(range.lessThan(44)),()=>{
           const light=read(uv.xy.mul(receiverScale.xy),receiverLayer).toVar()
-          const weight=fade(32,44,range)
+          // A slab that was hidden when the light was baked is black there: it
+          // keeps the light it has without a chart, like the ground above.
+          const weight=fade(32,44,range).mul(smoothstep(1.5/255,4/255,light.a)
+            .max(smoothstep(6/255,14/255,light.r.max(light.g).max(light.b))))
           access.assign(mix(access,mix(1,light.a.mul(.92).add(.08),reach),weight))
           indirect.assign(mix(indirect,light.rgb.pow2().mul(.25,reach),weight))
         })

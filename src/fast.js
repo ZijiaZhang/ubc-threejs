@@ -2,11 +2,12 @@ import { gpuMode } from './gpu-mode.js'
 import { mobile } from './device.js'
 import { bakedReflections } from './features.js'
 
-// One switch for remedies that are still being compared on a phone. "?fast=1"
-// in the address turns them on. Without it none of them runs: every one is
-// written as `fast && ...` beside the code it replaces.
+// One switch for the remedies of loading, stutter and memory. They are on since
+// 2026-12-27. "?fast=0" in the address turns all of them off, for comparing:
+// every one is written as `fast && ...` beside the code it replaces. Comments
+// elsewhere that say "with ?fast=1" mean: unless the address says fast=0.
 const value=new URLSearchParams(globalThis.location?.search).get('fast')
-const asked=value!==null && value!=='0'
+const asked=value!=='0'
 // The remedies belong to the two node renderers. The original renderer ignores
 // the switch, and its overlay does not claim it.
 export const fast=asked && gpuMode
@@ -28,6 +29,6 @@ export const solidTiles=()=>tilePairs && bakedReflections
 
 // A reload that the page starts itself goes on with the same variant.
 export function keepFast(query) {
-  if (asked) query.set('fast','1')
+  if (!asked) query.set('fast','0')
   return query
 }

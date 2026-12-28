@@ -231,7 +231,10 @@ export function irradiance(scene, lighting, renderer) {
           ${paving ? `
             if (receiverActive>.5 && vReceiver.z>.9999 && vPlane.y>.94 && length(vViewPosition)<44.) {
               vec4 receiver=texture2D(receiverMap,vReceiver.xy);
-              float weight=1.-smoothstep(32.,44.,length(vViewPosition));
+              // A slab that was hidden when the light was baked keeps the
+              // light it has without a chart, like the ground above.
+              float weight=(1.-smoothstep(32.,44.,length(vViewPosition)))*max(smoothstep(1.5/255.,4./255.,receiver.a),
+                smoothstep(6./255.,14./255.,max(receiver.r,max(receiver.g,receiver.b))));
               access=mix(access,mix(1.,.08+.92*receiver.a,reach),weight);
               indirect=mix(indirect,receiver.rgb*receiver.rgb*.25*reach,weight);
             }
