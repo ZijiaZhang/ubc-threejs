@@ -13,7 +13,7 @@ const root = process.argv[3] ? pathToFileURL(resolve(process.argv[3]) + '/') : n
 const directory = new URL('public/finishes/ios-atlas/', root)
 const manifest = new URL('src/ios-atlas-cells.js', root)
 const { version, meshes } = JSON.parse(gunzipSync(await readFile(input)))
-assert([1,2,3].includes(version) && Array.isArray(meshes) && meshes.length, 'Expected a nonempty atlas index')
+assert([1,2,3,4].includes(version) && Array.isArray(meshes) && meshes.length, 'Expected a nonempty atlas index')
 
 const side = 256, halo = 48 // 32 m reach plus 16 m of movement at a boundary.
 const cells = new Map(), ids = new Set(), bases = new Set(), pages = new Set()

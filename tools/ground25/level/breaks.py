@@ -606,7 +606,7 @@ class Place:
         # loose paving
         m = flat[P.piece[tri]] & P.up[tri]
         f, ft = tri[m], tt[m]
-        self.relaid = []
+        self.relaid, down = [], None
         if len(f):
             poly = sh.polygons(v[ft][:, :, [0, 2]])
             r3 = reg[ft]
@@ -670,6 +670,7 @@ class Place:
                         continue
                     self.relaid.append((src, i, q, P.piece[f[k]]))
             dy[low] = -6
+            down = sh.STRtree(poly[again])
             # the others follow their zone
             k = c[flat[of[c]] & ~low[c] & ~self.away[of[c]]]
             base = self.upper(P, T, k)
@@ -740,6 +741,27 @@ class Place:
             for j in np.unique(o):
                 m = o == j
                 dy[k[m]] = np.median(d[m & foot])
+        # sides of stones that were laid again or went down, in other files or at another height than their tops, or a rim stands about
+        if down is not None:
+            low3 = np.ptp(v[tt][:, :, 1], axis=1) < .5
+            n = np.cross(v[tt[:, 1]]-v[tt[:, 0]], v[tt[:, 2]]-v[tt[:, 0]])
+            n = np.abs(n[:, 1]) < .5*np.linalg.norm(n, axis=1)
+            q = P.piece[tri]
+            all_ = np.bincount(q, minlength=P.n)
+            side = (np.bincount(q, n & low3, P.n) == all_) & (all_ > 0) & np.isin(P.tag, (0, 9, 11)) & (P.hi[:, 1]-P.lo[:, 1] < .5) & ~flat
+            k = np.flatnonzero(side[q])
+            if len(k):
+                w = v[tt[k]].reshape(-1, 3)
+                on = np.zeros(len(w), bool)
+                on[down.query(sh.points(w[:, 0], w[:, 2]), predicate='dwithin', distance=.015)[0]] = True
+                g = np.bincount(q[k], on.reshape(-1, 3).all(1), P.n) > .8*np.maximum(all_, 1)
+                self.log['sides without a stone'] = int(g.sum())
+                dy[(of >= 0) & g[np.maximum(of, 0)]] = -6
+                q = c[side[of[c]]]                          # the others end below the paving
+                for i, r in enumerate(self.R):
+                    if r.kind == 'zone' and r.zone.get('y') != 'now' and 'only' not in r.zone:
+                        w = q[reg[q] == i]
+                        dy[w] = np.minimum(dy[w], r.at(v[w, 0], v[w, 2])-v[w, 1])
         dy[(of >= 0) & self.away[np.maximum(of, 0)]] = -6
         self.dy = dy
         self.houses()
@@ -914,7 +936,12 @@ class Place:
         o = np.argsort([not h for _, h in I], kind='stable')           # corners with joints first
         p = np.concatenate([P[k] for k in o]); c = np.concatenate([C[k] for k in o])
         m = 3*sum(h for _, h in I)
-        e = np.concatenate([E[k] for k in o])[:m]
+        e = np.concatenate([E[k] for k in o])
+        # a piece of a modelled stone (tags 9, 11): far from every edge, or the page takes its triangles for stones and draws joints round them
+        cut = np.isin(c[:, 3], (9, 11)) & (np.arange(len(p)) >= m)
+        e[cut] = 32767
+        m = len(p) if cut.any() else m
+        e = e[:m]
         t = np.arange(len(p)).reshape(-1, 3)
         u = np.cross(p[t[:, 1]]-p[t[:, 0]], p[t[:, 2]]-p[t[:, 0]]); u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
         self.new.append((0, PAVED, p, c, np.repeat(np.rint(127*u).astype('i1'), 3, 0), t, e if m else None))

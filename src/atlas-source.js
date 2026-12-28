@@ -189,7 +189,7 @@ export async function atlasIndex(area) {
     data=await download(url,true,true)
   }
   const {version,meshes:source}=await gunzip([data]).json()
-  if (![1,2,3].includes(version) || !Array.isArray(source) || (!import.meta.env?.VITE_ATLAS_ROOT && version!==lightVersion))
+  if (![1,2,3,4].includes(version) || !Array.isArray(source) || (!import.meta.env?.VITE_ATLAS_ROOT && version!==lightVersion))
     throw Error('Unsupported lightmap index version')
   // Keep the original numeric rows, shared by the planner and downloader.
   // Splitting every page into two arrays and two objects at startup used to

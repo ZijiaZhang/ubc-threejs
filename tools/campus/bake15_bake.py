@@ -61,6 +61,35 @@ def queue(meshes):
     return [(1+416*i, r) for i, r in enumerate(rows)]
 
 
+def keep(a, rows, out):
+    """After a repair in some places: numbers of the finished bake a.keep stay, new meshes come behind them. What is as it was
+    then (site a.was) and not near a.changed is taken over, as links to the same files. Returns the rows with their numbers."""
+    import os
+    old = {r['id']: b for b, r in json.loads((a.keep/'queue.json').read_bytes())}
+    free = 416*(max(old.values())//416+1)+1
+    places = [tuple(map(float, q.split(','))) for q in a.changed.split(';')]
+    kept, result = 0, []
+    from filecmp import cmp
+    for base, row in rows:
+        if row['id'] not in old:
+            result.append((free, row))
+            free += 416
+            continue
+        base, name = old[row['id']], row['id']+'.bin'
+        result.append((base, row))
+        l, t, r, d = row['box'][:4]
+        if any(np.hypot(max(l-x, 0, x-r), max(t-z, 0, z-d)) <= q for x, z, q in places) or not cmp(a.site/'public'/name, a.was/'public'/name, False):
+            continue
+        for old_, new in ((a.keep/'out'/str(base), out/str(base)), (a.keep/'state'/str(base), a.work/'state'/str(base))):
+            if old_.exists() and not new.exists():
+                new.mkdir(parents=True)
+                for f in old_.iterdir():
+                    os.link(f, new/f.name)
+        kept += 1
+    print('kept', kept, 'to do', len(rows)-kept, 'new', sum(r['id'] not in old for _, r in rows), 'gone', len(set(old)-{r['id'] for _, r in rows}), flush=True)
+    return result
+
+
 def narrow(charts):
     """Finer texels along each side of a chart that is less than two texels long"""
     uv, first = charts.uv, charts.vertex_offsets
@@ -246,6 +275,8 @@ def run(a):
     from bake15_trace import GpuTracer
     log, public = ab.log, meshes.PUBLIC
     rows = queue(meshes)
+    if a.keep:
+        rows = keep(a, rows, ab.OUT)
     job = dict(step=a.step, samples=a.samples, finest=FINEST, quality=a.quality, meshes=len(rows), site=str(meshes.ROOT))
     kept = a.work/'bake.json'
     if kept.exists() and json.loads(kept.read_bytes()) != json.loads(json.dumps(job)):
@@ -379,6 +410,9 @@ def main():
     p.add_argument('--only')
     p.add_argument('--near')
     p.add_argument('--limit', type=int, default=0)
+    p.add_argument('--keep', type=Path, help='finished job to go on from, with --was and --changed')
+    p.add_argument('--was', type=Path, help='checkout that --keep was made of')
+    p.add_argument('--changed', help='x,z,r;.. whose light is made anew')
     a = p.parse_args()
     a.work, a.scene = a.work.resolve(), a.scene.resolve()
     a.work.mkdir(parents=True, exist_ok=True)

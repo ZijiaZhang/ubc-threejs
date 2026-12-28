@@ -3,7 +3,7 @@
     python -B tools/campus/stage_atlas.py <workdir> [--version 3] [--public DIR] [--verify-only]
 
 The version is the number of the folder in ubc-lightmaps: 2 has 5 cm cells, 3 has
-15 cm cells. The format of both is the same. --public is the site data that was
+15 cm cells, 4 is 3 after the ground repair of 2026-12-27. The format of all is the same. --public is the site data that was
 baked, if the job has no snapshot/public; only beaty/ is read from it.
 The only distribution files are bundled/BonesLight.bin and bundled/v<version>/.
 The index is published locally last. Each mesh's first four fields retain
@@ -211,7 +211,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('workdir', type=Path)
     parser.add_argument('--verify-only', action='store_true', help='Recheck every input and staged file')
-    parser.add_argument('--version', type=int, choices=(2, 3), default=3)
+    parser.add_argument('--version', type=int, choices=(2, 3, 4), default=4)
     parser.add_argument('--public', type=Path)
     args = parser.parse_args()
     result = stage(args.workdir, args.verify_only, args.version, args.public)

@@ -56,7 +56,7 @@ def blob(data):
 def units(source):
     """Return [(folder, {name: size})] in index order after checking the file list."""
     v1.plain(source, folder=True)
-    check(source.name in ('v2', 'v3'), 'Expected a folder v2 or v3')
+    check(source.name in ('v2', 'v3', 'v4'), 'Expected a folder v2, v3 or v4')
     version = int(source.name[1:])
     doc = json.loads(gzip.decompress((source / 'index.bin').read_bytes()))
     check(set(doc) == {'version', 'meshes'} and doc['version'] == version and doc['meshes'], f'Not a v{version} index')
