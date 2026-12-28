@@ -204,6 +204,18 @@ export function speedAt(shot,t) {
 }
 export const railLength=shot=>prepare(shot).path.length
 
+// The height a visitor would stand at under the camera, from the level of the
+// keys before and behind it (floors, settle() of film-take.js). A film that goes
+// into houses needs it: the walk asks the floor under its visitor which room he
+// is in and what the floor mirrors.
+export function standing(shot,t) {
+  const {path,way}=prepare(shot), s=way(clamp(t,0,shot.seconds)), n=shot.floors.length
+  let i=0
+  while (i<n-2 && path.mark(i+1)<=s) i++
+  const a=path.mark(i), b=path.mark(i+1)
+  return lerp(shot.floors[i],shot.floors[i+1],b>a ? clamp((s-a)/(b-a),0,1) : 0)
+}
+
 // Vertical field of view on an upright screen: keep what the film frames to the
 // sides as far as a lens of at most `most` degrees can.
 export function uprightFov(fov,aspect,most=78) {

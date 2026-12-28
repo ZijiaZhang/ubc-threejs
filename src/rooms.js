@@ -6,7 +6,7 @@ import { smallTextures } from './detail-size.js'
 import { features } from './features.js'
 import { fast } from './fast.js'
 import { levels } from './lod.js'
-import { flying } from './film-mode.js'
+import { flying, housed } from './film-mode.js'
 import { lux, places as spots, readRoom } from './eyes.js'
 import { decks } from './room-walk.js'
 import { skinMaps, skinRows, skinShader, skinTable } from './room-skins.js'
@@ -299,7 +299,8 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
   }
   // The pages of a room next door are half the size.
   function closeUp(room,d) {
-    room.fine=!smallTextures && features.atlas!==false && d<(room.fine ? 60 : 32)
+    // A film that names its ground floors has them ready, close up, before it is there.
+    room.fine=!smallTextures && features.atlas!==false && (d<(room.fine ? 60 : 32) || !!housed())
     return room.fine
   }
 
@@ -427,12 +428,18 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     return Math.hypot(Math.max(origin[0]+x0-x,0,x-origin[0]-x1),Math.max(origin[2]+z0-z,0,z-origin[2]-z1))
   }
   async function update(point) {
+    const named=housed()
     await Promise.all(rooms.map(async room=>{
+      if (named && !named.has(room.code)) {
+        // One that is still being built is let go by the next request.
+        if (room.group) release(room)
+        return
+      }
       if (room.retryAt>performance.now()) return
       try {
         room.index??=await json(roomFile(room.path+'index.json'),2)
         room.floor??=decks(room.index)
-        const d=gap(room,point), reach=mobile ? 46 : Math.min(150,levels?.museum ?? 120)
+        const d=gap(room,point), reach=named ? Infinity : mobile ? 46 : Math.min(150,levels?.museum ?? 120)
         if (d>reach+25) return release(room)
         // Not from the flight of the demo film: nobody looks into a ground floor from there.
         if (d<=reach && !room.group && !flying()) {
@@ -530,5 +537,10 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     return mirror?.reflect(indoors ? around(position) : undefined,position.y,display,dt)
   }
   const around=({x,y,z})=>rooms.find(room=>room.group?.visible && room.floor(x,z,y,.2)!==undefined)
-  return {update,around,prepare,setSky,sync,floor,mood,reflect,mirror,list:rooms}
+  // For the film: does this ground floor stand open, with its light close up?
+  const ready=code=>{
+    const room=rooms.find(room=>room.code===code)
+    return !!room?.group?.visible && !room.pending
+  }
+  return {update,around,prepare,setSky,sync,floor,mood,reflect,ready,mirror,list:rooms}
 }

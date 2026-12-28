@@ -1277,5 +1277,10 @@ export async function createProps(scene,renderer,reflection,attach) {
     return found.sort((a,b)=>a.order-b.order).map(row=>row.url);
   }
 
-  return {update, stream, reflect, keep, along, awaited, small, shaded:()=>shaded, ...collisions(nearby)};
+  // For the film: the mesh of a file by its name, once it is there.
+  const mesh=name=>{
+    for (const tile of resident) if (tile.name===name) return tile.mesh;
+    return null;
+  };
+  return {update, stream, reflect, keep, along, mesh, awaited, small, shaded:()=>shaded, ...collisions(nearby)};
 }

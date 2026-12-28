@@ -16,6 +16,7 @@ import { fast } from './fast.js'
 let on=false
 export function filmMode(value) {
   on=!!value
+  if (!on) houses=null
 }
 export const mended=()=>fast || on
 
@@ -31,3 +32,14 @@ export function filmCamera(has,flies=false) {
   flight=camera && !!flies
 }
 export const filmed=()=>camera, flying=()=>flight
+
+// A film that goes into houses (film-inside.js) says which ground floors there
+// are, by their codes in rooms.json, 'BETY' for the museum. The walk opens every
+// floor within 120 m of its visitor, ten and more in the middle of the campus,
+// and each costs memory and long frames; the film holds the two or three that it
+// shows next, however far they are. null: the walk's own way.
+let houses=null
+export function filmHouses(codes) {
+  houses=codes ? new Set(codes) : null
+}
+export const housed=()=>houses

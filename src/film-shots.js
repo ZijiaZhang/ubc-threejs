@@ -17,7 +17,7 @@
 // by the second (speed), what it looks at by the second (gaze) and for how
 // much of the look (gazeShare), then how far it tilts off its own heading
 // (tilt), and the lens (fov, degrees upright on a wide screen).
-import {speedAt,railLength} from './film-rail.js'
+import {settle,setPace,measured as measuredPart} from './film-take.js'
 
 const M=(s,off=0)=>[-87.5+.472*s+.882*off,-70+.882*s-.472*off]      // along Main Mall: s grows southward, off = metres east of its middle
 const P4=[-57.33,1.65], P5=[-197.35,-287.86,-.47,-.883]             // Koerner Library; Rose Garden: place and facing
@@ -176,44 +176,30 @@ export const take={id:'take',seconds:END,
   },
   rest:{ground:120,far:240,before:60,linger:5}}
 
-// Heights of the keys become heights in the world. `level` gives the ground at a
-// datum, or nothing while that ground is not loaded. The rail is laid out again
-// when a level changes. Returns what pose() takes as base.
-export function settle(shot,level=()=>null) {
-  const levels=shot.datums.map(datum=>datum.fixed ? datum.y : level(datum) ?? datum.y)
-  if (!shot.levels || levels.some((y,i)=>y!==shot.levels[i])) {
-    const ground=w=>{
-      const i=Math.min(levels.length-2,Math.floor(w))
-      return levels[i]+(levels[i+1]-levels[i])*(w-i)
-    }
-    shot.levels=levels
-    shot.path=shot.keys.map(([x,z,h,w])=>[x,ground(w)+h,z])
-    shot.rail=undefined
-  }
-  return 0
-}
 settle(take)
-{
-  const made=cruise=>{
-    const list=paces(cruise)
-    return list.slice(1).reduce((sum,[t,v],i)=>sum+(t-list[i][0])*(v+list[i][1])/2,0)
-  }
-  take.speed=paces((railLength(take)-made(0))/(made(1)-made(0)))
-  take.rail=undefined
-}
+setPace(take,paces)
 
-// What the result says of each part: how long, how far and how fast at most.
-export function measured(part) {
-  const i=take.parts.indexOf(part), to=take.parts[i+1]?.from ?? take.seconds
-  let top=0, metres=0
-  for (let s=part.from;s<to-1e-9;s+=.05) {
-    const v=speedAt(take,s+.025)
-    top=Math.max(top,v)
-    metres+=v*Math.min(.05,to-s)
-  }
-  return {seconds:to-part.from,metres,top}
-}
+export {settle}
+export const measured=part=>measuredPart(take,part)
 
 // Seconds the last picture stays before the result.
 export const hold=3
 export const length=take.seconds
+
+// What is said on the page: the title card, the corner while it plays, the
+// result (film-result.js). ran: how far and how long, first: how complete the
+// first picture was.
+export const words={
+  title:'Demo film',
+  card:'Campus Walk · the film',
+  sub:'Sunset · about a minute · rendered live on this device',
+  live:{pass:'PASS',flight:'FLIGHT'},
+  result:{
+    kicker:'demo film',
+    first:'Only the first picture was ready; the rest arrived on the way, the street and the ground along the rail ahead of the camera.',
+    pass:{title:'Slow pass',curve:'Slow pass',what:(ran,first)=>'Through the centre at a runner’s pace: '+ran+
+      ', from Buck Fountain past the clock tower to Koerner Library and up Main Mall. '+first+' Every frame is counted.'},
+    flight:{title:'Fast flight',curve:'fast flight',what:(ran,top)=>'The same take goes on to the Rose Garden: '+ran+', at up to '+top+
+      ' m/s. Only the place where it ends is asked for ahead: this part shows how loading keeps up.'},
+  },
+}

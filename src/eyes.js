@@ -82,7 +82,9 @@ export function respond(energy,key,{curve:{x:first,y:way,z:from,w:more},bounds:{
 // speed at which it closes to the light. Within NEAR stops of the goal it slows
 // down, so a turn of the head hardly shows. The first pictures of a place are not
 // complete yet, so during its first second or two the eye makes haste.
-export const OPENS=1.2, CLOSES=2.4, NEAR=1.5, haste={value:0}
+// hurry: a film that goes in at a door has its next picture two seconds later and
+// sets this for that long (film-stops.js). A walk never does.
+export const OPENS=1.2, CLOSES=2.4, NEAR=1.5, haste={value:0}, hurry={value:0}
 const pace=stops=>(stops<0 ? CLOSES : OPENS)/Math.max(NEAR,Math.abs(stops))+haste.value
 let since=0
 
@@ -157,7 +159,7 @@ export function adaptEyes(within,key,dt=Infinity,own,beaty=false) {
   calm.value=by.calm
   share.value=time.share
   since=elsewhere ? 0 : since+dt
-  haste.value=12*Math.exp(-2*since)
+  haste.value=Math.max(hurry.value,12*Math.exp(-2*since))
   const street={gain:beaty && key!=='night' ? 1 : time.still,awake:0}
   // Another place has not been measured yet.
   if (elsewhere) Object.assign(frame,own ?? street)

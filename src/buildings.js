@@ -983,6 +983,11 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   const lens = {position:null, rotation:{y:0}, projectionMatrix:camera.projectionMatrix};
   return {
     outerMaterial,
+    // For the film: the detailed shell of a house, once it is there.
+    shell(uid) {
+      const row=rows.find(r=>r.uid===uid);
+      return row?.full ? row.mesh : null;
+    },
     step(x,z,base,previous) {
       const level = previous ?? base;
       if (level == null) return;

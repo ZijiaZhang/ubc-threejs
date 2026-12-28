@@ -9,6 +9,7 @@ import { registerAtlas } from './atlas-uv.js'
 import { atlasVersion } from './ios-atlas-cells.js'
 import { offer, standIn } from './kinds.js'
 import { gate } from './arrival.js'
+import { housed } from './film-mode.js'
 
 const root='./beaty/'
 const pivot=new T.Vector3(193.6621117,93.106,379.1004846)
@@ -459,7 +460,8 @@ export function createBeaty(scene,state,reflection) {
     const forward=x*sin+z*cos
     const distance=Math.hypot(Math.max(0,Math.abs(x*cos-z*sin)-6.8),
       Math.max(0,-forward,forward-55.42))
-    const radius=levels?.museum ?? 160
+    // A film that names its houses has the museum by name, however far it is.
+    const named=housed(), radius=named ? named.has('BETY') ? Infinity : -Infinity : levels?.museum ?? 160
     if(distance>radius+40 && group.visible)release()
     proxy.visible=!group.visible && distance<(state.distant?780:590)
     if(distance>radius||group.visible)return
@@ -470,5 +472,5 @@ export function createBeaty(scene,state,reflection) {
     }).finally(()=>{pending=null})
     await pending
   }
-  return {group,setSky,update}
+  return {group,setSky,update,ready:()=>group.visible}
 }
