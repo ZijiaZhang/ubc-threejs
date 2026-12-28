@@ -73,3 +73,49 @@ levelling after it would bend new ramps and walls. The whole campus takes about 
 in the last run is not done again; `UPTO=2` leaves the crossings out.
 Barriers move with the ground; `BARRIERS=1` finds them anew, needed when things were taken away. No light is baked.
 Before publishing: the words behind `?v=` for the lists and ground cells in `src/` have to change, or browsers may mix old and new files.
+
+## Crossings
+
+Second pass, after the places: takes apart surfaces that go through one another in the main part of the campus.
+
+    python crossings.py find SITE LIST.json                       every spot where two surfaces cross, 3 min with 3 processes
+    python crossings.py build SITE OVERLAY [--found LIST.json]    10 min; OVERLAY/public and OVERLAY/crossings-log.json
+    python crossings.py check SITE OVERLAY [--found LIST.json]    6 min; cells by cause before and after, what is left, painted marks
+
+After `level.py build SITE A` the site is `"A/public;SITE"`; the new overlay holds both changes in the files it names, so lay it over
+A. `--box x0 z0 x1 z1` takes a part, `--jobs` the processes, `--work` a folder for temporary files. The site needs its own `tools`
+beside `public`: the ground is taken as the page draws it (`../shown.mjs`).
+
+A crossing cell: two cells of 25 cm side by side with another surface on top, though both surfaces go on in both within 40 cm.
+`layers.py` holds ground, object files and buildings of one square of 64 m together, `apart.py` the rules:
+
+1. The old road sheet (kind 100, colour 123,123,121) and repair patches (62,62,63) that cross go down 10 cm where asphalt lies below
+   them; paint on them comes to 5 mm above the asphalt.
+2. A slab below 15 m2 (60 m2 on another slab) rises until it is 4 mm above what carries it: as a plane, or bent where the plane
+   would stand up more than 7 mm. Edges, joints and bevels in all object files go along. A slab that is high enough stays.
+3. If it had to rise more than 7 cm (in building files 5 cm) or stood up more than 25 mm, it stays and what lies below goes down, 5 cm at most.
+4. Larger plates stay, the ground below them goes down as far; below new asphalt beside flights (files 0_9xx) 13 cm.
+   Where that does not make the crossing clearly shorter it is taken back (`stays` in the log). What lies mostly hidden in a lawn
+   or bed stays hidden.
+5. The ground's own water lies 5 cm below the drawn water.
+6. Lane lines and marks on ground that went down go with it.
+
+By hand in `crossings.json`: `floors` (building floors the lawn goes below), `flights` (sloped slabs below outdoor steps go down), `under`
+(fan steps at Sing Tao: the ground goes, not the tiles), `lift` (a plate that comes up to the asphalt), `pairs` (upper and lower piece),
+`keep` (file, middle, colour of pieces that stay as they are, see below).
+
+Only heights change. Far versions of buildings, stand-in ground, small things, sizes and checksums follow.
+
+Left alone: hedges, pads and turf round trees, things in water, farm ridges, floors hidden in the lawn, building with building, treads
+of the new flights. Level plates on a slope still cross it: that needs the levelling or a cut in the ground.
+
+**Light.** Asphalt below the road sheet was covered when the light was baked and is black in the shade once the sheet is gone (about
+8,000 m2 of road). The page can already light such ground, but only with a film or `?fast=1`. Until the next light bake this has to be
+on always, or the overlay must not be published: `covered` in `src/gpu-field.js` and `coveredGround` in `src/irradiance.js` always 1.
+Object and building files have no such remedy. `python uncovered.py check SITE LIGHT OVERLAY` (6 min; LIGHT is the folder `v2` of
+the repository with the baked light) tells what came to light black; `keep` instead of `check` also puts the slabs that did, and the
+black ones beside them, into `keep` of `crossings.json`: they and their crossings stay as they are. Build again after it, and once
+more if `check` still names slabs. After a new bake empty the list.
+
+Do not judge this by pictures alone. The page holds the light of the nearest 32 pages only (a phone chooses by another list), and a
+surface whose page is not there is lit like the ground around it: a slab that looks right from one spot is black from the next.
