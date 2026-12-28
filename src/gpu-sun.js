@@ -1,8 +1,9 @@
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { SunShadowNode } from 'three/addons/lights/SunShadowNode.js'
-import { DepthTexture, GreaterEqualCompare, LessEqualCompare } from 'three/webgpu'
-import { If, float, mix, normalWorld, positionView, reference, renderGroup, shadowPositionWorld, smoothstep, uniform, vec4 } from 'three/tsl'
+import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Vector4 } from 'three/webgpu'
+import { If, float, mix, normalWorld, positionView, positionWorld, reference, renderGroup, shadowPositionWorld, smoothstep, uniform, vec4 } from 'three/tsl'
 import { has, r187, usual } from './gpu-internals.js'
+import { farSun, farSunFits, farSunReady } from './gpu-sun-far.js'
 
 // Only with ?fast=1, see fast.js and gpu-renderer.js. Without it the sun is
 // three's own SunLightNode.
@@ -13,6 +14,18 @@ import { has, r187, usual } from './gpu-internals.js'
 // memory per shader. Made out here they hold the shadow and a number.
 const matrixOf=(shadow,i)=>uniform('mat4').setGroup(renderGroup).onRenderUpdate(()=>shadow.getMatrix(i))
 const rangeOf=(shadow,i)=>uniform('vec4').setGroup(renderGroup).onRenderUpdate(()=>shadow._cascadeData[i])
+// The last level gives way to the prepared shadows over the last fifth of its
+// range. Where only the near level is drawn (the setting for distant shadows)
+// they begin behind that one.
+const last=new Vector4()
+const lastOf=(shadow,i)=>uniform('vec4').setGroup(renderGroup).onRenderUpdate(()=>{
+  last.copy(shadow._cascadeData[i])
+  if (farSunReady()) {
+    if (shadow.getCamera(i).layers.isEnabled(0)) last.z=Math.max(last.x,last.y*.8)
+    else last.set(0,0,shadow._cascadeData[i-1].z,0)
+  }
+  return last
+})
 
 class CampusShadowNode extends SunShadowNode {
   static get type() {return 'CampusShadowNode'}
@@ -62,9 +75,11 @@ class CampusShadowNode extends SunShadowNode {
     const position=vec4(shadowPositionWorld.add(normalWorld.mul(normalBias)),1).toVar()
     const depth=positionView.z.negate().toVar()
     const value=float(1).toVar('shadowValue')
+    const count=shadow.getViewportCount(), beyond=farSunFits(builder) ? lastOf(shadow,count-1) : null
+    if (beyond) If(depth.greaterThan(beyond.z),()=>{value.assign(farSun(shadowPositionWorld))})
     // Back to front, so each fade band can blend with the shadow behind it
-    for (let i=shadow.getViewportCount()-1;i>=0;i--) {
-      const matrix=matrixOf(shadow,i), range=rangeOf(shadow,i)
+    for (let i=count-1;i>=0;i--) {
+      const matrix=matrixOf(shadow,i), range=i===count-1 && beyond || rangeOf(shadow,i)
       If(depth.greaterThanEqual(range.x).and(depth.lessThan(range.y)),()=>{
         const shadowCoord=this.setupShadowCoord(builder,matrix.mul(position))
         const cascade=this.setupShadowFilter(builder,{
@@ -80,6 +95,12 @@ class CampusShadowNode extends SunShadowNode {
 class CampusSunNode extends SunLightNode {
   static get type() {return 'CampusSunNode'}
   setupShadowNode() {return new CampusShadowNode(this.light)}
+  // Without live shadows the prepared ones begin at the visitor's feet.
+  setupDirect(builder) {
+    const direct=super.setupDirect(builder)
+    if (!builder.renderer.shadowMap.enabled && builder.object.receiveShadow && farSunFits(builder)) direct.lightColor=direct.lightColor.mul(farSun(builder.material.receivedShadowPositionNode ?? positionWorld))
+    return direct
+  }
 }
 
 // The node for the sun: the one above where three.js is the r187 it was read
