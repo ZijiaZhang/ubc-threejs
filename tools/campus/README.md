@@ -39,9 +39,11 @@ npm run test:ios
 - `atlas_bake.py` 每页写出 3 张不带透明通道的 WebP Q84 辐照度图和一张共享的 WebP Q88 天空遮挡图。二进制分片按编号拼接，图片直接解码，UV 和清单用 gzip 解码。分片上限 384 KiB，清单单独请求。WebGL 手机同时保留 4 个精细页面，其他设备保留 32 个，近处无可用页时使用原有照明。
 - 本地查看 `test-results/atlas/progress.json`、`bake.log`、`bake.err` 和 `publication.jsonl`。创建 `test-results/atlas/STOP` 可在页边界暂停，恢复时移走这个标记，重新运行同一命令。若更换了模型、UV 编码或烘焙参数，应使用新的版本目录和独立工作目录，保持已发布地址的内容不变。
 - `python -B tools/campus/publish_lightmaps.py --dry-run` 只做发布预检。去掉参数会将一批有效单元发布到光照仓库。网页每次开始漫步时重新验证索引，按位置下载当前时段与天空，不需要随每一批数据重新构建网页。
-- 第二版（`v2`）把每个网格的光照页合并成最大 1 MiB 的分包。`bake_campus.py` 从冻结的场景烘焙并调用 `stage_atlas.py`，在工作目录的 `bundled/` 生成待发布文件，在 `mobile/` 生成 iOS 索引。`python -B tools/campus/publish_bundles.py test-results/atlas-campus12/bundled/v2` 分批推送到光照仓库，最后才提交索引，中断后重新运行即可续传。加 `--dry-run` 只做检查。
-- 光照仓库推送完成后，再把 `bundled/BonesLight.bin` 复制到 `public/beaty/`，用 `mobile/` 下的 `public/finishes/ios-atlas/` 和 `src/ios-atlas-cells.js` 替换网页中的同名内容，并从 `test-results/campus-aux12/finishes` 更新 `public/finishes`。网页按 `src/ios-atlas-cells.js` 中的版本号选择 `v1` 或 `v2`。
-- 最后运行 `python -B tools/campus/atlas_views.py ../ubc-lightmaps/v2`，约八分钟。它从每个 4 米方格的站立高度发射光线，记下能看到的光照页和距离，写入 `public/finishes/atlas-views/`，供手机在 WebGPU 下挑选页面。围栏院子和博物馆地下展厅上方的庭院也有名单。它读取 `node tools/bake-covered.mjs` 留在 `test-results/covered` 的可站位置，两者都要用同一批网格。加 `--pack` 只重新打包。
+- 第二版（`v2`）把每个网格的光照页合并成最大 1 MiB 的分包。`bake_campus.py` 从冻结的场景烘焙并调用 `stage_atlas.py`，在工作目录的 `bundled/` 生成待发布文件，在 `mobile/` 生成 iOS 索引。`python -B tools/campus/publish_bundles.py test-results/atlas-campus12/bundled/v2` 分批推送到光照仓库，最后才提交索引，中断后重新运行即可续传。加 `--dry-run` 只做检查，并报告光照仓库的大小和余量。
+- 第三版（`v3`）的格式与 `v2` 相同，纹素为 15 厘米，按当前的街具和地面网格烘焙，所以网页读取它时不用 `props/thinned.bin` 的掩码，也不用分块里另存的 UV 名称。暂存命令为 `python -B tools/campus/stage_atlas.py <工作目录> --version 3 --public <烘焙所用的 public>`，发布时把 `bundled/v3` 交给 `publish_bundles.py`。以后再改动分块的顶点时，需要为 `v3` 另写一份掩码。
+- `src/light-version.js` 决定网页使用哪一版，默认取 `src/ios-atlas-cells.js` 中的版本号。地址里加 `?light-version=2` 或 `?light-version=3` 可在电脑上对比两版。确认 `v3` 没有黑色地面后，把同一文件里的 `hideCovered` 改为 `false`，关掉为 `v2` 准备的遮盖。
+- 光照仓库推送完成后，再把 `bundled/BonesLight.bin` 复制到 `public/beaty/`，用 `mobile/` 下的 `public/finishes/ios-atlas/` 和 `src/ios-atlas-cells.js` 替换网页中的同名内容，并从 `test-results/campus-aux12/finishes` 更新 `public/finishes`。网页按 `src/ios-atlas-cells.js` 中的版本号选择光照版本。
+- 最后运行 `python -B tools/campus/atlas_views.py ../ubc-lightmaps/v3`，约八分钟。它从每个 4 米方格的站立高度发射光线，记下能看到的光照页和距离，写入 `public/finishes/atlas-views/`，供手机在 WebGPU 下挑选页面。围栏院子和博物馆地下展厅上方的庭院也有名单。它读取 `node tools/bake-covered.mjs` 留在 `test-results/covered` 的可站位置，两者都要用同一批网格。加 `--pack` 只重新打包。
 - `node tools/atlas-test.mjs` 使用已经构建的网页和线上光照仓库进行浏览器集成测试。设置 `ENGINE=webkit` 使用移动端视口，设置 `URL` 可测试线上网页。替换光照源时在构建前设置 `VITE_ATLAS_ROOT`，指向含 `index.bin` 的目录。
 
 ## 楼下的可行走空间

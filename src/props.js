@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { registerAtlas } from './atlas-uv.js';
+import { currentTiles } from './light-version.js';
 import { mapReceivers } from './receiver-light.js';
 import { paverEdges, paverWear } from './paver-edges.js';
 import { jointLanes, jointShader, paverShader } from './paver-finish.js';
@@ -514,7 +515,9 @@ function whole(steps) {
 // Small things and leaves went out of the tiles after the light was baked
 // (tools/lod-small/pack.mjs, tools/campus/fewer/pack.py). The light map still counts
 // their corners: one bit for each corner of the tile it was made for, from [all, how
-// many stay, how many went, how many stay, ...].
+// many stay, how many went, how many stay, ...]. v3 of the light was baked on the
+// thinned tiles themselves and needs none of it, see light-version.js. A tile that
+// changes after v3 needs a list of its own.
 function thinned([count,...runs]) {
   const removed = new Uint8Array(Math.ceil(count/8));
   for (let k=0,i=0; k<runs.length; k+=2) {
@@ -529,9 +532,10 @@ function thinned([count,...runs]) {
 function* siteSteps(data,tile,options) {
   const g = geometry(data);
   if (options) {
-    options.count = tile.thin?.[0] ?? g.attributes.position.count;
-    options.light = g.userData.joints?.light;
-    if (tile.thin?.length>1) options.removed = thinned(tile.thin);
+    const thin = currentTiles ? null : tile.thin;
+    options.count = thin?.[0] ?? g.attributes.position.count;
+    options.light = currentTiles ? null : g.userData.joints?.light;
+    if (thin?.length>1) options.removed = thinned(thin);
   }
   // Paving intervals refer to original exported vertices. Apply them before
   // removing old spray, cloth and crown vertices from the same packet.

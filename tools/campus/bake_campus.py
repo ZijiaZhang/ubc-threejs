@@ -93,7 +93,7 @@ def run():
         python = [sys.executable, '-B', '-u']
         subprocess.run([*python, str(snapshot / 'tools/campus/bake_campus.py'), '--trace', str(WORK)],
                        cwd=snapshot, check=True)
-        subprocess.run([*python, str(ROOT / 'tools/campus/stage_atlas.py'), str(WORK)], cwd=ROOT, check=True)
+        subprocess.run([*python, str(ROOT / 'tools/campus/stage_atlas.py'), str(WORK), '--version', '2'], cwd=ROOT, check=True)
         print('All meshes staged and verified', flush=True)
 
 

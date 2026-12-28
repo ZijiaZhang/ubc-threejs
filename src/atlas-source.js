@@ -2,13 +2,14 @@ import {mobile} from './device.js'
 import {fast} from './fast.js'
 import {atlasStep} from './capture-budget.js'
 import {note} from './frame-notes.js'
-import {atlasCells,atlasVersion} from './ios-atlas-cells.js'
+import {atlasCells} from './ios-atlas-cells.js'
+import {lightVersion,otherLight} from './light-version.js'
 import landingRows from './sedgewick-atlas.json' with {type:'json'}
 
 // The manifest can grow as new meshes are published. Within one version the
 // numbered parts are immutable. Do no work until the walk asks for the atlas.
 const root=(import.meta.env?.VITE_ATLAS_ROOT ||
-  'https://raw.githubusercontent.com/ZijiaZhang/ubc-lightmaps/main/v'+atlasVersion+'/').replace(/\/?$/, '/')
+  'https://raw.githubusercontent.com/ZijiaZhang/ubc-lightmaps/main/v'+lightVersion+'/').replace(/\/?$/, '/')
 const side=642, maxPart=384*1024
 const maxBundle=1024*1024
 const channels=['sky','sun','gold','night']
@@ -66,13 +67,14 @@ async function download(path,manifest=false,local=false,size=0,range=null) {
   }
 }
 
-// Cache compressed parts only, up to 192 MiB outside iOS.
+// Cache compressed parts only, up to 192 MiB outside iOS. The packs of v3 are
+// small, so more of them fit.
 // Evict in batches to avoid enumerating hundreds of requests per download.
 // If private browsing disables storage, the HTTP path still works.
-const limit=atlasVersion===2 ? 192 : 512
+const limit=lightVersion===2 ? 192 : 512
 let storage, free=0, writes=Promise.resolve()
 async function openCache() {
-  try {return await globalThis.caches?.open('ubc-lightmaps-v'+atlasVersion)} catch {return null}
+  try {return await globalThis.caches?.open('ubc-lightmaps-v'+lightVersion)} catch {return null}
 }
 function remember(cache,url,bytes) {
   writes=writes.then(async()=>{
@@ -169,7 +171,7 @@ function gunzip(parts) {
 // The 48 m overlap preserves all 32 m candidates for another 16 m across
 // the boundary. Keep a little hysteresis to avoid oscillating at a seam.
 export function atlasArea(point,previous) {
-  if (!mobile || import.meta.env?.VITE_ATLAS_ROOT) return 'global'
+  if (!mobile || otherLight || import.meta.env?.VITE_ATLAS_ROOT) return 'global'
   const {x,z}=point
   if (previous) {
     const [i,j]=previous.split('_').map(Number)
@@ -187,7 +189,7 @@ export async function atlasIndex(area) {
     data=await download(url,true,true)
   }
   const {version,meshes:source}=await gunzip([data]).json()
-  if (![1,2].includes(version) || !Array.isArray(source) || (!import.meta.env?.VITE_ATLAS_ROOT && version!==atlasVersion))
+  if (![1,2,3].includes(version) || !Array.isArray(source) || (!import.meta.env?.VITE_ATLAS_ROOT && version!==lightVersion))
     throw Error('Unsupported lightmap index version')
   // Keep the original numeric rows, shared by the planner and downloader.
   // Splitting every page into two arrays and two objects at startup used to
@@ -202,7 +204,7 @@ export async function atlasIndex(area) {
     // The joint museum rebake keeps v1's charts and UV addresses. Use new
     // URLs only for those colour and sky packets, including on iOS.
     const mesh={base,uv,regions}
-    if (version===2) {
+    if (version>=2) {
       const [sizes,records]=packs??[]
       if (!Array.isArray(sizes) || !sizes.every(n=>positive(n) && n<=maxBundle) ||
           !Array.isArray(records) || records.length!==regions.length)
@@ -247,7 +249,7 @@ const square=4, cellar=93.46
 export async function atlasViews(area) {
   if (area==='global' || !atlasCells[area]) return null
   try {
-    const bytes=await download('./finishes/atlas-views/v'+atlasVersion+'/'+area+'.bin',true,true)
+    const bytes=await download('./finishes/atlas-views/v'+lightVersion+'/'+area+'.bin',true,true)
     return decodeViews(await gunzip([bytes]).arrayBuffer())
   } catch (error) {
     console.warn('Choosing lightmap pages by their bounds',error)

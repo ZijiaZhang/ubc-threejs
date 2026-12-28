@@ -1,6 +1,7 @@
 import { gpuMode } from './gpu-mode.js'
 import { mobile } from './device.js'
 import { bakedReflections } from './features.js'
+import { keepLight } from './light-version.js'
 
 // One switch for the remedies of loading, stutter and memory. They are on since
 // 2026-12-27. "?fast=0" in the address turns all of them off, for comparing:
@@ -37,5 +38,5 @@ export const solidTiles=()=>tilePairs && bakedReflections
 // A reload that the page starts itself goes on with the same variant.
 export function keepFast(query) {
   if (!asked) query.set('fast','0')
-  return query
+  return keepLight(query)
 }

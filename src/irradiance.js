@@ -8,6 +8,7 @@ import { receiverLight } from './receiver-light.js';
 import { atlasLight, atlasFragment, atlasVertex, atlasUniforms } from './atlas-light.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
+import { hideCovered } from './light-version.js';
 
 const fallback=mobile ? 0 : BASE;
 
@@ -52,8 +53,9 @@ export function irradiance(scene, lighting, renderer) {
     receiverMap:{value:null}, receiverActive:{value:0},
     groundDetailPages:{value:null}, campusField:{value:null}, fieldCoverage:{value:null}, campusGrid:{value:new T.Vector4()}, campusBounce:atlasUniforms.atlasBounce,
     pavementGrid:{value:new T.Vector4()}, bakeAmount:{value:1},
-    // 1: covered ground keeps the light it has without a page, see the shader below.
-    coveredGround:{value:1},
+    // 1: covered ground and slabs keep the light they have without a page, see the shader below.
+    // Switched in light-version.js.
+    coveredGround:{value:hideCovered ? 1 : 0},
     chartFrame:{value:new T.Vector4()},chartScale:{value:1},
   };
   if (mobile) uniforms.fieldSlots={value:null};
@@ -233,8 +235,8 @@ export function irradiance(scene, lighting, renderer) {
               vec4 receiver=texture2D(receiverMap,vReceiver.xy);
               // A slab that was hidden when the light was baked keeps the
               // light it has without a chart, like the ground above.
-              float weight=(1.-smoothstep(32.,44.,length(vViewPosition)))*max(smoothstep(1.5/255.,4./255.,receiver.a),
-                smoothstep(6./255.,14./255.,max(receiver.r,max(receiver.g,receiver.b))));
+              float weight=(1.-smoothstep(32.,44.,length(vViewPosition)))*mix(1.,max(smoothstep(1.5/255.,4./255.,receiver.a),
+                smoothstep(6./255.,14./255.,max(receiver.r,max(receiver.g,receiver.b)))),coveredGround);
               access=mix(access,mix(1.,.08+.92*receiver.a,reach),weight);
               indirect=mix(indirect,receiver.rgb*receiver.rgb*.25*reach,weight);
             }
