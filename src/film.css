@@ -3,7 +3,7 @@
 #film {position:fixed;inset:0;overflow:hidden;color:#fff;--bar:0%;font-variant-numeric:tabular-nums;
   --side:max(clamp(16px,4.4vw,88px),env(safe-area-inset-left),env(safe-area-inset-right))}
 #film.card,#film.playing {touch-action:none}
-#film.playing {cursor:none}
+#film.playing:not(.aim) {cursor:none}
 /* Without weight, so that every rule below can set its own margins. */
 :where(#film) :is(p,h2,h3) {margin:0}
 
@@ -24,6 +24,13 @@
 .film-live,.film-skip {position:absolute;top:calc(var(--bar) + clamp(10px,2.4vh,22px));opacity:0;pointer-events:none;text-shadow:0 1px 3px #000c}
 .film-live {right:var(--side);font:11px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:#d6ebe7;white-space:nowrap}
 #film.playing .film-live {opacity:.85}
+.film-sound {position:absolute;z-index:1;right:var(--side);top:calc(var(--bar) + clamp(10px,2.4vh,22px) - 11px);display:flex;align-items:center;gap:7px;height:36px;padding:0 13px 0 10px;
+  border:1px solid #ffffff66;border-radius:12px;background:#06202899;color:#fff;font-size:12.5px;font-weight:600;opacity:0;visibility:hidden;cursor:pointer;transition:opacity .4s,background .2s}
+.film-sound svg {width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.film-sound:hover {background:#0a2c36}
+#film.playing .film-sound {opacity:.85;visibility:visible}
+#film.playing:has(.film-sound:not([hidden])) .film-live {right:calc(var(--side) + 124px)}
+@media (pointer:coarse) {.film-sound {height:44px}}
 .film-skip {left:var(--side);font-size:12px;line-height:1.2;letter-spacing:.04em;color:#fff}
 #film.playing .film-skip {animation:film-skip 5.5s both}
 @keyframes film-skip {0%,12% {opacity:0} 24%,76% {opacity:.9} 100% {opacity:0}}
