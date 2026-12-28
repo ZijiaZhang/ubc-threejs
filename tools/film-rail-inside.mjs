@@ -32,7 +32,7 @@ const s=v=>v.toFixed(2)+' s'
 const m=measure(take)
 console.log(`${take.seconds} s, ${railLength(take).toFixed(1)} m · fastest ${m.speed.toFixed(1)} m/s · turns ${m.yawRate.toFixed(1)}, tilts ${m.pitchRate.toFixed(1)}, zooms ${m.fovRate.toFixed(1)} degrees a second at most`)
 check(m.jump<=m.speed/120*1.2,'the camera jumps')
-check(m.speed<=36,`${m.speed.toFixed(1)} m/s is faster than the loading keeps up with`)
+check(m.speed<=29,`${m.speed.toFixed(1)} m/s is faster than the loading keeps up with`)
 check(Math.abs(take.rail.pace.scale-1)<1e-3,'the speeds as written do not cover the rail: '+take.rail.pace.scale)
 for (let t=0;t<=take.seconds;t+=.25) {
   const p=at(t)
@@ -42,10 +42,10 @@ for (let t=0;t<=take.seconds;t+=.25) {
 const quick=[]
 for (let t=0,p=at(0);t<take.seconds;t+=.1) {
   const q=at(t+.1), turn=Math.abs(Math.atan2(Math.sin(q.yaw-p.yaw),Math.cos(q.yaw-p.yaw)))*deg/.1
-  if (turn>60) quick.push([t,turn])
+  if (turn>45) quick.push([t,turn])
   p=q
 }
-if (quick.length) wrong(`turns ${Math.max(...quick.map(q=>q[1])).toFixed(0)} degrees a second between ${s(quick[0][0])} and ${s(quick.at(-1)[0])}: more than 60 is a swing, not a look`)
+if (quick.length) wrong(`turns ${Math.max(...quick.map(q=>q[1])).toFixed(0)} degrees a second between ${s(quick[0][0])} and ${s(quick.at(-1)[0])}: more than 45 is a swing, not a look`)
 const start=at(0), pivot=opening.pose
 check(Math.hypot(start.x-pivot.x,start.z-pivot.z)<12,'the walk is started '+Math.hypot(start.x-pivot.x,start.z-pivot.z).toFixed(0)+' m from the first picture')
 check(hold>=1 && hold<=5,'hold')
