@@ -6,11 +6,16 @@ import { bakedReflections } from './features.js'
 // 2026-12-27. "?fast=0" in the address turns all of them off, for comparing:
 // every one is written as `fast && ...` beside the code it replaces. Comments
 // elsewhere that say "with ?fast=1" mean: unless the address says fast=0.
-const value=new URLSearchParams(globalThis.location?.search).get('fast')
-const asked=value!=='0'
+const params=new URLSearchParams(globalThis.location?.search)
+const asked=params.get('fast')!=='0'
 // The remedies belong to the two node renderers. The original renderer ignores
 // the switch, and its overlay does not claim it.
 export const fast=asked && gpuMode
+// Whether every shader of the campus is made behind the loading screen
+// (gpu-prepare.js). Not on a page opened for the film through the houses: it
+// meets few of them, and they are made beside it, before the mesh that needs
+// them comes (gpu-gate.js).
+export const whole=fast && params.get('demo')!=='inside'
 
 // Leaves and other plants that can discard are drawn after everything solid.
 // The chip of a phone shades a pixel of such a shader as soon as it is drawn,

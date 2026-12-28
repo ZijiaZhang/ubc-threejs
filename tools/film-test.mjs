@@ -59,7 +59,10 @@ try {
   assert(!resources.some(path=>/\/film-[^/]*\.(js|css)$/.test(path)),'The film was fetched before anyone asked for it')
 
   // 2. One click, to the end.
-  await page.click('#play-film')
+  // The menu's button plays the film through the houses, the demo film has its link.
+  menu.searchParams.delete('menu')
+  menu.searchParams.set('demo','1')
+  await page.goto(menu.href)
   await phase('playing')
   assert(await page.locator('#retry').isHidden(),await page.locator('#status').textContent())
   assert(resources.some(path=>/\/film-[^/]*\.js$/.test(path)),'The film has its own file')

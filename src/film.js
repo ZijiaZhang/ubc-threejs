@@ -1,10 +1,12 @@
-// The demo film. One click plays a minute of one prepared camera move through
-// the running walk and then says what the device did with it.
+// The films. One click plays one prepared camera move through the running walk
+// and then says what the device did with it. This file is the player; a film is
+// data: film-shots.js, the demo film through the centre, and film-inside.js, the
+// one through the houses (what it adds is in film-stops.js). entry.js hands it over.
 //
 // This file is loaded only when the film is asked for (entry.js). While it
 // plays, the walk's own frame loop goes on as it is: the film only takes the
 // place of the visitor's input (stage.take), puts the camera where the rail of
-// film-shots.js says, and keeps the walk's idea of where the visitor is in step
+// the film says, and keeps the walk's idea of where the visitor is in step
 // with it, so that loading follows the camera as it follows a walker. It
 // imports nothing of the walk: the walk's own code stays in one piece, and what
 // the film needs of it comes with stage (main.js) and the request (entry.js).
@@ -22,15 +24,13 @@
 //            ground is on its way.
 //   result   the figures (film-result.js). The scene goes on behind them, and
 //            with it the count of what the flight still has to load.
-import {take,settle,measured,opening,hold,length} from './film-shots.js'
-import {pose,track,uprightFov} from './film-rail.js'
+import {settle} from './film-take.js'
+import {pose,track,standing,uprightFov} from './film-rail.js'
+import {stopsOf} from './film-stops.js'
 import {recorder,transfers} from './film-stats.js'
 import {watcher,work,label,LOADING} from './film-ready.js'
 import {resultPanel} from './film-result.js'
 import './film.css'
-
-export {opening}
-export const title='Demo film'
 
 const EYE=1.66                     // the walker's eyes over the ground (walk.js)
 // A first picture that cannot become complete is shown all the same, and the result says so:
@@ -43,7 +43,7 @@ const CATCH=.25                    // while the film is behind the clock it runs
 const EASE=400                     // and comes back to its own pace over the last ms it is behind
 const sum=list=>list.reduce((a,b)=>a+b,0)
 
-function build() {
+function build(words) {
   const root=document.createElement('div')
   root.id='film'
   root.className='card'
@@ -55,8 +55,8 @@ function build() {
     <p class="film-skip">Any key or a tap ends the film</p>
     <div class="film-card" role="status"><div class="film-inner">
       <div class="seal">UBC</div><div class="campus">VANCOUVER</div>
-      <h2>Campus Walk · the film</h2>
-      <p class="film-sub">Sunset · about a minute · rendered live on this device</p>
+      <h2>${words.card}</h2>
+      <p class="film-sub">${words.sub}</p>
       <p class="film-status">Making the first picture ready</p>
       <div class="film-track"><div></div></div>
       <p class="film-hint">Esc goes back to the menu</p>
@@ -107,17 +107,18 @@ function browser() {
 
 let playing
 // stage: what main.js lends the film. clicked: when the visitor asked for it
-// (0: the link itself did). choice: place and time of day the menu showed.
+// (0: the link itself did). film: its data. choice: place and time of day the menu showed.
 // describe(state): the names of the settings as the menu writes them.
 export function play(stage,request={}) {
   playing??=new Promise(resolve=>direct(stage,request,resolve)).finally(()=>{playing=null})
   return playing
 }
 
-function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
+function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
+  const {take,measured,hold,length,words}=film
   const {camera,view,state,light,input,map,renderer,traffic,atlasTraffic,walkingStream}=stage
   const calm=matchMedia('(prefers-reduced-motion:reduce)'), touch=matchMedia('(pointer:coarse)')
-  const root=build(), el=name=>root.querySelector('.film-'+name)
+  const root=build(words), el=name=>root.querySelector('.film-'+name)
   const hud=document.getElementById('hud')
   const [slow,fast]=take.parts
   const captionLine=el('caption'), liveLine=el('live')
@@ -132,6 +133,8 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   let began=0, owed=0, quick=0
   let part=slow, t=0, opened=null, said=0, mapped=0, place='', captionEnd=0, holdUntil=0
   let rec=recorder(), travel=null, ended=null, bar=0, shown=null, liveDue=0, liveFrames=0, refreshDue=0
+  // The seek of the test tools (?inspect=1): the clock stands at this second.
+  let still=null, halt=Infinity, lately=[]
   // The court of the pass: 0 nothing asked, 1 its large tiles, 2 its small pieces too, 3 given back.
   let court=0
 
@@ -150,6 +153,28 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   root.addEventListener('click',tap)
   awake()
   stage.take(step)
+  // Only with ?inspect=1: tools/film-look.mjs sets the clock to a second, holds
+  // it there, and reads what the film knows. did: what was done in the last frame.
+  if (stage.inspected) globalThis.filmClock={
+    get t() { return t }, get did() { return lately }, get phase() { return phase }, get still() { return still },
+    seek(second) {
+      if (phase==='prepare') begin(performance.now())
+      if (phase!=='play') return false
+      still=t=Math.min(second,take.seconds-.01)
+      said=mapped=0
+      captionEnd=0
+      return true
+    },
+    // Lets it run, to that second if one is given.
+    run(to=Infinity) {
+      halt=to
+      still=null
+    },
+    // What is still on its way at this second.
+    open:()=>({houses:stops?.waiting(t) ?? [],files:backlog(),area:!!stage.pending,ground:stage.groundAwaited?.() ?? 0}),
+    doors:()=>stops?.report(t) ?? null,
+    result:()=>ended && collect(),
+  }
 
   async function awake() {
     // A phone would dim its screen in the middle of a minute without a touch.
@@ -188,15 +213,19 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       camera.fov=fov
       camera.updateProjectionMatrix()
     }
-    view.position.set(visitor.x,visitor.y-EYE,visitor.z)
+    view.position.set(visitor.x,stops ? standing(take,t) : visitor.y-EYE,visitor.z)
     view.yaw=p.yaw
     view.pitch=p.pitch
     view.speed=0
-    view.indoors=view.museum=false
+    view.indoors=stops ? stands.indoors : false
+    view.museum=stops ? stands.museum : false
     shown=p
     shown.visitor=visitor
   }
   const at=seconds=>pose(take,seconds,0,{still:calm.matches})
+  // A film that goes into houses. stands: whether the walk takes its visitor to be in one.
+  const stops=take.stops ? stopsOf(stage,take,at) : null
+  let stands={indoors:false,museum:false}
   // Where the pass looks ahead, it tells the walk a point on the rail up to a
   // second and a half on (take.lead), so that the ring of ground, paving and
   // fittings the walk loads around a visitor is asked for before the camera
@@ -204,9 +233,15 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   // its visitor, and keeps ten metres in hand for that; this one lies up to
   // 6.4 m before. The streams that load what is in view read the camera and
   // are not told anything, and the flight tells nothing at all.
+  // In a film with houses the visitor is where the camera is, on the floor under
+  // it, and the point goes to the loading alone.
   function show() {
     const lead=track(take.lead,t)
-    apply(at(t),lead>.01 ? at(t+lead) : undefined)
+    if (stops) {
+      stands=stops.tick(t,performance.now())
+      stage.loadAt(at(t+lead))
+      apply(at(t))
+    } else apply(at(t),lead>.01 ? at(t+lead) : undefined)
   }
   // Read the levels that are still open and lay the rail on them. Once the
   // film runs, a level that is due is kept as it was read last.
@@ -226,6 +261,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   // the order of the rail; the ground along it; the large tiles of the court.
   const spot=({x,z})=>({x,z})
   function lookAhead() {
+    if (stops) return stops.begin(t)
     const rail=[]
     for (let s=0;s<=fast.from;s+=.5) rail.push(spot(at(s)))
     stage.keepStreet?.(take.street.tiles,false,take.street.court)
@@ -240,6 +276,11 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     stage.aimGround?.(null)
     stage.aloft?.(false)
     court=0
+    if (stops) {
+      stops.release()
+      stage.loadAt(null)
+      stands={indoors:false,museum:false}
+    }
   }
 
   function step(dt,now) {
@@ -261,7 +302,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       apply(shown)
       watch(now)
       // A little longer while the ground of the last picture is still on its way.
-      if (now>=holdUntil && (!(stage.groundAwaited?.()>0) || now>=holdUntil+1000*take.rest.linger)) finish(true)
+      if (now>=holdUntil && (!take.rest || !(stage.groundAwaited?.()>0) || now>=holdUntil+1000*take.rest.linger)) finish(true)
     } else if (phase==='result') {
       apply(shown)
       watch(now)
@@ -283,9 +324,10 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     }
     // The ground under a place that has only just loaded may only just be there.
     relevel(false)
-    apply(at(0))
+    if (stops) show()
+    else apply(at(0))
     if (start) {
-      stage.holdPanorama?.(take.maps[0].hold)
+      if (take.maps) stage.holdPanorama?.(take.maps[0].hold)
       light.invalidate(true)
       guard.reset(now)
       return
@@ -308,7 +350,10 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   // May the first picture be shown? Nothing: not yet. {}: it is complete.
   // {gave,what}: it is shown although `what` was not done.
   function verdict(now,here) {
-    if (guard.complete(now)) return {}
+    // The first house has to be there as well, as long as that takes no longer than the card may stay.
+    const early=stops && !stops.first()
+    if (guard.complete(now) && !early) return {}
+    if (early) return here>=CAP ? {gave:'cap',what:['the first house',...guard.open(now)]} : undefined
     const open=guard.open(now), loading=open.filter(reason=>reason in LOADING)
     if (here>=CAP) return {gave:'cap',what:open}
     if (guard.sinceLoad(now)>=guard.quiet+UNSETTLED) return {gave:'unsettled',what:open}
@@ -355,7 +400,8 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       if (!arrival) rec.mark(part.id,name)
     }
     if (t>=captionEnd) captionLine.classList.remove('show')
-    for (;mapped<take.maps.length && t>=take.maps[mapped].at;mapped++) stage.holdPanorama?.(take.maps[mapped].hold)
+    for (;mapped<(take.maps?.length ?? 0) && t>=take.maps[mapped].at;mapped++) stage.holdPanorama?.(take.maps[mapped].hold)
+    if (!take.street) return
     const {tiles,from,until,court:inside}=take.street
     if (court===1 && t>=from) {
       stage.keepStreet?.(tiles,true,inside)
@@ -370,7 +416,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   function advance(now,gap) {
     // Every frame is counted, with what was done in it besides drawing: a file
     // unpacked, something new on the graphics card, a shader (film-ready.js).
-    const did=doing.read()
+    const did=lately=doing.read()
     if (counted) {
       rec.frame(part.id,gap,did)
       liveFrames++
@@ -385,7 +431,16 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     const extra=gap>STEP ? 0 : Math.min(owed,real*CATCH*Math.min(1,owed/EASE))
     owed=owed-extra<1 ? 0 : owed-extra
     if (extra>.05*real) quick+=real
-    t+=(real+extra)/1000
+    // A camera that eases off before a house that is late is not behind its clock.
+    t+=(real+extra)/1000*(stops ? stops.pace(t,real) : 1)
+    if (t>=halt) {
+      still=halt
+      halt=Infinity
+    }
+    if (still!=null) {
+      t=still
+      owed=0
+    }
     if (t>=take.seconds) {
       t=take.seconds
       show()
@@ -394,7 +449,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       holdUntil=now+1000*hold
       return
     }
-    if (part===slow && t>=fast.from) {
+    if (fast && part===slow && t>=fast.from) {
       part=fast
       rec.mark(part.id,part.name,'part')
       depart()
@@ -412,9 +467,9 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   // The corner says what a test tool would: the part and its rate.
   function live(now) {
     const seconds=(now-liveDue+1000)/1000
-    let words=(part===fast ? 'FLIGHT' : 'PASS')+' · '+Math.round(liveFrames/seconds)+' fps'
-    if (travel) words+=' · '+((traffic().decoded-travel.decoded)/1048576).toFixed(1)+' MiB'
-    liveLine.textContent=words
+    let line=words.live[part.id]+' · '+Math.round(liveFrames/seconds)+' fps'
+    if (travel) line+=' · '+((traffic().decoded-travel.decoded)/1048576).toFixed(1)+' MiB'
+    liveLine.textContent=line
     liveDue=now+1000
     liveFrames=0
   }
@@ -500,7 +555,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   function collect() {
     known??=facts()
     const now=performance.now()
-    const flown={...rec.summary(fast.id),rail:measured(fast),loading:null}
+    const flown=fast ? {...rec.summary(fast.id),rail:measured(fast),loading:null} : null
     if (travel) {
       const {seen}=travel.net, finished=travel.areas.filter(area=>area.took!=null)
       // What came in later than the end of the count belongs to the walk.
@@ -517,12 +572,14 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
       period:known.period ?? '',
       pass:{...rec.summary(slow.id),rail:measured(slow)},flight:flown,
       start:{total:(first-asked)/1000,scene:(ready-asked)/1000,first:(first-ready)/1000,link:asked===0,replay:run>1,opened},
-      breaks,facts:known,clock:{owed:owed/1000,quick:quick/1000},
+      breaks,facts:known,clock:{owed:owed/1000,quick:quick/1000},words:words.result,doors:stops?.report(ended.at) ?? null,
     }
   }
   function finish(complete,reason) {
     if (phase!=='play' && phase!=='hold') return
     ended={complete,reason,at:t,name:place || part.name}
+    still=null
+    halt=Infinity
     // Without an arrival there is nothing to wait for.
     if (travel && travel.arrived==null) closeTravel('stopped',null)
     phase='result'
@@ -566,6 +623,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     panel.close()
     light.resize()
     root.remove()
+    if (stage.inspected) delete globalThis.filmClock
     done()
   }
   function again() {
@@ -582,6 +640,7 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
     known=null
     liveDue=0
     unasked()
+    stops?.again()
     walkingStream(false)
     root.className='card'
     el('track').firstElementChild.style.width='0'
@@ -590,9 +649,9 @@ function direct(stage,{clicked=0,choice={},describe=()=>({})},done) {
   }
   function walk() {
     if (phase!=='result') return
-    const {x,z}=camera.position, yaw=view.yaw
+    const {x,z}=camera.position, {yaw,indoors}=view, landing=view.position.y
     release()
-    stage.land({x,z,yaw,pitch:0})
+    stage.land(indoors ? {x,z,yaw,pitch:0,landing} : {x,z,yaw,pitch:0})
   }
   function toMenu() {
     if (phase==='gone') return

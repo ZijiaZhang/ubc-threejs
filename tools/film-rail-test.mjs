@@ -1,6 +1,14 @@
 // The film's camera rail, checked without a browser: node tools/film-rail-test.mjs
 // With --poses it prints every camera position of the take as JSON instead, for
 // tools/film-clearance.py.
+//
+// --film inside: the film through the houses (src/film-inside.js) in place of the
+// demo film, by tools/film-rail-inside.mjs. With --public <folder>, the site's
+// data, it also checks the seconds of the doors against the floors themselves.
+if (process.argv.includes('--film') && process.argv[process.argv.indexOf('--film')+1]!=='1') {
+  await import('./film-rail-inside.mjs')
+  process.exit(process.exitCode ?? 0)
+}
 import assert from 'node:assert/strict'
 import {take,settle,measured,length,hold,opening} from '../src/film-shots.js'
 import {pose,travel,track,speedAt,railLength,measure,uprightFov} from '../src/film-rail.js'

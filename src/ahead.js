@@ -13,21 +13,24 @@
 const LIMIT=10*1024*1024
 const PATIENCE=30000               // ms for one file; a transfer that hangs must not stop the rest
 const store=new Map(), flying=new Map()
-let list=[], held=0, on=false, busy=false
+let list=[], held=0, on=false, busy=0, lanes=1
 
 // urls: what to fetch, nearest in time first. Nothing: stop and forget.
-export function fetchAhead(urls) {
+// side: how many transfers go side by side. The film through the houses, made
+// for computers, has more than one.
+export function fetchAhead(urls,side=1) {
   on=!!urls
+  lanes=side
   list=on ? urls.filter(url=>!store.has(url) && !flying.has(url)) : []
   if (!on) {
     store.clear()
     held=0
   }
-  pump()
+  for (let i=busy;i<lanes;i++) pump()
 }
 async function pump() {
-  if (busy) return
-  busy=true
+  if (busy>=lanes) return
+  busy++
   while (list.length && held<LIMIT) {
     const url=list.shift()
     const task=fetch(url,{priority:'low',signal:AbortSignal.timeout?.(PATIENCE)})
@@ -42,7 +45,7 @@ async function pump() {
       held+=data.byteLength
     }
   }
-  busy=false
+  busy--
 }
 
 // For assets.js: the file of this address as an answer, or a promise of it

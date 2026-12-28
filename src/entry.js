@@ -16,7 +16,7 @@ import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
 import { menuPhotos } from './menu-photos.js'
 import { menuPlaces, menuSwipe } from './menu-places.js'
 import { menuGraphics, suggestedGraphics } from './menu-graphics.js'
-import { fast, keepFast } from './fast.js'
+import { fast, keepFast, whole } from './fast.js'
 import { filmMode } from './film-mode.js'
 import './menu.css'
 
@@ -207,7 +207,7 @@ function retryRenderer(options,backend) {
   const features=adaptFeatures(options.features,engine,backend)
   for (const [key,value] of startParams({...options,features},backend)) query.set(key,value)
   // A film that was asked for is still wanted with the other renderer.
-  if (filming) query.set('demo','1')
+  if (filming) query.set('demo',filming)
   location.replace('?'+query)
 }
 // A backend switch and a WebGPU fallback must replay the same selection,
@@ -238,7 +238,7 @@ $('use-suggested').onclick=()=>{
 function reload(film) {
   const query=startParams(draft,draft.renderer)
   query.set('restart','1')
-  if (film) query.set('demo','1')
+  if (film) query.set('demo',film)
   for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
   location.replace('?'+keepFast(query))
 }
@@ -253,36 +253,43 @@ $('launch').onsubmit=e=>{
   if (needsReload()) return reload()
   launch(draft)
 }
-// The demo film is the walk itself with these settings, at the film's own place
-// and time of day and with its camera on rails. Its code is fetched only here.
-// clicked: when it was asked for, 0 when the link itself asked.
-let filming=false
-async function playFilm(options,clicked) {
+// A film is the walk itself with these settings, at the film's own place and
+// time of day and with its camera on rails. The player and the film are fetched
+// only here. which: the word after ?demo=, 1 for the demo film. clicked: when it
+// was asked for, 0 when the link itself asked.
+const films={1:()=>import('./film-shots.js'),inside:()=>import('./film-inside.js')}
+let filming=null
+async function playFilm(which,options,clicked) {
   if (starting || filming) return
-  filming=true
+  filming=which
   // From here until the page is the walk's again, see film-mode.js.
   filmMode(true)
   try {
-    const film=await import('./film.js')
+    const [player,film]=await Promise.all([import('./film.js'),films[which]()])
     // The settings in the words of the menu, for the film's result.
     const describe=state=>({period:periods[state.light]?.label,phone:mobile,fast,lod:gpuMode ? lodLabel(state.lod) : '',
       quality:gpuMode ? ({low:'Low',medium:'Medium',high:'High'}[currentPreset(state)] ?? 'Custom') : state.high ? 'Quality' : 'Performance'})
-    if (await launch({...options,...film.opening},film.title))
-      await session.film(stage=>film.play(stage,{clicked,choice:{place:options.place,light:options.light},describe}))
+    if (await launch({...options,...film.opening},film.words.title))
+      await session.film(stage=>player.play(stage,{film,clicked,choice:{place:options.place,light:options.light},describe}))
   } catch(error) {
     console.error(error)
     if (menu.hidden && !session) openMenu(options)
   } finally {
-    filming=false
+    filming=null
     filmMode(false)
   }
 }
+// The menu offers the film through the houses; the demo film is played by its link alone.
 $('play-film').onclick=()=>{
   const clicked=performance.now()
   save()
-  if (needsReload()) return reload(true)
-  playFilm(draft,clicked)
+  // The film through the houses has its own way of loading, which a page has from its first moment (fast.js).
+  if (needsReload() || gpuMode && (!fast || whole)) return reload('inside')
+  playFilm('inside',draft,clicked)
 }
+// The film through the houses is made for a computer: it holds two or three
+// ground floors at a time. On a phone only its link plays it.
+$('play-film').hidden=mobile
 // Existing deep links from the lighting gallery and benchmark tools still
 // enter their exact camera. A normal visit always starts with the menu.
 const retry=recovery()
@@ -294,8 +301,8 @@ watchWalk()
 // must leave a lightweight menu where the previous sample is readable.
 const repeated=mobile && history.state?.campusDirect
 const direct=!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))
-// ?demo=1 plays the film without the menu.
-const demo=!params.has('menu') && params.has('demo') && params.get('demo')!=='0'
+// ?demo=1 plays the demo film without the menu, ?demo=inside the one through the houses.
+const demo=!params.has('menu') && params.has('demo') && params.get('demo')!=='0' && (params.get('demo')==='inside' ? 'inside' : '1')
 if (params.has('restart')) {
   const clean=new URLSearchParams({renderer:engine,menu:1,place:initial.place,light:initial.light})
   if (gpuMode && !initial.debug) clean.set('debug','0')
@@ -305,7 +312,7 @@ if (params.has('restart')) {
   history.replaceState({...history.state,campusDirect:true},'')
 }
 if (retry) launch({...initial,...retry})
-else if (demo && !repeated && !closed) playFilm(initial,0)
+else if (demo && !repeated && !closed) playFilm(demo,initial,0)
 else if (direct && !repeated && !closed) launch(initial)
 else {
   openMenu(initial)

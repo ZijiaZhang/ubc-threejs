@@ -38,7 +38,7 @@ import { openEye } from './gpu-effects.js'
 import { sunFilter } from './gpu-penumbra.js'
 import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
 import { adaptEyes, eyes, SHORT } from './eyes.js'
-import { fast, keepFast, leavesLast, tilePairs, solidTiles } from './fast.js'
+import { fast, whole, keepFast, leavesLast, tilePairs, solidTiles } from './fast.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
@@ -370,7 +370,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     },
     // Before compile(), see gpu-prepare.js. If it fails, everything is made as before.
     ready:ahead ? async function(reflect,key) {
-      if (!features.prewarm) return
+      if (!features.prewarm || !whole) return
       await patience.settled()
       await reflection.settled()
       horizon.update(camera.position,key)

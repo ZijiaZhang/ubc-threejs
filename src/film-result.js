@@ -39,6 +39,9 @@ function frames(part,offset,where) {
   return {rows,notes}
 }
 
+// In place of a flight, for a film without one.
+const NONE={frames:0,seconds:0,average:null,curve:[],marks:[],freezes:{count:0,seconds:0,list:[],why:[]},rail:{top:0}}
+
 function loading(load) {
   if (!load) return []
   // The walk's own count first: every browser has it.
@@ -61,9 +64,17 @@ function loading(load) {
   return rows
 }
 
-// Sections of [label, value] rows.
+// The houses of a film that goes into some: how long before the camera each was there.
+const doors=list=>list.map(({name,door,reached,ready,waited,missing})=>[name,
+  ready!=null && ready<door-.05 ? 'ready '+secs(door-ready)+' s before the camera was at its door' :
+  !reached ? 'the film ended before its door' :
+  ready!=null ? 'came in as the camera was at its door' : 'not complete'+(missing?.length ? ': '+each(missing) : '')].map((words,i)=>
+  i && waited>=.1 ? words+' · the camera eased off for '+secs(waited)+' s' : words))
+
+// Sections of [label, value] rows. words: what the film calls its parts
+// (film-shots.js, film-inside.js). A film may be one part without a flight.
 export function report(data) {
-  const {pass,flight,start,facts}=data
+  const {pass,start,facts,words}=data, flight=data.flight ?? NONE
   // Where the camera was at that second of the pass: the last place it named.
   const place=t=>(markAt(pass.marks,t) ?? pass.marks.find(mark=>mark.kind==='shot'))?.label ?? 'the start'
   const leg=t=>markAt(flight.marks,t,'arrival') ? 'after arrival' : 'in flight'
@@ -71,21 +82,20 @@ export function report(data) {
   // Was the first picture complete when the film began (film.js verdict)? If not, the line of the pass says so
   // in the place of "only the first picture was ready".
   const {seconds:waited,gave,what=[]}=start.opened ?? {}
-  const first=!start.opened ? 'Only the first picture was ready; the rest arrived on the way, the street and the ground along the rail ahead of the camera.' :
+  const first=!start.opened ? words.first :
     'The first picture was shown after '+secs(waited)+' s '+
     (gave==='cap' ? 'although '+listed(what)+' had not finished' :
      gave==='stuck' ? 'because '+listed(what)+' did not get anywhere for 4 s' : 'while it was still changing ('+listed(what)+')')+'; that and the rest arrived on the way.'
   // How far, and in how long on this device when the part was run to its end.
   const ran=(part,whole)=>Math.round(part.rail.metres)+' m'+(whole ? ' in '+secs(part.seconds)+' s' : '')
   const sections=[
-    {id:'pass',title:'Slow pass',what:'Through the centre at a runner’s pace: '+ran(pass,flight.frames>0)+
-      ', from Buck Fountain past the clock tower to Koerner Library and up Main Mall. '+first+' Every frame is counted.',
+    {id:'pass',title:words.pass.title,what:words.pass.what(ran(pass,data.flight ? flight.frames>0 : data.complete),first),
       big:pass.frames ? [rate(pass.average),'fps on average'] : ['–','not reached'],rows:a.rows,notes:a.notes},
-    {id:'flight',title:'Fast flight',what:'The same take goes on to the Rose Garden: '+ran(flight,data.complete)+', at up to '+Math.round(flight.rail.top)+
-      ' m/s. Only the place where it ends is asked for ahead: this part shows how loading keeps up.',
-      big:flight.frames ? [rate(flight.average),'fps on average'] : ['–','not reached'],
-      rows:flight.frames ? [...b.rows,...loading(flight.loading)] : [],notes:b.notes},
   ]
+  if (data.flight) sections.push({id:'flight',title:words.flight.title,what:words.flight.what(ran(flight,data.complete),Math.round(flight.rail.top)),
+    big:flight.frames ? [rate(flight.average),'fps on average'] : ['–','not reached'],
+    rows:flight.frames ? [...b.rows,...loading(flight.loading)] : [],notes:b.notes})
+  if (data.doors) sections.push({id:'doors',title:words.doors.title,what:words.doors.what,rows:doors(data.doors),notes:[]})
   const begin=start.replay ? 'Play again to first film frame' : start.link ? 'Opening the link to first film frame' : 'Click to first film frame'
   const split=start.replay ? 'the scene was there · first picture '+secs(start.first)+' s' :
     'scene '+secs(start.scene)+' s · first picture '+secs(start.first)+' s'
@@ -116,7 +126,7 @@ export function report(data) {
 
 export function text(data) {
   const {title,ended,held,line,sections}=report(data)
-  const out=['Campus Walk · demo film · '+title.toLowerCase(),line]
+  const out=['Campus Walk · '+data.words.kicker+' · '+title.toLowerCase(),line]
   if (ended) out.push(ended)
   if (held) out.push(held)
   for (const section of sections) {
@@ -141,7 +151,7 @@ function drawCurve(canvas,data) {
   if (!width || !height) return key
   const scale=Math.min(3,devicePixelRatio || 1), w=Math.round(width*scale), h=Math.round(height*scale)
   if (canvas.width!==w || canvas.height!==h) Object.assign(canvas,{width:w,height:h})
-  const pen=canvas.getContext('2d'), {pass:picture,flight:travel}=data
+  const pen=canvas.getContext('2d'), {pass:picture}=data, travel=data.flight ?? NONE
   pen.setTransform(scale,0,0,scale,0,0)
   pen.clearRect(0,0,width,height)
   pen.font='11px ui-monospace,Menlo,monospace'
@@ -275,14 +285,14 @@ export function resultPanel(host,actions) {
     // Not a <header>: the walk's stylesheet pins every header to the top of the
     // window as one row, and this one then lay under the buttons.
     const head=make('div','film-head')
-    head.append(make('p','film-kicker','Campus Walk · demo film'),Object.assign(make('h2','',title),{id:'film-result-title'}),make('p','film-line',line))
+    head.append(make('p','film-kicker','Campus Walk · '+data.words.kicker),Object.assign(make('h2','',title),{id:'film-result-title'}),make('p','film-line',line))
     if (ended) head.append(make('p','film-ended',ended))
     if (held) head.append(make('p','film-ended',held))
     curve=make('canvas','film-curve')
     key=make('p','film-key')
     curve.setAttribute('role','img')
-    curve.setAttribute('aria-label','Frame rate of each second of the film. Slow pass '+rate(data.pass.average)+
-      ' fps on average, fast flight '+rate(data.flight.average)+' fps.')
+    curve.setAttribute('aria-label','Frame rate of each second of the film. '+data.words.pass.curve+' '+rate(data.pass.average)+
+      ' fps on average'+(data.flight ? ', '+data.words.flight.curve+' '+rate(data.flight.average)+' fps.' : '.'))
     const parts=make('div','film-parts'), system=make('div','film-system')
     for (const section of sections) {
       const box=make(section.big ? 'article' : 'section','film-part film-'+section.id)

@@ -30,9 +30,10 @@ import { configureASTC } from './astc-textures.js';
 import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
 import { fast } from './fast.js';
-import { mended, filmCamera } from './film-mode.js';
+import { mended, filmCamera, filmHouses, housed } from './film-mode.js';
 import { fetchAhead } from './ahead.js';
 import { aimGround, groundAwaited } from './terrain-cells.js';
+import { hurry } from './eyes.js';
 import { atlasUniforms } from './atlas-light.js';
 import { holdPanorama, keepPanorama, panoramaState } from './reflection-maps.js';
 
@@ -383,7 +384,7 @@ async function setup(options,openMenu) {
   }
   // The demo film (film.js, loaded only when it is asked for) moves the camera
   // in place of the visitor: its step runs where the walk reads its input.
-  let film=null;
+  let film=null, filmPoint=null;
   const playFilm=play=>failed ? null : play({
     camera,view,state,light,input,map,ground,renderer,traffic,atlasTraffic,walkingStream,
     // What the film's first picture waits for, and its way with the reflection map: see film-ready.js, reflection-maps.js.
@@ -391,17 +392,35 @@ async function setup(options,openMenu) {
     lightRange:()=>atlasUniforms.atlasRange.value.y,
     walls:()=>light.reflection.walls?.stats() ?? null,
     get pending() { return pending; },
-    take(step) { film=step; filmCamera(!!step); },
+    take(step) { film=step; filmCamera(!!step); if (!step) filmPoint=null; },
     // The film's ways with loading. Tiles of the street that it names stay
     // (props.js keep()); the packed files of what lies along its rail are
     // fetched while its camera is elsewhere (props.js along(), ahead.js);
     // ground around points it names counts as near (terrain-cells.js aim());
     // its flight asks for no walker's rings (film-mode.js flying()).
     keepStreet:(names,fittings,inside)=>props.keep(names,fittings,inside),
-    ahead:(points,names)=>fetchAhead(points && props.along(points,names)),
+    ahead:(points,names,side)=>fetchAhead(points && props.along(points,names),side),
     aimGround:(points,reach)=>aimGround(points,reach),
     groundAwaited:()=>groundAwaited(),
     aloft(on) { filmCamera(!!film,on); },
+    // The ways of a film that goes into houses (film-stops.js). houses: the
+    // ground floors that are to be there, by code, all others are let go; null
+    // gives the choice back to the walk. loadAt: the point the walk loads
+    // around, where that is not where the visitor is taken to be: he counts as
+    // indoors where the camera is, and the street is asked for ahead of it.
+    inspected:params.has('inspect'),
+    houses(codes) {
+      filmHouses(codes);
+      if (!codes) return;
+      const point=(filmPoint ?? view.position).clone();
+      Promise.all([beaty.update(point),rooms.update(point)]).then(()=>{ light.bind(); light.invalidate(); })
+        .catch(error=>console.warn('Could not load a house of the film. Asked again.',error));
+    },
+    houseReady:code=>code==='BETY' ? beaty.ready() : rooms.ready(code),
+    tileMesh:name=>props.mesh(name),
+    shellMesh:uid=>buildings.shell(uid),
+    loadAt(point) { filmPoint=point ? (filmPoint ?? new T.Vector3()).set(point.x,0,point.z) : null; },
+    hurryEyes(value) { hurry.value=value; },
     // Back to the walk where the film's camera is, or at the listed place
     // nearest to it when nobody can stand there.
     async land(spot) {
@@ -420,7 +439,8 @@ async function setup(options,openMenu) {
         }
         const index=places.findIndex(p=>p.name===place.name);
         if (index>=0) state.place=index;
-        map.locate(place);
+        // The film may end in a house: its name, not that of the place nearest to it.
+        map.locate((view.museum ? lightingViews.beaty : view.indoors && roomDoors[rooms.around(view.position)?.code]) || place);
         trees.update(camera.position,state.distant);
         await reveal();
         canvas.focus();
@@ -460,13 +480,13 @@ async function setup(options,openMenu) {
       turningStream(now<turnUntil);
     }
     const turning=now<turnUntil;
-    const {x,z} = view.position;
+    const {x,z} = view.position, goal = filmPoint ?? view.position;
     museumLocation();
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors,shore.sea(x,z));
     light.adapt(inRoom(),state.light,dt,rooms.mood(camera),view.museum);
     if ($('hud').classList.contains('indoors')!==inRoom()) $('hud').classList.toggle('indoors',inRoom());
-    if (!pending && (loadedLevels!==levels || Math.hypot(last.x-x,last.z-z)>8))
-      loadAround(view.position.clone()).catch(fail);
+    if (!pending && (loadedLevels!==levels || Math.hypot(last.x-goal.x,last.z-goal.z)>8))
+      loadAround(goal.clone()).catch(fail);
     if (scanDirty) {
       if (!scanDue) scanDue=now+500;
       if (!turning || now>=scanDue) {
@@ -488,8 +508,9 @@ async function setup(options,openMenu) {
       nextStream=now+(mobile ? 170/3 : 170);
       const facades=(!mobile || streamPhase===0) && buildings.stream(camera,state.distant,turning);
       // Not while its own request is open: the ground floors come in with the area.
-      const interior=!pending && rooms.sync();
-      if (interior) view.settle();
+      // A film that names its houses asks for them by itself, at any time.
+      const interior=(!pending || housed()) && rooms.sync();
+      if (interior && !housed()) view.settle();
       const exterior=interior || facades;
       const street=(!mobile || streamPhase===1) && props.stream(camera,state.distant,turning);
       const terrain=(!mobile || streamPhase===2) && ground.stream(camera,state.distant,turning);

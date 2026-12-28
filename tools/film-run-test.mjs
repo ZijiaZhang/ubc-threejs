@@ -59,8 +59,8 @@ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{
   clipboard:{writeText:async words=>{copied=words}},
 }})
 
-const {play,opening,title}=await import('../src/film.js')
-const {take}=await import('../src/film-shots.js')
+const player=await import('../src/film.js'), shots=await import('../src/film-shots.js')
+const {take,opening,words:{title}}=shots, play=(stage,request)=>player.play(stage,{film:shots,...request})
 const {pose}=await import('../src/film-rail.js')
 
 // A walk as the film sees it. The loader: whenever the visitor is 8 m from the
