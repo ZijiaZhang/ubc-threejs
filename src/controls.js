@@ -189,7 +189,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     reset();
     prefs.hidden=true;
     if (map.visible()) map.close();
-    else {hud.hidden=false;map.open();}
+    else {if (document.pointerLockElement===canvas) document.exitPointerLock();hud.hidden=false;map.open();}
   }
   $('where').onclick=open;
   window.addEventListener('blur',reset);
@@ -225,16 +225,18 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));
 
-  const pointers=walkPointers(canvas,stick,hud,view,
-    ()=>!state.busy && !map.visible(),()=>{listen();hideTips();});
-  canvas.addEventListener('contextmenu',e=>e.preventDefault());
-  canvas.addEventListener('dblclick',async e=>{
-    if (!canvas.requestPointerLock || e.pointerType==='touch' || state.busy) return;
+  // A click takes the mouse, as in a game: from then on moving it turns the
+  // view, until Esc or something that needs the cursor. Dragging works as well.
+  async function capture() {
+    if (!canvas.requestPointerLock || state.busy || map.visible() || document.pointerLockElement===canvas) return;
     try {
       await canvas.requestPointerLock();
-      hint('Press Esc to release the mouse.');
-    } catch { hint('Click and drag to look around.'); }
-  });
+      hint('Move the mouse to look around. Press Esc to release it.');
+    } catch { /* Esc a moment ago, or a browser that does not allow it: dragging still turns. */ }
+  }
+  const pointers=walkPointers(canvas,stick,hud,view,
+    ()=>!state.busy && !map.visible(),()=>{listen();hideTips();},capture);
+  canvas.addEventListener('contextmenu',e=>e.preventDefault());
   document.addEventListener('mousemove',e=>{
     if (document.pointerLockElement!==canvas) return;
     view.yaw-=e.movementX*.002;
@@ -253,7 +255,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
 }
 
 // Keep ownership by pointer ID even if a thumb crosses the centre line.
-export function walkPointers(canvas,stick,hud,view,enabled,start) {
+export function walkPointers(canvas,stick,hud,view,enabled,start,click=()=>{}) {
   let look, pad, yaw=0, pitch=0, turnX=0, turnY=0;
   const knob=stick.firstElementChild;
   const clampPitch=value=>Math.max(-1.47,Math.min(1.47,value));
@@ -320,8 +322,10 @@ export function walkPointers(canvas,stick,hud,view,enabled,start) {
         if (up) move(e);
         else clearTurn();
       }
+      const clicked=up && !look.moved && !look.touch && e.button===0;
       if (up && !look.moved) hud.hidden=false;
       look=null;
+      if (clicked) click();
     } else if (e.pointerId===pad?.id) {
       if (up && !pad.moved) hud.hidden=false;
       pad=null;
