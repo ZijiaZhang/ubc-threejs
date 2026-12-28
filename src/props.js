@@ -15,7 +15,7 @@ import { fast, tilePairs, solidTiles } from './fast.js';
 import { gpuMode } from './gpu-mode.js';
 import { note, notes } from './frame-notes.js';
 import { pace, gate } from './arrival.js';
-import { stays, shelve, shelved, unshelve, lanes } from './film-shelf.js';
+import { keeps, shelve, shelved, unshelve, lanes } from './film-shelf.js';
 import { offer, standIn } from './kinds.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
@@ -942,7 +942,8 @@ export async function createProps(scene,renderer,reflection,attach) {
       mesh.geometry.dispose();
       mesh.dispose();
     };
-    if (stays()) shelve(tile,{mesh,high,collision,displayOnly},drop);
+    // Not a tile that goes because it has nothing to stand on: it comes again whole.
+    if (keeps() && !displayOnly) shelve(tile,{mesh,high,collision,displayOnly},drop,mesh);
     else drop();
     tile.mesh=tile.high=tile.cells=tile.collision=null;
     if (tile.court) settle();

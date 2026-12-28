@@ -31,7 +31,7 @@ import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
 import { fast } from './fast.js';
 import { mended, filmCamera, filmHouses, housed } from './film-mode.js';
-import { staying, stays, rush } from './film-shelf.js';
+import { staying, stays, rush, shelfRoom, clearShelves } from './film-shelf.js';
 import { fetchAhead } from './ahead.js';
 import { aimGround, groundAwaited } from './terrain-cells.js';
 import { hurry } from './eyes.js';
@@ -65,6 +65,13 @@ async function setup(options,openMenu) {
   const comparison = gpuMode ? await (await import('./gpu-renderer.js')).comparisonView(canvas,scene,camera,lost) : null;
   const renderer = comparison?.renderer ?? makeRenderer(canvas);
   if (!comparison) configureASTC(renderer);
+  // Else three.js multiplies the matrix of every mesh again for each picture. Each
+  // mesh still does it for itself when it has moved.
+  const lean=fast && engine==='webgpu';
+  if (lean) scene.matrixAutoUpdate=false;
+  // What a walk on a computer keeps of the way behind it, see film-shelf.js. A phone
+  // keeps nothing: Safari closes a page that takes too much.
+  if (lean && !mobile) shelfRoom((navigator.deviceMemory ?? 4)>=8 ? 1.5e9 : 4e8);
   const readMemory = comparison ? () => null : trackMemory(renderer.getContext());
   const light = comparison?.light ?? daylight(scene,camera,renderer);
   const horizon = comparison ? null : createHorizon(scene);
@@ -185,6 +192,7 @@ async function setup(options,openMenu) {
       });
   }
   function loadAround(point,yaw=view.yaw) {
+    if (loadedLevels!==levels) clearShelves();
     loadedLevels=levels;
     point.yaw=yaw;
     // With ?fast=1 the lawn grows once, after the last change of the ground
@@ -215,6 +223,7 @@ async function setup(options,openMenu) {
   }
   function show(text,kind) {
     state.busy = true;
+    if (kind!=='move') clearShelves();
     walkingStream(false);
     debug.loading(text);
     input.reset();
@@ -397,8 +406,6 @@ async function setup(options,openMenu) {
       film=step;
       filmCamera(!!step);
       if (step) return;
-      scene.matrixAutoUpdate=true;
-      light.steady?.(false);
       filmPoint=null;
       this.gather(false);
       staying(false);
@@ -409,12 +416,7 @@ async function setup(options,openMenu) {
     // without its own steps, light pages and waiting, and draws only what is new, see gpu-meet.js.
     // area: what a visitor at this point has around him, but for the light and the ground floors.
     // met: how much the last picture had that was new.
-    stay() {
-      staying(true);
-      // Else three.js multiplies the matrix of every mesh again for each picture.
-      scene.matrixAutoUpdate=false;
-      light.steady?.(true);
-    },
+    stay() { staying(true); },
     gather(on) {
       gathering=on;
       rush(on);
@@ -590,10 +592,10 @@ async function setup(options,openMenu) {
     // Each mesh meets the sun once as well.
     if (gathering) light.invalidate();
     if (film && stays()) ground.lawnFor?.(gathering ? null : camera);
-    // In a film the map of the sun follows the camera, see gpu-renderer.js. What
-    // arrives beside the way waits for that draw, or for a quarter of a second.
+    // The map of the sun follows the camera, see gpu-renderer.js. What arrives
+    // beside the way waits for that draw, or for a quarter of a second since the last.
     if (light.display().shadowUpdated) shadowAt=now;
-    const later=film && stays() && !gathering && now-shadowAt<250;
+    const later=(lean || film && stays()) && !gathering && now-shadowAt<250;
     if (vegetationDirty && !turning && !later) {
       light.invalidate();
       vegetationDirty=false;

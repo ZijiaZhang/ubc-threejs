@@ -12,7 +12,7 @@ import { closeFaces } from './shore-ground.js'
 import { fast } from './fast.js'
 import { note, notes } from './frame-notes.js'
 import { pace, gate } from './arrival.js'
-import { stays, shelve, shelved, unshelve, lanes } from './film-shelf.js'
+import { keeps, shelve, shelved, unshelve, lanes } from './film-shelf.js'
 
 // Film only: aim() and awaited() of the one terrain there is, see terrainCells().
 export let aimGround = () => {}, groundAwaited = () => 0
@@ -350,8 +350,9 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
 
   function load(cell, priority) {
     if (shelved(cell)) {
-      const { mesh, sample, extras } = unshelve(cell)
+      const { mesh, sample, extras, told } = unshelve(cell)
       cell.mesh = mesh
+      if (tell && tell !== told) dress(cell)
       cell.sample = sample
       if (cell.overlaps) cell.overlaps.forEach((extra, i) => { extra.sample = extras[i] })
       scene.add(mesh)
@@ -450,7 +451,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       mesh.geometry.dispose()
       mesh.dispose()
     }
-    if (stays()) shelve(cell, { mesh, sample, extras: cell.overlaps?.map(extra => extra.sample) }, drop)
+    if (keeps()) shelve(cell, { mesh, sample, extras: cell.overlaps?.map(extra => extra.sample), told: tell }, drop, mesh)
     else drop()
     cell.mesh = cell.sample = null
     if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = null

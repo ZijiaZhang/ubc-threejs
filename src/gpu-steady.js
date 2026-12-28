@@ -1,4 +1,4 @@
-// Only while a film plays, with ?fast=1 and WebGPU. In the middle of the campus a
+// Only with ?fast=1 and WebGPU. In the middle of the campus a
 // picture has two thousand draw calls and the map of the sun six hundred more. For
 // each of them three.js (r187) finds the record of the mesh, compares its vertex
 // layout, asks every uniform of its own and every texture whether it changed, and
@@ -8,8 +8,9 @@
 //
 // Here a draw is repeated from its record of the last picture, and
 // everything that could make it another one is compared first: the mesh, its
-// geometry, matrix, buffers and instances, material, light, target and textures.
-// The uniforms of the whole picture are written by the first mesh of each shader,
+// geometry, matrix, buffers and instances, material, light, sky, target and textures.
+// forget() drops every record: after a change of the light, the settings or the
+// size of the picture nothing is repeated that was drawn before it. The uniforms of the whole picture are written by the first mesh of each shader,
 // which always takes three's own way. And every 32nd picture so does each
 // mesh, in turn. What three.js draws and in which order stays the same.
 //
@@ -27,12 +28,12 @@ function version(a) {
   return a.version+1e7*(a[lost] ?? 0)
 }
 
-// Returns switch(on), or null where three.js is not the one this was read against.
+// Returns forget(), or null where three.js is not the one this was read against.
 export function steadyDraws(renderer) {
   const {_nodes:nodes,_bindings:bindings,_geometries:geometries,_attributes:attributes,_pipelines:pipelines,_objects:objects,backend,info}=renderer
   const slow=renderer._renderObjectDirect
   if (!r187 || typeof slow!=='function' || !has(nodes,'needsRefresh','updateBefore','updateForRender','updateAfter') || !has(bindings,'updateForRender','updateSharedForRender') ||
-      !has(geometries,'updateForRender') || !has(pipelines,'updateForRender','isReady') || !has(objects,'get') || !has(backend,'draw','destroyTexture') || !has(attributes,'delete')) return usual('the steady draws of the film') || null
+      !has(geometries,'updateForRender') || !has(pipelines,'updateForRender','isReady') || !has(objects,'get') || !has(backend,'draw','destroyTexture') || !has(attributes,'delete')) return usual('the steady draws') || null
 
   const drop=attributes.delete
   attributes.delete=function(attribute) {
@@ -85,9 +86,45 @@ export function steadyDraws(renderer) {
     return row.turn
   }
 
+  // What a material hands to its shader or its pipeline without a new version: a number that changes with it.
+  const looks=new WeakMap()
+  function lookOf(m) {
+    let row=looks.get(m)
+    if (!row) looks.set(m,row={call:-1,turn:0,now:[]})
+    if (row.call===info.calls) return row.turn
+    row.call=info.calls
+    const {color:c,emissive:e,normalScale:n}=m, {now}=row
+    let i=0, same=true
+    const put=value=>{
+      if (now[i]!==value) {
+        now[i]=value
+        same=false
+      }
+      i++
+    }
+    put(m.opacity); put(m.alphaTest); put(m.transparent); put(m.blending); put(m.depthWrite); put(m.depthTest); put(m.colorWrite)
+    put(m.polygonOffset); put(m.polygonOffsetFactor); put(m.polygonOffsetUnits); put(m.alphaToCoverage)
+    put(m.roughness); put(m.metalness); put(m.envMapIntensity); put(m.emissiveIntensity); put(m.aoMapIntensity); put(m.lightMapIntensity)
+    put(c?.r); put(c?.g); put(c?.b); put(e?.r); put(e?.g); put(e?.b); put(n?.x); put(n?.y)
+    if (!same) row.turn++
+    return row.turn
+  }
+  // The same for the scene: its lights, fog and sky, as three.js counts them for a shader, and
+  // how strong and which way round the sky is, which three.js writes for each mesh.
+  const around={call:-1,key:0,sky:0,way:0}
+  function surround(scene,lights) {
+    if (around.call===info.calls && around.scene===scene && around.lights===lights) return
+    around.call=info.calls
+    around.scene=scene
+    around.lights=lights
+    around.key=nodes.getCacheKey(scene,lights)+'/'+renderer.contextNode?.id+'/'+renderer.contextNode?.version
+    around.sky=scene.environmentIntensity
+    around.way=scene.environmentRotation?.y
+  }
+
   function record(ro,object,material,source,lights,target,context,passId,cut) {
     const r={ro,object,material,source,lights,target,context,passId,cut,geometry:null,state:null,textures:null,turn:-1,versions:null,list:null,index:null,indexVersion:0,
-      proof:0,draws:0,age:0,bound:0,mix:null,mixX:0,mixY:0,from:0,dead:false,plain:false,materialVersion:0,sourceVersion:0,receives:false,matrix:new Float64Array(6),matrices:0,colors:0,slot:slot++&TURN}
+      proof:0,draws:0,age:0,bound:0,mix:null,mixX:0,mixY:0,from:0,dead:false,plain:false,materialVersion:0,sourceVersion:0,receives:false,side:0,looks:0,key:'',sky:0,way:0,matrix:new Float64Array(12),matrices:0,colors:0,slot:slot++&TURN}
     const {onDispose}=ro
     ro.onDispose=()=>{
       r.dead=true
@@ -103,10 +140,14 @@ export function steadyDraws(renderer) {
   function look(r) {
     const {ro,object,material,source}=r, {geometry}=object, state=ro.getNodeBuilderState(), list=ro.getAttributes(), {index}=geometry
     const e=object.matrixWorld.elements, m=r.matrix
+    r.side=material.side
+    r.looks=lookOf(source ?? material)
+    r.key=around.key
+    r.sky=around.sky
+    r.way=around.way
     let same=r.geometry===geometry && r.state===state && r.list===list && r.index===index && (!index || r.indexVersion===version(index)) &&
       r.materialVersion===material.version && r.sourceVersion===(source?.version ?? 0) && r.receives===object.receiveShadow &&
-      r.matrices===(object.instanceMatrix?.version ?? 0) && r.colors===(object.instanceColor?.version ?? 0) &&
-      m[0]===e[12] && m[1]===e[13] && m[2]===e[14] && m[3]===e[0] && m[4]===e[5] && m[5]===e[8]
+      r.matrices===(object.instanceMatrix?.version ?? 0) && r.colors===(object.instanceColor?.version ?? 0) && stands(m,e)
     if (same) for (let i=0;i<list.length;i++) if (r.versions[i]!==version(list[i])) {same=false;break}
     // This draw has just bound the textures of now.
     r.turn=turnOf(r.textures && r.state===state ? r.textures : r.textures=textures(ro,state))
@@ -121,7 +162,7 @@ export function steadyDraws(renderer) {
     r.from=object.userData.siteFrom ?? 0
     if (same) return true
     if (r.geometry!==geometry || r.state!==state) {
-      r.plain=!object.isBatchedMesh && !object.isSkinnedMesh && !object.morphTexture && !geometry.morphAttributes?.position && !geometry.indirect && !geometry.isInstancedBufferGeometry &&
+      r.plain=!material.userData.restless && !object.isBatchedMesh && !object.isSkinnedMesh && !object.morphTexture && !geometry.morphAttributes?.position && !geometry.indirect && !geometry.isInstancedBufferGeometry &&
         !state.updateAfterNodes.length && !(state.ownBefore?.length>0) && ro.getMonitor().hasAnimation!==true
     }
     r.geometry=geometry
@@ -135,18 +176,20 @@ export function steadyDraws(renderer) {
     r.receives=object.receiveShadow
     r.matrices=object.instanceMatrix?.version ?? 0
     r.colors=object.instanceColor?.version ?? 0
-    m[0]=e[12]; m[1]=e[13]; m[2]=e[14]; m[3]=e[0]; m[4]=e[5]; m[5]=e[8]
+    m[0]=e[12]; m[1]=e[13]; m[2]=e[14]; m[3]=e[0]; m[4]=e[5]; m[5]=e[8]; m[6]=e[1]; m[7]=e[2]; m[8]=e[4]; m[9]=e[6]; m[10]=e[9]; m[11]=e[10]
     return false
   }
+  const stands=(m,e)=>m[0]===e[12] && m[1]===e[13] && m[2]===e[14] && m[3]===e[0] && m[4]===e[5] && m[5]===e[8] &&
+    m[6]===e[1] && m[7]===e[2] && m[8]===e[4] && m[9]===e[6] && m[10]===e[9] && m[11]===e[10]
   function steady(r) {
     if (r.proof<PROOF || r.age!==age || r.ro.bound!==r.bound || (info.frame+r.slot&TURN)===0) return false
     const {object,ro,state,list,versions,index,material,source}=r, {geometry}=object
     if (state.updatedIn!==nodes.nodeFrame.renderId || state.updatedInCall!==info.calls) return false
     if (r.geometry!==geometry || ro.attributes!==list || geometry.index!==index ||
         material.version!==r.materialVersion || source && source.version!==r.sourceVersion || object.receiveShadow!==r.receives) return false
+    if (r.key!==around.key || r.sky!==around.sky || r.way!==around.way || r.side!==material.side || r.looks!==lookOf(source ?? material)) return false
     if (object.isInstancedMesh && (object.instanceMatrix.version!==r.matrices || object.instanceColor && object.instanceColor.version!==r.colors)) return false
-    const e=object.matrixWorld.elements, m=r.matrix
-    if (m[0]!==e[12] || m[1]!==e[13] || m[2]!==e[14] || m[3]!==e[0] || m[4]!==e[5] || m[5]!==e[8]) return false
+    if (!stands(r.matrix,object.matrixWorld.elements)) return false
     const mix=mixOf(object)
     if (mix!==r.mix || mix && (mix.x!==r.mixX || mix.y!==r.mixY) || (object.userData.siteFrom ?? 0)!==r.from) return false
     if (turnOf(r.textures)!==r.turn) return false
@@ -164,6 +207,7 @@ export function steadyDraws(renderer) {
   function direct(object,material,scene,camera,lights,group,clipping,passId) {
     if (this._currentRenderBundle!==null) return slow.call(this,object,material,scene,camera,lights,group,clipping,passId)
     const context=this._currentRenderContext, cut=clipping===null ? '' : clipping.cacheKey, source=this._currentSourceMaterial, target=this._renderTarget, rows=object.steady
+    surround(scene,lights)
     let r=null
     if (rows) for (let i=0;i<rows.length;i++) {
       const row=rows[i]
@@ -221,16 +265,15 @@ export function steadyDraws(renderer) {
     const e=object.matrixWorld.elements, {center}=s
     let k=object.sphereSeen
     if (!k || k.of!==s || k.r!==s.radius || k.x!==center.x || k.y!==center.y || k.z!==center.z ||
-        k.a!==e[0] || k.b!==e[5] || k.c!==e[8] || k.d!==e[12] || k.e!==e[13] || k.f!==e[14]) {
-      k=object.sphereSeen={of:s,r:s.radius,x:center.x,y:center.y,z:center.z,a:e[0],b:e[5],c:e[8],d:e[12],e:e[13],f:e[14],
+        !stands(k.m,e)) {
+      k=object.sphereSeen={of:s,r:s.radius,x:center.x,y:center.y,z:center.z,m:[e[12],e[13],e[14],e[0],e[5],e[8],e[1],e[2],e[4],e[6],e[9],e[10]],
         world:(k?.world ?? s.clone()).copy(s).applyMatrix4(object.matrixWorld)}
     }
     return this.intersectsSphere(k.world)
   }
   const counts={steady:0,full:0}
-  return Object.assign(on=>{
-    if (intersectsObject) frustum.intersectsObject=on ? inFrustum : intersectsObject
-    renderer._renderObjectDirect=on ? direct : slow
-    if (renderer._handleObjectFunction===direct || renderer._handleObjectFunction===slow) renderer._handleObjectFunction=renderer._renderObjectDirect
-  },{counts})
+  if (intersectsObject) frustum.intersectsObject=inFrustum
+  renderer._renderObjectDirect=direct
+  if (renderer._handleObjectFunction===slow) renderer._handleObjectFunction=direct
+  return Object.assign(()=>{age++},{counts})
 }
