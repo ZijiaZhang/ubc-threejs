@@ -7,6 +7,7 @@ from layers import *
 
 GAP, LEAST, NEAR = .004, .0025, .06                       # m above what carries a slab; least; how far a carrier may be
 PATCH_INK = 62, 62, 63                                    # repair patches on the roads
+FAR = .16                                                  # m, last rounds, for what still crosses
 DEEP, OUT = .05, .04                                      # m the ground may go down below a piece, and beside it
 PLANE = .007, .010                                        # a slab stays even if 95 % and all of it lift no higher than this
 LAWNS, ASPHALT = (0, 2, 4, 5, 6, 7, 8, 1), (11, 13, 14, 15)
@@ -51,6 +52,7 @@ class Apart:
         self.sunk = np.zeros(len(s.v), bool)                    # corners of the old road sheet that went down
         self.boss = np.full(len(s.v), -1, 'i8')                  # the piece a corner goes with, -1: it went down by itself
         self.lips, self.gave, self.never = {}, {}, set()
+        self.far = False                                        # last rounds: larger moves for what still crosses
         # faces of every piece
         self.order = np.argsort(s.piece, kind='stable')
         self.at = np.searchsorted(s.piece[self.order], np.arange(len(P['kind'])+1))
@@ -212,7 +214,7 @@ class Apart:
             mm = lambda v: round(float(v)*1000, 1)
             self.lips[u] = dict(why=how, n=int(n), corners=int(N), over95=mm(np.percentile(over, 95)), over=mm(over.max()), lip=mm((was+A1@d).max()),
                                 was=[mm(v) for v in np.percentile(was, (0, 5, 50, 95, 100))], moved=mm(np.abs(d).max()))
-            if not fall and ((np.percentile(over, 95) > .025 and not most) or np.abs(d).max() > (most or (.05 if P['kind'][u] == HOUSE else .07))):
+            if not fall and ((np.percentile(over, 95) > (.05 if self.far else .025) and not most) or np.abs(d).max() > (most or (FAR if self.far else .05 if P['kind'][u] == HOUSE else .07))):
                 self.lips[u]['why'] = 'left'
                 continue
             s.dy[c] += d[cl]
@@ -324,9 +326,9 @@ class Apart:
         the upper piece least"""
         s = self.s
         # sheets that lie hidden in the ground must not come out of it beside the pieces
-        q = np.flatnonzero((self.cover > .5) & (s.P['area'] > 3))
+        q = np.flatnonzero(((self.cover > .5) & (s.P['area'] > 3) | self.sheet) & (self.at[1:] > self.at[:-1]))
         q = q[~np.isin(q, [p[0] for p in pairs])]
-        hidden = Cast(s.p[np.concatenate([self.faces(v) for v in q])]) if len(q) else None
+        hidden = Cast(s.now(np.concatenate([self.faces(v) for v in q]))) if len(q) else None
         over = {l: Cast(s.p[np.concatenate([self.faces(u) for u in {p[0] for p in pairs if p[1] == l}])]) for l in {p[1] for p in pairs}}
         for u in sorted({p[0] for p in pairs}, key=lambda u: -s.P['area'][u]):
             low = {p[1]: p[2:] for p in pairs if p[0] == u}
@@ -360,12 +362,12 @@ class Apart:
                 p = s.v[rep]
                 inside = over[l].first(p[:, 0], p[:, 2], p[:, 1]+.3)
                 free = np.where((inside[0] >= 0) & (p[:, 1]-inside[1] > -.4), 1., .12)
-                deep = np.where(free < 1, deep if deep > .1 else min(deep, OUT), deep) if l < THING else np.full(len(used), deep)
+                deep = np.where(free < 1, deep if deep > .1 and not self.far else min(deep, .1 if self.far else OUT), deep) if l < THING else np.full(len(used), deep)
                 if hidden and l < THING:
                     o = free < 1
                     j, y0 = hidden.first(p[o, 0], p[o, 2], p[o, 1]+.001)
                     deep[o] = np.where(j >= 0, np.clip(p[o, 1]-y0-.004, 0, deep[o]), deep[o])
-                if l >= THING and deep.max() < .2:               # a slab does not go below the ground it lies on
+                if l >= THING and deep.max() < .25:               # a slab does not go below the ground it lies on
                     h0 = Cast(s.now(np.arange(s.ng))).first(p[:, 0], p[:, 2], p[:, 1]+.05)[1]
                     deep = np.where(np.isfinite(h0) & (p[:, 1]-h0 < .3), np.clip(p[:, 1]-h0-.004, 0, deep), deep)
                 deep = np.where(self.held[rep], 0, np.maximum(deep+s.dy[rep], 0))      # all rounds together
@@ -413,7 +415,7 @@ class Apart:
             s.dy[q['first']+c[on]] = d[on]
 
     def road(self):
-        """the old road sheet, and repair patches that cross, go 10 cm down where there is asphalt below them; the paint on them
+        """the old road sheet, and repair patches that cross, go 26 cm down where there is asphalt below them; the paint on them
         comes onto the asphalt"""
         s, P = self.s, self.s.P
         self.sheet |= self.patch & (self.cover > .02)            # repair patches that come out of the asphalt
@@ -442,7 +444,7 @@ class Apart:
             down[one[np.unique(s.c[stay[s.of[stay] == k]])-q['first']]] = False
             same = (t.rgba[:, :3] == SHEET_INK).all(1) | (t.rgba[:, :3] == PATCH_INK).all(1)
             m = down[one] & same
-            s.dy[q['first']:q['first']+q['n']][m] = -.10
+            s.dy[q['first']:q['first']+q['n']][m] = -.26       # deeper than FAR, or it comes out where the ground goes down
             self.sunk[q['first']:q['first']+q['n']] |= m
         self.notes.append(('sheet', len(f), 'kept', len(stay), 'paint', len(paint)))
         return paint
@@ -512,8 +514,8 @@ class Apart:
         if self.green[a] or self.green[b]:
             return None
         for u in (a, b):
-            if 900 <= self.cell[u] < 908 and k[u] >= THING:
-                return None                                      # flights never move
+            if 900 <= self.cell[u] < 908 and k[u] >= THING:      # flights never move; ground that comes through them goes down
+                return ('sink', b, a, .02, .25) if self.far and k[a] < THING and P['slope'][b] < .2 and area[b] > .2 else None
         if k[a] < THING:
             new = self.cell[b] >= 900
             if self.keep[b]:
@@ -523,21 +525,21 @@ class Apart:
                 on = any(self.path[b] == f"buildings/{h['uid']}.bin" and INK(h['ink']) == P['ink'][b] and meet(P['box'][b][[0, 2, 3, 5]], h['box']) for h in self.hand['floors'])
                 return ('sink', b, a, .05, .2) if on else None
             if area[b] >= 15:
-                if hid or P['slope'][b] > (.03 if k[b] == HOUSE else .35):
+                if hid or P['slope'][b] > ((.1 if self.far else .03) if k[b] == HOUSE else .35):
                     return None
-                return 'sink', b, a, .010, .13 if new else DEEP
+                return 'sink', b, a, .010, FAR if self.far else .13 if new else DEEP
             if any(q[0] < self.mid[b][0] < q[2] and q[1] < self.mid[b][2] < q[3] for q in self.hand['under']):
                 return 'sink', b, a, .012, .1
             if hid and k[a] in LAWNS:                            # it was meant to be covered
                 return None
-            return ('raise', b) if P['slope'][b] < .35 else None
+            return ('raise', b) if P['slope'][b] < .35 else ('sink', b, a, .006, FAR) if self.far and P['slope'][b] < .7 and area[b] > 1 else None
         s, l = (a, b) if (area[a], a) < (area[b], b) else (b, a)
         if self.keep[s] or self.keep[l]:
             return None
         if P['slope'][s] > .35:
             return None
         if area[s] >= 15 and k[l] != HOUSE:
-            return 'sink', s, l, .006, .05
+            return 'sink', s, l, .006, FAR if self.far else .05
         return ('raise', s) if area[s] < 60 else None
 
     def pick(self, what, box):
@@ -563,8 +565,8 @@ class Apart:
             a, b = (self.pick(h[k], h['box']) for k in ('upper', 'lower'))
             if a and b:
                 self.sink([(u, l, .015, h['deep']) for u in a for l in b])
-        was = {}
-        for turn in range(turns+1):
+        was, last = {}, turns+3
+        for turn in range(last+1):
             R = s.crossings(x0, z0, nx, nz)
             many = np.bincount(R[:, 3:5].ravel(), minlength=len(P['kind']))
             # where the ground went down for nothing it comes back
@@ -577,8 +579,13 @@ class Apart:
             if bad:
                 R = s.crossings(x0, z0, nx, nz)
                 many = np.bincount(R[:, 3:5].ravel(), minlength=len(P['kind']))
-            if not len(R) or turn == turns:
+            if not len(R) or turn == last:
                 break
+            if turn >= turns and not self.far:                   # what still crosses may move further
+                self.far = True
+                self.never.clear()
+                for u in [u for u, q in self.lips.items() if q.get('why') == 'left']:
+                    del self.lips[u]                             # those that hang stay where they are, the ground below them goes
             pairs, n = np.unique(np.sort(R[:, 3:5], 1), axis=0, return_counts=True)
             up, down, water = set(), [], False
             for (a, b) in pairs.tolist():
@@ -595,8 +602,10 @@ class Apart:
                             down.append((o, u, .006, .3))
                     elif P['kind'][u] == HOUSE and area[u] < .3:  # a foot of a wall or a post, no floor
                         continue
+                    elif why == 'hangs' and not (self.far and o < THING):
+                        continue
                     elif o < THING or why == 'left':             # the ground below is too bent for it: that goes down
-                        down.append((u, o, .006, DEEP))
+                        down.append((u, o, .006, FAR if self.far else DEEP))
                 elif q[0] == 'sink':
                     down.append(q[1:])
                 else:
@@ -613,6 +622,11 @@ class Apart:
             if up:
                 self.raise_(up)
             if not up and not down and not (water and turn == 0):
-                break
+                if self.far:
+                    break
+                self.far = True
+                self.never.clear()
+                for u in [u for u, q in self.lips.items() if q.get('why') == 'left']:
+                    del self.lips[u]                             # those that hang stay where they are, the ground below them goes
         self.marks(paint)
         return paint
