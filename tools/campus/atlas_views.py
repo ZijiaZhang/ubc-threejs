@@ -28,6 +28,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atlas_meshes as meshes
+import atlas_surfaces as surfaces
 
 options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 options.add_argument('light', type=Path, nargs='?', default=meshes.ROOT.parent / 'ubc-lightmaps/v3')
@@ -41,6 +42,7 @@ options.add_argument('--areas', type=Path, default=meshes.ROOT / 'src/ios-atlas-
 options, _ = options.parse_known_args()
 PACK, LIGHT, WORK, FLOORS = options.pack, options.light, options.work, options.floors
 meshes.PUBLIC = options.public
+surfaces.ROOT = options.public.resolve().parent   # it reads public/buildings from there
 OUTPUT = options.out or options.public / 'finishes/atlas-views'
 CELL = 4        # metres
 EYE = 1.62
@@ -272,6 +274,8 @@ def main():
         face, far = hit['primID'], hit['tfar']
         live = (face >= 0) & (far < REACH)
         live[live] = base[face[live]] > 0
+        if not live.any():
+            return np.empty((0, 7), 'f4')
         face, far = face[live], far[live]
         u, v = hit['u'][live], hit['v'][live]
         t = uv[face].astype('f4')/4
