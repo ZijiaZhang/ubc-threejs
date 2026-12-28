@@ -10,6 +10,7 @@ import { packPositions, decodePosition } from './position-pack.js';
 import { features } from './features.js';
 import { note } from './frame-notes.js';
 import { gate } from './arrival.js';
+import { stays, shelve, unshelve, shelved, lanes } from './film-shelf.js';
 import { createCrossing } from './crossing.js';
 import { projects, sunSlices } from './props.js';
 import { levels } from './lod.js';
@@ -800,11 +801,15 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   function disposeMesh(mesh) {
     crossing.end(mesh);
     scene.remove(mesh);
-    mesh.traverse(part=>{
+    const drop=()=>mesh.traverse(part=>{
       part.geometry.dispose();
       part.dispose();
     });
+    // A film has the near and the far version of a house again and again, see film-shelf.js.
+    if (stays() && mesh.userData.version) shelve(mesh.userData.version,mesh,drop);
+    else drop();
   }
+  const versionOf=(row,full)=>'house/'+row.uid+(full ? '/near' : '/far');
   function remove(row) {
     if (row.shadowMesh) {
       disposeMesh(row.shadowMesh);
@@ -915,6 +920,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       return;
     }
     const useProxy=mobile && features.shadows && full && row.triangles>5000 && row.proxy<row.triangles;
+    if (shelved(versionOf(row,full))) return place(unshelve(versionOf(row,full)),null,true);
     const task=full ? fullBuffer(row,priority) : silhouette(row,priority);
     const extra=useProxy && !row.mesh ? silhouette(row,priority).catch(error=>{
       // Missing shadow data should not prevent walking into the building.
@@ -935,8 +941,9 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       });
       place(mesh,shadowBuffer);
     }).finally(()=>{row.pending=null;});
-    function place(mesh,shadowBuffer) {
+    function place(mesh,shadowBuffer,again=false) {
       const since=performance.now(), old=row.mesh;
+      mesh.userData.version=versionOf(row,full);
       if (old) crossing.end(old);
       row.mesh=row.treads=null;
       let proxy=useProxy ? old : null; // Keep the existing silhouette on the GPU.
@@ -965,7 +972,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
         // Not for the houses with modelled courses: their pages are greener than
         // the light behind them, and a wall of which one page was there and the
         // next was not stood in two bricks with a hard line between them.
-        if (!courses[row.code]) registerAtlas(mesh,'buildings/'+row.uid,{
+        if (!courses[row.code] && !again) registerAtlas(mesh,'buildings/'+row.uid,{
           restore:async()=>meshFor(row,await fullBuffer(row,2),row.lit??material,true,reflection.siteMaterial).geometry
         });
       }
@@ -1090,7 +1097,7 @@ export async function createBuildings(scene, renderer, reflection, camera) {
       }
       batch.sort((a,b)=>a.priority-b.priority||a.row.d-b.row.d);
       for (const {row,full,priority} of batch) {
-        if (running>=(mobile ? 2 : 5)) break;
+        if (running>=(mobile ? 2 : lanes(5))) break;
         // A downgrade still owns its full geometry until the proxy arrives.
         // Count those buffers and in-flight upgrades on every turn.
         if (mobile && full) {

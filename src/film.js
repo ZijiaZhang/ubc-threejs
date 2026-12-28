@@ -36,7 +36,10 @@ import './film.css'
 const EYE=1.66                     // the walker's eyes over the ground (walk.js)
 // A first picture that cannot become complete is shown all the same, and the result says so:
 const CAP=12000                    // ms behind the title card at most
-const ROUND=12000                  // ms at most for loading the way and again for the look along it, on computers, see survey()
+const WAY=13000                    // ms at most for getting the way ready, on computers, see survey()
+const STAND=1000                   // of these at one place of it
+const APART=20, TURNED=.45         // metres and radians between two places
+const SOON=3000                    // ms for the first picture after that
 const STUCK=4000                   // ms in which nothing that is waited for got anywhere
 const UNSETTLED=3000               // ms the picture kept changing after the last load
 // The film's clock. It keeps the time on the wall and does not jump:
@@ -180,6 +183,8 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     // What is still on its way at this second.
     open:()=>({houses:stops?.waiting(t) ?? [],files:backlog(),area:!!stage.pending,ground:stage.groundAwaited?.() ?? 0}),
     doors:()=>stops?.report(t) ?? null,
+    // How the way was got ready: places, left, seconds, and the time each took.
+    get way() { return way },
     // Where the music is, and whether it can be heard.
     music:()=>music && {at:music.at,sounds:music.sounds,there:music.there},
     result:()=>ended && collect(),
@@ -277,6 +282,11 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       if (!datum.fixed && t>=datum.until) levels.set(datum,take.levels[i])
     })
   }
+  // Without what lies far off, which may come later.
+  function close() {
+    const {active,waiting}=traffic()
+    return active[0]+active[1]+waiting[0]+waiting[1]
+  }
   function backlog() {
     const {active,waiting}=traffic(), pages=atlasTraffic()
     return sum(active)+sum(waiting)+pages.active+pages.waiting
@@ -346,7 +356,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       began=now
       t=0
       levels.clear()
-      round=stops?.whole ? {at:null,since:now,stood:0,n:-1} : null
+      round=stops?.whole && !surveyed ? {way:null} : null
     }
     // The ground under a place that has only just loaded may only just be there.
     relevel(false)
@@ -365,7 +375,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       if (now>=liveDue) {
         const open=guard.open(now)
         el('status').textContent='Making the first picture ready'+(open.length ? ' · '+label(open[0]) : '')
-        el('track').firstElementChild.style.width=Math.round(100*Math.min(.98,stops?.whole ? .95+.03*here/CAP : here/CAP))+'%'
+        el('track').firstElementChild.style.width=Math.round(100*Math.min(.98,stops?.whole ? .95+.03*here/cap : here/CAP))+'%'
         liveDue=now+250
       }
       return
@@ -375,51 +385,70 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     begin(now)
   }
   // On a computer a film through houses has all of its way made ready behind the
-  // title card. First the houses and the street along it are loaded, then the
-  // camera stands at one place of the way after the other, from its end to its
-  // beginning, each for a few pictures: what these places show goes to the
-  // graphics card, with its shaders and light, before the film and not in it.
+  // title card. The camera stands at one place of the way after the other, from
+  // its end to its beginning, until all that a visitor has around him there and
+  // all that is in view has come and has been drawn once. What is left behind on
+  // the way is kept (film-shelf.js), so nothing of it is fetched, unpacked or sent
+  // to the graphics card in the film. The houses come at the same time.
   // True when that is done or has taken as long as it may.
-  let round=null
-  function survey(now) {
-    const spent=now-round.since, points=Math.ceil(take.seconds/2)
-    const over=()=>{
-      round=null
-      t=0
-      began=now
-      show()
-      light.invalidate(true)
-      guard.reset(now)
-      return false
+  let round=null, surveyed=false, way=null
+  function places() {
+    const list=[]
+    let before=null
+    for (let s=0;s<=take.seconds;s+=.25) {
+      const p=at(s)
+      if (before && s-before.s<3 && Math.hypot(p.x-before.x,p.z-before.z)<APART && Math.abs(p.yaw-before.yaw)<TURNED) continue
+      list.push(s)
+      before={s,x:p.x,z:p.z,yaw:p.yaw}
     }
-    if (round.n<0) {
-      if (!spent) return false
-      if (!round.at) {
-        round.at=now
-        stops.gather()
-      }
-      const share=stops.street()
-      progress(now,'Loading the houses and the street',.45*share)
-      if ((stops.loaded() && share===1 || spent>ROUND) && now-round.at>300) {
-        round.n=0
-        round.stood=now
-        round.walk=now
-        round.pictures=0
-      }
+    return list
+  }
+  function survey(now) {
+    const news=stage.met?.() ?? 0
+    if (!round.way) {
+      round.way=places()
+      round.all=round.way.length
+      round.at=now
+      stage.stay?.()
+      stage.gather?.(true)
+      stops.gather()
+      way={places:round.all,left:round.all,seconds:0,at:[]}
+      visit()
       return false
     }
     round.pictures++
-    const calmed=!backlog() && !stage.pending
-    if (round.pictures>=4 && (calmed || now-round.stood>450)) {
-      round.n++
+    progress(now,round.way.length ? 'Getting the way ready' : 'Opening the houses',.95*Math.max(1-round.way.length/round.all,Math.min(1,(now-round.at)/WAY)**1.5))
+    const over=now-round.at>WAY
+    if (!over) {
+      const calm=round.there && !close() && !news && round.pictures>=3
+      if (!calm && now-round.stood<STAND) return false
+      if (round.way.length) {
+        visit()
+        return false
+      }
+      if (!stops.loaded()) return false
+    }
+    Object.assign(way,{left:round.way.length,seconds:(now-round.at)/1000,houses:stops.loaded()})
+    round=null
+    surveyed=!over
+    stage.gather?.(false)
+    t=0
+    began=now
+    show()
+    light.invalidate(true)
+    guard.reset(now)
+    return false
+
+    function visit() {
+      const here=t=round.way.pop(), stop=round
+      way.at.push([here,Math.round(now-round.at)])
       round.stood=now
       round.pictures=0
+      round.there=false
+      Promise.resolve(stage.area?.(at(here))).catch(error=>console.warn('Part of the way is not there yet',error)).then(()=>{
+        if (stop.way && t===here) stop.there=true
+      })
     }
-    if (round.n>points || now-round.walk>ROUND) return over()
-    // The next picture is of that place.
-    t=take.seconds*(1-round.n/points)
-    progress(now,'Looking over the way',.45+.5*round.n/points)
-    return false
   }
   function progress(now,text,share) {
     if (now<liveDue) return
@@ -429,13 +458,14 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
   }
   // May the first picture be shown? Nothing: not yet. {}: it is complete.
   // {gave,what}: it is shown although `what` was not done.
+  const cap=stops?.whole ? SOON : CAP
   function verdict(now,here) {
     // The first house has to be there as well, as long as that takes no longer than the card may stay.
     const early=stops && !stops.first()
     if (guard.complete(now) && !early) return {}
-    if (early) return here>=CAP ? {gave:'cap',what:['the first house',...guard.open(now)]} : undefined
+    if (early) return here>=cap ? {gave:'cap',what:['the first house',...guard.open(now)]} : undefined
     const open=guard.open(now), loading=open.filter(reason=>reason in LOADING)
-    if (here>=CAP) return {gave:'cap',what:open}
+    if (here>=cap) return {gave:'cap',what:open}
     if (guard.sinceLoad(now)>=guard.quiet+UNSETTLED) return {gave:'unsettled',what:open}
     if (here>=STUCK && guard.sinceProgress(now)>=STUCK) return {gave:'stuck',what:loading.length ? loading : open}
   }

@@ -9,6 +9,9 @@
 // and changes nothing where three.js is not the one this was read against.
 import { has, r187, usual } from './gpu-internals.js'
 
+// How often a mesh changed a uniform of its own, for gpu-steady.js.
+export const own={changes:0}
+
 export function swiftDraws(renderer) {
   const {_nodes:nodes,_bindings:bindings,_geometries:geometries,_attributes:attributes,_objects:objects,backend,info}=renderer
   if (!r187 || !has(nodes,'updateForRender','updateBefore','getNodeFrameForRender','getCacheKey') ||
@@ -19,7 +22,7 @@ export function swiftDraws(renderer) {
   // Uniforms that hold for a whole picture are updated by the first mesh that
   // uses a shader. three asks each of them again for every later mesh. A picture
   // drawn in between, such as the shadow map, leaves its own camera in them.
-  function own(state,all,type) {
+  function ofMesh(state,all,type) {
     return all.filter(node=>node[type]==='object' || node[type]!=='render' && node[type]!=='frame' && node[type]!=='none')
   }
   const {updateForRender,updateBefore}=nodes
@@ -31,7 +34,7 @@ export function swiftDraws(renderer) {
       state.updatedInCall=info.calls
       return
     }
-    const list=state.ownUpdates??=own(state,state.updateNodes,'updateType')
+    const list=state.ownUpdates??=ofMesh(state,state.updateNodes,'updateType')
     if (!list.length) return
     const frame=this.getNodeFrameForRender(object)
     for (let i=0;i<list.length;i++) frame.updateNode(list[i])
@@ -44,7 +47,7 @@ export function swiftDraws(renderer) {
       state.preparedInCall=info.calls
       return
     }
-    const list=state.ownBefore??=own(state,state.updateBeforeNodes,'updateBeforeType')
+    const list=state.ownBefore??=ofMesh(state,state.updateBeforeNodes,'updateBeforeType')
     for (let i=0;i<list.length;i++) this.getNodeFrameForRender(object).updateBeforeNode(list[i])
   }
 
@@ -61,7 +64,10 @@ export function swiftDraws(renderer) {
     for (let i=0;i<list.length;i++) {
       const b=list[i]
       if (b.isNodeUniformsGroup) {
-        if (b.update()) backend.updateBinding(b)
+        if (b.update()) {
+          backend.updateBinding(b)
+          own.changes++
+        }
         if (b.updateRanges.length) b.clearUpdateRanges()
       } else if (b.textureNode) {
         const texture=b.textureNode.value

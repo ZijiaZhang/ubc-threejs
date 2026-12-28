@@ -12,6 +12,7 @@ import { closeFaces } from './shore-ground.js'
 import { fast } from './fast.js'
 import { note, notes } from './frame-notes.js'
 import { pace, gate } from './arrival.js'
+import { stays, shelve, shelved, unshelve, lanes } from './film-shelf.js'
 
 // Film only: aim() and awaited() of the one terrain there is, see terrainCells().
 export let aimGround = () => {}, groundAwaited = () => 0
@@ -348,6 +349,16 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   groundAwaited = awaited
 
   function load(cell, priority) {
+    if (shelved(cell)) {
+      const { mesh, sample, extras } = unshelve(cell)
+      cell.mesh = mesh
+      cell.sample = sample
+      if (cell.overlaps) cell.overlaps.forEach((extra, i) => { extra.sample = extras[i] })
+      scene.add(mesh)
+      cell.sector.loaded++
+      changedLawn = dirty = true
+      return Promise.resolve()
+    }
     const path = './ground/cells/' + cell.name + '.bin?v=level2'
     if (cell.request) {
       // assets.js promotes a queued prefetch when it becomes a footstep.
@@ -432,10 +443,15 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   }
 
   function release(cell) {
-    scene.remove(cell.mesh)
-    // The node renderer tracks draw bindings per object, separately from geometry.
-    cell.mesh.geometry.dispose()
-    cell.mesh.dispose()
+    const { mesh, sample } = cell
+    scene.remove(mesh)
+    const drop = () => {
+      // The node renderer tracks draw bindings per object, separately from geometry.
+      mesh.geometry.dispose()
+      mesh.dispose()
+    }
+    if (stays()) shelve(cell, { mesh, sample, extras: cell.overlaps?.map(extra => extra.sample) }, drop)
+    else drop()
     cell.mesh = cell.sample = null
     if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = null
     cell.sector.loaded--
@@ -477,10 +493,10 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   // Keep only a few transfers in the shared scheduler. Each camera refresh
   // replaces the remainder, so a turn outranks stale offscreen prefetch.
   function pump() {
-    while (queued.length && pending < (mobile?2:4) && !waiting) {
+    while (queued.length && pending < (mobile?2:lanes(4)) && !waiting) {
       // Reserve two slots for a sudden turn. Offscreen transfers also
       // share the global prefetch queue with textures and buildings.
-      if (pending >= 2 && queued[queued.length - 1].priority === 2) break
+      if (pending >= lanes(2) && queued[queued.length - 1].priority === 2) break
       const { cell, priority } = queued.pop()
       if (cell.mesh || cell.request) continue
       pending++
@@ -533,5 +549,5 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     return changed || !!shore
   }
 
-  return { update, sample, stream, lawn, hold, layer, states }
+  return { update, sample, stream, lawn, hold, layer, states, lawnFor: turf.fit }
 }

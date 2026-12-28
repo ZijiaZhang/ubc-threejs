@@ -5,6 +5,8 @@ import { SunLight } from 'three/addons/lights/SunLight.js'
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { gpuBudget } from './gpu-budget.js'
 import { swiftDraws } from './gpu-swift.js'
+import { steadyDraws } from './gpu-steady.js'
+import { firstMeeting } from './gpu-meet.js'
 import { releaseUploads } from './gpu-release.js'
 import { campusSun } from './gpu-sun.js'
 import { drawFarSun, selectFarSun } from './gpu-sun-far.js'
@@ -173,6 +175,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
   countPipelines(renderer.backend,fast && (()=>renderer._pipelines?.caches))
   // With ?fast=1 and WebGPU: fewer questions before each draw call.
   if (fast && native) swiftDraws(renderer)
+  // And fewer still while a film plays.
+  const steady=fast && native ? steadyDraws(renderer) : null
   // With ?fast=1 and WebGPU: vertex data is widened for the card in less time.
   if (fast && native) quickPadding(renderer)
   // With ?fast=1: the shadow shader of an opaque wall or paving without its colour.
@@ -227,7 +231,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   scene.fogNode=airNode(scene.fog)
   const direction=sun.position, horizon=gpuHorizon(scene)
   const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
-  const budgetDraw=gpuBudget(renderer,scene,shadow)
+  const budgetDraw=gpuBudget(renderer,scene,shadow), meeting=mobile ? null : firstMeeting(renderer,camera,shadow)
   // With ?fast=1 and WebGPU the live cube has its pipelines made beside the walk.
   const reflection=gpuReflections(renderer,scene,camera,fast && native)
   reflection.floor=bakedReflections ? null : floorPass(gpuMirrorPass(renderer))
@@ -425,6 +429,13 @@ export async function comparisonView(canvas,scene,camera,lost) {
         invalidate(true)
       }
     },
+    // For a film: the short way of draws that stay the same (gpu-steady.js), and
+    // behind its title card pictures of nothing but what is new (gpu-meet.js).
+    steady(on) {steady?.(on)},
+    steadyCounts:()=>steady?.counts,
+    meet(on) {meeting?.on(on)},
+    met:()=>meeting?.next() ?? 0,
+    attach:point=>atlas.attach(point),
     draw(reflect,key,floor) {
       // With ?fast=1 pipelines are made beside the walk, see gpu-reflections.js.
       // Between two steps of compileAsync() three.js leaves the target current

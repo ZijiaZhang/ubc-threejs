@@ -13,6 +13,7 @@ import { fast } from './fast.js'
 import { levels as detail } from './lod.js'
 import { plantUsage } from './plant-geometry.js'
 import { offer, standIn } from './kinds.js'
+import { sameLens, stays } from './film-shelf.js'
 
 const TREES=0x32544853, CANOPY=0x31435853, FLORA=0x31464853, LIGHT=0x314c4853, EDGE=0x31454853, WAYS=0x31574653
 const TILE=128, BIN=32, STRIDE=28, PATCH=16
@@ -677,8 +678,8 @@ function createForest(scene,ctx) {
     look.normalize()
     const p0=camera.projectionMatrix.elements[0], scale=!mobile && detail ? clamp(detail.tree/52,.62,1.5) : 1
     const key=[distant,scale,grids.length].join()
-    const moved=(e.x-eye.x)**2+(e.z-eye.z)**2>1.44
-    if (!force && !moved && tuned===key && lens===p0 && lastLook.dot(look)>.9965) return false
+    const moved=(e.x-eye.x)**2+(e.z-eye.z)**2>(stays() ? 7 : 1.44)
+    if (!force && !moved && tuned===key && sameLens(lens,p0) && lastLook.dot(look)>.9965) return false
     const jump=tuned!==key || force
     tuned=key; lens=p0; lastLook.copy(look)
     if (moved) eye.copy(e)

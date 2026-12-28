@@ -7,6 +7,7 @@ import { levels } from '../src/lod.js'
 import { dryGrass } from '../src/shore-reliefs.js'
 import { note } from '../src/frame-notes.js'
 import { dress, offer } from '../src/kinds.js'
+import { stays, shelve, shelved, unshelve, forget } from '../src/film-shelf.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -298,10 +299,12 @@ export async function createTurf(scene) {
 
   function clear(keep) {
     clearTimeout(pending)
+    if (!keep) forget('lawn/')
     for (const [key, mesh] of cells) {
       if (keep?.has(key)) continue
       mesh?.removeFromParent()
-      mesh?.dispose()
+      if (keep && stays()) shelve('lawn/' + key, mesh, () => mesh?.dispose())
+      else mesh?.dispose()
       cells.delete(key)
     }
   }
@@ -326,6 +329,11 @@ export async function createTurf(scene) {
           next.add(key)
           // Wait for every triangle crossing the patch before committing
           // its seeded pattern. A partial patch must not be cached as empty.
+          if (!cells.has(key) && shelved('lawn/' + key)) {
+            const mesh = unshelve('lawn/' + key)
+            cells.set(key, mesh)
+            if (mesh) scene.add(mesh)
+          }
           if (!cells.has(key) && (!ready || ready(i * cell, j * cell, cell))) {
             queue.push({ i, j, key, d, patch })
           }
@@ -349,5 +357,10 @@ export async function createTurf(scene) {
     grow()
   }
 
-  return { update, clear }
+  // For a film: patches of which the camera sees no blade cost nothing in its picture.
+  function fit(camera) {
+    for (const mesh of cells.values()) if (mesh) mesh.visible = !camera || mesh.userData.turf.select(camera) > 0
+  }
+
+  return { update, clear, fit }
 }

@@ -31,6 +31,7 @@ import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
 import { fast } from './fast.js';
 import { mended, filmCamera, filmHouses, housed } from './film-mode.js';
+import { staying, stays, rush } from './film-shelf.js';
 import { fetchAhead } from './ahead.js';
 import { aimGround, groundAwaited } from './terrain-cells.js';
 import { hurry } from './eyes.js';
@@ -384,7 +385,7 @@ async function setup(options,openMenu) {
   }
   // The demo film (film.js, loaded only when it is asked for) moves the camera
   // in place of the visitor: its step runs where the walk reads its input.
-  let film=null, filmPoint=null;
+  let film=null, filmPoint=null, gathering=false;
   const playFilm=play=>failed ? null : play({
     camera,view,state,light,input,map,ground,renderer,traffic,atlasTraffic,walkingStream,
     // What the film's first picture waits for, and its way with the reflection map: see film-ready.js, reflection-maps.js.
@@ -392,7 +393,39 @@ async function setup(options,openMenu) {
     lightRange:()=>atlasUniforms.atlasRange.value.y,
     walls:()=>light.reflection.walls?.stats() ?? null,
     get pending() { return pending; },
-    take(step) { film=step; filmCamera(!!step); if (!step) filmPoint=null; },
+    take(step) {
+      film=step;
+      filmCamera(!!step);
+      if (step) return;
+      scene.matrixAutoUpdate=true;
+      light.steady?.(false);
+      filmPoint=null;
+      this.gather(false);
+      staying(false);
+      ground.lawnFor?.(null);
+    },
+    // A film that has all of its way ready before it begins (film-stops.js whole). stay: what the
+    // walk lets go of is kept until the film leaves, see film-shelf.js. gather: the walk goes on
+    // without its own steps, light pages and waiting, and draws only what is new, see gpu-meet.js.
+    // area: what a visitor at this point has around him, but for the light and the ground floors.
+    // met: how much the last picture had that was new.
+    stay() {
+      staying(true);
+      // Else three.js multiplies the matrix of every mesh again for each picture.
+      scene.matrixAutoUpdate=false;
+      light.steady?.(true);
+    },
+    gather(on) {
+      gathering=on;
+      rush(on);
+      light.meet?.(on);
+    },
+    area(point) {
+      const {x,z,yaw}=point, at=Object.assign(new T.Vector3(x,0,z),{yaw,travelYaw:yaw});
+      return Promise.all([ground.update(at,state.distant),buildings.update(at,state.distant),props.update(at,state.distant),
+        trees.prepare(at,state.distant),beds.prepare(at,state.distant,gpuMode ? state.lod!=='low' : state.high),shore.update(at),outer.update(at)]);
+    },
+    met:()=>(light.met?.() ?? 0)+(light.attach?.(camera.position) ?? 0),
     // The film's ways with loading. Tiles of the street that it names stay
     // (props.js keep()); the packed files of what lies along its rail are
     // fetched while its camera is elsewhere (props.js along(), ahead.js);
@@ -461,7 +494,7 @@ async function setup(options,openMenu) {
     },
   });
   let time=0, frames=0, start=0;
-  let lastYaw,lastPitch,turnUntil=0,scanDue=0,streamPhase=0,vegetationDirty=false,shadowDue=0;
+  let lastYaw,lastPitch,turnUntil=0,scanDue=0,streamPhase=0,vegetationDirty=false,shadowDue=0,shadowAt=0;
   function draw(dt=0) {
     light.draw(props.reflect,state.light,display=>rooms.reflect(view,display,dt));
   }
@@ -488,7 +521,7 @@ async function setup(options,openMenu) {
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors,shore.sea(x,z));
     light.adapt(inRoom(),state.light,dt,rooms.mood(camera),view.museum);
     if ($('hud').classList.contains('indoors')!==inRoom()) $('hud').classList.toggle('indoors',inRoom());
-    if (!pending && (loadedLevels!==levels || Math.hypot(last.x-goal.x,last.z-goal.z)>8))
+    if (!gathering && !pending && (loadedLevels!==levels || Math.hypot(last.x-goal.x,last.z-goal.z)>8))
       loadAround(goal.clone()).catch(fail);
     if (scanDirty) {
       if (!scanDue) scanDue=now+500;
@@ -497,7 +530,7 @@ async function setup(options,openMenu) {
         warmMaterials();
       }
     }
-    const fieldChanged=light.stream(camera,state.distant);
+    const fieldChanged=!gathering && light.stream(camera,state.distant);
     if (fieldChanged && !probeDue) probeDue=now+1800;
     // The search for what is in view waits for the area around the visitor.
     // With a film or ?fast=1 it waits a third of a second and then goes on: a
@@ -505,7 +538,7 @@ async function setup(options,openMenu) {
     // shrubs, a slow line) would follow the next at once, and the view would
     // never be searched. Each search already rests while its own part of the
     // request is on its way.
-    if (now>=nextStream && (!pending || mended() && now-pendingSince>300)) {
+    if (gathering || now>=nextStream && (!pending || mended() && now-pendingSince>300)) {
       // Spread the three visibility scans over separate mobile frames.
       // loadAround above still handles immediate path and collision data.
       nextStream=now+(mobile ? 170/3 : 170);
@@ -536,7 +569,8 @@ async function setup(options,openMenu) {
         if (!probeDue) probeDue=now+1200;
       }
     }
-    if (probeDue && now>=probeDue) {
+    // In a film the reflections follow the way, every seven metres.
+    if (probeDue && now>=probeDue && !(film && stays())) {
       // Indirect lighting changes reflections without changing sun occlusion.
       light.refreshProbes();
       probeDue=0;
@@ -545,11 +579,18 @@ async function setup(options,openMenu) {
     // Fold nearby foliage changes into that draw, flushing on release.
     if (trees.update(camera.position,state.distant)) vegetationDirty=true;
     if (beds.update()) vegetationDirty=true;
-    if (vegetationDirty && !turning) {
+    // Each mesh meets the sun once as well.
+    if (gathering) light.invalidate();
+    if (film && stays()) ground.lawnFor?.(gathering ? null : camera);
+    // In a film the map of the sun follows the camera, see gpu-renderer.js. What
+    // arrives beside the way waits for that draw, or for a quarter of a second.
+    if (light.display().shadowUpdated) shadowAt=now;
+    const later=film && stays() && !gathering && now-shadowAt<250;
+    if (vegetationDirty && !turning && !later) {
       light.invalidate();
       vegetationDirty=false;
     }
-    if (shadowDue && now>=shadowDue) {
+    if (shadowDue && now>=shadowDue && !later) {
       light.invalidate();
       shadowDue=0;
     }

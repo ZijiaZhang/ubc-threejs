@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { mobile } from './device.js';
+import { mobile } from './device.js'
+import { lanes } from './film-shelf.js';
 import { smallTextures } from './detail-size.js';
 import { features } from './features.js';
 import { taken } from './ahead.js';
@@ -47,10 +48,10 @@ export function walkingStream(active) {
   }
 }
 function pump() {
-  while (queues[0][0]?.urgent || active[0]+active[1]+active[2]<(walking ? 2 : parallel)) {
+  while (queues[0][0]?.urgent || active[0]+active[1]+active[2]<(walking ? 2 : lanes(parallel))) {
     const rank = queues[0].length ? 0 :
-      queues[1].length && active[1]+active[2]<background ? 1 :
-      queues[2].length && active[2]<(mobile ? 1 : 3) && active[1]+active[2]<background ? 2 : -1
+      queues[1].length && active[1]+active[2]<lanes(background) ? 1 :
+      queues[2].length && active[2]<(mobile ? 1 : lanes(3)) && active[1]+active[2]<lanes(background) ? 2 : -1
     if (rank<0) return
     if (walking && rank>0) {
       // Keep making progress through long turns. A cached burst must not

@@ -9,6 +9,7 @@ import { plantBatch, sizePlantBatch } from './trees.js'
 import { sameInstances } from './plant-geometry.js'
 import { contactSpots, SPOTS } from './contact-spots.js'
 import { offer, standIn } from './kinds.js'
+import { sameLens, stays } from './film-shelf.js'
 
 const path='./beds/'
 const baseBudget=mobile ? 100000 : 1050000
@@ -223,7 +224,7 @@ export async function createGardenBeds(scene,camera) {
 
   function update() {
     const eye=camera.position,f=camera.projectionMatrix.elements[0]
-    if(lastDetail===levels && last.distanceToSquared(eye)<.36 && Math.abs(camera.rotation.y-yaw)<.1 && lens===f) return false
+    if(lastDetail===levels && last.distanceToSquared(eye)<(stays()?2.2:.36) && Math.abs(camera.rotation.y-yaw)<.1 && sameLens(lens,f)) return false
     lastDetail=levels
     const reach=levels?levels.bed/nearRange:1
     last.copy(eye)

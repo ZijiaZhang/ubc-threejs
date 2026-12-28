@@ -15,6 +15,7 @@ import { fast, tilePairs, solidTiles } from './fast.js';
 import { gpuMode } from './gpu-mode.js';
 import { note, notes } from './frame-notes.js';
 import { pace, gate } from './arrival.js';
+import { stays, shelve, shelved, unshelve, lanes } from './film-shelf.js';
 import { offer, standIn } from './kinds.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
@@ -934,15 +935,28 @@ export async function createProps(scene,renderer,reflection,attach) {
   function unload(tile) {
     nearby.delete(tile);
     resident.delete(tile);
-    scene.remove(tile.mesh);
-    for (const child of tile.mesh.children) child.dispose();
-    tile.mesh.geometry.dispose();
-    tile.mesh.dispose();
+    const {mesh,high,collision,displayOnly}=tile;
+    scene.remove(mesh);
+    const drop=()=>{
+      for (const child of mesh.children) child.dispose();
+      mesh.geometry.dispose();
+      mesh.dispose();
+    };
+    if (stays()) shelve(tile,{mesh,high,collision,displayOnly},drop);
+    else drop();
     tile.mesh=tile.high=tile.cells=tile.collision=null;
     if (tile.court) settle();
   }
 
   function load(tile,priority) {
+    if (!tile.pending && shelved(tile)) {
+      Object.assign(tile,unshelve(tile));
+      configure(tile,quality);
+      scene.add(tile.mesh);
+      resident.add(tile);
+      if (carries(tile)) nearby.add(tile);
+      return Promise.resolve(true);
+    }
     if (tile.pending) {
       // Promote a queued prefetch if a teleport now needs it for collision.
       // The shared request and its error are handled by the original promise.
@@ -1089,7 +1103,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       }
     }
     try {
-      await Promise.all([things,...Array.from({length:Math.min(mobile ? 2 : 5,first.length)},worker)]);
+      await Promise.all([things,...Array.from({length:Math.min(mobile ? 2 : lanes(5),first.length)},worker)]);
       return changed;
     } finally {
       if (current===generation) updating=false;
@@ -1100,7 +1114,7 @@ export async function createProps(scene,renderer,reflection,attach) {
   // the shared loader at once and replace all unstarted work on each tick.
   let running=0;
   function pump() {
-    while (!updating && queue.length && running<(mobile ? 2 : queue[0].priority===1 ? 4 : 2)) {
+    while (!updating && queue.length && running<(mobile ? 2 : lanes(queue[0].priority===1 ? 4 : 2))) {
       const tile=queue.shift();
       running++;
       load(tile,tile.priority).then(added=>{

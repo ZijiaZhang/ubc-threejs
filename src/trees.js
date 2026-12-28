@@ -13,6 +13,7 @@ import { oldPlants } from './shore-old-plants.js'
 import { behindCrest, lookAround } from './shore-crest.js'
 import { corners, offer } from './kinds.js'
 import { contactSpots, SPOTS } from './contact-spots.js'
+import { sameLens, stays } from './film-shelf.js'
 
 const CELL = 24
 const cellKey = (x, z) => x * 65536 + z
@@ -674,8 +675,9 @@ export async function createTrees(scene, renderer, camera) {
     look.normalize()
     const lens = camera.projectionMatrix.elements[0]
     const moved = previousQuality !== high || previousDetail!==levels || previousCrest !== crest ||
-      last.distanceToSquared(position) >= 1.44
-    if (!moved && lastLook.dot(look) > 0.996 && previousLens === lens && lastShadow.equals(shadow)) return mallDirty
+      last.distanceToSquared(position) >= (stays() ? 7 : 1.44)
+    // A film goes faster than a walk, and what is near changes 3 m late at most.
+    if (!moved && lastLook.dot(look) > (stays() ? 0.991 : 0.996) && sameLens(previousLens, lens) && lastShadow.equals(shadow)) return mallDirty
     previousQuality = high
     previousDetail = levels
     previousCrest = crest

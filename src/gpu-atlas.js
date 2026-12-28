@@ -66,6 +66,7 @@ export function gpuAtlas(scene,renderer,field) {
     sample, bind,
     select(key,point) {pages?.select(key,point); bind()},
     update(point) {pages?.near(point)},
+    attach:point=>pages?.attach(point) ?? 0,
     enabled(value) {pages?.enabled(value); bind()},
     stream(camera) {
       if (!pages?.stream(camera)) return false

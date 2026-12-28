@@ -8,6 +8,7 @@ import { mobile } from './device.js'
 import { boundTerrain } from './terrain-fallback.js'
 import { shoreOn, shoreIndex, shoreLoad, shoreUrl } from './shore-files.js'
 import { eastCoast } from './shore-east.js'
+import { stays, lanes } from './film-shelf.js'
 
 const TILE=128, MAGIC=0x31474853, DEPTH=4
 // Level 0 up to NEAR, level 1 as far as the old cells.
@@ -313,7 +314,7 @@ export function shoreGround(scene,material) {
     show()
     const close=[...tiles.values()].filter(tile=>distance(tile,x,z)<=Math.min(NEAR,44))
     for (const tile of tiles.values()) {
-      if (tile.mesh[0] && distance(tile,x,z)>KEEP) drop(tile,0)
+      if (tile.mesh[0] && distance(tile,x,z)>KEEP && !stays()) drop(tile,0)
     }
     // A lost file leaves the coarse tile in place.
     await Promise.all(close.map(tile=>fine(tile,0).catch(error=>console.warn('Coarse shore ground',tile.i,tile.j,error))))
@@ -337,7 +338,7 @@ export function shoreGround(scene,material) {
           cost=value
         }
       }
-      if (best && pending<2) {
+      if (best && pending<lanes(2)) {
         pending++
         fine(best,1).catch(error=>{
           best.retry=performance.now()+5000

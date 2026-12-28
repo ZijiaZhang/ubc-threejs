@@ -419,6 +419,22 @@ export function atlasLight(renderer) {
       plan(point,null,performance.now())
       work()
     },
+    // For a film that gets its way ready behind the title card: the light pages of
+    // this point come in the film, their places on the meshes now. They change the
+    // corners of a mesh, which then goes to the graphics card once more. Returns
+    // how many are on their way.
+    attach(point) {
+      const now=performance.now()
+      if (!enabled || !key) return 0
+      if (now>=nextPlan) plan(point,null,now)
+      for (const {id,mesh} of wanted.values()) {
+        if (uvJobs.size>=16) break
+        if (uvStatus(id)!=='cold' || uvJobs.has(id)) continue
+        uvJobs.add(id)
+        ensureUV(id,mesh).then(ok=>{if (ok) changed=true}).catch(()=>{}).finally(()=>uvJobs.delete(id))
+      }
+      return uvJobs.size+(indexing ? 1 : 0)
+    },
     stream(camera) {
       const now=performance.now()
       if (mobile && enabled) {

@@ -2,6 +2,7 @@ import { bakedReflections } from './features.js';
 import * as T from 'three';
 import { mobile } from './device.js';
 import { gpuMode } from './gpu-mode.js';
+import { sameLens } from './film-shelf.js';
 import { renderCapture } from './atlas-light.js';
 import { reflectCamera, cropCamera, clipCamera } from './mirror-camera.js';
 
@@ -106,7 +107,7 @@ export function createFountain(scene,renderer,drawMirror) {
     const now = performance.now(), age = now-lastTime;
     const travel = last.distanceToSquared(eye), turn = lastRotation.angleTo(camera.quaternion);
     const moved = travel>.0001 || turn>.01;
-    const changed=!target || gold!==lastGold || lastAspect!==camera.aspect || lastFov!==camera.fov;
+    const changed=!target || gold!==lastGold || lastAspect!==camera.aspect || !sameLens(lastFov,camera.fov);
     let captured=false;
     // Reproject the previous capture while the sun atlas is being drawn.
     // Use local environment reflections after a camera cut or a sky swap.

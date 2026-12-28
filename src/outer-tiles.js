@@ -7,6 +7,7 @@ import { decodeTile, tileLight } from './outer-codec.js'
 import { outerWarm } from './outer-warm.js'
 import { note } from './frame-notes.js'
 import { gate } from './arrival.js'
+import { stays, lanes } from './film-shelf.js'
 
 // Metres to a near tile, play before it goes, and triangles of all near tiles.
 // Phones end the far tiles before the fog does: from 430 m on it leaves less
@@ -186,11 +187,20 @@ export function createOuterTiles(scene,ctx) {
           row.shown=false
           dirty=true
         }
-        if (row.d>(mobile ? 80 : 260)) drop(row)
+        if (row.d>(mobile ? 80 : 260) && !stays()) drop(row)
       }
     }
     for (const row of far) {
-      if (!row.wanted) {drop(row);continue}
+      if (!row.wanted) {
+        // For the film (film-shelf.js) it only leaves the picture.
+        if (!stays()) drop(row)
+        else if (row.shown) {
+          scene.remove(row.mesh)
+          row.shown=false
+          dirty=true
+        }
+        continue
+      }
       if (!row.mesh) continue
       const open=row.ranges.filter(r=>!beyond(r) && !near.get(r.i+'_'+r.j)?.shown), cut=open.map(r=>r.start).join()
       const g=row.mesh.geometry
@@ -229,7 +239,7 @@ export function createOuterTiles(scene,ctx) {
         .filter(([row])=>!row.mesh && !row.wait && !(row.retryAt>now)).sort((a,b)=>a[1]-b[1])
       if (!jobs.length && !running) fresh=false
       for (const [row,d] of jobs) {
-        if (running>=limit.jobs) break
+        if (running>=lanes(limit.jobs)) break
         warm.start()
         quiet(row,d<limit.reach ? 1 : 2)
       }

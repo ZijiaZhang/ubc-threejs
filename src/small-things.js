@@ -22,6 +22,7 @@ import { gpuMode } from './gpu-mode.js'
 import { levels } from './lod.js'
 import { solidTiles, tilePairs } from './fast.js'
 import { NONE, decodeLevels, decodePlaces, frame, lay, settle } from './small-codec.js'
+import { stays } from './film-shelf.js'
 import { askForSheet, sheet, showSheet } from './small-sheet.js'
 
 const VERSION='?v=1', FOLDER='./props/small/'
@@ -584,7 +585,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         if (!kind.own || kind.again>performance.now()) continue
         if (kind.near===Infinity) {
           // Its things are far behind: the file stays in the browser's cache.
-          if (kind.models && !near.some(i=>kinds[rows.kind[i]]===kind && (now[i]<kind.own || cast[i]<kind.own))) kind.models=null
+          if (kind.models && !stays() && !near.some(i=>kinds[rows.kind[i]]===kind && (now[i]<kind.own || cast[i]<kind.own))) kind.models=null
           continue
         }
         const job=fetchKind(kind,jump ? 0 : kind.near<1000 ? 1 : 2)
@@ -593,7 +594,7 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
         if (kind.close) {
           const far=kind.beside-kind.limits[0]
           if (jump && far<0) first.push(fetchFine(kind,0))
-          else if (far>CLOSE+2*GATHER && !near.some(i=>kinds[rows.kind[i]]===kind && now[i]===0)) kind.fine=null
+          else if (far>CLOSE+2*GATHER && !stays() && !near.some(i=>kinds[rows.kind[i]]===kind && now[i]===0)) kind.fine=null
         }
       }
       const beside=Math.min(...kinds.map(kind=>kind.beside))
