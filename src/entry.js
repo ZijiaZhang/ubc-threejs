@@ -279,16 +279,17 @@ async function playFilm(which,options,clicked) {
     filmMode(false)
   }
 }
-for (const [id,which] of [['play-film','1'],['play-inside','inside']]) $(id).onclick=()=>{
+// The menu offers the film through the houses; the demo film is played by its link alone.
+$('play-film').onclick=()=>{
   const clicked=performance.now()
   save()
   // The film through the houses has its own way of loading, which a page has from its first moment (fast.js).
-  if (needsReload() || which==='inside' && gpuMode && !fast) return reload(which)
-  playFilm(which,draft,clicked)
+  if (needsReload() || gpuMode && !fast) return reload('inside')
+  playFilm('inside',draft,clicked)
 }
 // The film through the houses is made for a computer: it holds two or three
 // ground floors at a time. On a phone only its link plays it.
-$('play-inside').hidden=mobile
+$('play-film').hidden=mobile
 // Existing deep links from the lighting gallery and benchmark tools still
 // enter their exact camera. A normal visit always starts with the menu.
 const retry=recovery()

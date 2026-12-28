@@ -439,7 +439,8 @@ async function setup(options,openMenu) {
         }
         const index=places.findIndex(p=>p.name===place.name);
         if (index>=0) state.place=index;
-        map.locate(place);
+        // The film may end in a house: its name, not that of the place nearest to it.
+        map.locate((view.museum ? lightingViews.beaty : view.indoors && roomDoors[rooms.around(view.position)?.code]) || place);
         trees.update(camera.position,state.distant);
         await reveal();
         canvas.focus();

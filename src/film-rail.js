@@ -104,6 +104,17 @@ function bySecond(keys) {
     return line.at((2*u3-3*u2+1)*s[i]+(u3-2*u2+u)*h*m[i]+(3*u2-2*u3)*s[i+1]+(u3-u2)*h*m[i+1])
   }
 }
+// Directions by the second: [[second, yaw, pitch],...] in degrees, on one smooth
+// line through all of them. Yaw is written without jumps at 180.
+function directions(keys) {
+  const slope=(i,k)=>i<=0 || i>=keys.length-1 ? 0 : (keys[i+1][k]-keys[i-1][k])/(keys[i+1][0]-keys[i-1][0])
+  return second=>{
+    let i=0
+    while (i<keys.length-2 && second>keys[i+1][0]) i++
+    const h=keys[i+1][0]-keys[i][0], u=clamp((second-keys[i][0])/h,0,1), u2=u*u, u3=u2*u
+    return [1,2].map(k=>(2*u3-3*u2+1)*keys[i][k]+(u3-2*u2+u)*h*slope(i,k)+(3*u2-2*u3)*keys[i+1][k]+(u3-u2)*h*slope(i+1,k))
+  }
+}
 // A number, [from, to] over the whole shot, or keys by the second.
 function value(spec,t,u,otherwise) {
   if (spec==null) return otherwise
@@ -134,7 +145,7 @@ function prepare(shot) {
   const path=byLength(shot.path), aim=shot.aim ? byLength(shot.aim) : null
   const pace=shot.speed ? bySpeed(shot.speed,shot.seconds,path.length) : null
   const way=pace ? pace.way : t=>travel(t/shot.seconds,a,b)*path.length
-  return shot.rail={path,aim,pace,way,gaze:shot.gaze ? bySecond(shot.gaze) : null}
+  return shot.rail={path,aim,pace,way,gaze:shot.gaze ? bySecond(shot.gaze) : null,look:shot.look ? directions(shot.look) : null}
 }
 
 // Small slow drift of a camera on a crane arm. Off unless the shot asks for it.
@@ -149,6 +160,7 @@ function drift(t,amount,seed=0) {
 // film-shots.js lays it on the ground levels the page reads).
 //
 // Where the camera looks, in this order:
+// - look: in directions that are named by the second.
 // - aim: at a target that moves on its own line.
 // - ahead: level, toward the point that many metres further along its own way.
 //   The climb of the path does not tilt it: a camera that rises looks on.
@@ -159,12 +171,13 @@ function drift(t,amount,seed=0) {
 //   then lets go: the share falls to 0 and the camera looks where it flies.
 // turn and tilt (degrees) are added to that.
 export function pose(shot,t,base=shot.datum?.y ?? 0,{still=false}={}) {
-  const {path,aim,way,gaze}=prepare(shot)
+  const {path,aim,way,gaze,look}=prepare(shot)
   t=clamp(t,0,shot.seconds)
   const u=shot.seconds ? t/shot.seconds : 1, s=way(t)
   const [x,h,z]=path.at(s)
   let yaw, pitch
-  if (aim) {
+  if (look) [yaw,pitch]=look(t).map(v=>v*RAD)
+  else if (aim) {
     // The target moves on its own line with its own gentle easing.
     const [ax,ah,az]=aim.at(smoother(u)*aim.length), dx=ax-x, dy=ah-h, dz=az-z
     yaw=Math.atan2(-dx,-dz)

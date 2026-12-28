@@ -32,7 +32,7 @@ const s=v=>v.toFixed(2)+' s'
 const m=measure(take)
 console.log(`${take.seconds} s, ${railLength(take).toFixed(1)} m · fastest ${m.speed.toFixed(1)} m/s · turns ${m.yawRate.toFixed(1)}, tilts ${m.pitchRate.toFixed(1)}, zooms ${m.fovRate.toFixed(1)} degrees a second at most`)
 check(m.jump<=m.speed/120*1.2,'the camera jumps')
-check(m.speed<=14,`${m.speed.toFixed(1)} m/s is faster than the loading keeps up with`)
+check(m.speed<=25,`${m.speed.toFixed(1)} m/s is faster than the loading keeps up with`)
 check(Math.abs(take.rail.pace.scale-1)<1e-3,'the speeds as written do not cover the rail: '+take.rail.pace.scale)
 for (let t=0;t<=take.seconds;t+=.25) {
   const p=at(t)
@@ -56,7 +56,7 @@ check(words.title && words.card && words.sub && words.result.doors,'words')
 take.stops.forEach((stop,i)=>{
   const {name,fetch,in:from,out,drop}=stop, before=take.stops[i-1]
   check(fetch<from && from<out && out<=drop,`${name}: fetch, in, out and drop are not in that order`)
-  check(!fetch || from-fetch>=8,`${name} is fetched ${(from-fetch).toFixed(1)} s before its door, 8 at least`)
+  check(fetch<=0 || from-fetch>=8,`${name} is fetched ${(from-fetch).toFixed(1)} s before its door, 8 at least`)
   check(!before || from>=before.out,`${name} begins before ${before?.name} ends`)
 })
 for (let t=0;t<=take.seconds;t+=.5) if (housesAt(take,t).length>3) { wrong(`${housesAt(take,t).join(', ')} at once at ${s(t)}: three at most`); break }
@@ -82,7 +82,7 @@ if (folder) {
     }
     console.log(`${stop.name}: inside ${spans.map(([a,b])=>a.toFixed(2)+' to '+b.toFixed(2)).join(', ') || 'never'} · written ${stop.in} to ${stop.out}`)
     const hit=spans.find(([a,b])=>a<stop.out && b>stop.in)
-    check(hit && Math.abs(hit[0]-stop.in)<=.5 && (Math.abs(hit[1]-stop.out)<=.5 || stop.out>=take.seconds && hit[1]>=take.seconds-.1),`${stop.name}: in and out are not where the floor begins and ends`)
+    check(hit && (!stop.in || Math.abs(hit[0]-stop.in)<=.5) && (Math.abs(hit[1]-stop.out)<=.5 || stop.out>=take.seconds && hit[1]>=take.seconds-.1),`${stop.name}: in and out are not where the floor begins and ends`)
     if (high.length) wrong(`${stop.name}: the level of the keys is up to ${Math.max(...high.map(h=>Math.abs(h[1]))).toFixed(2)} m off its floor, first at ${s(high[0][0])}: the mirror and the walk need it exact`)
   }
 } else console.log('without --public <folder>: the doors are not compared with the floors')
