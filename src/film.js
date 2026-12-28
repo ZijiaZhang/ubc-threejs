@@ -36,10 +36,10 @@ import './film.css'
 const EYE=1.66                     // the walker's eyes over the ground (walk.js)
 // A first picture that cannot become complete is shown all the same, and the result says so:
 const CAP=12000                    // ms behind the title card at most
-const WAY=13000                    // ms at most for getting the way ready, on computers, see survey()
-const STAND=1000                   // of these at one place of it
+const WAY=60000                    // ms at most for getting the way ready, on computers, see survey()
+const STAND=2500                   // of these at one place of it
 const APART=20, TURNED=.45         // metres and radians between two places
-const SOON=3000                    // ms for the first picture after that
+const SOON=4000                    // ms for the first picture after that
 const STUCK=4000                   // ms in which nothing that is waited for got anywhere
 const UNSETTLED=3000               // ms the picture kept changing after the last load
 // The film's clock. It keeps the time on the wall and does not jump:
@@ -282,11 +282,6 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
       if (!datum.fixed && t>=datum.until) levels.set(datum,take.levels[i])
     })
   }
-  // Without what lies far off, which may come later.
-  function close() {
-    const {active,waiting}=traffic()
-    return active[0]+active[1]+waiting[0]+waiting[1]
-  }
   function backlog() {
     const {active,waiting}=traffic(), pages=atlasTraffic()
     return sum(active)+sum(waiting)+pages.active+pages.waiting
@@ -385,12 +380,13 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     begin(now)
   }
   // On a computer a film through houses has all of its way made ready behind the
-  // title card. The camera stands at one place of the way after the other, from
-  // its end to its beginning, until all that a visitor has around him there and
+  // title card. The camera stands at one place of the way after the other, until all that a visitor has around him there and
   // all that is in view has come and has been drawn once. What is left behind on
   // the way is kept (film-shelf.js), so nothing of it is fetched, unpacked or sent
   // to the graphics card in the film. The houses come at the same time.
   // True when that is done or has taken as long as it may.
+  // It goes from the end of the way to its beginning, and into each house as soon
+  // as all are there: the mirror in their floors has shaders of its own.
   let round=null, surveyed=false, way=null
   function places() {
     const list=[]
@@ -407,6 +403,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     const news=stage.met?.() ?? 0
     if (!round.way) {
       round.way=places()
+      round.rooms=take.stops.filter(stop=>stop.in>0).map(stop=>(stop.in+stop.out)/2)
       round.all=round.way.length
       round.at=now
       stage.stay?.()
@@ -420,9 +417,9 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     progress(now,round.way.length ? 'Getting the way ready' : 'Opening the houses',.95*Math.max(1-round.way.length/round.all,Math.min(1,(now-round.at)/WAY)**1.5))
     const over=now-round.at>WAY
     if (!over) {
-      const calm=round.there && !close() && !news && round.pictures>=3
-      if (!calm && now-round.stood<STAND) return false
-      if (round.way.length) {
+      const calm=round.there && !backlog() && !news && round.pictures>=3
+      if (!calm && now-round.stood<round.stand) return false
+      if (round.way.length || round.rooms.length && stops.loaded()) {
         visit()
         return false
       }
@@ -431,6 +428,7 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     Object.assign(way,{left:round.way.length,seconds:(now-round.at)/1000,houses:stops.loaded()})
     round=null
     surveyed=!over
+    stage.mirrors?.()
     stage.gather?.(false)
     t=0
     began=now
@@ -440,7 +438,9 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
     return false
 
     function visit() {
-      const here=t=round.way.pop(), stop=round
+      const room=round.rooms.length && stops.loaded(), here=t=(room ? round.rooms : round.way).pop(), stop=round
+      // The mirror in a floor comes in over a few pictures.
+      round.stand=STAND
       way.at.push([here,Math.round(now-round.at)])
       round.stood=now
       round.pictures=0

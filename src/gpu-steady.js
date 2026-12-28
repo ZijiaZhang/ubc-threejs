@@ -212,8 +212,24 @@ export function steadyDraws(renderer) {
     else if (!r.plain) r.proof=0
     else if (r.proof<PROOF) r.proof++
   }
+  // Is it in view? Asked of every mesh for the camera and for both levels of the sun.
+  // Its sphere in the world is kept as long as nothing moves it.
+  const frustum=Object.getPrototypeOf(renderer.drawingPipeline?._frustum ?? {}), {intersectsObject}=frustum
+  function inFrustum(object) {
+    const s=object.boundingSphere===undefined ? object.geometry.boundingSphere : object.boundingSphere
+    if (!s) return intersectsObject.call(this,object)
+    const e=object.matrixWorld.elements, {center}=s
+    let k=object.sphereSeen
+    if (!k || k.of!==s || k.r!==s.radius || k.x!==center.x || k.y!==center.y || k.z!==center.z ||
+        k.a!==e[0] || k.b!==e[5] || k.c!==e[8] || k.d!==e[12] || k.e!==e[13] || k.f!==e[14]) {
+      k=object.sphereSeen={of:s,r:s.radius,x:center.x,y:center.y,z:center.z,a:e[0],b:e[5],c:e[8],d:e[12],e:e[13],f:e[14],
+        world:(k?.world ?? s.clone()).copy(s).applyMatrix4(object.matrixWorld)}
+    }
+    return this.intersectsSphere(k.world)
+  }
   const counts={steady:0,full:0}
   return Object.assign(on=>{
+    if (intersectsObject) frustum.intersectsObject=on ? inFrustum : intersectsObject
     renderer._renderObjectDirect=on ? direct : slow
     if (renderer._handleObjectFunction===direct || renderer._handleObjectFunction===slow) renderer._handleObjectFunction=renderer._renderObjectDirect
   },{counts})
