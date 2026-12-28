@@ -7,6 +7,7 @@ import { gpuBudget } from './gpu-budget.js'
 import { swiftDraws } from './gpu-swift.js'
 import { releaseUploads } from './gpu-release.js'
 import { campusSun } from './gpu-sun.js'
+import { drawFarSun, selectFarSun } from './gpu-sun-far.js'
 import { pipelineSamples } from './gpu-warmup.js'
 import { gpuGate } from './gpu-gate.js'
 import { quickPadding } from './gpu-pad.js'
@@ -345,6 +346,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       const [{texture,angle}, {azimuth,elevation}]=await Promise.all([panorama(key,gi),gi,street.select(key)])
       atlas.select(key,point)
       reflection.select(key)
+      selectFarSun(key)
       const night=key==='night', gold=key==='gold'
       scene.background?.dispose()
       scene.environment=scene.background=texture
@@ -436,6 +438,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
       }
       if (sun.castShadow && (shadowEye.distanceToSquared(camera.position)>2.25 ||
           shadowRotation.angleTo(camera.quaternion)>.072)) invalidate()
+      if (!rehearsal) drawFarSun()
       renderer.shadowMap.needsUpdate=shadow.needsUpdate
       horizon.update(camera.position,key)
       reflect(camera,false,key,true)
