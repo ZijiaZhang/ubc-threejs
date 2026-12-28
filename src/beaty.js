@@ -6,7 +6,7 @@ import { mobile } from './device.js'
 import { features } from './features.js'
 import { levels } from './lod.js'
 import { registerAtlas } from './atlas-uv.js'
-import { atlasVersion } from './ios-atlas-cells.js'
+import { lightVersion } from './light-version.js'
 import { offer, standIn } from './kinds.js'
 import { gate } from './arrival.js'
 import { housed } from './film-mode.js'
@@ -412,7 +412,7 @@ export function createBeaty(scene,state,reflection) {
     const fallback=error=>console.warn('Using campus probes for the whale skeleton',error)
     const [packets,baked]=await Promise.all([
       Promise.all(index.meshes.map(mesh=>unpack(root+mesh.file,priority))),
-      features.atlas ? unpack(root+'BonesLight.bin?v='+atlasVersion,priority).catch(fallback) : null,
+      features.atlas ? unpack(root+'BonesLight.bin?v='+lightVersion,priority).catch(fallback) : null,
     ])
     group.position.fromArray(index.origin)
     lightingData=lighting(index.lights)

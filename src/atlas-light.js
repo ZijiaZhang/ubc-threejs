@@ -8,11 +8,12 @@ import { features } from './features.js'
 import { engine } from './gpu-mode.js'
 import { lightUpload } from './light-upload.js'
 import { notes } from './frame-notes.js'
+import { pageSlots } from './light-version.js'
 
 // A page takes 1.6 MiB. Both WebGL renderers on iOS keep the small budget that
 // fits beside their reflections and shadow maps.
 const tight=mobile&&engine!=='webgpu'
-const slots=tight?4:32
+const slots=tight?4:mobile?32:pageSlots
 const edge=642, bytes=edge*edge*4
 // A phone shows no page light that ends closer than this to the visitor.
 const near=4
@@ -53,7 +54,7 @@ export function renderCapture(renderer,scene,camera) {
 }
 
 // Each pair is [global page, physical layer + fade/2]. Zero IDs sort
-// before the first valid page. Binary search takes 1 or 4 comparisons
+// before the first valid page. Binary search takes 1, 4 or 5 comparisons
 // and leaves the sixteenth fragment sampler free for this one array.
 // Beaty also embeds this function in its own exhibit shader. Keep the
 // gallery's local lighting path without consuming an array sampler.

@@ -4,12 +4,17 @@ A page is a sheet of small charts from all over its mesh, so its bounding box sa
 little about what it lights nearby. Phones keep few pages. Trace the published UVs
 of the source meshes from the walkable ground instead, and let the page look up the
 answer. Offline, after publishing a bake:
-  python -B tools/campus/atlas_views.py ../ubc-lightmaps/v2
+  python -B tools/campus/atlas_views.py <folder v3> [--public DIR] [--floors DIR] [--work DIR] [--out DIR]
+Run it with the .venv of test-results/gpu-bake. The folder is ubc-lightmaps/v3 or the staged
+one, and its name goes into the output. --public is the data of the site that was baked,
+--out the finishes/atlas-views to write, --work holds the traced rows. The areas come from
+--areas, the ios-atlas-cells.js that stage_atlas.py wrote (by default the one in src).
 Writes public/finishes/atlas-views for src/atlas-source.js. Add --pack to repeat only
 that step. Reads the walkable floors that tools/bake-covered.mjs leaves in
 test-results/covered.
 """
 from concurrent.futures import ThreadPoolExecutor
+import argparse
 from multiprocessing import Pool
 from pathlib import Path
 from time import perf_counter
@@ -24,11 +29,19 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atlas_meshes as meshes
 
-PACK = '--pack' in sys.argv
-LIGHT = Path(next((a for a in sys.argv[1:] if a != '--pack'), meshes.ROOT.parent / 'ubc-lightmaps/v2'))
-OUTPUT = meshes.PUBLIC / 'finishes/atlas-views'
-WORK = meshes.ROOT / 'test-results/atlas-views'
-FLOORS = meshes.ROOT / 'test-results/covered'
+options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+options.add_argument('light', type=Path, nargs='?', default=meshes.ROOT.parent / 'ubc-lightmaps/v3')
+options.add_argument('--pack', action='store_true')
+options.add_argument('--public', type=Path, default=meshes.PUBLIC)
+options.add_argument('--floors', type=Path, default=meshes.ROOT / 'test-results/covered')
+options.add_argument('--work', type=Path, default=meshes.ROOT / 'test-results/atlas-views')
+options.add_argument('--out', type=Path)
+options.add_argument('--areas', type=Path, default=meshes.ROOT / 'src/ios-atlas-cells.js')
+# The worker processes of scene() read the same command line.
+options, _ = options.parse_known_args()
+PACK, LIGHT, WORK, FLOORS = options.pack, options.light, options.work, options.floors
+meshes.PUBLIC = options.public
+OUTPUT = options.out or options.public / 'finishes/atlas-views'
 CELL = 4        # metres
 EYE = 1.62
 SPOTS = 4       # eyes per square
@@ -160,7 +173,7 @@ def pack():
         old.unlink()
     width, total, sizes = AREA + 2*HALO, 0, []
     # Every area with an index gets a table, even if none of its pages is in sight.
-    areas = re.findall(r'"(-?\d+)_(-?\d+)":', (meshes.ROOT / 'src/ios-atlas-cells.js').read_text('utf8'))
+    areas = re.findall(r'"(-?\d+)_(-?\d+)":', options.areas.read_text('utf8'))
     for i, j in areas:
         x0, z0 = int(i)*AREA - HALO, int(j)*AREA - HALO
         area = (a >= x0) & (a < x0 + width) & (b >= z0) & (b < z0 + width)

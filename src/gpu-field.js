@@ -16,6 +16,7 @@ import {
 } from './field-pages.js'
 import { features } from './features.js'
 import { mobile } from './device.js'
+import { hideCovered } from './light-version.js'
 
 const pageSize=vec2(W,H), extent=vec2(WIDTH,HEIGHT)
 const ring=mobile?3:4, group=mobile?1:2
@@ -170,8 +171,9 @@ export function gpuField(scene,renderer) {
 
   const applied=new WeakSet()
   let atlas,revision=0
-  // 1: ground the bake found covered keeps the light it has without a page, see `lit` in apply().
-  const covered=uniform(1)
+  // 1: ground and slabs the bake found covered keep the light they have without a page, see `lit` and
+  // the receivers in apply(). Switched in light-version.js.
+  const covered=uniform(hideCovered ? 1 : 0)
   function apply(material,source=material,mesh) {
     if (!material?.isNodeMaterial || !material.lights || material.fragmentNode) return material
     const data=source?.userData??{}
@@ -237,8 +239,8 @@ export function gpuField(scene,renderer) {
           const light=read(uv.xy.mul(receiverScale.xy),receiverLayer).toVar()
           // A slab that was hidden when the light was baked is black there: it
           // keeps the light it has without a chart, like the ground above.
-          const weight=fade(32,44,range).mul(smoothstep(1.5/255,4/255,light.a)
-            .max(smoothstep(6/255,14/255,light.r.max(light.g).max(light.b))))
+          const weight=fade(32,44,range).mul(mix(1,smoothstep(1.5/255,4/255,light.a)
+            .max(smoothstep(6/255,14/255,light.r.max(light.g).max(light.b))),covered))
           access.assign(mix(access,mix(1,light.a.mul(.92).add(.08),reach),weight))
           indirect.assign(mix(indirect,light.rgb.pow2().mul(.25,reach),weight))
         })

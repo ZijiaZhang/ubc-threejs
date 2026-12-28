@@ -13,7 +13,7 @@ const root = process.argv[3] ? pathToFileURL(resolve(process.argv[3]) + '/') : n
 const directory = new URL('public/finishes/ios-atlas/', root)
 const manifest = new URL('src/ios-atlas-cells.js', root)
 const { version, meshes } = JSON.parse(gunzipSync(await readFile(input)))
-assert([1,2].includes(version) && Array.isArray(meshes) && meshes.length, 'Expected a nonempty atlas index')
+assert([1,2,3].includes(version) && Array.isArray(meshes) && meshes.length, 'Expected a nonempty atlas index')
 
 const side = 256, halo = 48 // 32 m reach plus 16 m of movement at a boundary.
 const cells = new Map(), ids = new Set(), bases = new Set(), pages = new Set()
@@ -24,18 +24,18 @@ const first = lo => Math.ceil((lo - halo) / side) - 1
 const last = hi => Math.floor((hi + halo) / side)
 
 for (const mesh of meshes) {
-  assert(Array.isArray(mesh) && mesh.length === 3 + version, 'Invalid mesh record')
+  assert(Array.isArray(mesh) && mesh.length === (version === 1 ? 4 : 5), 'Invalid mesh record')
   const [id, base, uv, rows, packs] = mesh
   assert(typeof id === 'string' && id && !ids.has(id) && positive(base) && !bases.has(base) &&
     positive(uv) && Array.isArray(rows) && rows.length, 'Invalid or duplicate mesh: ' + id)
   ids.add(id)
   bases.add(base)
-  if (version === 2) assert(packs[1].length === rows.length && packs[0].every(positive))
+  if (version >= 2) assert(packs[1].length === rows.length && packs[0].every(positive))
   for (const [n,row] of rows.entries()) {
     assert(Array.isArray(row) && row.length === 11, 'Invalid page record: ' + id)
     const [local, x0, y0, z0, x1, y1, z1] = row
     const page = base + local
-    if (version === 2) assert(packs[1][n][0] === local, 'Misaligned bundle table')
+    if (version >= 2) assert(packs[1][n][0] === local, 'Misaligned bundle table')
     assert(Number.isInteger(local) && local >= 0 && local < 416 && positive(page) &&
       !pages.has(page) && row.slice(7).every(positive), 'Invalid or duplicate page: ' + id + '/' + local)
     assert(row.slice(1, 7).every(Number.isFinite) && x0 <= x1 && y0 <= y1 && z0 <= z1 &&
@@ -47,9 +47,9 @@ for (const mesh of meshes) {
         if (!cells.has(key)) cells.set(key, [])
         const tile = cells.get(key)
         // Group in source order, including sparse local page numbers.
-        if (tile.at(-1)?.[0] !== id) tile.push(version === 2 ? [id,base,uv,[],[packs[0],[]]] : [id,base,uv,[]])
+        if (tile.at(-1)?.[0] !== id) tile.push(version >= 2 ? [id,base,uv,[],[packs[0],[]]] : [id,base,uv,[]])
         tile.at(-1)[3].push(row)
-        if (version === 2) tile.at(-1)[4][1].push(packs[1][n])
+        if (version >= 2) tile.at(-1)[4][1].push(packs[1][n])
       }
     }
   }

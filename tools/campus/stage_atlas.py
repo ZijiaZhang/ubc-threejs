@@ -1,9 +1,12 @@
-"""Validate a complete campus bake and stage the offline v2 distribution.
+"""Validate a complete campus bake and stage the offline distribution.
 
-    python -B tools/campus/stage_atlas.py <workdir> [--verify-only]
+    python -B tools/campus/stage_atlas.py <workdir> [--version 3] [--public DIR] [--verify-only]
 
-The only distribution files are bundled/BonesLight.bin and bundled/v2/.
-The v2 index is published locally last. Each mesh's first four fields retain
+The version is the number of the folder in ubc-lightmaps: 2 has 5 cm cells, 3 has
+15 cm cells. The format of both is the same. --public is the site data that was
+baked, if the job has no snapshot/public; only beaty/ is read from it.
+The only distribution files are bundled/BonesLight.bin and bundled/v<version>/.
+The index is published locally last. Each mesh's first four fields retain
 the original region records, followed by [packSizes, pageRows]. See
 atlas_bundle.py for the byte ranges. Rerunning never rewrites matching files.
 """
@@ -153,19 +156,21 @@ def stage_mesh(work, dest, row, scratch, previous):
     return [*row, [sizes, pages]], checksum, points, uv_bytes
 
 
-def stage(work, verify_only=False):
+def stage(work, verify_only=False, version=3, public=None):
     work = Path(work).resolve()
     rows, progress = inventory(work)
-    public = work / 'snapshot/public' if (work / 'snapshot').exists() else bones.PUBLIC
+    if public is None:
+        public = work / 'snapshot/public' if (work / 'snapshot/public').exists() else bones.PUBLIC
+    name = f'v{version}'
     root = work / 'bundled'
-    dest = root / 'v2'
+    dest = root / name
     if not verify_only:
         root.mkdir(exist_ok=True)
         v1.plain(root, folder=True)
         dest.mkdir(exist_ok=True)
-    check(names(root) <= {'v2', 'BonesLight.bin'}, 'Unexpected distribution files')
-    check(names(dest) <= {'index.bin', *(str(row[1]) for row in rows)}, 'Unexpected v2 entries')
-    cache = work / 'stage-v2-checksums.json'
+    check(names(root) <= {name, 'BonesLight.bin'}, 'Unexpected distribution files')
+    check(names(dest) <= {'index.bin', *(str(row[1]) for row in rows)}, f'Unexpected {name} entries')
+    cache = work / f'stage-{name}-checksums.json'
     verified = read(cache) if not verify_only and cache.exists() else {}
     meshes = []
     total_points = total_uv = 0
@@ -192,7 +197,7 @@ def stage(work, verify_only=False):
         vertex = bones.encode(work / 'out' / str(base), public)
         stage_file(root / 'BonesLight.bin', vertex, scratch)
         check(progress == read(work / 'progress.json'), 'Bake changed during staging')
-        doc = dict(version=2, meshes=meshes)
+        doc = dict(version=version, meshes=meshes)
         raw = json.dumps(doc, separators=(',', ':'), allow_nan=False).encode()
         index = gzip.compress(raw, compresslevel=6, mtime=0)
         stage_file(dest / 'index.bin', index, scratch)
@@ -206,13 +211,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('workdir', type=Path)
     parser.add_argument('--verify-only', action='store_true', help='Recheck every input and staged file')
+    parser.add_argument('--version', type=int, choices=(2, 3), default=3)
+    parser.add_argument('--public', type=Path)
     args = parser.parse_args()
-    result = stage(args.workdir, args.verify_only)
+    result = stage(args.workdir, args.verify_only, args.version, args.public)
     if not args.verify_only:
         # Keep the mobile manifest beside the staged data. Replacing the live
         # table before publishing the new UVs would mix two versions.
         work = args.workdir.resolve()
         packer = Path(__file__).resolve().parents[1] / 'pack-ios-atlas.mjs'
-        subprocess.run(['node', str(packer), str(work / 'bundled/v2/index.bin'),
+        subprocess.run(['node', str(packer), str(work / f'bundled/v{args.version}/index.bin'),
                         str(work / 'mobile')], check=True, stdout=sys.stderr)
     print(json.dumps(result))

@@ -1,9 +1,11 @@
-"""Publish a staged v2 lightmap distribution to the ubc-lightmaps checkout.
+"""Publish a staged lightmap distribution to the ubc-lightmaps checkout.
 
-    python -B tools/campus/publish_bundles.py path/to/bundled/v2 [--dry-run]
+    python -B tools/campus/publish_bundles.py path/to/bundled/v3 [--dry-run]
 
-Run stage_atlas.py first. Meshes go out in several commits and pushes, with
-v2/index.bin in the last one, so the index never names a file that is not yet
+The name of the folder is the version and its place in the checkout. Run
+stage_atlas.py first, and `git pull --ff-only` in the checkout if --dry-run says
+that it is behind. Meshes go out in several commits and pushes, with the
+index.bin in the last one, so the index never names a file that is not yet
 online. Rerun the same command after a disconnection. Files already committed
 are compared with the staged ones and are never replaced.
 """
@@ -23,7 +25,8 @@ else:
     import publish_lightmaps as v1
 
 check = v1.check
-SUBJECT = 'Publish campus lightmaps v2'
+SUBJECT = 'Publish campus lightmaps'
+ROOM = 10_000_000_000   # what GitHub advises a repository to stay below
 BATCH = 400 * v1.MIB   # GitHub refuses a push over 2 GB.
 # The packs are already compressed. Trying to deflate them again takes longer
 # than sending them.
@@ -40,9 +43,9 @@ def git(repo, *args, data=None, timeout=300):
     return proc.stdout
 
 
-def committed(repo):
-    """Map each published v2 path to its Git blob ID."""
-    rows = git(repo, 'ls-tree', '-r', '-z', 'HEAD', '--', 'v2').decode().split('\0')[:-1]
+def committed(repo, name):
+    """Map each published path of one version to its Git blob ID."""
+    rows = git(repo, 'ls-tree', '-r', '-z', 'HEAD', '--', name).decode().split('\0')[:-1]
     return {path: info.split()[2] for info, path in (row.split('\t', 1) for row in rows)}
 
 
@@ -53,8 +56,10 @@ def blob(data):
 def units(source):
     """Return [(folder, {name: size})] in index order after checking the file list."""
     v1.plain(source, folder=True)
+    check(source.name in ('v2', 'v3'), 'Expected a folder v2 or v3')
+    version = int(source.name[1:])
     doc = json.loads(gzip.decompress((source / 'index.bin').read_bytes()))
-    check(set(doc) == {'version', 'meshes'} and doc['version'] == 2 and doc['meshes'], 'Not a v2 index')
+    check(set(doc) == {'version', 'meshes'} and doc['version'] == version and doc['meshes'], f'Not a v{version} index')
     bundle.validate_manifest([m[1], *m[4]] for m in doc['meshes'])
     result = []
     for mesh in doc['meshes']:
@@ -81,17 +86,24 @@ def publish(source, repo, dry_run=False):
     source, repo = Path(source).resolve(), Path(repo).resolve()
     rows = units(source)
     v1.verify_repo(repo)
+    place = source.name
     if dry_run:
+        size = sum(sum(f.values()) for _, f in rows) + (source / 'index.bin').stat().st_size
+        packed = dict(r.split(': ') for r in git(repo, 'count-objects', '-v').decode().splitlines())
+        before = 1024*(int(packed['size-pack']) + int(packed['size']))
+        behind = int(git(repo, 'rev-list', '--count', 'HEAD..refs/remotes/origin/main'))
         return dict(meshes=len(rows), files=sum(len(f) for _, f in rows) + 1,
-                    bytes=sum(sum(f.values()) for _, f in rows) + (source / 'index.bin').stat().st_size)
+                    bytes=size, published=place + '/index.bin' in committed(repo, place),
+                    repository_before=before, repository_after=before + size,
+                    room_left=ROOM - before - size, commits_behind=behind)
     with v1.writer(repo):
-        done = committed(repo)
+        done = committed(repo, place)
         batches, size = [[]], 0
         for name, files in rows:
             paths = [f'{name}/{key}' for key in files]
-            if all('v2/' + p in done for p in paths):
+            if all(place + '/' + p in done for p in paths):
                 for p in paths:
-                    check(done['v2/' + p] == blob((source / p).read_bytes()), f'Published file differs: {p}')
+                    check(done[place + '/' + p] == blob((source / p).read_bytes()), f'Published file differs: {p}')
                 continue
             total = sum(files.values())
             if size + total > BATCH:
@@ -99,9 +111,9 @@ def publish(source, repo, dry_run=False):
                 size = 0
             batches[-1] += paths
             size += total
-        if 'v2/index.bin' in done:
-            check(batches == [[]] and done['v2/index.bin'] == blob((source / 'index.bin').read_bytes()),
-                  'A different v2 index is already published')
+        if place + '/index.bin' in done:
+            check(batches == [[]] and done[place + '/index.bin'] == blob((source / 'index.bin').read_bytes()),
+                  f'A different {place} index is already published')
         else:
             batches[-1].append('index.bin')
         push(repo)   # A commit left over from an interrupted run.
@@ -109,16 +121,16 @@ def publish(source, repo, dry_run=False):
             expected = {}
             for p in paths:
                 data = (source / p).read_bytes()
-                target = repo / 'v2' / p
+                target = repo / place / p
                 target.parent.mkdir(parents=True, exist_ok=True)
                 v1.replace(target, data)
-                expected['v2/' + p] = blob(data)
+                expected[place + '/' + p] = blob(data)
             spec = ('\0'.join(expected) + '\0').encode()
             git(repo, 'add', '--pathspec-from-file=-', '--pathspec-file-nul', data=spec)
             staged = git(repo, 'diff', '--cached', '--name-only', '-z', '--no-renames')
             check(set(staged.decode().split('\0')[:-1]) == expected.keys(), 'Unexpected staged changes')
-            git(repo, 'commit', '-q', '-m', f'{SUBJECT} ({i + 1}/{len(batches)})')
-            now = committed(repo)
+            git(repo, 'commit', '-q', '-m', f'{SUBJECT} {place} ({i + 1}/{len(batches)})')
+            now = committed(repo, place)
             check(all(now[p] == h for p, h in expected.items()), 'Git stored different bytes')
             push(repo)
             print(f'Published part {i + 1}/{len(batches)}', file=sys.stderr, flush=True)
