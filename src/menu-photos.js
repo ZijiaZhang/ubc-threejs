@@ -4,7 +4,7 @@ const photo=key=>'./menu/'+key+'.webp', small=key=>'./menu-small/'+key+'.webp'
 const calm=matchMedia('(prefers-reduced-motion:reduce)')
 // An upright screen shows about a quarter of the width of a photo. Where the
 // place is not in the middle, this is the part to keep, from left to right.
-const upright={0:38,5:46,7:64,8:58,9:64,11:58,12:46,14:40,20:62,22:60,23:54,24:62,25:64}
+const upright={3:50,6:58,7:55,9:64,10:66,12:46,14:40,20:62,22:60,28:48,29:46,30:38,31:66}
 
 export function menuPhotos(vista) {
   const loaded=new Set()

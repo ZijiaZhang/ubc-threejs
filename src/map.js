@@ -1,6 +1,6 @@
 import { inside } from './walk.js';
 import { lightingViews, roomDoors } from './lighting-views.js';
-import { suggested } from './destinations.js';
+import { offers } from './destinations.js';
 import { locationCode, locationLabel } from './location-label.js';
 import { shoreOn, shoreCoast } from './shore-files.js';
 
@@ -83,7 +83,7 @@ export function atlas(data,view,walls,go,outside) {
   data.outside=outside;
   const dialog=$('atlas'), plan=$('plan'), mini=$('mini'), search=$('search');
   const {buildings,places:allPlaces,paths}=data;
-  const places=allPlaces.filter(p=>suggested(p.name));
+  const places=offers(allPlaces.map(p=>p.name)).map(i=>allPlaces[i]);
   // The public approach and the building polygon often have different
   // names. Index both names, but show a single destination for that door.
   const approaches=new Map(), aliases=new Map();

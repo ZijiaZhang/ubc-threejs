@@ -1,5 +1,5 @@
 import places from './starts.json'
-import { suggested } from './destinations.js'
+import { offers } from './destinations.js'
 import { mobile, recovery, watchWalk, markWalk, closedWalk } from './device.js'
 import { engine, gpuMode, autoRenderer, WebGPUUnavailable } from './gpu-mode.js'
 import { demanding, displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
@@ -30,7 +30,7 @@ const choices=menu.querySelectorAll('.pills:not(.lod-tiers,.lod-reach,.presets) 
 let draft, defaultDebug, session, resume, starting=false
 
 // Only UI, location names and the selected still are needed before launch.
-const stops=places.flatMap(([name],i)=>suggested(name) ? [i] : [])
+const stops=offers(places.map(([name])=>name))
 for (const i of stops) spawn.add(new Option(places[i][0],String(i)))
 const photos=menuPhotos($('vista')), graphics=menuGraphics()
 const row=menuPlaces(places,stops,place=>{

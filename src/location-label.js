@@ -16,6 +16,12 @@ const codes=new Map([
   ['Thunderbird Stadium','STAD'],
   ['UBC Botanical Garden','BOT1'],
   ['Ladner Clock Tower','CLCK'],
+  ['Henry Angus Building','ANGU'],
+  ['Earth Sciences Building','ESB'],
+  ['Forest Sciences Centre','FSC'],
+  ['Robert H. Lee Alumni Centre','ALUM'],
+  ['UBC Aquatic Centre','AQUA'],
+  ['Allard Hall','ALRD'],
 ])
 
 const categories=new Map([
@@ -23,6 +29,7 @@ const categories=new Map([
   ['Buck Fountain','Landmark'],
   ['Main Mall','Promenade'],
   ['Main Mall South','Promenade'],
+  ['Martha Piper Plaza','Landmark'],
   ['Rose Garden','Viewpoint'],
   ['Wesbrook Village','Neighbourhood'],
   ['UBC Farm','Research site'],

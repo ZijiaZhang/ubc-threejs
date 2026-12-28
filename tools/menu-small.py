@@ -12,13 +12,10 @@ from PIL import Image, ImageFilter
 
 photos = Path(sys.argv[1] if len(sys.argv) > 1 else 'public/menu')
 out = Path(sys.argv[2] if len(sys.argv) > 2 else 'public/menu-small')
-outer = {15, 16, 17, 18, 19}  # src/destinations.js: not offered as a start
 out.mkdir(parents=True, exist_ok=True)
 total = 0
 for file in sorted(photos.glob('*.webp')):
-    light, place = re.fullmatch(r'(\w+)-(\d+)', file.stem).groups()
-    if int(place) in outer:
-        continue
+    light, _ = re.fullmatch(r'(\w+)-(\d+)', file.stem).groups()
     small = Image.open(file).convert('RGB').resize((320, 180), Image.LANCZOS)
     small = small.filter(ImageFilter.UnsharpMask(0.6, 40, 2))
     target = out / file.name

@@ -75,10 +75,9 @@ for (const path of ['index.html','credits.html','compare/index.html','places.jso
 const starts=JSON.parse(readFileSync('src/starts.json'))
 assert.deepEqual(starts,read('places.json').places.map(p=>[p.name,p.zh]))
 for(const i of starts.keys()) for(const light of ['sun','gold','night']) {
-  check('menu/'+light+'-'+i+'.webp')
   // The row of places in the menu shows a small copy, see tools/menu-small.py.
-  if (suggested(starts[i][0])) check('menu-small/'+light+'-'+i+'.webp')
-  // The beaches have neither glass nor pool, see main.js
+  if (suggested(starts[i][0])) for (const folder of ['menu','menu-small']) check(folder+'/'+light+'-'+i+'.webp')
+  // Later places have no baked reflections of their own, see main.js
   if (i>21) continue
   const path='finishes/reflections/'+i+'-'+light+'.bin'
   check(path)

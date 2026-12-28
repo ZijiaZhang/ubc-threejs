@@ -5,6 +5,7 @@ import { presetMenu } from './graphics-presets.js';
 import { setLod } from './lod.js';
 import { effects, features, saveEffects, saveFeatures } from './features.js';
 import { gpuMode } from './gpu-mode.js';
+import { offers } from './destinations.js';
 const $ = id => document.getElementById(id);
 const icon = (id,symbol,title) => {
   const el = $(id);
@@ -220,7 +221,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (code==='KeyB') $('bake').click();
       if (code==='Escape') {prefs.hidden=true;hud.hidden=false;}
       if (code==='Home') go(places[2]);
-      if (/^Digit[1-9]$/.test(code)) go(places[Number(code.slice(-1))-1]);
+      if (/^Digit[1-9]$/.test(code)) go(places[offers(places.map(p=>p.name))[Number(code.slice(-1))-1]]);
     }
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));

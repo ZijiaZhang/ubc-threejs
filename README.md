@@ -436,7 +436,7 @@ npm run dev
 
 ## 资源及发布
 
-主菜单的 78 张分时段照片来自真实场景。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄。那一排起点用的 63 张小图（320 × 180，共约 370 KB）由 `python tools/menu-small.py` 从照片缩出，需要 Pillow，照片更新后重跑一次。两步都完成后再次构建。`tools/verify-site.mjs` 会核对照片和小图是否齐全。
+主菜单和地图列出的 20 个起点及其顺序写在 `src/destinations.js`，都在校园中部步行范围内；其余地点仍可在地图里搜到，旧链接也照常有效。菜单的 60 张分时段照片来自真实场景（WebGPU）。构建后运行 `node tools/menu-previews.mjs` 可重新拍摄。那一排起点用的 60 张小图（320 × 180，共约 370 KB）由 `python tools/menu-small.py` 从照片缩出，需要 Pillow，照片更新后重跑一次。两步都完成后再次构建。`tools/verify-site.mjs` 会核对照片和小图是否齐全。
 
 网页从模块化 Blender 主场景读取 434 栋建筑、266 个地块、街具、树位以及 96 处花坛。Main Mall 沿用 UE5 红橡网格，位置、树高和朝向来自新版测绘数据。网页复用原有扫描贴图和天空全景。建筑与街具分区后，浏览器使用 `src/tile-codec.js` 无损还原网格。
 
