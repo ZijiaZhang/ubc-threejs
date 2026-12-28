@@ -39,6 +39,8 @@ EASE, APRON, DEEP, STRIP = 5., .3, .05, .04
 FLIGHTS, WALLS, PAVED = 907, 907, 947                      # columns of the new files (level.py knows them as steps, and as laid paving)
 KEYS_ = {'name', 'zones', 'flights', 'walls', 'gone', 'ease', 'reason', 'estimated by eye', 'look', 'off', 'level'}
 
+BENT = lambda z: 'line' in z or z.get('y') == 'mend'         # its surface is no plane
+
 
 def places(folder, only=None):
     out = []
@@ -78,6 +80,22 @@ def surface_of(z, N):
                 return h+(N.R.at(now, x, y)-h)*np.clip(sh.distance(L, q)/far, 0, 1)
             return bank
         return lambda x, y: np.interp(sh.line_locate_point(L, sh.points(x, y)), at, p[:, 2])
+    if z['y'] == 'mend':                                   # evenly between the heights around: takes out a step or hole that is not real
+        q = polygon(z['polygon'])
+        soil = np.isfinite(N.top) & ~N.stair & ~N.wall
+        m = sh.contains_xy(q, N.X, N.Z)
+        c = np.where(N.cover >= 0, .02, 0)                 # the zone is the floor below the paving
+        a, b = m & ~N.stair, ~m & soil            # also below walls and edges, or their old height would stay as a crack
+        n = np.full(m.shape, -1); n[a] = np.arange(a.sum())
+        I, J, V, rhs, own = [], [], [], np.zeros(a.sum()), np.full(a.sum(), 1e-9)
+        for u, w in ((np.s_[:, :-1], np.s_[:, 1:]), (np.s_[:-1], np.s_[1:])):
+            for g, h in ((u, w), (w, u)):
+                k = a[g] & a[h]; I.append(n[g][k]); J.append(n[h][k]); V.append(np.full(k.sum(), -1.)); np.add.at(own, n[g][k], 1)
+                k = a[g] & b[h]; np.add.at(own, n[g][k], 1); np.add.at(rhs, n[g][k], (N.top-c)[h][k])
+        A = coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), shape=(a.sum(),)*2).tocsr()+diags(own)
+        full = np.where(soil, N.top-c, np.nan); full[a] = splu(A.tocsc()).solve(rhs)
+        full = filled(full)
+        return lambda x, y: N.R.at(full, x, y)
     if z['y'] == 'fit' or z['y'] == 'level':
         q = polygon(z['polygon'])
         m = sh.contains_xy(q, N.X, N.Z) & N.hard
@@ -495,7 +513,7 @@ class Place:
             for i, g in parts[f]:
                 r = self.R[i]
                 rule = r.kind in ('flight', 'strip') or self.rules(r, kind[f], cover[f])
-                even = rule and (r.kind != 'zone' or 'line' not in r.zone)
+                even = rule and (r.kind != 'zone' or not BENT(r.zone))
                 for q in triangles_of(g, None if even else .9):
                     h = want(f, i, q[:, 0], q[:, 1])
                     for o, d, hh in hem if i == 0 else ():
@@ -610,6 +628,22 @@ class Place:
             mid = v[ft].mean(1)
             home = self.where(mid[:, 0], mid[:, 2])
             cross |= stiff[home] | stiff[r3].any(1)
+            # two layers of paving over one another would come to one height: only the upper one is kept
+            hidden, over = np.zeros(len(f), bool), {}
+            here = np.flatnonzero(home > 0)
+            tree, keep = sh.STRtree(poly[here]), np.zeros(len(here), bool)
+            for a in np.argsort(-mid[here, 1], kind='stable'):
+                k = here[a]
+                j = [b for b in tree.query(poly[k], predicate='intersects') if keep[b] and P.piece[f[here[b]]] != P.piece[f[k]]]
+                g = sh.union_all(poly[here[j]]) if j else None
+                m2 = g.intersection(poly[k]).area if j else 0
+                hidden[k] = m2 > .97*poly[k].area
+                keep[a] = not hidden[k]
+                if m2 > .002 and not hidden[k]:
+                    over[k] = g
+            cross |= hidden
+            cross[list(over)] = True
+            self.log['hidden paving'] = int(hidden.sum())
             # corners that go down take all faces at them along
             low = np.zeros(len(v), bool); low[ft[cross]] = True
             both = tt[flat[P.piece[tri]]]
@@ -619,7 +653,11 @@ class Place:
                     break
             again = low[ft].any(1)
             for k in np.flatnonzero(again):
+                if hidden[k]:
+                    continue
                 g, src = sh.make_valid(poly[k]), ft[k]
+                if k in over:
+                    g = g.difference(over[k])
                 left = g
                 for i in range(1, len(self.R)+1):
                     if i == len(self.R):
@@ -856,7 +894,7 @@ class Place:
             have = edges is not None and (k >= 0).all() and (k < len(edges)).all()
             r = self.R[i]
             rule = r.kind == 'zone' and r.zone.get('y') != 'now' and bool(np.all(self.rules(r, np.zeros(1), True)))
-            fine = None if rule and 'line' not in r.zone else .9
+            fine = None if rule and not BENT(r.zone) else .9
             if fine and not rule:                          # a stone that moves as a plane stays one: many small pieces would bend at the kerb
                 c = np.r_[sh.get_coordinates(sh.segmentize(g, .7)), sh.get_coordinates(g.representative_point())]
                 if np.abs(self.d(i, c[:, 0], c[:, 1])-np.c_[c, np.ones(len(c))]@A@self.d(i, q3[:, 0], q3[:, 2])).max() < .012:

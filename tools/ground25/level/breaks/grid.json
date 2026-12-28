@@ -1,0 +1,706 @@
+[
+ {
+  "name": "grid-300-144",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      312.5,
+      145.0
+     ],
+     [
+      312.5,
+      135.0
+     ],
+     [
+      295.25,
+      135.0
+     ],
+     [
+      295.25,
+      139.25
+     ],
+     [
+      291.0,
+      139.25
+     ],
+     [
+      291.0,
+      157.0
+     ],
+     [
+      301.0,
+      157.0
+     ],
+     [
+      301.0,
+      145.0
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-309-m339",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      313.5,
+      -344.0
+     ],
+     [
+      299.25,
+      -344.0
+     ],
+     [
+      299.25,
+      -336.0
+     ],
+     [
+      308.08,
+      -336.0
+     ],
+     [
+      308.08,
+      -334.25
+     ],
+     [
+      315.92,
+      -334.25
+     ],
+     [
+      315.92,
+      -341.5
+     ],
+     [
+      313.5,
+      -341.5
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-m180-347",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      -179.36,
+      342.0
+     ],
+     [
+      -188.64,
+      342.0
+     ],
+     [
+      -188.64,
+      348.75
+     ],
+     [
+      -181.75,
+      348.75
+     ],
+     [
+      -181.75,
+      352.48
+     ],
+     [
+      -170.75,
+      352.48
+     ],
+     [
+      -170.75,
+      343.52
+     ],
+     [
+      -179.36,
+      343.52
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-m355-m128",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      -349.0,
+      -131.68
+     ],
+     [
+      -349.0,
+      -124.32
+     ],
+     [
+      -360.5,
+      -124.32
+     ],
+     [
+      -360.5,
+      -131.68
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   },
+   {
+    "polygon": [
+     [
+      -351.5,
+      -119.68
+     ],
+     [
+      -351.5,
+      -112.32
+     ],
+     [
+      -360.75,
+      -112.32
+     ],
+     [
+      -360.75,
+      -119.68
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-m99-350",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      -93.36,
+      352.0
+     ],
+     [
+      -93.36,
+      342.75
+     ],
+     [
+      -98.64,
+      342.75
+     ],
+     [
+      -98.64,
+      349.28
+     ],
+     [
+      -107.75,
+      349.28
+     ],
+     [
+      -107.75,
+      354.72
+     ],
+     [
+      -95.75,
+      354.72
+     ],
+     [
+      -95.75,
+      352.0
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-398-448",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      402.0,
+      444.48
+     ],
+     [
+      402.0,
+      451.52
+     ],
+     [
+      393.0,
+      451.52
+     ],
+     [
+      393.0,
+      444.48
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-m196-594",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      -192.8,
+      590.25
+     ],
+     [
+      -192.8,
+      598.75
+     ],
+     [
+      -199.2,
+      598.75
+     ],
+     [
+      -199.2,
+      590.25
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-203-840",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      204.5,
+      836.24
+     ],
+     [
+      197.25,
+      836.24
+     ],
+     [
+      197.25,
+      843.76
+     ],
+     [
+      204.5,
+      843.76
+     ],
+     [
+      204.5,
+      843.04
+     ],
+     [
+      208.25,
+      843.04
+     ],
+     [
+      208.25,
+      836.96
+     ],
+     [
+      204.5,
+      836.96
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-214-m488",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      214.56,
+      -492.5
+     ],
+     [
+      209.44,
+      -492.5
+     ],
+     [
+      209.44,
+      -486.5
+     ],
+     [
+      210.5,
+      -486.5
+     ],
+     [
+      210.5,
+      -485.5
+     ],
+     [
+      212.64,
+      -485.5
+     ],
+     [
+      212.64,
+      -481.75
+     ],
+     [
+      219.36,
+      -481.75
+     ],
+     [
+      219.36,
+      -489.5
+     ],
+     [
+      217.5,
+      -489.5
+     ],
+     [
+      217.5,
+      -490.5
+     ],
+     [
+      214.56,
+      -490.5
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-1684-1402",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      1689.0,
+      1399.0
+     ],
+     [
+      1689.0,
+      1405.0
+     ],
+     [
+      1679.0,
+      1405.0
+     ],
+     [
+      1679.0,
+      1399.0
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-310-540",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      312.5,
+      535.28
+     ],
+     [
+      312.5,
+      544.72
+     ],
+     [
+      306.75,
+      544.72
+     ],
+     [
+      306.75,
+      535.28
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-68-429",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      71.76,
+      426.5
+     ],
+     [
+      71.76,
+      432.0
+     ],
+     [
+      64.24,
+      432.0
+     ],
+     [
+      64.24,
+      426.5
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-499-381",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      501.5,
+      377.36
+     ],
+     [
+      495.5,
+      377.36
+     ],
+     [
+      495.5,
+      382.64
+     ],
+     [
+      497.28,
+      382.64
+     ],
+     [
+      497.28,
+      384.5
+     ],
+     [
+      502.72,
+      384.5
+     ],
+     [
+      502.72,
+      378.5
+     ],
+     [
+      501.5,
+      378.5
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-m179-m402",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      -174.5,
+      -401.5
+     ],
+     [
+      -174.5,
+      -406.5
+     ],
+     [
+      -180.0,
+      -406.5
+     ],
+     [
+      -180.0,
+      -403.0
+     ],
+     [
+      -182.5,
+      -403.0
+     ],
+     [
+      -182.5,
+      -396.0
+     ],
+     [
+      -177.5,
+      -396.0
+     ],
+     [
+      -177.5,
+      -401.5
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-101-m518",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      102.0,
+      -522.5
+     ],
+     [
+      95.5,
+      -522.5
+     ],
+     [
+      95.5,
+      -517.5
+     ],
+     [
+      101.5,
+      -517.5
+     ],
+     [
+      101.5,
+      -512.25
+     ],
+     [
+      106.5,
+      -512.25
+     ],
+     [
+      106.5,
+      -519.25
+     ],
+     [
+      102.0,
+      -519.25
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-724-326",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      726.56,
+      323.0
+     ],
+     [
+      726.56,
+      328.25
+     ],
+     [
+      721.44,
+      328.25
+     ],
+     [
+      721.44,
+      323.0
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-245-m504",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      248.25,
+      -506.5
+     ],
+     [
+      248.25,
+      -501.5
+     ],
+     [
+      242.0,
+      -501.5
+     ],
+     [
+      242.0,
+      -506.5
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ },
+ {
+  "name": "grid-158-284",
+  "ease": 1,
+  "reason": "a square step along the grid of the old ground, not real",
+  "zones": [
+   {
+    "polygon": [
+     [
+      161.25,
+      281.5
+     ],
+     [
+      161.25,
+      286.5
+     ],
+     [
+      155.75,
+      286.5
+     ],
+     [
+      155.75,
+      281.5
+     ]
+    ],
+    "y": "mend",
+    "all": true
+   }
+  ]
+ }
+]
