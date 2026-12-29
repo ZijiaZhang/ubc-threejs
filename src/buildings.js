@@ -643,8 +643,8 @@ const shellLayout={position:'f32x3',finish:'u8x4n',normal:'i8x3n'};
 
 export async function createBuildings(scene, renderer, reflection, camera) {
   const [rows, material, walls, blocks] = await Promise.all([
-    json(structures+'index.json?v=level3'), facade(renderer,reflection), json(finishes+'walls.json'),
-    json(structures+'horizon/index.json?v=level3'),
+    json(structures+'index.json?v=level4'), facade(renderer,reflection), json(finishes+'walls.json'),
+    json(structures+'horizon/index.json?v=level4'),
   ]);
   // Houses of the outer map wear the same skin and some of their own, lit per
   // vertex. The clone is made before irradiance.js binds the original, or it
@@ -663,8 +663,8 @@ export async function createBuildings(scene, renderer, reflection, camera) {
   let cacheBytes=0;
   // The far versions of tools/lod/buildings.mjs. Give the two tables above and
   // the packets a new name together: the table holds the places in the packets.
-  const horizon=key=>structures+'horizon/'+key+'.bin?v=level3';
-  const shell=row=>structures+row.uid+'.bin?v=level3';
+  const horizon=key=>structures+'horizon/'+key+'.bin?v=level4';
+  const shell=row=>structures+row.uid+'.bin?v=level4';
   const windows=row=>roomCodes[row.code]===row.uid ? roomFile(row.code.toLowerCase()+'/shell.bin') : null;
   async function silhouette(row,priority) {
     const [key,start,end]=blocks[row.uid];

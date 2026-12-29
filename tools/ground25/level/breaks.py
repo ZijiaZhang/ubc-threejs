@@ -35,9 +35,9 @@ import rails as R_
 sys.path.append(str(TOOLS/'campus/fewer/paving'))
 import tiles as tile_file_
 
-EASE, APRON, DEEP, STRIP = 5., .3, .05, .04
+EASE, APRON, DEEP, STRIP, CLIFF = 5., .3, .05, .04, .8
 FLIGHTS, WALLS, PAVED = 907, 907, 947                      # columns of the new files (level.py knows them as steps, and as laid paving)
-KEYS_ = {'name', 'zones', 'flights', 'walls', 'gone', 'ease', 'reason', 'estimated by eye', 'look', 'off', 'level'}
+KEYS_ = {'name', 'zones', 'flights', 'walls', 'gone', 'ease', 'reason', 'estimated by eye', 'look', 'off', 'level', 'only ground'}
 
 BENT = lambda z: 'line' in z or z.get('y') == 'mend'         # its surface is no plane
 
@@ -87,13 +87,14 @@ def surface_of(z, N):
         c = np.where(N.cover >= 0, .02, 0)                 # the zone is the floor below the paving
         a, b = m & ~N.stair, ~m & soil            # also below walls and edges, or their old height would stay as a crack
         n = np.full(m.shape, -1); n[a] = np.arange(a.sum())
-        I, J, V, rhs, own = [], [], [], np.zeros(a.sum()), np.full(a.sum(), 1e-9)
+        I, J, V, rhs, own, held = [], [], [], np.zeros(a.sum()), np.full(a.sum(), 1e-9), np.zeros(a.sum())
         for u, w in ((np.s_[:, :-1], np.s_[:, 1:]), (np.s_[:-1], np.s_[1:])):
             for g, h in ((u, w), (w, u)):
                 k = a[g] & a[h]; I.append(n[g][k]); J.append(n[h][k]); V.append(np.full(k.sum(), -1.)); np.add.at(own, n[g][k], 1)
-                k = a[g] & b[h]; np.add.at(own, n[g][k], 1); np.add.at(rhs, n[g][k], (N.top-c)[h][k])
+                k = a[g] & b[h] & ~(np.abs(N.top[g]-N.top[h]) > CLIFF)      # the top of a wall or roof beside it says nothing
+                np.add.at(own, n[g][k], 1); np.add.at(rhs, n[g][k], (N.top-c)[h][k]); np.add.at(held, n[g][k], 1)
         A = coo_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), shape=(a.sum(),)*2).tocsr()+diags(own)
-        full = np.where(soil, N.top-c, np.nan); full[a] = splu(A.tocsc()).solve(rhs)
+        full = np.where(soil, N.top-c, np.nan); S = splu(A.tocsc()); full[a] = np.where(S.solve(held) > .5, S.solve(rhs), np.nan)      # a scrap with nothing around it has no height
         full = filled(full)
         return lambda x, y: N.R.at(full, x, y)
     if z['y'] == 'fit' or z['y'] == 'level':
@@ -160,7 +161,14 @@ class Place:
         self.regions()
         self.change()
         self.ground()
-        self.objects()
+        if e.get('only ground'):                           # it goes down below a floor, on which everything stays
+            if e['only ground'] != 'plants':
+                self.D[:] = 0
+                for d in self.Dr.values():
+                    d[:] = 0
+            self.dy, self.relaid, self.parts = np.zeros(len(N.T.v)), [], {}
+        else:
+            self.objects()
         self.build()
 
     # ---- the plan
@@ -228,6 +236,11 @@ class Place:
             self.R.append(Region('strip', P, lambda x, z, F=F, foot=foot: np.array([foot(a) for a in np.atleast_1d(sh.line_locate_point(F.g, sh.points(np.ravel(x), np.ravel(z))))])-STRIP))
             taken.append(P)
         for z in zones:
+            if 'clear' in z.zone:                          # metres to keep off steps and walls that stand there
+                m = (N.stair | N.wall) & sh.dwithin(z.poly, sh.points(N.X, N.Z), 1.)
+                if m.any():
+                    k = STEP/2+z.zone['clear']
+                    z.poly = z.poly.difference(sh.union_all(sh.box(N.X[m]-k, N.Z[m]-k, N.X[m]+k, N.Z[m]+k))).buffer(-.04).buffer(.04)
             z.poly = z.poly.difference(sh.union_all(taken)) if taken else z.poly
             taken.append(z.poly)
             self.R.append(z)
@@ -272,7 +285,9 @@ class Place:
             gone |= sh.contains_xy(q, X, Z)
         for i, r in enumerate(self.R[1:], 1):
             if r.kind == 'zone':
-                m = (self.id == i) & self.rules(r, N.k, N.cover >= 0) & np.isfinite(top) & ~N.wall & (~N.hidden | N.slab)
+                m = (self.id == i) & self.rules(r, N.k, N.cover >= 0) & np.isfinite(top)
+                if self.e.get('only ground') is not True:         # below a floor the earth goes down everywhere, also below shelves and walls
+                    m &= ~N.wall & (~N.hidden | N.slab)
                 D[m] = r.at(X[m], Z[m])-top[m]; know |= m
         zones = sh.union_all([r.poly for r in self.R if r.kind == 'zone']) if any(r.kind == 'zone' for r in self.R) else self.all
         far = sh.distance(zones, sh.points(X, Z)) > self.ease

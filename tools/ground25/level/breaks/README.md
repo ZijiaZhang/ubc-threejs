@@ -17,8 +17,9 @@ Sizes come from street views and are marked `estimated by eye`; positions come f
 | --- | --- |
 | `flights` | `id`, `foot` and `top` (lines, same number of points), `steps`, `y` [foot, top], `look` (concrete, seat, pale, stripe, old, aggregate, slabs, stone, brick), `sides` (`cheek` or `none`), `rails` [0, 1], `rail` (dark, white, green, red), `landings` |
 | `walls` | `id`, `line` (the face on the low side), `high` (a point on the earth side), `thick`, `foot` and `top` (a number or one a point; no `foot`: as the ground is), or `up`; `m` (concrete, white, old, dark, board, ribbed, brick, stone, pale, blocks, buff), `cap`, `rail` (tube, dark, white, picket, fence, mesh, hand, glass), `rail_all` |
-| `zones` | `polygon` with a level: `y` (number, `fit`, `level`, `now`) or `line` [[x, z, y], ...] with `on` (metres that stay level beside it), `rise` (from the line evenly to today's ground so many metres away); `only` (`road`, `walk`), `all` (lawn and beds too), `surface` (number of the ground, 14 asphalt, 17 concrete, 6 bed) |
+| `zones` | `polygon` with a level: `y` (number, `fit`, `level`, `now`, `mend`: evenly between the heights around it) or `line` [[x, z, y], ...] with `on` (metres that stay level beside it), `rise` (from the line evenly to today's ground so many metres away); `only` (`road`, `walk`), `all` (lawn and beds too), `clear` (metres the zone keeps off steps and walls that stand there already), `surface` (number of the ground, 14 asphalt, 17 concrete, 6 bed) |
 | `gone` | polygons in which old things are taken away; `{"polygon": ..., "keep": "paving"}` leaves the paving |
+| `only ground` | true: only the earth moves, as below the floor of a room; paving, furniture and plants stay. `"plants"`: plants and the visitor go along, paving and kerbs stay, as where a lawn comes up to a slab |
 | `ease` | metres over which the change ends outside (5) |
 
 An earlier zone wins over a later one, flights and walls win over zones. A zone with a `line` is level across the line, so let two
