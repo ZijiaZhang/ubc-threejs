@@ -151,7 +151,7 @@ export async function createGardenBeds(scene,camera) {
   },{once:true})
   const resources=new Map()
   function once(file,decode) {
-    if(!resources.has(file)) resources.set(file,unpack(path+file+'.bin?v=level4').then(decode)
+    if(!resources.has(file)) resources.set(file,unpack(path+file+'.bin?v=level5').then(decode)
       .catch(e=>{resources.delete(file);throw e}))
     return resources.get(file)
   }

@@ -77,7 +77,7 @@ export function decodeBarriers(data) {
 
 async function load(name,decode,note) {
   try {
-    return decode(await unpack(`./ground/${name}.bin?v=level4`));
+    return decode(await unpack(`./ground/${name}.bin?v=level5`));
   } catch (error) {
     console.warn(note,error);
     return () => false;

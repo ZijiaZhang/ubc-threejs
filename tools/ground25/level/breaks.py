@@ -352,6 +352,8 @@ class Place:
         F = np.flatnonzero(plain)
         poly = sh.polygons(v[t[F]][:, :, [0, 2]])
         hit = sh.intersects(reach, poly)
+        F, poly = self.ring(F, poly, hit, flat & (G.kind != KERB) & ~G.paint, v, t)
+        hit = np.ones(len(F), bool)
         F, poly = F[hit], poly[hit]
         poly = sh.make_valid(poly)
         own = np.full(len(t), -1, 'i8'); own[F] = np.arange(len(F))
@@ -554,9 +556,37 @@ class Place:
                     self.sheet.append(p)
                     count += 1; m2 += float(abs(n[1])/2)
         # every old piece near by is replaced, also when nothing of it is left
+        # but the pieces of such a row that lie outside stay as they are
+        from scene import laid_rows
+        all_, first, xyz = laid_rows(self.site)
+        done = {}
+        for f in np.flatnonzero(laid[F]):
+            done.setdefault(int(G.of[F[f]]), []).append(v[t[F[f]]])
+        back = 0
+        for k in touched:
+            old = xyz[first[k]:first[k+1]].astype('f8')
+            was = np.array(done[k])
+            stay = np.abs(old[:, None].mean(2)-was[None].mean(2)).max(2).min(1) > 1e-4
+            stay &= ~sh.intersects(reach, sh.polygons(old[:, :, [0, 2]]))
+            if stay.any():
+                rows.setdefault(tuple(all_[k][:6]), []).extend(list(old[stay])); back += int(stay.sum())
+        self.log['kept outside'] = back
         self.rows, self.old_rows = rows, sorted(touched)
         self.log.update(pieces=count, laid_m2=round(m2, 1), triangles_again=int(again.sum()), corners=len(self.changed))
         self.new_ground = Rays(np.concatenate([np.c_[v[t[N.stand]].reshape(-1, 3)[:, 0], Y[t[N.stand]].ravel(), v[t[N.stand]].reshape(-1, 3)[:, 2]].reshape(-1, 3, 3)[~laid[N.stand] | (own[N.stand] < 0)], *([np.array(self.sheet)] if self.sheet else [])]))
+
+    def ring(self, F, poly, hit, may, v, t):
+        """also the neighbours outside that share a corner: it may sink, and they would sag with it"""
+        q = np.rint(v*500).astype('i8')
+        weld = np.unique((q[:, 0]*73856093) ^ (q[:, 1]*19349663) ^ (q[:, 2]*83492791), return_inverse=True)[1].ravel()
+        own = self.N.G.of < 0
+        mine = np.zeros(weld.max()+1, bool); mine[weld[t[F[hit & own[F]]]]] = True
+        more = np.flatnonzero(may & own & mine[weld[t]].any(1))
+        # with the pieces that lie on them, or the old and the new ones would lie over one another
+        row = np.isin(self.N.G.parent, more)
+        more = np.r_[more, np.flatnonzero(may & ~own & row[np.maximum(self.N.G.of, 0)])]
+        F = np.union1d(F[hit], more)
+        return F, sh.polygons(v[t[F]][:, :, [0, 2]])
 
     def seams(self, f, Y):
         """a corner on an edge of its neighbour stays on it, or the ground gapes there"""

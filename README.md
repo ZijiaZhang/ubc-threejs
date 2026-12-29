@@ -1,6 +1,6 @@
 # UBC Vancouver 校园漫步
 
-[进入校园](https://zijiazhang.github.io/ubc-threejs/) · [图书馆花园平台](https://zijiazhang.github.io/ubc-threejs/?view=terrace) · [Main Mall 南端](https://zijiazhang.github.io/ubc-threejs/?view=southloop) · [傍晚的逆光树叶](https://zijiazhang.github.io/ubc-threejs/?view=veins&light=gold) · [光照对比](https://zijiazhang.github.io/ubc-threejs/compare/)
+[进入校园](https://zijiazhang.github.io/ubc-threejs/) · [图书馆花园平台](https://zijiazhang.github.io/ubc-threejs/?view=terrace) · [Main Mall 南端](https://zijiazhang.github.io/ubc-threejs/?view=southloop) · [傍晚的逆光树叶](https://zijiazhang.github.io/ubc-threejs/?view=veins&light=gold)
 
 ![Main Mall 橡树与光影](public/compare/after22.jpg)
 

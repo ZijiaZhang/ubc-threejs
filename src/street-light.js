@@ -134,7 +134,7 @@ export function streetLighting(scene) {
     if(night) {
       // The list and its depth maps are one pair: an old one beside a new one
       // stops the night. Raise the word in both whenever either file changes.
-      lamps ??= await json('./finishes/street-lamps.json?v=level4')
+      lamps ??= await json('./finishes/street-lamps.json?v=level5')
       if(!live) {
         // The night of the campus does not wait for, or depend on, the rest.
         const [depth,extra]=await Promise.all([unpack('./finishes/lamp-depth.bin?v=street'),
