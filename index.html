@@ -9,6 +9,20 @@
 <title>UBC Vancouver · Campus Walk</title>
 <link rel="stylesheet" href="./src/style.css">
 <script>
+// ?bench: every run has the same quality, whatever this browser keeps from the menu, and nothing of that is changed.
+{
+  const link=new URLSearchParams(location.search)
+  if (link.has('bench')) {
+    const phone=/iPhone|iPod|iPad|Android/.test(navigator.userAgent) || navigator.maxTouchPoints>1 && /Mac/.test(navigator.userAgent)
+    const same={trees:'formula',nitobe:'0',light:'sun',textures:'auto',reach:'auto',bake:'on',off:'',on:'',debug:'0',scale:'auto',pixels:'auto'}
+    Object.assign(same,phone ? {quality:'low',lod:'low',range:'standard',aa:'auto',shadow:'auto',reflection:'baked'} : {quality:'high',lod:'high',range:'long',aa:'taa',shadow:'4096',reflection:'live'})
+    // ?grade=high: a phone with all that the menu calls High (display.js: a million points).
+    if (phone && link.get('grade')==='high') Object.assign(same,{quality:'high',lod:'high',range:'long',aa:'taa',scale:'125',on:'fog,bloom,ao'})
+    if (!link.has('place')) same.place='9'
+    for (const key in same) if (!(link.has('own') && link.has(key))) link.set(key,same[key])
+    history.replaceState(null,'','?'+link)
+  }
+}
 // Ask for the first photo of the menu before the code is there. A link that
 // goes straight into the walk (src/entry.js) needs none.
 {
@@ -26,10 +40,13 @@
 <body>
 <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
   <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+  <symbol id="morning" viewBox="0 0 24 24"><path d="M2 17h20M5 21h14M7 17a5 5 0 0 1 10 0M3 9l2 2m14 0 2-2M12 8V2m-3 3 3-3 3 3"/></symbol>
   <symbol id="evening" viewBox="0 0 24 24"><path d="M2 17h20M5 21h14M7 17a5 5 0 0 1 10 0M3 9l2 2m14 0 2-2M12 2v6m-3-3 3 3 3-3"/></symbol>
   <symbol id="night" viewBox="0 0 24 24"><path d="M20.8 14.1a9 9 0 1 1-10.9-10.9 7 7 0 0 0 10.9 10.9Z"/><path d="M17 3.5V8m-2.25-2.25h4.5"/></symbol>
   <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
   <symbol id="silent" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></symbol>
+  <symbol id="wing" viewBox="0 0 24 24"><path d="M21 3 3 10.5l7 3.5 3.5 7zM10 14l5-5"/></symbol>
+  <symbol id="walk" viewBox="0 0 24 24"><circle cx="13" cy="4" r="1.8"/><path d="m8 21 3-6 3 2.5V21m-3-6 1-7-4 2-1 3m5-5 2 3.5 3 1"/></symbol>
   <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4M3 15v4q0 2 2 2h4m6 0h4q2 0 2-2v-4"/></symbol>
   <symbol id="shrink" viewBox="0 0 24 24"><path d="M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6"/></symbol>
   <symbol id="settings" viewBox="0 0 24 24"><path d="M3 5h4m4 0h10M3 12h10m4 0h4M3 19h4m4 0h10"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="19" r="2"/></symbol>
@@ -72,6 +89,7 @@
       <select id="spawn" tabindex="-1" aria-hidden="true"></select>
     </div>
     <div class="pills times" role="group" aria-label="Time">
+      <button type="button" data-light="dawn" title="Morning · 07:00"><svg aria-hidden="true"><use href="#morning"/></svg>Morning</button>
       <button type="button" data-light="sun"><svg aria-hidden="true"><use href="#sun"/></svg>Day</button>
       <button type="button" data-light="gold" title="Sunset · 20:15"><svg aria-hidden="true"><use href="#evening"/></svg>Sunset</button>
       <button type="button" data-light="night" title="Night · 22:30"><svg aria-hidden="true"><use href="#night"/></svg>Night</button>
@@ -79,7 +97,7 @@
     <div class="go">
       <button id="resume" type="button" hidden>Resume</button>
       <button type="submit" id="start-walk"><span>Start walk</span><svg aria-hidden="true"><use href="#go"/></svg></button>
-      <button type="button" id="play-film" aria-label="Play film" title="About a minute at sunset through three houses of the campus, then the frame rates and loading times of this device" hidden><svg aria-hidden="true"><use href="#play"/></svg><span>Play film</span></button>
+      <button type="button" id="play-film" aria-label="Play film" title="Two minutes at sunset across the campus, with the settings chosen here" hidden><svg aria-hidden="true"><use href="#play"/></svg><span>Play film</span></button>
     </div>
     <nav class="menu-links"><a href="./credits.html" target="_blank" rel="noopener">Credits</a></nav>
     <dialog id="graphics" aria-labelledby="graphics-title">
@@ -90,14 +108,11 @@
       </div>
       <div class="sheet-list display">
         <section aria-label="Preset">
-          <div class="row preset-row" hidden>
+          <div class="row preset-row">
             <b>Preset<small>Custom</small></b>
             <div class="pills presets" role="group" aria-label="Graphics preset"></div>
           </div>
-          <div class="row quality-control"><b>Quality</b><div class="pills" role="group" aria-label="Quality">
-            <button type="button" data-quality="low">Performance</button><button type="button" data-quality="high">Quality</button>
-          </div></div>
-          <p id="comparison-note" hidden>Pick a preset, then adjust individual settings.</p>
+          <p id="comparison-note">Pick a preset, then adjust individual settings.</p>
         </section>
         <section aria-labelledby="group-sharpness">
           <h3 id="group-sharpness">Sharpness</h3>
@@ -108,38 +123,36 @@
           <div class="row"><b>Textures</b><div class="pills" role="group" aria-label="Textures">
             <button type="button" data-textures="auto" title="Small on phones, full on computers">Auto</button><button type="button" data-textures="small">Small</button><button type="button" data-textures="full">Full</button>
           </div></div>
+          <div data-choices="sharpness"></div>
         </section>
         <section aria-labelledby="group-distance">
           <h3 id="group-distance">Distance</h3>
           <div class="row"><b>View distance</b><div class="pills" role="group" aria-label="View distance">
-            <button type="button" data-distance="auto">Auto</button><button type="button" data-distance="standard">Standard</button><button type="button" data-distance="long">Long</button>
+            <button type="button" data-distance="standard">Standard</button><button type="button" data-distance="long">Long</button><button type="button" data-distance="endless" title="Computers only. Needs a strong graphics card">Unlimited</button>
           </div></div>
-          <div class="row reach-control" hidden><b>Model distance</b><div class="pills lod-reach" role="group" aria-label="Model distance">
+          <div class="row reach-control"><b>Model distance</b><div class="pills lod-reach" role="group" aria-label="Model distance">
             <button type="button" data-reach="auto" title="Near on phones, far on computers">Auto</button><button type="button" data-reach="near">Near</button><button type="button" data-reach="far">Far</button>
           </div></div>
-          <div class="row lod-control" hidden>
+          <div class="row lod-control">
             <button id="start-lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings" aria-label="Compare LOD distances">LOD<small>Distances ›</small></button>
             <div class="pills lod-tiers" role="group" aria-label="Level of detail"></div>
           </div>
+          <div data-choices="distance"></div>
         </section>
         <section aria-labelledby="group-light">
           <h3 id="group-light">Light</h3>
           <div class="row"><label for="start-shadow-size">Shadow size</label><span class="select-box"><select id="start-shadow-size"></select></span></div>
-          <div class="row" id="reflection-row"><b>Reflections<small>Quality only</small></b><div class="pills" role="group" aria-label="Reflections (Quality mode only)">
+          <div class="row" id="reflection-row"><b>Reflections</b><div class="pills" role="group" aria-label="Reflections">
             <button type="button" data-reflection="baked">Baked</button><button type="button" data-reflection="live">Live</button>
           </div></div>
           <button type="button" id="advanced" aria-haspopup="dialog" aria-controls="detail-settings">Details &amp; lighting<span id="detail-count"></span><i></i></button>
         </section>
         <section aria-labelledby="group-system">
           <h3 id="group-system">System</h3>
-          <div class="row"><label for="renderer">Renderer</label><span class="select-box"><select id="renderer" aria-describedby="comparison-note">
-            <option value="webgpu">WebGPU</option>
-            <option value="webgl2">WebGL 2</option>
-            <option value="original">WebGL (original)</option>
-          </select></span></div>
           <label class="toggle"><span>Debug</span><input id="start-debug" type="checkbox" role="switch"></label>
           <details id="last-debug" hidden><summary></summary><pre></pre></details>
         </section>
+        <p id="memory-note" hidden></p>
         <p class="demanding" role="status" hidden>Above the suggested settings for this device. The walk may run slowly, get warm or close.</p>
       </div>
       <div class="sheet-foot"><button type="button" id="done-graphics">Done</button></div>
@@ -179,28 +192,26 @@
     <div class="glass tools">
       <button id="sky" title="Switch to Sunset at 20:15" aria-label="Switch to Sunset at 20:15"><svg><use href="#sun"/></svg></button>
       <button id="audio" title="Turn sound on" aria-label="Turn sound on"><svg><use href="#silent"/></svg></button>
+      <button id="flight" title="Free camera (V)" aria-label="Free camera (V)" aria-pressed="false"><svg><use href="#wing"/></svg></button>
       <button id="options" title="Walk settings" aria-label="Walk settings" aria-controls="preferences"><svg><use href="#settings"/></svg></button>
       <button id="full" title="Full screen" aria-label="Full screen"><svg><use href="#expand"/></svg></button>
     </div>
   </header>
   <section id="preferences" class="glass" aria-label="Walk settings" hidden>
-    <div class="row" hidden><b>Renderer</b><button id="swap-renderer"></button></div>
-    <div class="row preset-row" hidden>
+    <div class="row preset-row">
       <b>Preset<small>Custom</small></b>
       <div class="switch presets" role="group" aria-label="Graphics preset"></div>
     </div>
-    <div class="row lod-control" hidden>
+    <div class="row lod-control">
       <button id="lod" type="button" aria-haspopup="dialog" aria-controls="lod-settings" aria-label="Compare LOD distances">LOD<small>Distances ›</small></button>
       <div class="switch lod-tiers" role="group" aria-label="Level of detail"></div>
     </div>
-    <div class="row reach-control" hidden><b>Model distance</b><div class="switch lod-reach" role="group" aria-label="Model distance">
+    <div class="row reach-control"><b>Model distance</b><div class="switch lod-reach" role="group" aria-label="Model distance">
       <button data-reach="auto" title="Near on phones, far on computers">Auto</button>
       <button data-reach="near">Near</button><button data-reach="far">Far</button>
     </div></div>
-    <div class="row quality-control"><b>Quality</b><div class="switch" role="group" aria-label="Quality"><button id="low">Performance</button><button id="high">Quality</button></div></div>
     <div class="row"><b>View distance</b><div class="switch" role="group" aria-label="View distance">
-      <button data-range="auto" title="Long in Quality mode, Standard in Performance mode">Auto</button>
-      <button data-range="standard">Standard</button><button data-range="long">Long</button>
+      <button data-range="standard">Standard</button><button data-range="long">Long</button><button data-range="endless" title="Needs a strong graphics card">Unlimited</button>
     </div></div>
     <div class="display">
       <div class="row"><label for="antialias">Anti-aliasing</label><span class="select-box"><select id="antialias"></select></span></div>
@@ -211,6 +222,9 @@
       <p class="fallback" hidden></p>
       <p class="demanding" role="status" hidden>Above the suggested settings for this device. The walk may run slowly, get warm or close.</p>
     </div>
+    <div data-choices=""></div>
+    <div class="row"><b>Season</b><div class="year" id="season-choice" role="group" aria-label="Season"></div></div>
+    <div class="row"><b>Wind</b><div class="switch winds" id="wind-force" role="group" aria-label="Wind"></div></div>
     <section id="walk-effects" hidden aria-label="Effects">
       <div class="row"><b>Effects</b><small id="effect-note" aria-live="polite"></small></div>
     </section>
@@ -228,9 +242,11 @@
     <span id="maplink"><svg><use href="#map"/></svg> Campus map <kbd>M</kbd></span></span>
   </button>
   <div id="guide" class="glass">
-    <span class="desktop"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span>
+    <span class="desktop"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span class="walk">Walk</span><span class="fly">Fly</span></span>
+    <span class="desktop fly"><kbd>E</kbd><kbd>Q</kbd> Up, down</span>
     <span class="desktop"><svg><use href="#mouse"/></svg> Click or drag to look around</span>
-    <span class="desktop"><kbd>Shift</kbd> Walk faster</span>
+    <span class="desktop"><kbd>Shift</kbd> Faster</span>
+    <span class="desktop"><kbd>V</kbd> <span class="walk">Free camera</span><span class="fly">Walk</span></span>
     <span class="touch">Drag on the left to move and on the right to look.</span>
   </div>
 </div>
@@ -256,7 +272,6 @@
     <div class="load-line" aria-live="off"><span id="load-detail"></span><span id="load-count"></span></div>
     <p id="transfer" aria-live="off"></p>
     <button id="retry" hidden>Reload</button>
-    <button id="try-webgl2" hidden>Switch to WebGL 2</button>
   </div>
 </div>
 <script type="module" src="./src/entry.js"></script>

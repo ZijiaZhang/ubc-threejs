@@ -10,7 +10,7 @@ import { fast } from './fast.js'
 // they stand on, and ground whose light page was baked under paving turned
 // black while that paving was late. The cures of these are on for as long as a
 // film is on the page, and on a walk like the other remedies (fast.js): always
-// but with ?fast=0 or the original renderer. Each is written as
+// but with ?fast=0. Each is written as
 // `mended() && ...` beside the code it replaces.
 let on=false
 export function filmMode(value) {

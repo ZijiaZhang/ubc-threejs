@@ -1,4 +1,3 @@
-// outer-skins.js for the node renderers. Keep them together, line by line.
 import {
   Fn, If, cos, cross, dFdx, dFdy, dot, float, floor, fract, int, mat3, max, min, mix, mod, normalize, select,
   sin, smoothstep, step, vec2, vec3, vec4,

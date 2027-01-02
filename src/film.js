@@ -73,29 +73,12 @@ function build(words) {
   return root
 }
 
-function graphicsCard(renderer) {
-  const read=gl=>{
-    if (!gl) return ''
-    const info=gl.getExtension('WEBGL_debug_renderer_info')
-    return String(info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL) || gl.getParameter(gl.RENDERER) || '')
-  }
-  try {
-    const backend=renderer.backend
-    if (!backend) return read(renderer.getContext())
-    if (backend.gl) return read(backend.gl)
-    // WebGPU names a family at most. A WebGL context of a moment names the card.
-    const info=backend.device?.adapterInfo ?? backend.adapter?.info
-    const family=[info?.vendor,info?.architecture,info?.device,info?.description].filter(Boolean).join(' ')
-    const canvas=document.createElement('canvas')
-    const gl=canvas.getContext('webgl2') ?? canvas.getContext('webgl')
-    const name=read(gl)
-    gl?.getExtension('WEBGL_lose_context')?.loseContext()
-    return name || family
-  } catch {
-    return ''
-  }
+export function graphicsCard({backend}) {
+  // A name of the family at most: WebGPU does not tell the card.
+  const info=backend.device?.adapterInfo ?? backend.adapter?.info
+  return [info?.vendor,info?.architecture,info?.device,info?.description].filter(Boolean).join(' ')
 }
-function browser() {
+export function browser() {
   const data=navigator.userAgentData
   if (data?.brands?.length) {
     const brand=data.brands.find(b=>!/not.?a.?brand|chromium/i.test(b.brand)) ?? data.brands.find(b=>/chromium/i.test(b.brand))
@@ -662,13 +645,13 @@ function direct(stage,{film,clicked=0,choice={},describe=()=>({})},done) {
 
   function facts() {
     const {width,height,aa,shadow}=light.display()
-    const backend=renderer.backend, {quality,lod,phone,period,fast:quick}=describe(state)
+    const {quality,lod,phone,period,fast:quick}=describe(state)
     // Fast: the ?fast=1 switch of the walk, so that two results can be told apart.
-    const settings=[quality,lod && 'LOD '+lod,(state.distant ? 'long' : 'standard')+' view distance',
+    const settings=[quality,lod && 'LOD '+lod,(state.range==='endless' ? 'unlimited' : state.distant ? 'long' : 'standard')+' view distance',
       state.baked ? 'baked light on' : 'baked light off',phone ? 'phone or tablet' : null,quick ? 'Fast' : null].filter(Boolean).join(' · ')
     const date=new Date(), two=n=>String(n).padStart(2,'0')
     return {
-      renderer:!backend ? 'WebGL (original)' : backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2',
+      renderer:'WebGPU',
       size:width+' × '+height,aa:aa ? String(aa).toUpperCase() : '',shadow:state.features?.shadows===false ? null : shadow,quality,settings,period,
       gpu:graphicsCard(renderer),browser:browser(),
       window:innerWidth+' × '+innerHeight+' at '+(+(devicePixelRatio || 1).toFixed(2))+'×',

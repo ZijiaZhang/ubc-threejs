@@ -162,7 +162,7 @@ function streetNode() {
 
 export function gpuStreet(scene) {
   // Let the original loader own the survey, depth atlas and mobile eviction.
-  // Only its shader material is specific to WebGLRenderer.
+  // Only the material of the halos is made here.
   const lights = streetLighting({add(mesh) {
     mesh.material.dispose()
     mesh.material = haloMaterial()

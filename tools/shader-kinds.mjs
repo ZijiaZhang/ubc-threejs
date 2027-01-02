@@ -32,7 +32,7 @@ async function tiles({root,part}) {
   const nothing=()=>{}, store={getItem:()=>null,setItem:nothing,removeItem:nothing}
   Object.defineProperty(globalThis,'navigator',{value:{userAgent:'Node',maxTouchPoints:0,platform:'Win32'},configurable:true})
   Object.assign(globalThis,{location:{search:'',href:'http://localhost/'},matchMedia:()=>({matches:false}),window:globalThis,addEventListener:nothing,
-    document:{hidden:false,addEventListener:nothing,getElementById:()=>null,createElement:()=>({getContext:()=>null,style:{}})}})
+    document:{hidden:false,head:{append:nothing},addEventListener:nothing,getElementById:()=>null,createElement:()=>({getContext:()=>null,style:{}})}})
   for (const name of ['localStorage','sessionStorage']) Object.defineProperty(globalThis,name,{value:store,configurable:true})
   const [T,{siteMesh}]=await Promise.all([import('three'),import('../src/props.js')])
   const folder=root+'/public/props/', cells=read(folder+'cells/index.json'), paving=JSON.parse(gunzipSync(readFileSync(folder+'paving.bin')))
@@ -178,3 +178,5 @@ function fail(text) {
   console.error(text)
   process.exit(1)
 }
+
+if (isMainThread) process.exit(0)      // a timer of the page's modules would keep the workers alive

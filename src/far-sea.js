@@ -45,17 +45,8 @@ export function farSea(scene, material) {
   const surface = material.clone()
   surface.groundInputs = {...material.groundInputs,far:true}
   surface.onBeforeRender = material.onBeforeRender
-  surface.defaultAttributeValues = {grassMargin:[0]}
   surface.depthWrite = false
   surface.side = T.DoubleSide
-  // Taken now: the light modules wrap both materials later, each for itself.
-  const compile = material.onBeforeCompile
-  surface.onBeforeCompile = function(shader,renderer) {
-    compile.call(this,shader,renderer)
-    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
-      '#include <project_vertex>\n gl_Position.z = gl_Position.w;')
-  }
-  surface.customProgramCacheKey = () => 'far-sea'
   const mesh = new T.Mesh(geometry,surface)
   mesh.name = 'Open sea'
   mesh.frustumCulled = false

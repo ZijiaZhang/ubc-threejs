@@ -71,11 +71,14 @@ export function filmMusic(url,changed=()=>{}) {
     get sounds() { return on && !broken && running() },
     // For the test tools: where the music is.
     get at() { return voice ? place() : null },
-    follow(second) {
+    // The second that reaches the ear now.
+    get heard() { return voice && running() ? place()-Math.min(.35,context.outputLatency || 0) : null },
+    follow(second,loose=false) {
       last=second
       if (gone || !file || !running()) return
       if (!voice) { start(second); return }
-      const off=place()-second
+      const off=place()-Math.min(.35,context.outputLatency || 0)-second            // what is heard now, not what the card was given
+      if (loose) { if (Math.abs(off)>4) start(second); return }      // the film keeps to the music, see heard
       if (Math.abs(off)>AWAY) start(second)
       else if (Math.abs(off)>FAR) bend(off>0 ? 1-BEND : 1+BEND)
       else if (Math.abs(off)<NEAR) bend(1)

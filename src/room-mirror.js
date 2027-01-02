@@ -1,8 +1,5 @@
 import * as T from 'three'
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-import { renderCapture } from './atlas-light.js'
 import { skinRows } from './room-skins.js'
-import { roomViewShader } from './room-views.js'
 import { reflectCamera, cropCamera, clipCamera } from './mirror-camera.js'
 import { dress } from './kinds.js'
 
@@ -66,7 +63,7 @@ export function smoothFloors(index,meshes) {
 }
 
 // draw({view,lens,cut,up,lift,spread}) of the pass renders the scene from view and
-// blurs it. The rest here is the same for both renderers.
+// blurs it.
 export function floorMirror(scene,camera,pass) {
   const map={value:null}, matrix={value:new T.Matrix4()}, from={value:new T.Vector3()}
   const mirror=new T.PerspectiveCamera(), frustum=new T.Frustum(), clip=new T.Matrix4(), last=new T.Matrix4()
@@ -222,170 +219,4 @@ export function floorMirror(scene,camera,pass) {
   return api
 }
 
-const blur=/* glsl */`
-  varying vec2 st;
-  uniform sampler2D picture,depths;
-  uniform vec4 lens,cut;
-  uniform vec3 up;
-  uniform float lift,spread;
-  uniform vec2 size;
-  vec2 slope(vec2 uv) { return (uv*2.-1.+lens.zw)/lens.xy; }
-  // One over the distance from the mirrored eye, 0 for the sky
-  #ifdef ACROSS
-    float closeness(vec2 uv) {
-      float z=textureLod(depths,uv,0.).r;
-      if (z>.9999999) return 0.;
-      vec2 d=slope(uv);
-      return max(0.,(z*2.-1.-dot(cut.xy,d)+cut.z)/cut.w)*inversesqrt(dot(d,d)+1.);
-    }
-  #else
-    float closeness(vec2 uv) { return textureLod(picture,uv,0.).a; }
-  #endif
-  float sine(vec2 e) { return dot(up,vec3(e,-1.))*inversesqrt(dot(e,e)+1.); }
-  void main() {
-    vec2 p=st,d=slope(p);
-    #ifdef ACROSS
-      // The picture is cut off just above the floor, and through that gap the
-      // street would shine in below a wall. Carry the foot of the wall down.
-      // Far enough for a wall that runs steeply through the picture, and past
-      // the pixels on its edge: they have its depth and the street in their colour.
-      float rise=.02*max(sine(d),0.)/lift,under=min(closeness(p),closeness(p-vec2(0.,2.5/size.y*sign(up.y))));
-      vec2 above=p;
-      for (int i=1;i<4;i++) {
-        float gap=4.*float(i)/(lens.y*size.y)+rise;
-        vec2 q=p+vec2(0.,.5*lens.y*gap*sign(up.y));
-        float near=closeness(q);
-        if (near>under && sine(slope(q))-lift*near<2.*gap) above=q;
-      }
-      d=slope(p=above);
-    #endif
-    float len=sqrt(dot(d,d)+1.),climb=max(dot(up,vec3(d,-1.)),.001);
-    // From the eye to the floor, and the angle at which it arrives there
-    float path=lift*len/climb,nv=climb/len;
-    #ifdef ACROSS
-      vec2 width=vec2(spread*nv*lens.x,0.);
-    #else
-      vec2 width=vec2(0.,spread*lens.y);
-    #endif
-    vec3 total=vec3(0.);
-    float own=closeness(p),share=clamp(1.-path*own,0.,1.),foot=lift*own,pixels=dot(width,size)*2./float(TAPS);
-    for (int i=0;i<TAPS;i++) {
-      // Equal parts of a GGX lobe seen from the side. Each ends on what it
-      // meets: close things are sharp, those far from the floor soft.
-      float u=(2.*float(i)+1.)/float(TAPS)-1.,k=1.-u*u;
-      vec2 x=width*u*inversesqrt(k),e=slope(p+x);
-      // Nothing comes from beyond the foot of a wall. The picture is open
-      // there, because it is cut off at the floor. Under a table one sees on
-      // to the next wall.
-      float low=sine(e),most=1.;
-      if (low<foot) {
-        float next=min(own,closeness(p+x*.95*(nv-foot)/(nv-low)));
-        most=clamp((nv-lift*next)/(nv-low),0.,1.);
-      }
-      float s=min(most,clamp(1.-path*closeness(p+x*min(share,most)),0.,1.));
-      s=min(most,clamp(1.-path*closeness(p+x*s),0.,1.));
-      total+=min(textureLod(picture,p+x*s,max(0.,log2(pixels*s*inversesqrt(k)/k))).rgb,vec3(24.));
-    }
-    gl_FragColor=vec4(total/float(TAPS),own);
-  }
-`
-const backdrop={
-  vertex:/* glsl */`
-    varying vec3 ray;
-    void main() { ray=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }
-  `,
-  fragment:/* glsl */`
-    varying vec3 ray;
-    uniform vec3 floorEye;
-    uniform vec4 floorPlane;
-    uniform float lamps,lens;
-    ${roomViewShader}
-    void main() {
-      // From the floor at the visitor's feet to what the mirrored eye sees at
-      // 30 m. The space around the visitor closes the gap below its walls.
-      vec3 from=vec3(floorEye.x,floorPlane.x,floorEye.z);
-      gl_FragColor=vec4(roomView(roomAxes(from),roomAxes(normalize(floorEye+30.*normalize(ray)-from)),-1.),1.);
-    }
-  `,
-}
-// The two passes of the original renderer
-export function mirrorPass(renderer) {
-  let raw, across, along
-  const quad=new FullScreenQuad()
-  const uniforms={picture:{value:null},depths:{value:null},lens:{value:null},cut:{value:null},up:{value:null},
-    lift:{value:0},spread:{value:0},size:{value:new T.Vector2()}}
-  const program=(defines,name)=>new T.ShaderMaterial({name,defines,uniforms,fragmentShader:blur,
-    vertexShader:'varying vec2 st;\nvoid main() { st=uv; gl_Position=vec4(position.xy,0.,1.); }',
-    depthTest:false,depthWrite:false,toneMapped:false})
-  const first=program({ACROSS:1,TAPS:TAPS[0]},'Floor mirror across'), second=program({TAPS:TAPS[1]},'Floor mirror along')
-  function free() {
-    raw?.depthTexture.dispose()
-    for (const target of [raw,across,along]) target?.dispose()
-    raw=across=along=null
-  }
-  const pass={
-    texture:null,
-    backdrop:uniforms=>new T.ShaderMaterial({name:'Floor mirror backdrop',uniforms,vertexShader:backdrop.vertex,
-      fragmentShader:backdrop.fragment,side:T.BackSide,depthTest:false,depthWrite:false,toneMapped:false}),
-    resize(w,h) {
-      free()
-      const options={type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter}
-      // A strip light far away is thinner than a texel. With one sample its soft
-      // image on the floor comes and goes while the visitor turns.
-      raw=new T.WebGLRenderTarget(w,h,{...options,samples:4})
-      raw.depthTexture=new T.DepthTexture(w,h,T.UnsignedIntType)
-      across=new T.WebGLRenderTarget(w,h,{...options,depthBuffer:false})
-      along=new T.WebGLRenderTarget(w,h,{...options,depthBuffer:false})
-      uniforms.size.value.set(w,h)
-      pass.texture=along.texture
-    },
-    draw(scene,mirror,shape) {
-      const prior=renderer.getRenderTarget(), face=renderer.getActiveCubeFace(), level=renderer.getActiveMipmapLevel()
-      const shadows=renderer.shadowMap, {autoUpdate,needsUpdate}=shadows, {autoClear}=renderer
-      for (const [name,value] of Object.entries(shape)) uniforms[name].value=value
-      try {
-        shadows.autoUpdate=shadows.needsUpdate=false
-        renderer.autoClear=true
-        renderer.setRenderTarget(raw)
-        renderCapture(renderer,scene,mirror)
-        for (const [material,from,to] of [[first,raw,across],[second,across,along]]) {
-          uniforms.picture.value=from.texture
-          uniforms.depths.value=from===raw ? raw.depthTexture : null
-          quad.material=material
-          renderer.setRenderTarget(to)
-          quad.render(renderer)
-        }
-      } finally {
-        uniforms.picture.value=uniforms.depths.value=null
-        renderer.setRenderTarget(prior,face,level)
-        renderer.autoClear=autoClear
-        shadows.autoUpdate=autoUpdate
-        shadows.needsUpdate=needsUpdate
-      }
-    },
-    dispose() {
-      free()
-      first.dispose()
-      second.dispose()
-      pass.texture=null
-    },
-  }
-  return pass
-}
 
-// p in the axes of the model, ray and flat the mirrored directions of the bumpy
-// and of the level floor. The fourth number is how far the picture counts.
-export const mirrorShader=/* glsl */ `
-  uniform sampler2D floorMap;
-  uniform mat4 floorView;
-  uniform vec4 floorPlane;
-  vec4 floorMirror(vec3 p,vec3 ray,vec3 flat_,float range,float rough) {
-    vec4 q=floorView*vec4(p,1.);
-    float beyond=clamp(1./max(textureLod(floorMap,q.xy/q.w*.5+.5,0.).a,.008)-range,0.,60.);
-    // The finest bumps are in the blur already.
-    q=floorView*vec4(p+normalize(mix(flat_,ray,.35))*beyond,1.);
-    vec2 uv=q.xy/q.w*.5+.5, edge=min(uv,1.-uv);
-    return vec4(textureLod(floorMap,uv,clamp(6.*(rough-floorPlane.z),0.,3.)).rgb,
-      floorPlane.y*smoothstep(0.,.03,min(edge.x,edge.y)));
-  }
-`

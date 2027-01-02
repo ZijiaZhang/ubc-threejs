@@ -1,4 +1,4 @@
-// WebGL2 guarantees 256 array layers. Probes and facades use 4x4 pages
+// Every device has 256 array layers. Probes and facades use 4x4 pages
 // per plane. Each ground band is 5x4, for 182 layers including fallback.
 export const COLS=4, CELLS=16;
 export const W=384, H=448, WIDTH=W*COLS, HEIGHT=H*COLS;

@@ -1,5 +1,8 @@
+import { isEndless, spanOf, setFar, wide } from './far-view.js'
 import { mobile } from './device.js'
-import { gpuMode } from './gpu-mode.js'
+import { strong } from './power.js'
+import { chosen, setChoices } from './choices.js'
+import { rough } from './tier.js'
 
 export const lodNames={low:'Low',balanced:'Balanced',high:'High',ultra:'Ultra'}
 export const lodParam=value=>typeof value==='string'?value:JSON.stringify(value)
@@ -11,8 +14,8 @@ export const nearby=({reach='auto'})=>reach==='auto' ? mobile : reach==='near'
 // Targets are in metres. The last column uses the previous sliders' upper
 // bounds. The view distance still limits which cells and mesh tiers exist.
 function profile(settings) {
-  const {range,features={},lod}=settings
-  const far=range==='long'||(range==='auto' && settings.high), near=nearby(settings)
+  const {features={},lod}=settings
+  const far=wide(settings), endless=isEndless(), near=nearby(settings)
   const legacy=typeof lod==='object' && lod
   const tier=typeof lod==='string' && Object.hasOwn(lodNames,lod)
     ? Object.keys(lodNames).indexOf(lod) : far?2:0
@@ -26,13 +29,16 @@ function profile(settings) {
     return value
   }
   const plants=features.plants!==false
-  const horizon=far?780:580
+  const horizon=spanOf(far,780,580)
   group='Buildings and grounds'
-  level('facade','Buildings',34,near?300:far?600:550,near?[44,56,68]:[155,225,300],features.facades===false)
+  level('facade','Buildings',34,near?300:far?600:550,near?[44,64,90]:strong?[155,225,300]:[120,150,170],features.facades===false)
   level('museum','Beaty gallery',60,300,[96,128,160])
   const structure=level('structure','Structures',64,510,[226,296,366],false,2)
-  const fittings=level('fittings','Fixtures',36,Math.min(360,structure),[120,166,212],false,2)
-  level('bevel','Fine details',20,Math.min(240,fittings),[64,90,118],features.fittings===false,2)
+  const lean=lod==='low' && rough()
+  const fittings=level('fittings','Fixtures',36,Math.min(360,structure),[lean?64:120,166,212],false,2)
+  level('bevel','Fine details',20,Math.min(240,fittings),[lean?30:64,90,118],features.fittings===false,2)
+  values.steps=lean ? 120 : fittings          // fittings of the new steps and rails, see rangeFor in props.js
+  values.things=lean ? 64 : values.bevel      // small-things.js scales all its distances with this
 
   group='Main Mall red oaks'
   const oak=level('oak','Full crown',5,200,near?[11,18,25]:[75,108,142],!plants)
@@ -54,6 +60,11 @@ function profile(settings) {
   level('stone','Rocks',1,far?150:95,near?[27,36,45]:[23,30,38])
   level('bed','Flower beds',2,64,near?[14,16,18]:[18,22,26],!plants)
   level('grass','Dense grass',.5,far?20:16,[4.6,5.1,5.6],features.grass===false,.1)
+  // Unlimited: what the distance takes away goes on about half as far again, up to what a tile can say (props.js).
+  if (endless) {
+    values.facade*=1.6
+    for (const key of ['structure','fittings','bevel','steps','things']) values[key]=Math.min(500,Math.round(values[key]*(key==='structure' ? 1.5 : 1.7)))
+  }
   values.grassScale=values.grass/(far?5.6:4.6)
   return {rows,values}
 }
@@ -62,8 +73,12 @@ export const lodRows=settings=>profile(settings).rows
 export let levels=null
 export let lod
 export function setLod(settings) {
+  setFar(settings.range)
   lod=settings.lod
-  levels=gpuMode?profile(settings).values:null
+  levels=profile(settings).values
+  setChoices(settings)
+  levels.turfDensity=Number(chosen('turf'))
+  levels.turfReach=Number(chosen('lawn'))
 }
 
 export function readLod(params,saved,settings) {
@@ -80,7 +95,7 @@ export function readLod(params,saved,settings) {
     if (!Number.isFinite(n)||n<=0) return fallback
     const delta=n-(mobile?4:14)
     const detail=Math.max(-1,Math.min(1,delta/(mobile?(delta<0?2:6):10)))
-    const far=settings.range==='long'||(settings.range==='auto'&&settings.high)
+    const far=wide(settings)
     const base=mobile?(far?21:9):(far?142:75)
     const ratio=1+detail*(detail<0 ? .48 : mobile ? .62 : .34)
     const close=1+.55*detail

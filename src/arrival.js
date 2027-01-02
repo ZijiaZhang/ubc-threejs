@@ -17,8 +17,11 @@ import { fast } from './fast.js'
 import { notes } from './frame-notes.js'
 
 // Milliseconds of arriving content's work between two pictures.
-const SLICE=4, LAPSE=120
-let strolling=false, spent=0, joined=false, timer=0, drawn=false
+// A film on a computer knows what comes long before (film-trial.js). There all such work keeps to one
+// smaller share, and the lanes with a pace of their own stand in the same queue: what one shot needed
+// fell together otherwise, ten milliseconds in every picture for two seconds.
+const LAPSE=120
+let SLICE=4, sharing=false, strolling=false, spent=0, joined=false, timer=0, drawn=false
 const waiting=[]
 const channel=fast && typeof MessageChannel==='function' ? new MessageChannel() : null
 if (channel) channel.port1.onmessage=next
@@ -62,6 +65,7 @@ export function stroll(on) {
   while (waiting.length) waiting.shift()()
   leave?.()
 }
+export const walking=()=>strolling
 // Whether work that can wait may run now. Lanes with a pace of their own ask this.
 export const spare=()=>free() && !waiting.length
 // Such a lane tells what it used.
@@ -69,6 +73,18 @@ export function used(kind,since) {
   const ms=performance.now()-since
   notes[kind]+=ms
   spent+=ms
+}
+
+export function share(ms) {
+  SLICE=ms || 4
+  sharing=!!ms
+}
+export const shared=()=>sharing && strolling
+// One piece of work in its turn. What it was asked for may be gone by then: work() looks first.
+export async function part(kind,work) {
+  const turn=pace(kind)
+  await turn.turn()
+  try {return work()} finally {turn.end()}
 }
 
 // The work on one arrival. kind: where its time is noted for the debug overlay.

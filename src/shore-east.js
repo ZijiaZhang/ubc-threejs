@@ -4,6 +4,7 @@
 // the plateau behind them, as far as the fog. One looks at it, nobody walks on
 // it. The trees that stand on it come from tools/shore/woods/export.py, which
 // knows the same lines (EAST).
+import { spanOf } from './far-view.js'
 import * as T from 'three'
 
 export const EDGE=2304
@@ -98,6 +99,6 @@ export function eastCoast(scene,material) {
     })
     bakedLight.needsUpdate=shade.needsUpdate=true
   }
-  const show=eye=>{ if (mesh) mesh.visible=!!eye && eye.x>EDGE-(eye.distant ? 790 : 585) && eye.z<-300 }
+  const show=eye=>{ if (mesh) mesh.visible=!!eye && eye.x>EDGE-spanOf(eye.distant,790,585) && eye.z<-300 }
   return {build,setSky,show,get mesh() { return mesh }}
 }

@@ -2,12 +2,16 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mobile } from '../src/device.js'
-import { gpuMode } from '../src/gpu-mode.js'
+import { strong } from '../src/power.js'
 import { levels } from '../src/lod.js'
+import { rough } from '../src/tier.js'
 import { dryGrass } from '../src/shore-reliefs.js'
 import { note } from '../src/frame-notes.js'
 import { dress, offer } from '../src/kinds.js'
-import { keeps, shelve, shelved, unshelve, forget } from '../src/film-shelf.js'
+import { dense as sod, sodGeometry } from '../src/sod.js'
+import { planter, slots } from '../src/grass-plant.js'
+import { inParts } from '../src/gpu-parts.js'
+import { keeps, stays, shelve, shelved, unshelve, forget } from '../src/film-shelf.js'
 
 const MARGIN = 11 // Walking distance between ground updates plus a small reserve.
 
@@ -29,61 +33,17 @@ const patches = [
   ] },
 ]
 
+// The mown lawn of sod.js, high and low quality. The spread of a tuft is a good half of the grid.
+const sodLayers = {
+  4: [{ blades: 440, to: 24, spread: .21, extras: 9 }, { blades: 300, to: 16, spread: .27, extras: 7, fine: 3 }],
+  8: [{ blades: 22, from: 58, to: 24, spread: .42, fine: 0 }, { blades: 12, from: 36, to: 16, spread: .42, fine: 0 }],
+  16: [{ blades: 14, from: 108, to: 58, spread: .6, fine: 0 }, { blades: 8, from: 64, to: 36, spread: .6, fine: 0 }],
+}
+
+// Drawn by lawn() in gpu-plants.js; here only what it starts from.
 function grassMaterial() {
-  const clock = { value: 0 }
-  const material = new THREE.MeshLambertMaterial({
-    side: THREE.DoubleSide, vertexColors: true,
-  })
+  const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, vertexColors: true })
   material.userData.surfaceLight = true
-  material.onBeforeRender = () => { clock.value = performance.now() * 0.001 }
-  material.onBeforeCompile = shader => {
-    shader.uniforms.breezeTime = clock
-    shader.vertexShader = `
-      uniform float breezeTime;
-      varying vec2 vBlade;
-      attribute float reach;
-      attribute vec2 spread;
-    ` + shader.vertexShader.replace('#include <begin_vertex>', `
-      vec3 root = instanceMatrix[3].xyz;
-      float d = distance(root.xz, cameraPosition.xz);
-      float endRadius = reach * (0.88 + 0.12 * fract(dot(root.xz, vec2(5.412, 7.831))));
-      float fade = 1.0 - smoothstep(endRadius * 0.66, endRadius, d);
-      float tip = smoothstep(0.0, 0.056, position.y);
-      float moisture = sin(dot(root.xz, vec2(1.47, 0.86)) + sin(root.z * 2.34));
-      float gust = 0.53 + 0.38 * sin(breezeTime * 1.78 - dot(root.xz, vec2(0.83, 0.42)))
-                        + 0.19 * sin(breezeTime * 3.26 - root.x * 2.4 + root.z + moisture);
-      vec3 transformed = position;
-      // Project the same world wind onto the yawed, slope-aligned local axes.
-      vec3 wind = vec3(0.86, 0.0, 0.51);
-      vec2 bend = vec2(dot(wind, instanceMatrix[0].xyz), dot(wind, instanceMatrix[2].xyz));
-      transformed.xz += 0.009 * tip * tip * gust * bend * (1.0 - smoothstep(9.0, 34.0, d));
-      // Widen thin edges as they become subpixel and damp the tip contrast.
-      // Collapse all vertices at the root before the draw range is shortened.
-      transformed.xz += spread * clamp((d - 6.0) * 0.00034, 0.0, 0.022);
-      transformed.xz *= smoothstep(0.0, 0.42, fade);
-      transformed.y = (position.y + 0.008) * fade - 0.008;
-      vColor.rgb *= vec3(1.10 + 0.27 * moisture, 1.08 - 0.06 * moisture, 0.92);
-      // The numbers and the light are those of gpu-plants.js: near tufts are dark
-      // at the foot and light at the tips, far ones have the colour of the ground.
-      float far = smoothstep(4.0, 14.0, d);
-      vColor.rgb *= mix(mix(0.62, 0.94, far), mix(1.25, 1.06, far), tip);
-      vColor.rgb *= 1.04 + 0.24 * sin(dot(root.xz, vec2(23.7, 41.3)));
-      vColor.rgb = mix(vColor.rgb, vec3(0.112, 0.135, 0.032), 0.85 * smoothstep(5.0, 40.0, d));
-      vBlade = vec2(1.0, tip) * (1.0 - smoothstep(14.0, 40.0, d));
-    `)
-    // The nursery's vertex normals face the sky on both sides of each blade.
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
-      '#include <normal_fragment_begin>\nnormal *= faceDirection;')
-      .replace('#include <lights_lambert_pars_fragment>', THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
-        'vec3 irradiance = dotNL * directLight.color;', `
-          float forwardLight = pow4(saturate(-dot(geometryViewDir, directLight.direction)));
-          vec3 irradiance = directLight.color * vec3(.85, 1.05, 1.) * (dotNL + 0.12 * vBlade.x * pow2(1.0 - dotNL)
-            + vec3(0.7, 1.2, 0.4) * 0.2 * vBlade.y * forwardLight);
-        `))
-      // No skyShare here: in this renderer the shade on blade and scan differ less.
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= vec3(1.04, 1.12, 1.23);')
-    shader.fragmentShader = 'varying vec2 vBlade;\n' + shader.fragmentShader
-  }
   return material
 }
 
@@ -129,18 +89,44 @@ function makePatch(nursery, { cell, roots, layers }, quality) {
   }
   // Reduce the number of subpixel tufts, retaining every near blade and
   // the original distance fade of each of the three density layers.
-  const side = mobile && !gpuMode && cell>4 ? Math.round(roots[quality]*(cell===16 ? .66 : .8)) : roots[quality]
+  const side = roots[quality]
   // Reserve space in the nearest layer only. The edge tufts share the
   // same nursery blades, materials, draw calls and angle-dependent LOD.
   const fringe = cell === 4 ? (quality ? 34 : 45) : 0
-  return { geometry, cuts, cell, side, fringe, poses: new Float32Array((side * side + fringe * fringe) * 16) }
+  const layer = sodLayers[cell][strong ? quality : 1]
+  return { geometry, cuts, blades: null, layer, cell, side, fringe, poses: new Float32Array((side * side + fringe * fringe) * 16) }
 }
 
-export async function createTurf(scene) {
+// How thick the lawn is and how far it reaches, both as a share of what the device has of itself: the rows "Grass" of the menu,
+// ?grass=1.5,2 for tests. Few triangles lie in the distance (a tuft has 735 at the feet and 12 beyond 16 m), so reach costs far less than density.
+const asked = new URLSearchParams(location.search).get('grass')?.split(',').map(Number)
+const grade = () => asked?.[0] > 0 ? [asked[0], asked[1] || 1] : [levels?.turfDensity ?? 1, levels?.turfReach ?? 1]
+const sown = new Map()
+function sow(patch) {
+  const [density, reach] = grade(), { blades, from, to, ...rest } = patch.layer, name = JSON.stringify([patch.layer, density, reach])
+  if (!sown.has(name)) sown.set(name, sodGeometry({ ...rest, ...(rough() ? { extras: 0 } : {}), blades: Math.max(3, Math.round(blades * density * (rough() ? .5 : 1))), to: to * reach, from: from && from * reach }))
+  patch.blades = sown.get(name)
+}
+
+// One array of nothing for all tufts that only the card knows: three.js asks it for its length.
+let blank = new Float32Array(0)
+function unwritten(count) {
+  if (blank.length < 16 * count) blank = new Float32Array(16 * Math.max(count, 1024))
+  return blank.subarray(0, 16 * count)
+}
+
+// oaks: the bare rings round the trunks of Main Mall, see oakBeds() in ground.js.
+export async function createTurf(scene, renderer, oaks) {
+  const card = sod && planter(renderer)
+  let pieces = () => [], foreign = () => null
   const nursery = await new GLTFLoader().loadAsync('./ground/Fescue.glb')
   const patchesByQuality = [0, 1].map(q => patches.map(p => makePatch(nursery.scene, p, q)))
+  const sowAll = () => sod && patchesByQuality.flat().forEach(sow)
+  sowAll()
   const material = grassMaterial()
   // With ?fast=1, see kinds.js: tufts with a tint of their own and without.
+  const sodMaterial = grassMaterial()
+  if (sod) offer('sod', () => [dress(new THREE.InstancedMesh(patchesByQuality[0][0].blades.geometry, sodMaterial, 1), { name:'Sod' })])
   offer('lawn', () => [false, true].map(tinted => {
     const mesh = new THREE.InstancedMesh(patchesByQuality[0][0].geometry, material, 1)
     if (tinted) mesh.setColorAt(0, new THREE.Color())
@@ -152,9 +138,9 @@ export async function createTurf(scene) {
   const bounds = new THREE.Box3()
   const yaw = new THREE.Quaternion()
   const pose = new THREE.Object3D()
-  let pending
+  let pending, last = null, grown = grade().join()
 
-  function plant(cx, cz, { geometry, cuts, cell, side, fringe, poses }, sample, growth) {
+  function plant(cx, cz, { geometry, cuts, blades, cell, side, fringe, poses }, sample, growth) {
     // Use the same seed on each visit, independent of which tiles loaded first.
     let seed = Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ Math.imul(cell, 83492791)
     const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -201,6 +187,8 @@ export async function createTurf(scene) {
     if (border && fringe) {
       seed = Math.imul(cx, 19062227) ^ Math.imul(cz, 38441773) ^ 0x9aba125d
       for (let i = 0; i < fringe * fringe; i++) {
+        // A tuft of the mown lawn has many more blades.
+        if (blades && !beach && !garden && i % 4) continue
         const x = (cx + (i % fringe + random()) / fringe) * cell
         const z = (cz + (Math.floor(i / fringe) + random()) / fringe) * cell
         const hit = sample(x,z)
@@ -219,20 +207,91 @@ export async function createTurf(scene) {
       }
     }
     if (!count) return null
+    // The lawns by the sea and round the homes keep the old tufts.
+    const fresh = blades && !beach && !garden
+    if (fresh) ({ geometry, cuts } = blades)
+    if (fresh) {
+      shuffle(poses, cell, count, random)
+      return lay(blades, cell, count, bounds.clone(), card.dress(poses, count))
+    }
     const mesh = new THREE.InstancedMesh(geometry, material, count)
     mesh.instanceMatrix.array.set(poses.subarray(0, count * 16))
-    mesh.name = 'Lawn'
+    shuffle(mesh.instanceMatrix.array, cell, count, random)
+    return finish(mesh, cuts, cell, count, bounds.clone(), beach, garden, growth)
+  }
+  // All patches of one kind of tuft are one mesh in many draws (gpu-parts.js), each with its own buffer: as meshes of their own they were
+  // half of all meshes of a picture, 250 to 500, and three.js spends ten microseconds on each.
+  const hosts = new Map()
+  function hostOf(geometry) {
+    let host = hosts.get(geometry)
+    if (host) return host
+    const mesh = new THREE.InstancedMesh(geometry, sodMaterial, 1), stand = new Set(), seen = []
+    host = { mesh, stand }
+    mesh.name = 'Sod'
     mesh.matrixAutoUpdate = false
     mesh.receiveShadow = true
-    mesh.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere())
-    mesh.boundingSphere.radius += 0.26
-    const { min, max } = bounds.clone()
-    const box=mobile && bounds.clone().expandByScalar(.26)
-    if (mobile) mesh.intersectsFrustum=frustum=>frustum.intersectsBox(box)
+    mesh.frustumCulled = false
+    mesh.visible = false
+    mesh.userData.parts = []
+    mesh.onBeforeRender = (_, __, camera) => {
+      const { parts } = mesh.userData
+      parts.length = seen.length = 0
+      for (const patch of stand) if (patch.visible) {
+        const indices = patch.userData.turf.select(camera)
+        if (!indices) continue
+        patch.part[0] = indices
+        patch.part[1] = patch.tufts()
+        seen.push(patch)
+      }
+      // What is in front spares the card what stands behind it.
+      seen.sort((a, b) => a.away - b.away)
+      for (const { part } of seen) parts.push(part)
+    }
+    scene.add(mesh)
+    hosts.set(geometry, host)
+    return host
+  }
+  function patchOf({ geometry, cuts }, cell, count, box, buffer) {
+    const { mesh, stand } = hostOf(geometry), patch = { isPatch: true, visible: true, away: 0, userData: {} }, outside = box.clone().expandByScalar(.26)
+    patch.box = outside
+    patch.tufts = tuftsOf(cell, count)
+    patch.part = [0, count, 0, 0, 0, outside, undefined, patch, buffer]
+    patch.userData.turf = { select: chosen(cuts, box, patch), count, cuts, cell }
+    patch.put = () => { stand.add(patch); mesh.visible = true }
+    patch.removeFromParent = () => { stand.delete(patch); mesh.visible = stand.size > 0 }
+    patch.dispose = () => buffer.destroy()
+    patch.traverse = look => look({ instanceMatrix: { array: { byteLength: 64 * count } } })
+    patch.put()
+    return patch
+  }
+  // A patch of the mown lawn whose tufts lie in a buffer of the card.
+  function lay({ geometry, cuts }, cell, count, box, buffer) {
+    if (inParts()) return patchOf({ geometry, cuts }, cell, count, box, buffer)
+    const mesh = new THREE.InstancedMesh(geometry, sodMaterial, 0)
+    mesh.instanceMatrix = new THREE.InstancedBufferAttribute(unwritten(count), 16)
+    renderer.backend.get(mesh.instanceMatrix).buffer = buffer
+    mesh.count = count
+    return finish(mesh, cuts, cell, count, box)
+  }
+  // A prefix of a row-major grid would leave strips of bare ground.
+  // Shuffle once, deterministically, without moving a single blade.
+  function shuffle(matrices, cell, count, random) {
+    if (cell <= 4) return
+    for (let i=count-1;i>0;i--) {
+      const j=Math.floor(random()*(i+1))
+      for (let k=0;k<16;k++) {
+        const value=matrices[16*i+k]
+        matrices[16*i+k]=matrices[16*j+k]
+        matrices[16*j+k]=value
+      }
+    }
+  }
+  // How many corners of its tufts a patch has to show from here. Someone who flies stands far from the blades below him as well.
+  function chosen(cuts, { min, max }, patch) {
     // The first cut also defines the streaming radius. Keep it fixed, and
     // scale the remaining cuts exactly as the TSL vertex shader does.
     const coverage = cuts[0].radius
-    function select(camera) {
+    return camera => {
       // The low-resolution window probe sees the continuous grass scan.
       // Avoid rasterizing subpixel blades in all six faces of the cube.
       if (camera.parent?.type === 'CubeCamera') {
@@ -241,28 +300,40 @@ export async function createTurf(scene) {
       const eye = camera.matrixWorld.elements
       const dx = Math.max(0, min.x - eye[12], eye[12] - max.x)
       const dz = Math.max(0, min.z - eye[14], eye[14] - max.z)
-      const d2 = dx * dx + dz * dz
+      const dy = Math.max(0, eye[13] - max.y - 3)
+      const d2 = dx * dx + dz * dz + dy * dy
+      if (patch) patch.away = d2
       let indices = 0
       for (const cut of cuts) {
-        const radius = gpuMode && cut.radius < coverage ? Math.min(coverage, cut.radius * levels.grassScale) : cut.radius
+        const radius = cut.radius < coverage ? Math.min(coverage, cut.radius * levels.grassScale) : cut.radius
         if (d2 >= radius * radius) break
         indices = cut.count
       }
       return indices
     }
-    // A prefix of a row-major grid would leave strips of bare ground.
-    // Shuffle once, deterministically, without moving a single blade.
-    if (gpuMode && cell>4) {
-      const matrices=mesh.instanceMatrix.array
-      for (let i=count-1;i>0;i--) {
-        const j=Math.floor(random()*(i+1))
-        for (let k=0;k<16;k++) {
-          const value=matrices[16*i+k]
-          matrices[16*i+k]=matrices[16*j+k]
-          matrices[16*j+k]=value
-        }
-      }
+  }
+  function tuftsOf(cell, count) {
+    const density = mobile && cell > 4 ? (cell === 16 ? .44 : .64) : 1
+    // A nested prefix of the shuffled grid keeps the same tufts when
+    // changing density. Near tufts and the verge always use all roots.
+    return () => {
+      const scale = levels?.grassScale ?? 1
+      if (!(density < 1 && scale < 1.6)) return count
+      const fraction = scale <= 1 ? density * scale : density + (1 - density) * (scale - 1) / .6
+      return Math.ceil(count * fraction)
     }
+  }
+  function finish(mesh, cuts, cell, count, bounds, beach = false, garden = 0, growth) {
+    const { geometry } = mesh
+    mesh.name = mesh.material === sodMaterial ? 'Sod' : 'Lawn'
+    mesh.matrixAutoUpdate = false
+    mesh.receiveShadow = true
+    mesh.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere())
+    mesh.boundingSphere.radius += 0.26
+    const { min, max } = bounds.clone()
+    const box=mobile && bounds.clone().expandByScalar(.26)
+    if (mobile) mesh.intersectsFrustum=frustum=>frustum.intersectsBox(box)
+    const select = chosen(cuts, { min, max }), tufts = tuftsOf(cell, count)
     // On the dry patches of the beach lawn the blades are straw as well, or
     // they stand on it like black pins in the shade.
     if (beach || garden) {
@@ -275,21 +346,10 @@ export async function createTurf(scene) {
       }
       mesh.instanceColor=new THREE.InstancedBufferAttribute(tint,3)
     }
-    const budget=mobile && !gpuMode && {select,count,cuts,cell,limit:Infinity,box}
-    if (budget) mesh.userData.turf=budget
-    if (gpuMode) mesh.userData.turf={select,count,cuts,cell}
-    const density = gpuMode && mobile && cell > 4 ? (cell === 16 ? .44 : .64) : 1
+    mesh.userData.turf={select,count,cuts,cell}
     mesh.onBeforeRender = (_, __, camera) => {
-      const indices = Math.min(select(camera),budget ? budget.limit : Infinity)
-      // A nested prefix of the shuffled grid keeps the same tufts when
-      // changing density. Near tufts and the verge always use all roots.
-      let instances = count
-      const scale = levels?.grassScale??1
-      if (density < 1 && scale < 1.6) {
-        const fraction = scale <= 1 ? density * scale : density + (1 - density) * (scale - 1) / .6
-        instances = Math.ceil(count * fraction)
-      }
-      mesh.count = indices ? instances : 0
+      const indices = select(camera)
+      mesh.count = indices ? tufts() : 0
       geometry.setDrawRange(0, indices)
     }
     mesh.onAfterRender = () => { mesh.count = count }
@@ -297,8 +357,48 @@ export async function createTurf(scene) {
     return mesh
   }
 
+  // Patches the card is at work on. Whoever clears the lawn meanwhile does not want them any more.
+  const growing = new Map()
+  // The patches next to this one that are planted in the same go: those of its square, 32 m wide and 128 m for the largest.
+  function together(first, queue) {
+    const { cell } = first.patch, size = cell === 16 ? 128 : 32, many = size / cell, u = Math.floor(first.i / many), v = Math.floor(first.j / many), group = [first]
+    for (let n = queue.length - 1; n >= 0; n--) {
+      const o = queue[n]
+      if (o.patch !== first.patch || Math.floor(o.i / many) !== u || Math.floor(o.j / many) !== v || apart(o)) continue
+      group.push(o)
+      queue.splice(n, 1)
+    }
+    return { square: { x: u * size, z: v * size, size }, group }
+  }
+  // The lawns by the sea, along the outer streets and round the homes are planted by script: theirs is another ground.
+  function apart({ i, j, patch }) {
+    const { cell } = patch, n = cell === 16 ? 4 : 2
+    for (let a = 0; a <= n; a++) for (let b = 0; b <= n; b++) {
+      const x = (i + a / n) * cell, z = (j + b / n) * cell
+      if (foreign(x, z) || last[4]?.mown?.(x, z)) return true
+    }
+    return false
+  }
+  async function plantAll({ square, group }) {
+    const token = {}, { patch } = group[0], { cell, side, fringe, blades } = patch
+    for (const { key } of group) growing.set(key, token)
+    let all = []
+    try { all = await card.plant(square, group.map(({ i, j }) => ({ i, j, cell, side, fringe })), pieces(square.x, square.z, square.x + square.size, square.z + square.size), oaks) }
+    catch (error) { console.warn('A lawn is missing', error) }
+    group.forEach(({ i, j, key }, n) => {
+      const found = all[n]
+      if (growing.get(key) !== token) return found?.buffer.destroy()
+      growing.delete(key)
+      cells.set(key, found ? lay(blades, cell, found.count, new THREE.Box3(new THREE.Vector3(i * cell, found.low, j * cell), new THREE.Vector3((i + 1) * cell, found.high, (j + 1) * cell)), found.buffer) : null)
+    })
+    resume?.()
+  }
+  let resume = null
+
   function clear(keep) {
     clearTimeout(pending)
+    resume = null
+    if (!keep) growing.clear()
     if (!keep) forget('lawn/')
     for (const [key, mesh] of cells) {
       if (keep?.has(key)) continue
@@ -312,18 +412,27 @@ export async function createTurf(scene) {
   // sliced: a terrain cell arrived during a walk. Then the patches inside their
   // visible radius are planted in short slices too, nearest first, where they
   // otherwise all come in the frame of the cell (?fast=1, see terrain-cells.js).
-  function update(x, z, sample, high = true, growth, ready, sliced = false) {
+  const seenBy = patch => Math.max(patch.cuts[0].radius, patch.blades ? patch.blades.cuts[0].radius : 0)
+  function update(...where) {
+    last = where
+    const now = grade().join()
+    if (now !== grown) {
+      grown = now
+      clear()
+      sowAll()
+    }
+    const [x, z, sample, high = true, growth, ready, sliced = false] = where
     const quality = high ? 0 : 1
     const next = new Set()
     const queue = []
     for (const patch of patchesByQuality[quality]) {
       const { cell, cuts } = patch
-      const radius = cuts[0].radius + MARGIN
+      const seen = seenBy(patch), radius = seen + MARGIN
       for (let i = Math.floor((x - radius) / cell); i <= Math.floor((x + radius) / cell); i++) {
         for (let j = Math.floor((z - radius) / cell); j <= Math.floor((z + radius) / cell); j++) {
           const dx = Math.max(0, Math.abs((i + 0.5) * cell - x) - cell / 2)
           const dz = Math.max(0, Math.abs((j + 0.5) * cell - z) - cell / 2)
-          const d = Math.hypot(dx, dz) - cuts[0].radius
+          const d = Math.hypot(dx, dz) - seen
           if (d > MARGIN) continue
           const key = quality + ':' + cell + ':' + i + ':' + j
           next.add(key)
@@ -332,26 +441,41 @@ export async function createTurf(scene) {
           if (!cells.has(key) && shelved('lawn/' + key)) {
             const mesh = unshelve('lawn/' + key)
             cells.set(key, mesh)
-            if (mesh) scene.add(mesh)
+            if (mesh) mesh.isPatch ? mesh.put() : scene.add(mesh)
           }
-          if (!cells.has(key) && (!ready || ready(i * cell, j * cell, cell))) {
+          if (!cells.has(key) && !growing.has(key) && (!ready || ready(i * cell, j * cell, cell))) {
             queue.push({ i, j, key, d, patch })
           }
         }
       }
     }
     clear(next)
-    // After a jump, fill the visible disk before painting. During a walk only
-    // the outer reserve needs replenishing, spread over short idle slices.
-    queue.sort((a, b) => b.d - a.d)
+    // Behind the loading screen and for a film ('all') the visible disk is filled before painting. After a jump in sight of the visitor the grass
+    // round the feet comes first, the rest follows from near to far, a few milliseconds a picture: all at once took up to 1.2 s (user, 2026-12-31).
+    // During a walk only the outer reserve needs replenishing, spread over short idle slices.
+    const whole = sliced === 'all' || stays()
+    if (whole) queue.sort((a, b) => b.d - a.d)
+    else queue.sort((a, b) => (b.d > 0) - (a.d > 0) || (b.d > 0 ? b.d - a.d : b.d + seenBy(b.patch) - a.d - seenBy(a.patch)))
+    let first = !sliced
     function grow() {
-      const since = performance.now(), deadline = since + 1.5
+      resume = null
+      const since = performance.now(), deadline = since + (queue.at(-1)?.d <= 0 ? first ? 40 : mobile ? 3 : 5 : 1.5)
+      first = false
+      let full = false
       while (queue.length) {
-        const { i, j, key, d, patch } = queue.pop()
-        cells.set(key, plant(i, j, patch, sample, growth))
-        if ((sliced || d > 0) && performance.now() > deadline) break
+        const next = queue.at(-1), { i, j, key, d, patch } = next
+        if (card && !apart(next)) {
+          if (full = !card.free()) break
+          queue.pop()
+          plantAll(together(next, queue))
+        } else {
+          queue.pop()
+          cells.set(key, plant(i, j, patch, sample, growth))
+        }
+        if ((d > 0 || !whole) && performance.now() > deadline) break
       }
-      if (queue.length) pending = setTimeout(grow, 0)
+      // The card goes on when it has room again, script after the next picture.
+      if (queue.length) full ? resume = grow : pending = setTimeout(grow, 0)
       note('lawn', since)
     }
     grow()
@@ -362,5 +486,12 @@ export async function createTurf(scene) {
     for (const mesh of cells.values()) if (mesh) mesh.visible = !camera || mesh.userData.turf.select(camera) > 0
   }
 
-  return { update, clear, fit }
+  // For the speed test: another lawn at once.
+  globalThis.regrass = (density, reach) => { asked?.splice(0, 2, density, reach); if (last) update(...last) }
+  // When everything that was begun stands: the loading screen waits for it.
+  const settled = () => new Promise(done => {
+    const look = () => growing.size || resume ? setTimeout(look, 8) : done()
+    look()
+  })
+  return { update, clear, fit, settled, connect(ways) { ({ pieces, foreign } = ways) } }
 }

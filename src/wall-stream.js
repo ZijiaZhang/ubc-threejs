@@ -1,11 +1,12 @@
 import * as T from 'three'
 import { texture, unpack } from './assets.js'
 import { mobile } from './device.js'
+import { backup } from './light-files.js'
 import { features } from './features.js'
 import { holdCapture, reserveAtlas } from './capture-budget.js'
 import { lightUpload } from './light-upload.js'
 
-const root='./finishes/walls/', width=256, height=128, layers=24
+const root=backup('walls/'), width=256, height=128, layers=24
 const pageLimit=mobile?2:4
 
 function write(array,i,x,y,z,w) {

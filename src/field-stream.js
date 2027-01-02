@@ -1,9 +1,13 @@
 import * as T from 'three';
 import { json,unpack,inView } from './assets.js';
+import { looks } from './next-view.js';
+import { DAWN, far, file } from './dawn.js';
+import { lightGone } from './light-files.js';
 import { mobile } from './device.js';
 import { features } from './features.js';
 import { fast } from './fast.js';
 import { lightUpload } from './light-upload.js';
+import { part } from './arrival.js';
 import { note,notes } from './frame-notes.js';
 import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
   GROUND_COLS,GROUND_BANDS,GROUND_WIDTH,GROUND_PAGES,BAND_PAGES,
@@ -11,15 +15,16 @@ import { W,H,WIDTH,HEIGHT,COLS,CELLS,GROUND,WALL,DEPTH,BASE,PAGE,
 
 import { groundDetail,detailLayers } from './ground-detail.js';
 import { flying } from './film-mode.js';
+import { rough, sparing, startLook } from './tier.js';
 
 const root='./finishes/field/';
 const home={x:-87.5,z:-70,yaw:-2.6529};
 const chartsStart=CELLS+GROUND_PAGES;
-export const FLAGS=Math.ceil((chartsStart+24)/4);
+export const FLAGS=Math.ceil((chartsStart+32)/4);
 const revisionTag='?layout=ground16-v1';
 // Reserve two low-resolution hemispheres for every camera angle. The other
 // layers store exact, full-resolution bake samples, shared across facades.
-const MOBILE_LAYERS=32;
+const MOBILE_LAYERS=sparing(startLook()) ? +(new URLSearchParams(location.search).get('layers') || (rough() ? 16 : 20)) : 32;
 // Node materials reserve one layer before the optional fine-ground ring
 // for the local receiver chart, leaving the final slots to groundDetail.
 export const receiverLayer=mobile ? MOBILE_LAYERS : BASE+2;
@@ -128,14 +133,14 @@ function mobilePool(pages,data) {
 function bank(key,meta,reuse,scratch,copy,local=false) {
   // Fine ground tiles occupy only the tail of the texture. Omitting it
   // leaves all 16 cm, facade and sky fallback addresses unchanged.
-  const extra=(features.groundLight ? detailLayers : 0)+Number(local);
+  const extra=(features.groundLight && !rough() ? detailLayers : 0)+Number(local);
   // On a computer the BASE+2 layers that allocate() makes.
   const depth=(mobile ? MOBILE_LAYERS : BASE+2)+extra;
   const data=copy ? null : reuse?.image.data ?? (mobile ? new Uint8Array(PAGE*depth) : allocate(extra));
   const tex=reuse ?? new T.DataArrayTexture(data,W+2,H+2,depth);
   tex.minFilter=tex.magFilter=T.LinearFilter;
   const pages=entries(meta);
-  const fine=features.groundLight ? groundDetail(key,tex,meta.ground.origin,copy,scratch) : null;
+  const fine=features.groundLight && !rough() ? groundDetail(key,tex,meta.ground.origin,copy,scratch) : null;
   const pool=mobile ? mobilePool(pages,data) : null;
   // A computer has no pool: its layers stay where the bake put them.
   const walls=copy ? wallCache(scratch,(id,pixels)=>copy(tex,pool ? pool.slot(id) : id,pixels)) : null;
@@ -163,15 +168,14 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
   async function request(e,priority) {
     if (e.loaded || retired) return;
     if (!e.promise) {
-      const url=root+key+'-'+e.name+'.bin'+revisionTag;
-      e.promise=unpack(url,priority).then(buffer=>{
+      // The base stays in the site: it is what the eye sees if nothing else comes.
+      const url=e===base ? file('field',key)+'-base.bin'+revisionTag : far('field',key)+'-'+e.name+'.bin';
+      e.promise=unpack(url,priority).then(buffer=>part('light',()=>{
         if (retired || (pool && e!==base && !e.wanted)) return;
         // Walls retain their own compact source, so only transient pages
         // may decode into the shared upload workspace.
-        const since=performance.now();
         if (walls && e.rects) walls.add(e,decode(buffer));
         else install(data,e,decode(buffer,scratch),dirty,pool?.slot);
-        note('light',since);
         if (!copy) tex.needsUpdate=true;
         e.loaded=true;
         redraw=true;
@@ -179,7 +183,7 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
           if (priority===0) coverage[e.index]=1;
           else fades.set(e.index,performance.now());
         }
-      }).finally(()=>{e.promise=null;});
+      })).finally(()=>{e.promise=null;});
     }
     return e.promise;
   }
@@ -206,7 +210,12 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
     const worker=async()=>{
       while (queue.length) {
         const {e}=queue.shift();
-        await request(e,0);
+        try { await request(e,0); } catch(error) {
+          // Go on with the base; stream() asks again.
+          e.retry=performance.now()+15000;
+          console.warn('The base lighting for this area for now',error);
+          continue;
+        }
         if (!e.loaded) continue;
         fades.delete(e.index);
         coverage[e.index]=1;
@@ -231,7 +240,7 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
       lastYaw=camera.rotation.y;
       next=now+160;
     }
-    if (now>=next && active<(pool?1:2) && !(pool && preparing)) {
+    if (now>=next && active<(pool?1:2) && !(pool && preparing) && !lightGone()) {
       pool?.choose(camera.position,camera,distant,evict);
       let closest=Infinity, target;
       for (const e of pages) {
@@ -239,6 +248,13 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
         if (e.loaded || e.promise || e.retry>now) continue;
         const d=distance(camera.position,e);
         if (d>=closest || d>(e.rects?150:distant?745:555) || !visible(camera,e)) continue;
+        closest=d; target=e;
+      }
+      // Nothing is missing here: the light of what the film shows after the next cut.
+      if (!target && !pool) for (const look of looks) for (const e of pages) {
+        if (e.loaded || e.promise || e.retry>now) continue;
+        const d=distance(look.position,e);
+        if (d>=closest || d>(e.rects?150:distant?745:555) || !visible(look,e)) continue;
         closest=d; target=e;
       }
       next=now+(target?100:250);
@@ -256,20 +272,15 @@ function bank(key,meta,reuse,scratch,copy,local=false) {
     return changed;
   }
 
-  const [azimuth,elevation]=meta.gi.lights[key].map(T.MathUtils.degToRad);
+  const [azimuth,elevation]=(key==='dawn' ? DAWN : meta.gi.lights[key]).map(T.MathUtils.degToRad);
   return {key,tex,detailTable:fine?.table,azimuth,elevation,range:key==='night' ? meta.gi.nightRange??1 : 1,near,stream,coverage,slots:pool?.slots,retire};
 }
 
 export function fieldStream(uniforms,renderer) {
-  const cache={},charts=new Map();
-  // Both node backends upload changed layers of a DataArrayTexture. Their
-  // copyTextureToTexture expects a GPU source, unlike the WebGLRenderer
-  // path which accepts a temporary CPU view. Keep the node binding stable
-  // and recycle its array on sky changes, including on desktop.
-  const nodes=!!renderer?.isWebGPURenderer;
-  // With ?fast=1 they keep no array either: each layer goes through a small
+  const charts=new Map();
+  // Without ?fast=0 no array is kept: each layer goes through a small
   // staging texture, as the surface atlas of a phone already does.
-  const copy=nodes && !fast ? null : lightUpload(renderer,W+2,H+2);
+  const copy=!fast ? null : lightUpload(renderer,W+2,H+2);
   // Decoding and layer uploads are synchronous. GI and fine ground can
   // share one two-page workspace even across changes of sky.
   const scratch=mobile || copy ? new Uint8Array(2*PAGE) : undefined;
@@ -294,8 +305,7 @@ export function fieldStream(uniforms,renderer) {
     async select(key,point=home) {
       const id=++revision;
       const meta=await metadata;
-      const field=mobile || nodes ? (pending?.key===key ? pending : bank(key,meta,pending?.retire(),scratch,copy,nodes))
-                         : (cache[key]??=bank(key,meta));
+      const field=pending?.key===key ? pending : bank(key,meta,pending?.retire(),scratch,copy,true);
       pending=field;
       await field.near(point);
       if (id===revision) {

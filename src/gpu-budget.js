@@ -1,5 +1,6 @@
 import { mobile } from './device.js'
 import { lod } from './lod.js'
+import { lap } from './frame-notes.js'
 
 // Measure the work of each pass without changing LOD on shadow redraws.
 export function gpuBudget(renderer,scene,shadow) {
@@ -20,16 +21,20 @@ export function gpuBudget(renderer,scene,shadow) {
     }
   }
   scene.onBeforeRender=(_r,_s,view)=>{
+    lap('before a pass')
     if (drawing && sunView(view)) beforeShadow=render.triangles
   }
   scene.onAfterRender=(_r,_s,view)=>{
+    lap(sunView(view) ? 'shadow pass' : 'main pass')
     if (drawing && sunView(view)) frame.shadow+=render.triangles-beforeShadow
   }
   return function draw(post,display) {
     frame.shadow=0
     frame.reflection=render.triangles
     drawing=true
+    lap('preparing')
     try {post.draw()} finally {drawing=false}
+    lap('effects')
     frame.main=Math.max(0,render.triangles-frame.reflection-frame.shadow)
     display.triangles=frame
     display.lod=lod

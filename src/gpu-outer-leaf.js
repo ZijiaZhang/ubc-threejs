@@ -1,5 +1,6 @@
-// outer-leaf.js for the node renderers: the skin of hedges and shrubs.
-import { Fn, If, dFdx, dFdy, dot, float, floor, fract, mat3, max, mix, mod, select, smoothstep, sqrt, step, vec2, vec3, vec4 } from 'three/tsl'
+// The skin of hedges and shrubs.
+import { Fn, If, dFdx, dFdy, dot, float, floor, fract, mat3, max, mix, mod, select, smoothstep, sqrt, step, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { greenTint, seasons } from './season.js'
 
 const hash=Fn(([at])=>{
   const p=mod(at,vec3(271,283,277)).mul(vec3(.1031,.1030,.0973)).fract().toVar()
@@ -86,5 +87,5 @@ export function gpuLeaf({mask,base,n:N,P,distance}) {
     If(mask.greaterThan(.5),()=>{out.assign(pattern(P,N,ratio,pixel))})
     return out
   })().toVar()
-  return {color:base.mul(leaf.element(0)),bump:leaf.element(1),rough:leaf.element(2).x}
+  return {color:seasons ? base.mul(leaf.element(0)).mul(varying(greenTint(P.xz))) : base.mul(leaf.element(0)),bump:leaf.element(1),rough:leaf.element(2).x}
 }

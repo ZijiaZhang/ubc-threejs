@@ -37,7 +37,7 @@ export function clipCamera(mirror,height) {
   corner.set(Math.sign(clip.x),Math.sign(clip.y),1,1).applyMatrix4(inverse)
   const denom=clip.dot(corner)
   if (denom<.0001) return false
-  // The near plane is z=0 on WebGPU, z=-w on WebGL.
+  // The near plane is z=0.
   clip.multiplyScalar((gpuDepth?1:2)/denom)
   m[2]=clip.x; m[6]=clip.y; m[10]=clip.z+(gpuDepth?0:1); m[14]=clip.w
   inverse.copy(projection).invert()

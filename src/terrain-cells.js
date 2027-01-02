@@ -1,18 +1,29 @@
+import { spanOf } from './far-view.js'
+import { looks, peeked, peekDistance } from './next-view.js'
 import * as THREE from 'three'
 import { inView, unpack } from './assets.js'
 import { decodeTerrain } from './terrain-codec.js'
 import { boundTerrain } from './terrain-fallback.js'
 import { gradeSedgewick, touchesSedgewick } from './sedgewick-grade.js'
-import { edgeIndex, shapeLawn } from './lawn-edge.js'
-import { laidIndex, openGround } from './open-ground.js'
+import { edgeIndex } from './lawn-edge.js'
+import { laidIndex } from './cut-ground.js'
+import { openingsOf } from './open-ground.js'
+import { shapeForAtlas } from './terrain-shape.js'
+import { shapedBeside } from './terrain-beside.js'
 import { registerAtlas } from './atlas-uv.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
-import { closeFaces } from './shore-ground.js'
 import { fast } from './fast.js'
 import { note, notes } from './frame-notes.js'
 import { pace, gate } from './arrival.js'
 import { keeps, shelve, shelved, unshelve, lanes } from './film-shelf.js'
+import { rough, sparing, startLook } from './tier.js'
+
+// Metres up to which the ground has its fine mesh; the coarse one (terrain-fallback.js) lies beyond. Low on a phone: ?ground=585 as before.
+// Low on a phone: beyond FINE metres a cell is drawn plainer, see plainer() in terrain-shape.js.
+const FINE = 56
+const where = { mobile, atlas: features.atlas, plain: rough() }
+const plain = sparing(startLook()) ? +(new URLSearchParams(location.search).get('ground') || (rough() ? 220 : 330)) : 585
 
 // Film only: aim() and awaited() of the one terrain there is, see terrainCells().
 export let aimGround = () => {}, groundAwaited = () => 0
@@ -81,20 +92,6 @@ function bins(x, z, pitch, xyz, index, count, parent, block) {
   return grid
 }
 
-// Source ordinals are nondecreasing, including the repeated ordinals of
-// lawn splits. Store their low words and one boundary per 65536 source
-// faces. Preserve the full order across cells and at survey seams.
-function compactSources(data) {
-  const { sources } = data
-  if (!sources?.length) return
-  const boundaries = new Uint32Array(sources[sources.length - 1] >>> 16)
-  for (let i = 0, next = 0; i < sources.length && next < boundaries.length; i++) {
-    while (next < (sources[i] >>> 16)) boundaries[next++] = i
-  }
-  data.orderBoundaries = boundaries
-  data.sources = new Uint16Array(sources)
-}
-
 function sampler(ox, oz, data) {
   const count = data.index.length - data.paint
   let blocks, cells
@@ -138,6 +135,24 @@ function sampler(ox, oz, data) {
     }
     return null
   }
+  // Is there a lawn in this square metre at all? For the planting, which asks hundreds of thousands of times after a jump
+  // and mostly over paving. Worked out once a square.
+  let lawns
+  sample.grassy = (x, z) => {
+    const u = Math.floor(x - ox), v = Math.floor(z - oz)
+    if (u < 0 || u >= WIDTH || v < 0 || v >= WIDTH) return false
+    lawns ??= new Uint8Array(WIDTH * WIDTH)
+    const at = u + WIDTH * v
+    if (!lawns[at]) {
+      const {xyz, finish, index} = data, bx = u >> 4, bz = v >> 4, block = bx + 16 * bz
+      blocks ??= bins(ox, oz, 16, xyz, index, count)
+      cells ??= []
+      const nearby = cells[block] ??= bins(ox + 16 * bx, oz + 16 * bz, 1, xyz, index, count, blocks, block), slot = (u & 15) + 16 * (v & 15)
+      lawns[at] = 1
+      for (let i = nearby[slot]; i < nearby[slot + 1]; i++) if (finish[2 * index[3 * nearby[i]]] === 5) { lawns[at] = 2; break }
+    }
+    return lawns[at] === 2
+  }
   // The visible mesh can stay in view for hundreds of metres. Retain only
   // the walking index near the viewer, beyond the outermost 144 m of turf.
   if (mobile) sample.trim = (x, z) => {
@@ -155,6 +170,9 @@ function sampler(ox, oz, data) {
   return sample
 }
 
+// What shapeForAtlas() needs to know of a cell.
+const how = (cell, margins, cut, pieces) => ({ codes: margins.get(cell.name), open: openingsOf(cell.name), cut, laid: pieces.get(cell.name) })
+
 function meshFor(cell, data, material, options) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(data.xyz, 3))
@@ -162,13 +180,19 @@ function meshFor(cell, data, material, options) {
   geometry.setAttribute('finish', new THREE.BufferAttribute(data.finish, 2))
   geometry.setAttribute('grassMargin', new THREE.BufferAttribute(data.grassMargin, 1))
   geometry.setIndex(new THREE.BufferAttribute(data.index, 1))
-  geometry.computeBoundingSphere()
+  const { bounds } = data      // measured in terrain-worker.js
+  if (bounds) {
+    geometry.boundingBox = new THREE.Box3(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max))
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...bounds.at), bounds.radius)
+    delete data.bounds
+  } else geometry.computeBoundingSphere()
   const mesh = new THREE.Mesh(geometry, material)
   if (mobile) {
     mesh.layers.enable(2)
     boundTerrain(mesh)
   }
   mesh.name = cell.name
+  mesh.userData.walkable = data.index.length - data.paint      // without the painted lines, for grass-plant.js
   mesh.receiveShadow = true
   mesh.matrixAutoUpdate = false
   if (!options) return mesh
@@ -183,33 +207,6 @@ function meshFor(cell, data, material, options) {
   }
   registerAtlas(mesh, 'ground/cells/'+cell.name, options)
   return mesh
-}
-
-// Sparse provenance for the extra triangles along a lawn edge, around open
-// ground floors and of lawn laid again beside new steps. The source face IDs of
-// a split form one run, even in cells with nonlocal numbering.
-function shapeForAtlas(data, codes, name, cut, laid) {
-  const { index } = data
-  const count = data.xyz.length/3
-  shapeLawn(data,codes)
-  const opened = openGround(data,name,undefined,laid)
-  if (cut) closeFaces(data,cut)
-  // The iOS atlas masks seams without rewriting vertex or index arrays.
-  // Only the original vertex count is needed to validate its UV packet.
-  if (mobile) {
-    compactSources(data)
-    return features.atlas ? {count,opened} : null
-  }
-  if (!features.atlas) return null
-  if (data.index===index) return {count}
-  const changes = []
-  for (let t=0,i=0; i<index.length; i+=3) {
-    const start = t, source = data.sources[t/3]
-    do { t+=3 } while (t<data.index.length && data.sources[t/3]===source)
-    if (t-start>3 || index[i]!==data.index[start] || index[i+1]!==data.index[start+1] || index[i+2]!==data.index[start+2])
-      changes.push(start,t,index[i],index[i+1],index[i+2])
-  }
-  return {count,splits:Uint32Array.from(changes)}
 }
 
 function distance(cell, x, z) {
@@ -281,6 +278,20 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     return over?.(x, z) ?? strip?.sample(x, z) ?? find(sectors.get(id)?.tiles, x, z) ?? find(overlaps.get(id), x, z)
   }
 
+  // The same for the planting, which has no use for anything but grass: nothing where no piece of ground has any there.
+  const grassy = (tiles, x, z) => !!tiles?.some(cell => cell.sample && x >= cell.x0 && z >= cell.z0 && x <= cell.x1 && z <= cell.z1 && (!cell.sample.grassy || cell.sample.grassy(x, z)))
+  function lawnAt(x, z) {
+    const hit = over?.(x, z) ?? strip?.sample(x, z)
+    if (hit) return hit
+    const id = key(Math.floor(x / WIDTH), Math.floor(z / WIDTH)), own = sectors.get(id)?.tiles, others = overlaps.get(id)
+    return grassy(own, x, z) || grassy(others, x, z) ? find(own, x, z) ?? find(others, x, z) : null
+  }
+
+  // For the planting by the card: the ground over a square, and whether somebody else lays his own ground there (outer streets, beach).
+  const pieces = (x0, z0, x1, z1) => cells.filter(c => c.mesh && c.x0 < x1 && c.x1 > x0 && c.z0 < z1 && c.z1 > z0).map(c => c.mesh)
+  const foreign = (x, z) => over?.(x, z) ?? strip?.sample(x, z)
+  turf.connect?.({ pieces, foreign })
+
   function sample(x, z) {
     // Independent Godot surfaces can open sub-centimetre cracks at a seam.
     // Do not bridge intentional stair cutouts or walk on the temporary mesh.
@@ -300,7 +311,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     function ready(x, z, size) {
       return !missing.some(t => x < t.x1 && z < t.z1 && x + size > t.x0 && z + size > t.z0)
     }
-    turf.update(eye.x, eye.z, query, high, growth, ready, sliced === true)
+    turf.update(eye.x, eye.z, lawnAt, high, growth, ready, sliced)
     changedLawn = false
   }
 
@@ -310,11 +321,13 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
   function hold(on) {
     if (held === on) return
     held = on
-    if (!on) lawn()
+    if (on) return
+    lawn('all')
+    return turf.settled?.()
   }
 
   function refresh(sliced) {
-    fallback.update(eye.x, eye.z, radius, name => {
+    fallback.update(eye.x, eye.z, Math.max(radius, 585), name => {
       const sector = byName.get(name)
       return !sector || sector.loaded === sector.total
     })
@@ -389,7 +402,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       const data = decodeTerrain(bytes)
       if (mobile) bytes.transfer?.(0)
       if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
-      const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut, pieces.get(cell.name))
+      const options = shapeForAtlas(data, how(cell, margins, cut, pieces), where)
       cell.mesh = meshFor(cell, data, material, options)
       if (tell) dress(cell)
       if (mobile) cell.lastSeen=performance.now()
@@ -414,14 +427,22 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     const work = pace('ground')
     try {
       cell.arrived = true
+      // The garden at Sedgewick is levelled here: other meshes ask for its heights.
+      const job = touchesSedgewick(cell) ? null : shapedBeside(bytes, how(cell, margins, cut, pieces), where)
+      let data, options
+      if (job) ({ data, options } = await work.hold(job))
+      else {
+        await work.turn()
+        data = decodeTerrain(bytes)
+        if (mobile) bytes.transfer?.(0)
+        if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
+        await work.turn()
+        options = shapeForAtlas(data, how(cell, margins, cut, pieces), where)
+      }
       await work.turn()
-      const data = decodeTerrain(bytes)
-      if (mobile) bytes.transfer?.(0)
-      if (touchesSedgewick(cell)) gradeSedgewick(data,cell.name)
-      await work.turn()
-      const options = shapeForAtlas(data, margins.get(cell.name), cell.name, cut, pieces.get(cell.name))
-      await work.turn()
-      const mesh = meshFor(cell, data, material, options), told = tell
+      const far = data.far && distance(cell, eye.x, eye.z) > FINE ? data.far : null
+      delete data.far
+      const mesh = far ? meshFor(cell, far, material, null) : meshFor(cell, data, material, options), told = tell
       if (tell) dress(cell, mesh)
       const shaders = gate(mesh, { lit: true })
       if (shaders) await work.hold(shaders)
@@ -430,6 +451,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       // The lawns of the outer map became known meanwhile.
       if (tell && tell !== told) dress(cell, mesh)
       cell.mesh = mesh
+      cell.fine = far ? { data, options } : null
       if (mobile) cell.lastSeen=performance.now()
       cell.sample = sampler(cell.sector.x, cell.sector.z, data)
       if (cell.overlaps) for (const extra of cell.overlaps) extra.sample = sampler(extra.x, extra.z, data)
@@ -443,8 +465,34 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     }
   }
 
+  // The visitor comes near a cell that is drawn plainer: the whole one takes its place in one picture.
+  async function refine(cell) {
+    const { fine } = cell, work = pace('ground')
+    cell.refining = true
+    try {
+      await work.turn()
+      const mesh = meshFor(cell, fine.data, material, fine.options)
+      if (tell) dress(cell, mesh)
+      const shaders = gate(mesh, { lit: true })
+      if (shaders) await work.hold(shaders)
+      await work.join()
+      if (cell.fine !== fine) return void mesh.geometry.dispose()
+      const old = cell.mesh
+      cell.mesh = mesh
+      cell.fine = null
+      scene.add(mesh)
+      scene.remove(old)
+      old.geometry.dispose()
+      old.dispose()
+    } finally {
+      work.end()
+      cell.refining = false
+    }
+  }
+
   function release(cell) {
     const { mesh, sample } = cell
+    cell.fine = null
     scene.remove(mesh)
     const drop = () => {
       // The node renderer tracks draw bindings per object, separately from geometry.
@@ -465,7 +513,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     queued = []
     eye = { x, z }
     high = distant
-    radius = distant ? 790 : 585
+    radius = spanOf(distant,790,plain)
     // On a jump, include another 15 metres in the initial view. Keep a
     // complete disk behind us for stairs, collision and the densest turf.
     const facing = Number.isFinite(travelYaw)
@@ -473,7 +521,9 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     const fz = facing ? z - 15 * Math.cos(travelYaw) : z
     const close = []
     for (const cell of cells) {
-      if (cell.mesh && distance(cell, x, z) > radius + 48) release(cell)
+      if (cell.mesh && distance(cell, x, z) > radius + 48) {
+        if (!looks.length || peekDistance(cell.x0, cell.z0, cell.x1, cell.z1) > radius) release(cell)
+      }
       else if (mobile && cell.sample) {
         cell.sample.trim(x, z)
         if (cell.overlaps) for (const extra of cell.overlaps) extra.sample.trim(x, z)
@@ -518,6 +568,7 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
     queued = []
     for (const cell of cells) {
       if (cell.mesh) {
+        if (cell.fine && !cell.refining && distance(cell,x,z) < FINE) refine(cell).catch(error => console.warn('A ground cell stays plain', cell.name, error))
         // Keep terrain around every possible grass root and footstep.
         // Revert only distant sectors behind the walker to the base grid.
         if (mobile) {
@@ -529,7 +580,15 @@ export function terrainCells(scene, rows, material, fallback, turf, growth, stri
       }
       if (now < cell.retry) continue
       const d = distance(cell, x, z)
-      if (d > (distant ? 790 : 585)) continue
+      // What the film shows after the next cut comes behind all that is in view now.
+      if (looks.length && !cell.request && !inView(camera, cell.x0, cell.z0, cell.x1, cell.z1, 10)) {
+        const then = peekDistance(cell.x0, cell.z0, cell.x1, cell.z1)
+        if (then < spanOf(distant,790,plain) && (then < 68 || peeked(cell.x0, cell.z0, cell.x1, cell.z1, 10))) {
+          queued.push({ cell, priority: 1, cost: 400 + then })
+          continue
+        }
+      }
+      if (d > spanOf(distant,790,plain)) continue
       const visible = inView(camera, cell.x0, cell.z0, cell.x1, cell.z1, 10)
       // Infinity without a film, and then all three lines are as they were.
       const near = aimed(cell)

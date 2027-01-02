@@ -4,6 +4,8 @@ import {
 } from 'three/tsl'
 import { uniform, uniformArray } from './gpu-uniform.js'
 import { ROW } from './room-skins.js'
+import { textured } from './beaty-skins.js'
+import { plainThings } from './gpu-room-things.js'
 
 const KINDS=32     // as many as the five bits of a vertex can name
 
@@ -37,6 +39,7 @@ export function skinNodes(source) {
     const n=normal.abs().toVar(), u=vec3(1,0,0), v=vec3(0,1,0), h=vec3(0,0,1)
     const upright=n.z.lessThan(.5).toVar(), slab=A.z.lessThan(1.5).and(C.x.greaterThan(0)).toVar()
     const wood=A.z.sub(2).abs().lessThan(.5).and(F.x.lessThan(.5)).toVar(), cast=A.z.lessThan(.5).and(C.x.greaterThan(0)).toVar()
+    const things=textured() && plainThings({A,B,C,D,F,n,under,height,large,narrow,leaf,upright,color,piece})
     const level=n.z.greaterThan(n.x.max(n.y)), east=n.x.greaterThan(n.y)
     const along=select(level,u,select(east,v,u)).toVar(), across=select(level,v,h).toVar()
     const axis=select(grain.lessThan(.5),u,select(grain.lessThan(1.5),v,h)).toVar()
@@ -121,6 +124,7 @@ export function skinNodes(source) {
     tint.mulAssign(rubbed.mul(select(wood,.16,.10)).add(1))
     const walked=select(n.z.greaterThan(.5).and(under.greaterThan(.5),height.lessThan(.3)),use.r,0).toVar()
     If(A.z.sub(4.5).abs().lessThan(1),()=>{tint.mulAssign(walked.mul(-.16).add(1))})
+    if (things) things({tint,g,foot,worn,stain,dust,patch,pick,walked,hash,bright})
     If(cast.and(large,upright,foot.x.add(foot.y).lessThan(.05)),()=>{
       const w=vec2(select(n.x.greaterThan(n.y),p.y,p.x),p.z).div(.61).toVar(), q=fract(w).sub(.5).mul(.61).toVar()
       const id=hash(floor(w).add(vec2(third.mul(17),5))).toVar(), r=q.length().toVar(), soft=foot.x.max(foot.y).mul(.5).add(.0007).toVar()

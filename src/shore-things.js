@@ -1,5 +1,6 @@
 // Everything loose on the shore: driftwood, boulders, cobbles, wrack. Also the
 // instancer that the built things use for their stones, benches and rafts.
+import { beside } from './beside.js'
 import * as T from 'three'
 import { thingsMaterial } from './shore-skins.js'
 import { plantUsage } from './plant-geometry.js'
@@ -54,7 +55,10 @@ export function instancer(scene,ctx,{name,parts,rows:source,cast=2}) {
     // Decode a file once, however many of its parts are in use.
     const files=[...new Set(parts.map(p=>p.file))]
     const [table,...buffers]=await Promise.all([
-      typeof source==='string' ? load(source,priority).then(codec.decodeRows) : source,
+      typeof source==='string' ? load(source,priority).then(async buffer=>{
+        // The worker takes the packet with it, so give it a copy: the rows are 2 MB at most.
+        try {return await (beside('rows',{buffer:buffer.slice(0)}) ?? codec.decodeRows(buffer))} catch {return codec.decodeRows(buffer)}
+      }) : source,
       ...files.map(f=>load(f,priority))])
     const packets=new Map(files.map((f,i)=>[f,buffers[i]]))
     for (const s of slots) if (s.to===s) s.data=codec.decodeMesh(packets.get(s.part.file),s.record[0])
@@ -209,7 +213,8 @@ export function instancer(scene,ctx,{name,parts,rows:source,cast=2}) {
       // its next coarser shape will do.
       const plain=mine[l+1]
       ;(plain?.cast && !seen(3) ? plain : slot).to.next.push(i)
-      casting.push(i)
+      // Beyond the reach of the sun's map (240 m) a thing that comes or goes changes nothing in it.
+      if (d<260) casting.push(i)
     }
     for (const s of slots) fill(s)
     // New shadows only when other things throw them, not for each new shape.
@@ -254,7 +259,9 @@ export function createShoreThings(scene,ctx) {
   if (!manifest?.parts || !ctx.index.files['things/rows.bin'])
     return {async update() {},stream:()=>false,setSky() {}}
   const things=instancer(scene,ctx,{name:'Shore things',rows:'things/rows.bin',
-    parts:manifest.parts.map(p=>({...p,file:manifest.file}))})
+    // A log, a pole or a stone as far off as the sun's map reaches throws its shadow too. With the sun at 7.5 degrees that of a log is 6 m long, and
+    // from the air nearly every log was of the third shape, which threw none.
+    parts:manifest.parts.map(p=>({...p,file:manifest.file,cast:!ctx.mobile && p.levels.length>2 ? 3 : 2}))})
   const trunks=new Map(manifest.parts.filter(p=>p.trunk).map(p=>[p.id,p.trunk]))
   const sand=trunks.size && ctx.ground?.shore ? sandDrifts(scene,ctx,trunks) : null
   return {

@@ -2,24 +2,10 @@ import * as T from 'three'
 import { fast } from './fast.js'
 import { onceUploaded } from './gpu-release.js'
 import { unpack } from './assets.js'
+import { backup } from './light-files.js'
 import { features } from './features.js'
 import { holdCapture, setReflectionMaps } from './capture-budget.js'
 
-// One local panorama serves both the glazing and the pool. The bake is
-// linear radiance encoded as sqrt(L/(1+L)), south pole first.
-export const panoramaShader = /* glsl */ `
-  uniform highp sampler2D reflectionMap;
-  uniform float hasReflection;
-  vec3 panoramaRadiance(vec3 ray, float lod) {
-    vec2 uv = vec2(atan(ray.z,ray.x)*.1591549431, asin(clamp(ray.y,-1.,1.))*.3183098862)+.5;
-    vec3 q = textureLod(reflectionMap,uv,lod).rgb;
-    return q*q/max(vec3(.0078),vec3(1.)-q*q);
-  }
-  vec3 localEnvironment(vec3 ray, float lod, vec3 fallback) {
-    if (hasReflection<=0.) return fallback;
-    return mix(fallback,panoramaRadiance(ray,lod),hasReflection);
-  }
-`
 
 // For the demo film only (main.js hands all three on); a walk calls none.
 // holdPanorama({x,z}) chooses the map as for a visitor at that point for as
@@ -59,7 +45,7 @@ export function panoramaBank(camera) {
     const ticket=generation
     loading=true
     try {
-      const bytes=await unpack('./finishes/reflections/'+id+'-'+key+'.bin',1)
+      const bytes=await unpack(backup('reflections/'+id+'-'+key+'.bin'),1)
       if (ticket!==generation || id!==wanted) return
       const width=id===1?1024:512
       if (bytes.byteLength!==width*width*3/2) throw Error('Invalid reflection map size')

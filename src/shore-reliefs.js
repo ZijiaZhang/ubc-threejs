@@ -23,13 +23,6 @@ for (let i=0,n=20261222;i<NOISE*NOISE;i++) {
 noiseMap.wrapS=noiseMap.wrapT=T.RepeatWrapping
 noiseMap.minFilter=noiseMap.magFilter=T.LinearFilter
 noiseMap.needsUpdate=true
-export const noiseShader=/* glsl */ `
-uniform highp sampler2D shoreNoiseMap;
-float shoreNoise(vec2 p) {
-  vec2 f = fract(p);
-  return textureLod(shoreNoiseMap,(p-f+f*f*(3.-2.*f)+.5)/${NOISE}.,0.).r;
-}
-`
 
 // The same noise on the CPU, and with it how dry the beach lawn is at a
 // place: `straw` in ground.js and gpu-ground.js, y to the north.
@@ -73,19 +66,13 @@ export function greySheet(name,flat) {
     const next=array(pixels,size), max=renderer.capabilities?.getMaxAnisotropy?.() ?? renderer.getMaxAnisotropy?.() ?? 1
     next.anisotropy=Math.min(mobile?2:8,max)
     // Node materials hold the texture object itself: give it the new image.
-    if (renderer.isWebGPURenderer) {
-      // The size changes, so the renderer has to make its texture anew.
+    // The size changes, so the renderer has to make its texture anew.
       uniform.value.dispose()
       uniform.value.image=next.image
       uniform.value.anisotropy=next.anisotropy
       // With ?fast=1 the pixels go once they are on the graphics card.
       if (fast) onceUploaded(uniform.value)
       uniform.value.needsUpdate=true
-    } else {
-      uniform.value.dispose()
-      uniform.value=next
-      if (mobile) next.onUpdate=()=>{ next.image.data=null }
-    }
   }
   return {
     uniform,

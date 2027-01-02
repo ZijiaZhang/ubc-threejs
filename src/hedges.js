@@ -170,15 +170,5 @@ export function updateShoots(parent,eye,material) {
 
 export function shootMaterial() {
   const m=new T.MeshLambertMaterial({side:T.DoubleSide,vertexColors:true})
-  m.onBeforeCompile=shader=>{
-    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`
-      float d=length(instanceMatrix[3].xyz-cameraPosition);
-      vec3 transformed=position*(1.-smoothstep(7.,12.,d));
-    `)
-    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
-      outgoingLight+=diffuseColor.rgb*vec3(.24,.26,.19);
-      #include <opaque_fragment>
-    `)
-  }
   return m
 }

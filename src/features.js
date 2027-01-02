@@ -1,38 +1,23 @@
 import { mobile } from './device.js'
-import { engine, gpuMode } from './gpu-mode.js'
 
-// A draft can switch renderers without losing the other backend's choices.
 // The post effects are opt-in on iOS and opt-out on desktop. Exposure costs a
 // single pixel per frame, and shade at sunset is almost black without it.
 export const featureDefaults={
   facades:true, fittings:true, paverEdges:true, textures:true,
   plants:true, grass:true, groundLight:true, atlas:true,
   shadows:true, glass:true, water:true, post:true,
-  farShadows:true, volume:true, prewarm:true,
-  fog:!mobile, bloom:!mobile, ao:!mobile, exposure:!mobile || gpuMode,
+  farShadows:true, volume:true, prewarm:true, haze:true,
+  fog:!mobile, bloom:!mobile, ao:!mobile, exposure:true,
 }
 const postEffects=['fog','bloom','ao','exposure']
-export const standard=(name,renderer)=>name==='exposure' ? !mobile || renderer!=='original' : featureDefaults[name]
-// With two defaults, phones also keep two exposure settings. off= holds the one
-// of the GPU renderers and on= that of the original. Settings carry the one not
-// in use as otherExposure.
-export function adaptFeatures(settings,from,to) {
-  if (!mobile || (from==='original')===(to==='original')) return settings
-  return {...settings,exposure:settings.otherExposure,otherExposure:settings.exposure}
-}
-export function featureVisible(name,renderer=engine) {
-  if (name==='volume' || name==='prewarm') return renderer==='webgpu'
-  if (name==='farShadows') return renderer!=='original'
-  if (postEffects.includes(name)) return name==='exposure' || mobile || renderer!=='original'
+export const standard=name=>featureDefaults[name]
+export function featureVisible(name) {
   return name!=='post' || !mobile
-}
-export function originalFeatures(settings) {
-  return Object.fromEntries(Object.entries(settings).filter(([name])=>featureVisible(name,'original')))
 }
 export const features={...featureDefaults}
 const names=Object.keys(featureDefaults).filter(key=>!mobile || key!=='post')
 const details=names.filter(name=>featureDefaults[name])
-export const effects=[...postEffects,'farShadows','volume'].filter(name=>featureVisible(name))
+export const effects=[...postEffects,'farShadows','volume','haze'].filter(name=>featureVisible(name))
 export function needsFeatureReload(next) {
   return details.some(name=>featureVisible(name) && !effects.includes(name) && next[name]!==features[name])
 }
@@ -71,12 +56,11 @@ export function featureSettings(params) {
   }
   const disabledNames=new Set(off?.split(',')), enabledNames=new Set(on?.split(','))
   const settings=Object.fromEntries(names.map(name=>[name,featureDefaults[name] ? !disabledNames.has(name) : enabledNames.has(name)]))
-  if (mobile) settings.otherExposure=gpuMode ? enabledNames.has('exposure') : !disabledNames.has('exposure')
   return settings
 }
 
-export function disabled(settings,renderer=engine) {
-  return names.filter(name=>standard(name,renderer) && settings[name]===false)
+export function disabled(settings) {
+  return names.filter(name=>standard(name) && settings[name]===false)
 }
 
 export function enabledEffects(settings) {
@@ -84,32 +68,20 @@ export function enabledEffects(settings) {
 }
 // The on= list holds the effects that iOS leaves off by default. Every
 // default-on feature travels through off=, even when it can change live.
-export function optedIn(settings,renderer=engine) {
-  return enabledEffects(settings).filter(name=>!standard(name,renderer))
+export function optedIn(settings) {
+  return enabledEffects(settings).filter(name=>!standard(name))
 }
 
-// The same lists as text, for links and storage, with both exposure settings.
-export function featureLists(settings,renderer=engine) {
-  const off=disabled(settings,renderer), on=optedIn(settings,renderer)
-  if (mobile && renderer==='original' && settings.otherExposure===false) off.push('exposure')
-  if (mobile && renderer!=='original' && settings.otherExposure) on.push('exposure')
-  return {off:off.join(','),on:on.join(',')}
+// The same lists as text, for links and storage.
+export function featureLists(settings) {
+  return {off:disabled(settings).join(','),on:optedIn(settings).join(',')}
 }
 
-function saveMobileEffects(settings,renderer) {
-  try {localStorage.setItem(effectsKey,featureLists(settings,renderer).on)} catch {}
+function saveMobileEffects(settings) {
+  try {localStorage.setItem(effectsKey,featureLists(settings).on)} catch {}
 }
 
-export function saveEffects(settings) {
-  if (mobile) return saveMobileEffects(settings)
-  // Original only exposes a subset of the comparison renderers' settings.
-  // Persist live switches without overwriting hidden preferences.
-  const saved=featureSettings(new URLSearchParams())
-  for (const name of effects) saved[name]=settings[name]
-  saveFeatures(saved)
-}
-
-export function saveFeatures(settings,renderer) {
-  try {localStorage.setItem(preference,featureLists(settings,renderer).off)} catch {}
-  if (mobile) saveMobileEffects(settings,renderer)
+export function saveFeatures(settings) {
+  try {localStorage.setItem(preference,featureLists(settings).off)} catch {}
+  if (mobile) saveMobileEffects(settings)
 }

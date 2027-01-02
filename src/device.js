@@ -6,7 +6,8 @@ const touch = (device?.maxTouchPoints ?? 0) > 1
 export const android = /Android/.test(agent) || touch && /Linux/.test(device.platform) &&
   !/CrOS/.test(agent) && matchMedia('(pointer:coarse)').matches
 // Everything with the memory and the graphics chip of a phone or a tablet
-export const mobile = android || /iPhone|iPad|iPod/.test(agent) || touch && /Mac/.test(device.platform)
+export const mobile = android || /iPhone|iPad|iPod/.test(agent) || touch && /Mac/.test(device.platform) ||
+  new URLSearchParams(globalThis.location?.search).get('phone')==='1'      // for tests on a computer
 
 // Keep a single checkpoint only when the user asks to retry a lost context.
 // A fresh page can discard the old scene without changing saved preferences.
@@ -30,7 +31,7 @@ export function recovery() {
     // A tab opened before the night preset stored the evening as a boolean.
     const {place,gold,light=gold?'gold':'sun',pose,baked}=JSON.parse(value)
     if (baked!==undefined && typeof baked!=='boolean') return
-    if (!['sun','gold','night'].includes(light)) return
+    if (!['sun','gold','night','dawn'].includes(light)) return
     if (pose && ![pose.x,pose.z,pose.yaw,pose.pitch].every(Number.isFinite)) return
     if (pose?.landing!==undefined && !Number.isFinite(pose.landing)) return
     return {place,light,pose,baked,high:false,aa:'off',scale:'auto',pixels:'auto',shadow:'auto',range:'standard',

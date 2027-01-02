@@ -3,9 +3,11 @@ import { markWalk } from './device.js';
 import { lodMenu } from './lod-menu.js';
 import { presetMenu } from './graphics-presets.js';
 import { setLod } from './lod.js';
-import { effects, features, saveEffects, saveFeatures } from './features.js';
-import { gpuMode } from './gpu-mode.js';
+import { choiceRows } from './choices.js';
+import { effects, features, saveFeatures } from './features.js';
 import { offers } from './destinations.js';
+import { forces, setWind, wind } from './wind.js';
+import { onChange, season, seasons } from './season-change.js';
 const $ = id => document.getElementById(id);
 const icon = (id,symbol,title) => {
   const el = $(id);
@@ -14,7 +16,7 @@ const icon = (id,symbol,title) => {
   el.setAttribute('aria-label',title);
 };
 
-export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,display,changeDisplay,changeEffects,menu}) {
+export function controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,display,changeDisplay,changeEffects,changeLawn,menu,fly,reseason,keepSeason}) {
   const canvas=$('world'), hud=$('hud'), prefs=$('preferences'), stick=$('stick');
   const keys=new Set();
   let timer, started=false, quiet=false, notice;
@@ -83,13 +85,12 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     button.onclick=()=>{
       if (state.busy) return;
       features[name]=state.features[name]=!state.features[name];
-      changeEffects()?.then(()=>{
+      // Read anew with every picture.
+      if (name!=='haze') changeEffects()?.then(()=>{
         syncEffects();
         syncDisplay();
       });
-      // Comparisons also have default-on live switches, saved in off=.
-      if (gpuMode) saveFeatures(state.features);
-      else saveEffects(state.features);
+      saveFeatures(state.features);
       syncEffects();
       syncPreset(state);
     };
@@ -99,15 +100,15 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
     if (panel.hidden) return;
     const {effects:active={},effectsSupported}=display();
     $('effect-note').textContent=!effectsSupported?'Unavailable on this device.':
-      !state.features.shadows && gpuMode?'Distant shadows and light shafts require real-time shadows.':
-      !gpuMode && !state.high?'Post-processing is paused in Performance mode.':state.features.post===false?'Advanced post-processing is off.':
+      !state.features.shadows?'Distant shadows and light shafts require real-time shadows.':
+      state.features.post===false?'Advanced post-processing is off.':
       effects.includes('fog') && !state.features.shadows?'Light shafts require real-time shadows.':
       effects.includes('fog') && state.light==='night'?'Light shafts are off at night.':
       effects.includes('volume') && !state.features.fog?'Enable light shafts for volumetric lighting.':'Changes apply immediately.';
     for (const name of effects) {
       const button=$('effect-'+name);
       button.classList.toggle('chosen',state.features[name]);
-      button.classList.toggle('paused',state.features[name] && !active[name]);
+      button.classList.toggle('paused',name!=='haze' && state.features[name] && !active[name]);
       button.setAttribute('aria-pressed',String(state.features[name]));
     }
   }
@@ -141,21 +142,82 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       savePreferences(state);
     }
     syncLod(state);
+    syncChoices(state);
+    changeLawn();
     syncDisplay();
     syncPreset(state);
   });
+  const syncChoices=choiceRows(prefs,value=>{
+    if (!state.busy) {
+      Object.assign(state,value);
+      setLod(state);
+      savePreferences(state);
+      changeDisplay({shadow:state.shadow}).then(syncDisplay);
+      changeLawn();
+    }
+    syncChoices(state);
+    syncDisplay();
+    syncPreset(state);
+  },true);
   document.addEventListener('pointerdown',event=>{
     if (!prefs.contains(event.target) && !$('options').contains(event.target)) prefs.hidden=true;
   });
-  const settings = prefs.querySelectorAll('.switch:not(.lod-tiers,.lod-reach,.presets) button');
+  const winds=$('wind-force');
+  for (const [name,label] of Object.entries(forces)) {
+    const button=document.createElement('button');
+    button.type='button';button.textContent=label;button.dataset.wind=name;
+    button.onclick=()=>{setWind(name);showWind();};
+    winds.append(button);
+  }
+  function showWind() {
+    for (const button of winds.children) {
+      const active=button.dataset.wind===wind.force;
+      button.classList.toggle('chosen',active);
+      button.setAttribute('aria-pressed',String(active));
+    }
+  }
+  showWind();
+  // The season as a slide from blossom over summer to late autumn, to stop anywhere. Dragged, every move of the hand runs outwards as a ring; at a name below it the season
+  // runs over the campus from where the visitor stands. The first time the page is loaded again at the same place: the summer alone has none of the rest.
+  const year=$('season-choice'), slide=document.createElement('input'), marks=document.createElement('div'), SUMMER=1;
+  Object.assign(slide,{type:'range',min:0,max:2,step:.01});slide.setAttribute('aria-label','Season');
+  year.append(slide,marks);
+  const wish=()=>Math.abs(slide.value-SUMMER)<.05 ? SUMMER : +slide.value;
+  for (const [name,value] of [['Spring',.08],['Summer',SUMMER],['Autumn',1.6]]) {
+    const button=document.createElement('button');
+    button.type='button';button.textContent=name;button.dataset.season=value;button.style.left=value/2*100+'%';
+    button.onclick=()=>{
+      if (!seasons) { if (value!==SUMMER) reseason(value); }
+      else if (season.now!==value) { season.sweep(value,{x:view.position.x,z:view.position.z,speed:60,each:value===.08?2.8:2,ruffled:.7});keepSeason(value);showSeason(value); }
+    };
+    marks.append(button);
+  }
+  slide.oninput=()=>{if (seasons) season.pull(wish(),{x:view.position.x,z:view.position.z});showSeason(wish(),true);};
+  slide.onchange=()=>{
+    const value=wish();
+    if (seasons) { keepSeason(value);showSeason(value); } else if (value!==SUMMER) reseason(value); else showSeason(value);
+  };
+  function showSeason(now=seasons ? season.now : SUMMER,held=false) {
+    if (!held&&document.activeElement!==slide || !held&&slide.value!==now) slide.value=now;
+    const words=now<.3?'spring, in bloom':now<.7?'late spring':now<1.15?'summer':now<1.45?'early autumn':now<1.8?'autumn':'late autumn';
+    slide.setAttribute('aria-valuetext',words);
+    for (const button of marks.children) {
+      const active=Math.abs(button.dataset.season-now)<.2;
+      button.classList.toggle('chosen',active);
+      button.setAttribute('aria-pressed',String(active));
+    }
+  }
+  showSeason();
+  onChange(({to})=>{if (!slide.matches(':active')) showSeason(to);});
+  const settings = prefs.querySelectorAll('.switch:not(.lod-tiers,.lod-reach,.presets,.winds) button');
   function quality() {
     syncPreset(state);
     syncDisplay();
     syncLod(state);
+    syncChoices(state);
     syncEffects();
     for (const button of settings) {
-      const active = button.dataset.range ? state.range===button.dataset.range :
-        state.high===(button.id==='high');
+      const active = state.range===button.dataset.range;
       button.classList.toggle('chosen',active);
       button.setAttribute('aria-pressed',String(active));
     }
@@ -176,11 +238,36 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   };
   for (const button of settings) button.onclick=async()=>{
     prefs.hidden=true;
-    if (button.dataset.range) await changeQuality(state.high,button.dataset.range);
-    else await changeQuality(button.id==='high');
+    await changeQuality(state.high,button.dataset.range);
     savePreferences(state);
     quality();
   };
+  // Free camera or walk. main.js calls showFlight as well, when a film takes the camera.
+  function showFlight() {
+    hud.classList.toggle('flying',view.free);
+    icon('flight',view.free?'walk':'wing',view.free?'Back to walking (V)':'Free camera (V)');
+    $('flight').setAttribute('aria-pressed',String(view.free));
+  }
+  let turning=false;
+  async function flight() {
+    if (state.busy || turning) return;
+    canvas.focus();
+    const was=view.free;
+    turning=true;
+    try {await fly(!was);} finally {turning=false;}
+    showFlight();
+    if (was===view.free) return;
+    $('guide').classList.remove('fade');hideTips();
+    hint(!view.free ? 'Walking again' : matchMedia('(hover:none)').matches ? 'Free camera: you fly where you look. Tap the button again to walk.' :
+      'Free camera: fly where you look. Scroll to change the speed, press V to walk again.');
+  }
+  $('flight').onclick=flight;
+  canvas.addEventListener('wheel',event=>{
+    if (!view.free || state.busy) return;
+    event.preventDefault();
+    view.pace=Math.max(1,Math.min(60,view.pace*Math.exp(-Math.sign(event.deltaY)*.18)));
+    hint('Speed '+view.pace.toFixed(view.pace<10?1:0)+' m/s');
+  },{passive:false});
   $('tips').onclick=()=>{
     prefs.hidden=true;$('guide').classList.remove('fade');hideTips();
   };
@@ -196,6 +283,7 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   window.addEventListener('blur',reset);
   document.addEventListener('visibilitychange',reset);
   const movement=['KeyW','KeyS','KeyA','KeyD','ShiftLeft','ShiftRight','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+  const rising=['KeyE','KeyQ','Space','KeyC'];
   window.addEventListener('keydown',event=>{
     if (state.busy || event.ctrlKey || event.metaKey || event.altKey) return;
     const code=event.code;
@@ -209,12 +297,13 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
       if (code==='KeyM' && document.activeElement!==$('search')) open();
       return;
     }
-    if (movement.includes(code)) {
+    if (movement.includes(code) || view.free && rising.includes(code)) {
       event.preventDefault();
       keys.add(code);
       if (!event.repeat) {listen();hideTips();}
     } else if (!event.repeat) {
       if (code==='KeyM') open();
+      if (code==='KeyV') flight();
       if (code==='KeyH') hud.hidden=!hud.hidden;
       if (code==='KeyF') $('full').click();
       if (code==='KeyP') $('debug').click();
@@ -245,12 +334,12 @@ export function controls(view,sound,state,{go,places,map,changeQuality,changeSky
   });
   const held=(a,b)=>Number(keys.has(a)||keys.has(b));
   return {
-    reset,hint,listen,refresh(){quality();skyIcon();bakeLabel();},
+    reset,hint,listen,showFlight,refresh(){quality();skyIcon();bakeLabel();},
     step(dt) {
       const pad=pointers.step(dt);
       const forward=held('KeyW','ArrowUp')-held('KeyS','ArrowDown')-(pad?.dy||0);
       const right=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft')+(pad?.dx||0);
-      view.update(dt,right,forward,held('ShiftLeft','ShiftRight'));
+      view.update(dt,right,forward,held('ShiftLeft','ShiftRight'),held('KeyE','Space')-held('KeyQ','KeyC'));
     }
   };
 }

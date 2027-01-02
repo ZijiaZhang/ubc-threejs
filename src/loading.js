@@ -1,4 +1,3 @@
-import { engine, gpuMode } from './gpu-mode.js'
 import { fast } from './fast.js'
 
 const $=id=>document.getElementById(id)
@@ -27,7 +26,7 @@ const plans={
 }
 // Only with ?fast=1 and WebGPU, see gpu-prepare.js. It takes longer than all the
 // rest together, so the bar gives it more than one step.
-const ahead=fast && engine==='webgpu' ? ['prepare'] : []
+const ahead=fast ? ['prepare'] : []
 let current
 function amount(key) {return key==='prepare' ? 20 : Math.max(1,phases[key].length-1)}
 
@@ -77,7 +76,7 @@ function measure(run) {
 
 export function startLoad(kind,title) {
   current?.stop()
-  const plan=[...plans[kind],...ahead,...(gpuMode?['compile']:[]),'draw']
+  const plan=[...plans[kind],...ahead,'compile','draw']
   const total=plan.reduce((n,key)=>n+amount(key),0)
   current={plan,total}
   const panel=$('loading')

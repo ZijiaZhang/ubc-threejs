@@ -17,12 +17,13 @@
 // second, each in the pixels that the other leaves out (`fade`, see fader()).
 import * as T from 'three'
 import { json, unpack, inView } from './assets.js'
+import { startLook } from './tier.js'
 import { mobile } from './device.js'
-import { gpuMode } from './gpu-mode.js'
 import { levels } from './lod.js'
 import { solidTiles, tilePairs } from './fast.js'
 import { NONE, decodeLevels, decodePlaces, frame, lay, settle } from './small-codec.js'
 import { stays } from './film-shelf.js'
+import { inParts } from './gpu-parts.js'
 import { askForSheet, sheet, showSheet } from './small-sheet.js'
 
 const VERSION='?v=1', FOLDER='./props/small/'
@@ -48,7 +49,7 @@ const GATHER=8, STEP=.4, WALK=20
 // are made for the default of a phone and of a computer.
 function stretch(high) {
   const usual=mobile ? 64 : 118
-  return Math.max(.5,Math.min(2.5,(levels?.bevel ?? (high ? 118 : 64))/usual))
+  return Math.max(.5,Math.min(2.5,(levels?.things ?? levels?.bevel ?? (high ? 118 : 64))/usual))
 }
 
 // Room in a buffer: which of its places are free, in order.
@@ -127,9 +128,9 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     // would widen the whole pool for every change of it.
     normals=new T.InterleavedBuffer(new Int8Array(4*size),4)
     normal=new T.InterleavedBufferAttribute(normals,3,0,true)
-    place=new T.BufferAttribute(new Uint16Array(4*size),4,gpuMode)
-    // No fade with the distance here. The node renderers read one number of it.
-    reach=new T.BufferAttribute(new Uint8Array(gpuMode ? 1 : size).fill(255),1)
+    place=new T.BufferAttribute(new Uint16Array(4*size),4,true)
+    // No fade with the distance here. The renderer reads one number of it.
+    reach=new T.BufferAttribute(new Uint8Array(1).fill(255),1)
     if (!old) return
     position.array.set(old.p)
     finish.array.set(old.f)
@@ -252,27 +253,151 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     }
   }
 
+  // ---- squares
+  // On computers all squares of one sort share one mesh and one list of corners, and each is a part of it (gpu-parts.js):
+  // ninety-five meshes at the garden of the clock tower, and three.js takes longer over a mesh than the card over its triangles.
+  class Shelf {
+    constructor(name,layer) {
+      this.sheet=layer===0
+      this.room=new Room(196608)
+      this.squares=new Set()
+      this.stale=false
+      const g=dress(new T.BufferGeometry(),this.sheet)
+      g.setIndex(new T.BufferAttribute(new Uint32Array(196608),1))
+      // The second has the squares in which something has holes, or that may still fade with the distance.
+      this.meshes=(layer===0 ? ['whole','open'] : ['shade']).map(sort=>{
+        const mesh=new T.Mesh(g,material)
+        mesh.name='Small things '+name+' '+sort
+        mesh.layers.set(layer)
+        mesh.castShadow=layer===1
+        mesh.receiveShadow=true
+        mesh.userData.small=this.sheet
+        mesh.userData.parts=[]
+        mesh.matrixAutoUpdate=false
+        mesh.visible=false
+        mesh.frustumCulled=false
+        group.add(mesh)
+        return mesh
+      })
+      this.mesh=this.meshes[0]
+      strips.add(this)
+    }
+    // As in Strip.
+    renew(index,all=false) {
+      const old=this.mesh.geometry, g=dress(new T.BufferGeometry(),this.sheet)
+      g.setIndex(index)
+      for (const mesh of this.meshes) {
+        mesh.geometry=g
+        mesh.dispatchEvent({type:'dispose'})
+      }
+      if (all) old.index=null
+      else old.attributes={}
+      old.dispose()
+    }
+    take(n) {
+      const at=this.room.take(n)
+      if (at>=0) return at
+      const size=this.room.size+Math.max(n,this.room.size>>1), a=this.mesh.geometry.index, next=new T.BufferAttribute(new Uint32Array(size),1)
+      next.array.set(a.array)
+      this.room.grow(size)
+      this.renew(next)
+      return this.room.take(n)
+    }
+    get index() {return this.mesh.geometry.index}
+    get live() {
+      let sum=0
+      for (const s of this.squares) sum+=s.live
+      return sum
+    }
+    // Which square is in which mesh.
+    sort(solid) {
+      if (this.meshes.length===2) {
+        this.meshes[0].userData.solidSite=solid
+        this.meshes[1].userData.solidSite=solid===undefined ? undefined : false
+      }
+      if (!this.stale && this.solid===solid) return
+      this.stale=false
+      this.solid=solid
+      const lists=this.meshes.map(mesh=>mesh.userData.parts)
+      for (const list of lists) list.length=0
+      for (const s of this.squares) if (s.live) lists[lists.length===2 && (!solid || s.holes) ? 1 : 0].push(s.part)
+      this.meshes.forEach((mesh,k)=>{mesh.visible=lists[k].length>0})
+    }
+  }
+  class Square {
+    constructor(shelf,box) {
+      this.shelf=shelf
+      this.items=new Map()
+      this.live=this.holes=this.base=this.size=0
+      this.room=null
+      this.part=[0,1,0,0,true,box,undefined,{box}]
+      shelf.squares.add(this)
+    }
+    put(key,index,from,to,start,holes=false) {
+      const n=to-from, {shelf}=this
+      if (!n) return
+      let at=!this.room || this.room.end>2*(this.live+n)+30000 ? -1 : this.room.take(n)
+      if (at<0) {
+        // Close the gaps, in a larger place if it is still tight.
+        const live=this.live+n, size=live*1.25>this.size ? Math.max(1536,Math.ceil(live*1.6/3)*3) : this.size
+        const base=shelf.take(size), {array}=shelf.index
+        const next=new Room(size)
+        for (const item of this.items.values()) {
+          const to=next.take(item[1])
+          array.copyWithin(base+to,this.base+item[0],this.base+item[0]+item[1])
+          item[0]=to
+        }
+        if (this.live) touch(shelf.index,base,next.end)
+        if (this.size) shelf.room.give(this.base,this.size)
+        this.room=next
+        this.base=base
+        this.size=size
+        at=next.take(n)
+      }
+      const a=shelf.index
+      for (let i=from,j=this.base+at;i<to;i++,j++) a.array[j]=index[i]+start
+      this.items.set(key,[at,n,holes])
+      if (holes) this.holes++
+      touch(a,this.base+at,n)
+      this.live+=n
+      this.show()
+    }
+    cut(key) {
+      const item=this.items.get(key)
+      if (!item) return
+      this.items.delete(key)
+      const [at,n,holes]=item, a=this.shelf.index
+      if (holes) this.holes--
+      this.live-=n
+      this.room.give(at,n)
+      if (at<this.room.end) {
+        a.array.fill(0,this.base+at,this.base+at+n)
+        touch(a,this.base+at,n)
+      }
+      this.show()
+    }
+    show() {
+      this.part[0]=this.live ? this.room.end : 0
+      this.part[2]=this.base
+      this.shelf.stale=true
+    }
+  }
+  const shelves={}, shared=()=>!mobile && !casters && inParts()
+  const shelf=(part,layer)=>shelves[part]??=new Shelf(part,layer)
+  function sorted() {
+    const solid=tilePairs ? solidTiles() : undefined
+    for (const part in shelves) shelves[part].sort(solid)
+  }
+
   // ---- fading
   // userData.fade: [t, side]. A pixel is drawn where the fixed screen pattern of the
   // street tiles is at least t, with side -1 where it is below. The two meshes of a
   // change share t: no pixel is empty and none is drawn twice.
-  // The original renderer sets uniforms by material, so there each has its own.
-  function own(fade) {
-    if (gpuMode) return material
-    const source=material.clone()
-    source.onBeforeCompile=material.plainCompile
-    source.defaultAttributeValues=material.defaultAttributeValues
-    source.defines={...source.defines,SMALL_THING:''}
-    source.userData={...material.userData,fade}
-    attach(source)
-    return source
-  }
   function fader(name,side) {
-    const fade=new T.Vector2(1,side), strip=new Strip(name,own(fade))
+    const fade=new T.Vector2(1,side), strip=new Strip(name,material)
     strip.mesh.userData.fade=fade
     return strip
   }
-  let seen
   let coming, going, panes, change=null
 
   function cell(i) {
@@ -283,7 +408,8 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
   }
   function strip(c,part) {
     if (c[part+'Strip']) return c[part+'Strip']
-    const shade=part!=='main', s=new Strip('Small things '+part+' '+c.x+' '+c.z,shade ? material : seen??=own(),{layer:shade ? 1 : 0,box:shade ? c[part] : c.box})
+    if (shared()) return c[part+'Strip']=new Square(shelf(part,part==='main' ? 0 : 1),part==='main' ? c.box : c[part])
+    const shade=part!=='main', s=new Strip('Small things '+part+' '+c.x+' '+c.z,material,{layer:shade ? 1 : 0,box:shade ? c[part] : c.box})
     if (shade) casters?.(s.mesh,s.box,part==='tall')
     return c[part+'Strip']=s
   }
@@ -562,6 +688,28 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     }
   }
 
+  function picture(camera,jump) {
+    clock=performance.now()
+    showSheet(clock,jump)
+    const solid=tilePairs ? solidTiles() : undefined
+    for (const c of cells.values()) if (c.mainStrip?.mesh) c.mainStrip.mesh.userData.solidSite=solid && !c.mainStrip.holes
+    if (change) {
+      const share=(clock-change.since)/FADE
+      if (jump || share>=1) finished()
+      else progress(T.MathUtils.smootherstep(share,0,1))
+    }
+    const far=eye.distanceToSquared(camera.position)
+    // More things beside one another than may have the finest level: who turns to others gives it to them.
+    const turned=crowd && Math.abs(Math.sin((camera.rotation.y-looked)/2))>.12
+    if (!stale && far<STEP*STEP && !turned) return
+    eye.copy(camera.position)
+    choose(camera,jump || far>24*24)
+  }
+
+  // For the loading screen of a phone (gpu-prepare.js): the squares come with the walk, and their shader then held up the picture.
+  if (mobile) for (const layer of [0,1]) new Strip('Small things sample '+layer,material,{layer})
+  // At High a square outgrows the shared empty light coordinates (gpu-one-kind.js) and has another layout: 1.3 s on an Android phone.
+  if (mobile && !['low','balanced'].includes(startLook()?.lod)) new Strip('Small things sample bare',material).mesh.userData.bare=true
   return {
     group,
     // The models of what stands around a place. Awaited where a visitor arrives, not on his way.
@@ -610,21 +758,8 @@ export function createSmallThings(scene,{material,pane,attach,casters,nearby}) {
     // Before every picture. jump: behind the loading screen, or a view that nobody saw before.
     frame(camera,jump) {
       if (!rows) return
-      clock=performance.now()
-      showSheet(clock,jump)
-      const solid=tilePairs ? solidTiles() : undefined
-      for (const c of cells.values()) if (c.mainStrip) c.mainStrip.mesh.userData.solidSite=solid && !c.mainStrip.holes
-      if (change) {
-        const share=(clock-change.since)/FADE
-        if (jump || share>=1) finished()
-        else progress(T.MathUtils.smootherstep(share,0,1))
-      }
-      const far=eye.distanceToSquared(camera.position)
-      // More things beside one another than may have the finest level: who turns to others gives it to them.
-      const turned=crowd && Math.abs(Math.sin((camera.rotation.y-looked)/2))>.12
-      if (!stale && far<STEP*STEP && !turned) return
-      eye.copy(camera.position)
-      choose(camera,jump || far>24*24)
+      picture(camera,jump)
+      sorted()
     },
     // Whether the map of the sun lacks a shadow that is there now. It is drawn anew after
     // every metre of a walk in any case, so only for somebody who stands and waits.

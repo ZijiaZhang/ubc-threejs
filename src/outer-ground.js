@@ -3,6 +3,7 @@
 // round the houses, which the page's ground reads: how green, how littered,
 // how worn, and how much sky the new houses and hedges leave it.
 // Tools: tools/outer/ground (plan, fields, mesh, states, pack).
+import { spanOf } from './far-view.js'
 import { BufferAttribute, BufferGeometry, Mesh, Sphere, Vector3 } from 'three'
 import { mobile } from './device.js'
 import { streetMaterial } from './ground.js'
@@ -506,7 +507,7 @@ export function createOuterGround(scene,ctx) {
   const close=new Set()
   function show() {
     if (!eye) return
-    const {x,z}=eye, end=Math.min(END,eye.distant ? 745 : 555)
+    const {x,z}=eye, end=Math.min(END,spanOf(eye.distant,745,555))
     close.clear()
     for (const tile of near.values()) {
       if (!tile.sheet) continue

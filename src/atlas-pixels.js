@@ -1,6 +1,7 @@
 // Worker: turns the two pictures of a light page, colour and sky, into one
 // block of bytes. The same steps as pixels() and loadAtlasPage() in
 // atlas-source.js, away from the thread that draws.
+import { squeeze } from './astc.js'
 const side=642, canvas=new OffscreenCanvas(side,side)
 const context=canvas.getContext('2d',{willReadFrequently:true,alpha:false})
 
@@ -15,10 +16,13 @@ async function pixels(bytes) {
   } finally {image.close()}
 }
 
-onmessage=async({data:{id,color:a,sky:b}})=>{
+onmessage=async({data:{id,color:a,sky:b,packed}})=>{
   try {
-    const color=await pixels(a), sky=await pixels(b)
+    let color=await pixels(a)
+    const sky=await pixels(b)
     for (let i=3;i<color.length;i+=4) color[i]=sky[i-3]
+    // Room for the last two columns and rows is filled by squeeze(), which repeats the edge.
+    if (packed) color=squeeze(color,side,side)
     postMessage({id,color},[color.buffer])
   } catch (error) {postMessage({id,error:error.message})}
 }

@@ -112,7 +112,7 @@ function intersectsTerrain(frustum) {
 }
 
 export function boundTerrain(mesh) {
-  mesh.geometry.computeBoundingBox()
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
   mesh.geometry.boundingBox.expandByScalar(.05)
   mesh.intersectsFrustum = intersectsTerrain
 }
@@ -144,7 +144,6 @@ export async function createFallback(scene, material) {
   material = await material
   const surface = material.clone()
   surface.groundInputs = material.groundInputs
-  surface.onBeforeCompile = material.onBeforeCompile
   surface.onBeforeRender = material.onBeforeRender
   surface.polygonOffset = true
   surface.polygonOffsetFactor = 1

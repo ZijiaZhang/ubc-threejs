@@ -7,13 +7,15 @@ import * as T from 'three'
 import { json, texture, unpack } from './assets.js'
 import { outerIndex, outerLoad, outerOn, outerUrl } from './outer-files.js'
 import { clearings } from './outer-clear.js'
+import { crowded } from './nitobe-area.js'
 import { shoreIndex, shoreOn } from './shore-files.js'
-import { gpuMode } from './gpu-mode.js'
 import { fast } from './fast.js'
 import { levels as detail } from './lod.js'
 import { plantUsage } from './plant-geometry.js'
 import { offer, standIn } from './kinds.js'
 import { sameLens, stays } from './film-shelf.js'
+import { HUES, STANDIN, pool, pooled } from './wood-pool.js'
+import { rowOf } from './season.js'
 
 const TREES=0x32544853, CANOPY=0x31435853, FLORA=0x31464853, LIGHT=0x314c4853, EDGE=0x31454853, WAYS=0x31574653
 const TILE=128, BIN=32, STRIDE=28, PATCH=16
@@ -25,6 +27,9 @@ const REACH={
   phone:{mesh:[0,16,52],caster:0,shade:120,brush:[10,13],low:[0,11,25],patch:26},
 }
 const FAR=300, AGAIN=48, INNER=170
+// Up to here stand the trees of the campus themselves, beyond it their pictures (wood-pool.js).
+// 113 and not more: there the trees are in the form the pictures were taken of (wood-pool.js, SOONER).
+if (pooled) REACH.desktop.mesh[2]=+(new URLSearchParams(location.search).get('woodreach')||113)
 const PARK='park '
 const FIRST={sun:1,gold:4,night:7}, SUN={sun:10,gold:11,night:12}, COLUMNS=39 // light bytes of a row
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v))
@@ -187,7 +192,6 @@ class Batch {
     mesh.renderOrder=this.order
     mesh.matrixAutoUpdate=false
     if (this.layer) mesh.layers.set(this.layer)
-    if (this.material.depth) mesh.customDepthMaterial=this.material.depth
     this.group.add(mesh)
     if (old) {
       this.group.remove(old)
@@ -233,7 +237,9 @@ async function library() {
     if (!shore.files[file]) throw Error('Not in the shore index: '+file)
     return './shore/'+file+'?v='+shore.files[file][1]
   }
-  return {shore:{manifest:shore.woods,url,load:async(file,priority)=>unpack(await url(file),priority)},
+  // The far pictures of the campus trees, taken by wood-shots.js.
+  const ours=pooled ? await fetch('./nest/woods.json').then(a=>{ if (!a.ok) throw Error('woods.json '+a.status);return a.json() }) : null
+  return {ours,shore:{manifest:shore.woods,url,load:async(file,priority)=>unpack(await url(file),priority)},
     outer:outer?.woods && {manifest:outer.woods,url:outerUrl,load:outerLoad}}
 }
 
@@ -258,13 +264,47 @@ function census(lib,mobile) {
   // The trees of the beaches as they stand in the park: same shape, own colour.
   for (const [name,leaf] of Object.entries(outer?.tones ?? {}))
     sorts.push({name:PARK+name,form:forms.findIndex(f=>f.name===name),leaf:[...leaf,.5],tone:leaf,card:models.cards[name],atlas:0})
+  // A tree of the campus in the place of each, one row for every kind and colour that may stand there.
+  const made=new Map()
+  if (lib.ours) for (const sort of [...sorts]) {
+    const rule=STANDIN[sort.name.replace(PARK,'')]
+    if (!rule) continue
+    const tint=typeof rule.at(-1)[0]==='number' && rule.at(-1).length===3 ? rule.at(-1) : [1,1,1]
+    sort.as=rule.filter(q=>Array.isArray(q[1])).map(([to,kinds])=>[to,kinds.map(kind=>{
+      const key=kind+tint
+      if (!made.has(key)) {
+        const o=lib.ours[kind]
+        made.set(key,sorts.push({name:kind,formula:kind,tint,thick:o.trunk,cut:!/^f/.test(kind),form:forms.push({name:kind,height:o.height,radius:o.radius,formula:true})-1,
+          tone:[...tint.map((v,i)=>v*(MEETS[kind] ?? MEETS.all)[i]),(MEETS[kind] ?? MEETS.all)[3]],card:o,atlas:2})-1)
+      }
+      return made.get(key)
+    })])
+    sort.hues=HUES[sort.name]?.map(([share,tint,full])=>[share,sort.as.map(([to,kinds])=>[to,kinds.map(one=>{
+      const of=sorts[one], key=of.formula+tint
+      if (!made.has(key)) made.set(key,sorts.push({...of,tint,full,tone:of.tone.map((v,i)=>i<3 ? v*tint[i] : v)})-1)
+      return made.get(key)
+    })])])
+  }
+  // The brush of manifest.more has the shape and picture of one of the trees and a green of its own.
+  if (lib.ours) for (const {name,of,leaf} of manifest.more?.forms ?? []) if (of) {
+    const like=sorts.find(s=>s.name===of)
+    sorts.push({...like,name,leaf:[...leaf,0],tone:leaf})
+  }
   sorts.push(heap)
   // Many sorts share a picture. A phone has room for few numbers in a shader.
   const cards=[...new Set(sorts.map(s=>s.card.cells))]
   return {byName,forms,sorts,looks:{cells:cards.flatMap(sides),spans:sorts.map(({card:c})=>new T.Vector4(c.half,c.low,c.top,c.cells.length+8*cards.indexOf(c.cells))),
-    leafTones:sorts.map(s=>color(s.leaf)),barkTones:sorts.map(s=>color(s.bark)),cardTones:sorts.map(s=>color(s.tone)),
+    leafTones:sorts.map(s=>color(s.leaf)),barkTones:sorts.map(s=>color(s.bark)),seasonRows:sorts.map(s=>s.formula ? rowOf(s.formula) : 0),cardTones:sorts.map(s=>color(s.tone)),
     lowTone:outer?.lowTone,nightRange:manifest.nightRange ?? 1}}
 }
+// Colours of the far pictures, so that they meet the trees; measured side by side at the change (thin/woodmeet.mjs).
+// The fourth number: how much more light of the sky.
+const MEETS={all:[.93,.93,.93,2.8],
+  dfir_a:[.92,.95,1,1.45],dfir_b:[.92,.95,1,1.5],dfir_c:[.95,.95,1,1.45],spruce_a:[.9,.92,.92,1.4],tsuga_a:[1,1.03,1.05,1.37],thuja_a:[.97,.97,1.02,1.65],thuja_b:[.97,.97,1.02,1.65],thuja_c:[.97,.97,1.02,1.65],column_a:[.97,.97,1.02,1.65],
+  falder_a:[1.05,1.05,1.03,3.1],falder_b:[1.05,1.05,1.03,3.1],fash_b:[.92,.94,.94,3.1],fbirch_a:[1.05,1.05,1.05,3.3],fbvine_a:[.88,.90,.86,3],fnorway_a:[.88,.91,.95,3],fnorway_b:[.88,.91,.95,3],fbmaple_a:[.87,.87,.91,2.7],fbmaple_b:[.87,.87,.91,2.7]}
+// The same green as in gpu-shore-woods.js, for the trees at hand.
+const mixed=(a,b,t)=>a+(b-a)*t
+const greenOf=(w,tint)=>{ const q=w*3.7%1, v=mixed(.84,1.13,tint);return [[.94,1.06],[1,1.01],[1.07,.94]].map(([a,b])=>(mixed(a,b,q)*v)**2.2) }
 // Four sides of a far picture in the 2048 x 1024 of its sheet.
 const sides=cells=>[0,1,2,3].map(k=>{
   const [a,b,w,q]=cells[k%cells.length]
@@ -292,8 +332,8 @@ export function offerForest(scene,{mobile,state}) {
     for (const k of [0,1,2]) if (reach.low[k]) list.push(standIn('Low plant '+k,skin.low(k),plant,{row:ROW}))
     if (reach.caster) list.push(standIn('Tree • sun',skin.caster,plant,{row:ROW,casts:true,receives:false,layer:1}))
     // The second sheet is that of the street trees, for computers alone.
-    for (let k=0;k<(mobile || !lib.outer ? 1 : 2);k++) {
-      const {card,sunCard}=skin.cards({pictures:picture(true),normals:picture(false),size:[2048,1024]})
+    for (let k=0;k<(mobile || !lib.outer ? 1 : 2)+(lib.ours ? 1 : 0);k++) {
+      const {card,sunCard}=skin.cards({pictures:picture(true),normals:picture(false),size:[2048,1024],ours:!!lib.ours && k===(mobile || !lib.outer ? 1 : 2)})
       list.push(standIn('Trees • distance',card,quad,{row:ROW,receives:!mobile}),
         standIn('Trees • sun',sunCard,quad,{row:ROW,casts:true,receives:false,layer:1}))
     }
@@ -360,12 +400,27 @@ function createForest(scene,ctx) {
         for (let c=0;c<13;c++) for (let q=0;q<3;q++) light[COLUMNS*k+13*q+c]=li[(3*c+q)*m+a]
         // The beach was planted before the houses: see outer-clear.js.
         const there=taken ? taken(x[k],z[k]) : 0
-        if (there<2 || there===2 && h[k]>4.5) plant(k)
+        if ((there<2 || there===2 && h[k]>4.5) && !(h[k]>3 && crowded(x[k],z[k]))) plant(k)
       }
     }
     n+=m
   }
+  // Which campus tree stands for a tree: always the same one for the same place.
+  function standFor(k) {
+    const sort=sorts[form[k]], {hues}=sort
+    let as=sort.as
+    if (hues) {
+      let at=Math.abs(Math.sin(x[k]*3.91+z[k]*9.17)*5231.77)%1
+      // Elsewhere on the cliffs only a few crowns differ.
+      if (x[k]>-400 || z[k]<60) at*=3
+      for (const [share,list] of hues) { if (at<share) { as=list;break } at-=share }
+    }
+    if (!as) return
+    const list=as.find(([to])=>h[k]<to)[1]
+    form[k]=list[Math.floor(Math.abs(Math.sin(x[k]*7.13+z[k]*3.7)*9137.31)%1*list.length)]
+  }
   function plant(k,to=bins) {
+    standFor(k)
     const key=Math.floor(x[k]/BIN)*4096+Math.floor(z[k]/BIN)
     if (!to.has(key)) to.set(key,[])
     to.get(key).push(k)
@@ -395,7 +450,7 @@ function createForest(scene,ctx) {
       const at=Math.floor(b)*grid.w+Math.floor(a)
       if ((fast ? grid.kind[at]<128 : !grid.deep[at]) || next()>(mobile ? .4 : .78)) continue
       const u=grid.x0+a*grid.step, q=grid.z0+b*grid.step, over=tall[Math.round((q-grid.z0)/step)*w+Math.round((u-grid.x0)/step)]*.5
-      if (over<5) continue
+      if (over<5 || crowded(u,q)) continue
       const high=over*(.60+.45*next()), kinds=deep.find(d=>high<d[0])[1], sort=names.get(kinds[Math.floor(next()*kinds.length)]), f=forms[sorts[sort].form]
       list.push([u,q,high,f.radius*(.35+.65*high/f.height)*(.9+.25*next()),sort,next(),next(),true])
     }
@@ -414,8 +469,16 @@ function createForest(scene,ctx) {
     })
     n+=m
   }
+  // The widths of the crowns were measured where they touch: a campus tree is drawn out to them only so far.
+  const wideOf=(k,f)=>f.formula ? clamp(r[k]/f.radius,.75*h[k]/f.height,1.35*h[k]/f.height) : r[k]/f.radius
+  let ends=0
+  function readTree(k) {
+    const sort=sorts[form[k]], f=forms[sort.form], w=(k*.61803399)%1, rgb=greenOf(w,tint[k]/255), v=q=>.08+.92*light[COLUMNS*k+13*q]/255
+    return {kind:sort.formula,full:sort.full,x:x[k],y:y[k],z:z[k],sx:wideOf(k,f),sy:h[k]/f.height,turn:turn[k]/256*2*Math.PI,rgb:rgb.map((c,i)=>c*sort.tint[i]),seed:w,leanX:leanX[k],leanZ:leanZ[k],
+      wide:1+.14*((k*.7549)%1-.5),shape:sort.cut ? 0 : .3*((k*.5698)%1-.5),cut:Math.min(.45,clear[k]*.1/h[k]),sky:[0,1,2].map(q=>Math.min(1,1.08*v(q)**.62)),end:ends}
+  }
   function writeTree(k,out,at) {
-    const f=forms[sorts[form[k]].form], a=turn[k]/256*2*Math.PI, sx=r[k]/f.radius, sy=h[k]/f.height
+    const f=forms[sorts[form[k]].form], a=turn[k]/256*2*Math.PI, sx=wideOf(k,f), sy=h[k]/f.height
     out[at]=x[k]; out[at+1]=y[k]; out[at+2]=z[k]; out[at+3]=(k*.61803399)%1
     out[at+4]=Math.cos(a)*sx; out[at+5]=Math.sin(a)*sx; out[at+6]=sy; out[at+7]=tint[k]/255
     out[at+8]=leanX[k]; out[at+9]=leanZ[k]; out[at+10]=1/f.height; out[at+11]=form[k]
@@ -427,7 +490,7 @@ function createForest(scene,ctx) {
     out[at+27]=clear[k]*.1
   }
 
-  function readCanopy(buffer) {
+  function readCanopy(buffer,mark=0) {
     const view=check(buffer,CANOPY), m=view.getUint32(4,true), count=view.getUint32(8,true)
     const [x0,z0,step,unit]=[16,20,24,28].map(at=>view.getFloat32(at,true)), r_=reader(buffer,32)
     const u=r_.words(m,false,true), v=r_.words(m,false,true), w=r_.words(m,true,true), shade=r_.bytes(m), f=r_.longs(count,true)
@@ -435,7 +498,13 @@ function createForest(scene,ctx) {
     for (let i=0;i<m;i++) { position[3*i]=x0+u[i]*step; position[3*i+1]=w[i]*unit; position[3*i+2]=z0+v[i]*step }
     const g=new T.BufferGeometry()
     g.setAttribute('position',new T.BufferAttribute(position,3))
-    g.setAttribute('shade',new T.BufferAttribute(Float32Array.from(shade,v=>v/255),1))
+    // Corners on the rim: an edge there has one triangle only.
+    const inside=new Uint8Array(m).fill(1), edges=mark ? new Map() : null
+    if (mark) {
+      for (let i=0;i<count;i+=3) for (let q=0;q<3;q++) { const a=f[i+q], b=f[i+(q+1)%3], key=Math.min(a,b)*65536+Math.max(a,b); edges.set(key,(edges.get(key) ?? 0)+1) }
+      for (const [key,many] of edges) if (many===1) inside[Math.floor(key/65536)]=inside[key%65536]=0
+    }
+    g.setAttribute('shade',new T.BufferAttribute(Float32Array.from(shade,(v,i)=>mark ? mark+inside[i] : v/255),1))
     g.setIndex(new T.BufferAttribute(m<65536 ? Uint16Array.from(f) : f,1))
     g.computeVertexNormals()
     const mesh=new T.Mesh(g,skin.canopy)
@@ -484,29 +553,22 @@ function createForest(scene,ctx) {
     t.flipY=false
     t.colorSpace=colour ? T.SRGBColorSpace : T.NoColorSpace
     t.anisotropy=Math.min(mobile ? 2 : 4,renderer.capabilities.getMaxAnisotropy())
+    t.userData.whole=true      // read by numbers of its small copies
     t.needsUpdate=true
     return t
   }
 
-  // The old renderer lights every material it finds in the scene.
-  function carry(materials) {
-    if (!gpuMode) for (const m of new Set(materials)) {
-      const carrier=new T.Mesh(new T.BufferGeometry(),m)
-      carrier.visible=false
-      group.add(carrier)
-    }
-  }
   let quad
   function addAtlas(k,pictures,normals) {
-    const full=2048/pictures.image.width, skins=skin.cards({pictures,normals,size:[pictures.image.width*full,pictures.image.height*full]})
+    const full=2048/pictures.image.width, skins=skin.cards({pictures,normals,ours:k===2,size:[pictures.image.width*full,pictures.image.height*full]})
     // On a phone the pictures stand close and cut each other along straight
     // lines in the shadow map: they take the traced share of the sun instead.
     atlases[k]={cards:new Batch(group,quad,skins.card,'Trees • distance '+k,{plain:mobile}),
       farCards:new Batch(group,quad,skins.card,'Trees • far distance '+k,{plain:mobile}),
       sunCards:new Batch(group,quad,skins.sunCard,'Trees • sun '+k,{layer:1,cast:true})}
-    carry([skins.card,skins.sunCard])
   }
   function addForm(i,buffer,plant) {
+    if (lib.ours && STANDIN[plant.name]) return      // nobody sees it any more
     forms[i].plant=plant
     const loose=lib.outer?.manifest.loose?.[buffer.byteLength]?.[plant.name]
     const g=plant.levels.map((l,k)=>!mobile||k ? plantGeometry(buffer,plant,l,loose?.[k]) : null)
@@ -517,7 +579,7 @@ function createForest(scene,ctx) {
   async function open() {
     lib=await library()
     const {manifest,url,load}=lib.shore, pick=files=>files[mobile ? 1 : 0]
-    const {models,textures}=manifest, mats=import(gpuMode ? './gpu-shore-woods.js' : './shore-woods-gl.js')
+    const {models,textures}=manifest, mats=import('./gpu-shore-woods.js')
     const [buffer,leaves,pictures,normals,make]=await Promise.all([
       load(models.file,0),map(url,pick(textures.leaves),true),map(url,pick(textures.cards),true),map(url,pick(textures.normals),false),mats])
     const {byName,looks,...all}=census(lib,mobile), sun=sunOf(scene)
@@ -525,7 +587,7 @@ function createForest(scene,ctx) {
     forms=all.forms
     sorts=all.sorts
     // Depth cameras look at layer 1 as well: whole trees for the shadow only.
-    if (sun?.shadow) for (const c of [sun.shadow.camera,sun.shadow.getCamera?.(0),sun.shadow.getCamera?.(1)]) if (c?.layers.mask) c.layers.enable(1)
+    if (sun?.shadow) for (const c of [sun.shadow.camera,sun.shadow.getCamera?.(0),sun.shadow.getCamera?.(1)]) if (c?.layers.isEnabled(0)) c.layers.enable(1)
     quad=new T.BufferGeometry()
     quad.setAttribute('position',new T.BufferAttribute(new Float32Array([-1,0,0, 1,0,0, 1,1,0, -1,1,0]),3))
     quad.setAttribute('normal',new T.BufferAttribute(new Int8Array([0,0,127,0, 0,0,127,0, 0,0,127,0, 0,0,127,0]),4,true))
@@ -533,12 +595,23 @@ function createForest(scene,ctx) {
     quad.setIndex([0,1,2,0,2,3])
     forms.forEach((f,i)=>{ if (byName.has(f.name)) addForm(i,buffer,byName.get(f.name)) })
     addAtlas(0,pictures,normals)
+    if (lib.ours) {
+      const own=file=>'./nest/'+file
+      addAtlas(2,...await Promise.all([map(own,'woods.webp',true),map(own,'woods-n.webp',false)]))
+    }
     models.plants.filter(p=>p.set==='low').forEach((p,i)=>{
       const g=p.levels.map((l,k)=>reach.low[k] && l.triangles ? plantGeometry(buffer,p,l) : null)
       low[i]={plant:p,batches:g.map((g_,k)=>g_ && new Batch(group,g_,skin.low(k),'Plant '+p.name+' '+k))}
     })
-    carry([0,1,2].map(skin.plant).concat([0,1,2].map(skin.low),skin.caster,skin.canopy))
     scene.add(group)
+  }
+  // Every tree of one kind, as trees or as pictures: for thin/woodmeet.mjs.
+  if (pooled && new URLSearchParams(location.search).has('inspect')) globalThis.woodTest=(kind,metres)=>{
+    const one=sorts.findIndex(s=>s.formula===kind && s.tint.every(v=>v===1)), any=one<0 ? sorts.findIndex(s=>s.formula===kind) : one
+    for (let k=0;k<n;k++) if (sorts[form[k]].formula) form[k]=any
+    reach.mesh[2]=metres
+    tuned=null
+    resky=true
   }
   // The street trees come with the outer map only.
   let streets
@@ -550,14 +623,14 @@ function createForest(scene,ctx) {
   }
   // Trunks as posts for the walker, in the form decodeWalk gives.
   function posts(from,to,trunks) {
-    const thick=sorts.map(s=>trunks[s.name.replace(PARK,'')] ?? 0), ids=[]
-    for (let k=from;k<to;k++) if (thick[form[k]]*h[k]>.05) ids.push(k)
+    const thick=sorts.map(s=>s.formula ? 0 : trunks[s.name.replace(PARK,'')] ?? 0), ids=[], wide=k=>{ const s=sorts[form[k]];return s.formula ? s.thick*wideOf(k,forms[s.form]) : thick[form[k]]*h[k] }
+    for (let k=from;k<to;k++) if (wide(k)>.05) ids.push(k)
     const key=k=>Math.floor(x[k]/TILE)*4096+Math.floor(z[k]/TILE)
     ids.sort((a,b)=>key(a)-key(b))
     const m=ids.length, line=new Float32Array(6*m), rr=new Float32Array(m), tiles=[]
     ids.forEach((k,i)=>{
       line.set([x[k],z[k],y[k]-.3,x[k],z[k],y[k]+3],6*i)
-      rr[i]=Math.min(1.2,thick[form[k]]*h[k])
+      rr[i]=Math.min(1.2,wide(k))
       const a=Math.floor(x[k]/TILE), b=Math.floor(z[k]/TILE), last=tiles.at(-1)
       if (last?.i===a && last.j===b) last.count++
       else tiles.push({i:a,j:b,first:i,count:1})
@@ -573,13 +646,18 @@ function createForest(scene,ctx) {
     const [taken,...files]=await Promise.all([outer ? null : clearings(),...[...manifest.trees,...mobile ? [] : manifest.far ?? []].map(f=>load(f,0))])
     const from=n
     for (const f of files) readTrees(f,names,taken)
+    // Brush between the crowns, for computers alone.
+    if (lib.ours && manifest.more) {
+      const at=manifest.more.forms.map(f=>sorts.findIndex(s=>s.name===f.name))
+      await load(manifest.more.file,1).then(b=>readTrees(b,at,taken)).catch(error=>console.warn('No brush on the slope',error))
+    }
     if (outer) walk?.add(posts(from,n,manifest.trunks))
     ready=true
     tuned=null
     const sheets=outer ? (manifest.canopies ?? []).slice(mobile ? 1 : 0).slice(0,1) : manifest.canopies
     const flora=outer ? manifest.flora ? [{grid:manifest.flora[0],light:manifest.flora[1],edge:manifest.flora[2]}] : [] : manifest.flora
     const ground=async()=>{
-      for (const b of await Promise.all(sheets.map(f=>load(f,1)))) readCanopy(b)
+      for (const b of await Promise.all(sheets.map(f=>load(f,1)))) readCanopy(b,outer ? 0 : 2)
       const kinds=new Map(Object.entries(manifest.kinds ?? lib.shore.manifest.kinds).map(([kind,list])=>[Number(kind),list.map(([name,...rest])=>[low.findIndex(l=>l.plant.name===name),...rest])]))
       if (manifest.mix) {
         // Patches of twelve metres: ferns with fallen trunks, ferns, thickets.
@@ -697,7 +775,7 @@ function createForest(scene,ctx) {
     const sin=1/Math.hypot(1,p0), cos=p0*sin
     const edge=(dx,dz)=>Math.abs(dx*look.z-dz*look.x)*cos-(dx*look.x+dz*look.z)*sin
     const picks=forms.map(()=>[[],[],[]]), dark=forms.map(()=>[]), sunny=atlases.map(()=>[]), M=1.6
-    const limit=Math.max(mesh[2]*1.06+M,reach.shade)
+    const limit=Math.max(mesh[2]*1.06+M+8,reach.shade), want=[]
     const b0=Math.floor((e.x-limit)/BIN), b1=Math.floor((e.x+limit)/BIN), c0=Math.floor((e.z-limit)/BIN), c1=Math.floor((e.z+limit)/BIN)
     for (let b=b0;b<=b1;b++) for (let c=c0;c<=c1;c++) {
       for (const bin of [bins.get(b*4096+c),inner.get(b*4096+c)]) if (bin) for (const k of bin) {
@@ -705,7 +783,13 @@ function createForest(scene,ctx) {
         if (loose[k] && d<mesh[1]) {
           // The grid is coarse. Whoever comes close finds the root in the ground.
           const ground=ctx.height(x[k],z[k])
-          if (Number.isFinite(ground)) { y[k]=ground-.12; loose[k]=0 }
+          if (Number.isFinite(ground)) { y[k]=ground-.12; loose[k]=0; if (sort.formula) pool.lift(k,y[k]) }
+        }
+        if (sort.formula) {
+          // A few metres ahead, or a tree would be missing until it has its place.
+          if (d<mesh[2]*1.025+8) want.push([d,k])
+          if (d>mesh[2]*.97 && d<reach.shade && (d<70 || side<34)) sunny[sort.atlas].push(k)
+          continue
         }
         if (near[f] && d<mesh[2]*1.06+M && (d<15 || side<2+.15*d)) {
           const [a0,a1]=mesh
@@ -716,6 +800,12 @@ function createForest(scene,ctx) {
         if (casters[f] && d<reach.caster) { if (d<34 || side<16) dark[f].push(k) }
         else if (d<reach.shade && (d<70 || side<34)) sunny[sort.atlas].push(k)
       }
+    }
+    if (lib.ours && pool.table && (moved || jump)) {
+      const again=ends!==mesh[2]
+      ends=mesh[2]
+      pool.renderer=renderer
+      pool.fill(want.sort((a,b)=>a[0]-b[0]).map(q=>q[1]),readTree,again)
     }
     let cast=false
     forms.forEach((_,f)=>{
@@ -743,7 +833,7 @@ function createForest(scene,ctx) {
       const list=atlases.map(()=>[]), rest=atlases.map(()=>[]), brush=reach.brush[0]-7.5, first=mesh[2]*.90-7.5
       for (const [d,bin,behind] of order) if (behind) { if (again) for (const k of bin) rest[sorts[form[k]].atlas].push(k) }
       else for (const k of bin) {
-        const sort=sorts[form[k]], from=near[sort.form] ? first : brush
+        const sort=sorts[form[k]], from=near[sort.form] || sort.formula ? first : brush
         if (d>from+BIN || Math.hypot(x[k]-e.x,z[k]-e.z)>from) list[sort.atlas].push(k)
       }
       atlases.forEach((a,i)=>{

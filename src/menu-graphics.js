@@ -1,25 +1,24 @@
 import { currentPreset } from './graphics-presets.js'
 import { demanding, preferences, resolveRange } from './display.js'
 import { mobile } from './device.js'
-import { engine } from './gpu-mode.js'
-import { adaptFeatures, featureSettings, featureVisible } from './features.js'
+import { featureSettings, featureVisible } from './features.js'
 
 const $=id=>document.getElementById(id)
-const names={low:'Low',medium:'Medium',high:'High'}
+const names={low:'Low',medium:'Medium',high:'High',ultra:'Ultra'}
 
 // Everything as on a first visit. Neither the link nor the browser may bring
 // other settings in.
-export function suggestedGraphics(renderer) {
-  const {high,range,aa,scale,pixels,shadow,lod,reach,textures}=preferences(new URLSearchParams(),{})
-  const values={high,range,aa,scale,pixels,shadow,lod,reach,textures,reflection:mobile?'baked':'live',
-    features:adaptFeatures(featureSettings(new URLSearchParams('off=&on=')),engine,renderer)}
-  if (renderer!=='original') resolveRange(values)
+export function suggestedGraphics() {
+  const {light:_,place:__,...settings}=preferences(new URLSearchParams(),{})
+  const values={...settings,reflection:mobile?'baked':'live',
+    features:featureSettings(new URLSearchParams('off=&on='))}
+  resolveRange(values)
   return values
 }
 function untouched(draft) {
-  const {features,...values}=suggestedGraphics(draft.renderer)
+  const {features,...values}=suggestedGraphics()
   return Object.keys(values).every(key=>draft[key]===values[key]) &&
-    Object.keys(features).every(key=>!featureVisible(key,draft.renderer) || draft.features[key]===features[key])
+    Object.keys(features).every(key=>!featureVisible(key) || draft.features[key]===features[key])
 }
 
 // One line in the corner says what is set. It opens the settings: at the side
@@ -65,11 +64,10 @@ export function menuGraphics() {
     open:()=>{if (!sheet.open) show()},
     isOpen:()=>sheet.open,
     sync(draft,{width,height}) {
-      const own=draft.renderer!=='original' && !currentPreset(draft)
+      const own=!currentPreset(draft)
       const plain=untouched(draft), heavy=demanding(draft)
       if (own) document.querySelector('#graphics .preset-row small').textContent=plain?'Suggested':'Custom'
-      $('graphics-now').textContent=(draft.renderer==='original' ? draft.high?'Quality':'Performance' :
-        own ? plain?'Suggested':'Custom' : names[currentPreset(draft)])+' · '+width+' × '+height
+      $('graphics-now').textContent=(own ? plain?'Suggested':'Custom' : names[currentPreset(draft)])+' · '+width+' × '+height
       button.classList.toggle('heavy',heavy)
       button.title=heavy?'Above the suggested settings for this device':'Graphics settings'
     },

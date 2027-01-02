@@ -5,14 +5,26 @@ import {note} from './frame-notes.js'
 import {atlasCells} from './ios-atlas-cells.js'
 import {lightVersion,otherLight} from './light-version.js'
 import landingRows from './sedgewick-atlas.json' with {type:'json'}
+import { packedPages } from './squeeze.js'
+import { squeeze } from './astc.js'
+import { backup } from './light-files.js'
 
 // The manifest can grow as new meshes are published. Within one version the
 // numbered parts are immutable. Do no work until the walk asks for the atlas.
 const root=(import.meta.env?.VITE_ATLAS_ROOT ||
-  'https://raw.githubusercontent.com/ZijiaZhang/ubc-lightmaps/main/v'+lightVersion+'/').replace(/\/?$/, '/')
+  (lightVersion>=5 && import.meta.env?.VITE_LIGHT || 'https://raw.githubusercontent.com/ZijiaZhang/ubc-lightmaps/main/')+'v'+lightVersion+'/').replace(/\/?$/, '/')
 const side=642, maxPart=384*1024
 const maxBundle=1024*1024
 const channels=['sky','sun','gold','night']
+// The morning was baked by itself: the same pages, packed in a folder beside the others
+// under the channel of the evening. Its list is asked for with the first page.
+const dawnRoot='../v'+lightVersion+'-dawn/'
+let dawnPacks
+async function dawnList() {
+  const {version,meshes}=await gunzip([await download(dawnRoot+'index.bin',true)]).json()
+  if (version!==lightVersion) throw Error('Another morning')
+  return new Map(meshes)
+}
 const pending=new Map(), waiting=[]
 const landings=new Map(landingRows.map(row=>[row[0],row]))
 let active=0
@@ -136,7 +148,7 @@ function packet(prefix,count,decode) {
 const bundles=new Map()
 async function bundleBytes(mesh,record,channel) {
   const [,pack,start]=record
-  const size=mesh.packs[0][pack], path=mesh.base+'/pack-'+pack+'.bin'
+  const size=mesh.packs[0][pack], path=(mesh.folder??'')+mesh.base+'/pack-'+pack+'.bin'
   const end=start+record.slice(3,4+channel).reduce((a,b)=>a+b,0)
   // On iOS fetch just sky through the selected channel for sparse requests.
   // If the host ignores Range, remember the complete pack instead.
@@ -186,10 +198,10 @@ export async function atlasIndex(area) {
   else {
     const url=atlasCells[area]
     if (!url) return new Map()
-    data=await download(url,true,true)
+    data=await download(backup(url.replace('./finishes/','')),true,true)
   }
   const {version,meshes:source}=await gunzip([data]).json()
-  if (![1,2,3,4].includes(version) || !Array.isArray(source) || (!import.meta.env?.VITE_ATLAS_ROOT && version!==lightVersion))
+  if (![1,2,3,4,5].includes(version) || !Array.isArray(source) || (!import.meta.env?.VITE_ATLAS_ROOT && version!==lightVersion))
     throw Error('Unsupported lightmap index version')
   // Keep the original numeric rows, shared by the planner and downloader.
   // Splitting every page into two arrays and two objects at startup used to
@@ -249,7 +261,7 @@ const square=4, cellar=93.46
 export async function atlasViews(area) {
   if (area==='global' || !atlasCells[area]) return null
   try {
-    const bytes=await download('./finishes/atlas-views/v'+lightVersion+'/'+area+'.bin',true,true)
+    const bytes=await download(backup('atlas-views/v'+lightVersion+'/'+area+'.bin'),true,true)
     return decodeViews(await gunzip([bytes]).arrayBuffer())
   } catch (error) {
     console.warn('Choosing lightmap pages by their bounds',error)
@@ -324,7 +336,7 @@ async function pixels(parts) {
   }
 }
 
-// With ?fast=1 on a computer: read the pictures in a worker where the browser
+// With ?fast=1: read the pictures in a worker where the browser
 // can. The bytes are the same. The worker starts with the first page it is asked for.
 let reader, asked=0
 const answers=new Map()
@@ -351,11 +363,17 @@ function readPage(color,sky) {
     answers.set(++asked,{resolve,reject})
     // The bundle stays in the cache here, so send copies.
     const a=color.slice(), b=sky.slice()
-    reader.postMessage({id:asked,color:a,sky:b},[a.buffer,b.buffer])
+    reader.postMessage({id:asked,color:a,sky:b,packed:packedPages()},[a.buffer,b.buffer])
   })
 }
 
 export async function loadAtlasPage(page,key,mesh) {
+  if (key==='dawn') {
+    const packs=(await (dawnPacks??=dawnList().catch(error=>{dawnPacks=null; throw error}))).get(mesh.base)
+    if (!packs) throw Error('No morning light · '+page)
+    mesh={...mesh,packs,folder:dawnRoot}
+    key='gold'
+  }
   const channel=channels.indexOf(key)
   // v1 has at most 416 local pages per mesh. Only look up the few pages
   // being downloaded, so the duplicate-page set can go after validation.
@@ -364,7 +382,7 @@ export async function loadAtlasPage(page,key,mesh) {
   if (!tile || channel<1) throw Error('Missing lightmap page · '+page+' '+key)
   const record=mesh.packs?.[1][index]
   const data=record && await bundleBytes(mesh,record,channel)
-  if (fast && data && !mobile && working && globalThis.OffscreenCanvas) {
+  if (fast && data && working && globalThis.OffscreenCanvas) {
     const pair=[data.subarray(data.length-record[3+channel]),data.subarray(0,record[3])]
     const read=await readPage(...pair).catch(()=>null)
     // Otherwise the way below, which also reports what is wrong.
@@ -378,5 +396,5 @@ export async function loadAtlasPage(page,key,mesh) {
   const [color,sky]=mobile ? [await get(channel),await get(0)] :
     await Promise.all([get(channel),get(0)])
   for (let i=0;i<color.length;i+=4) color[i+3]=sky[i]
-  return color
+  return packedPages() ? squeeze(color,side,side) : color
 }

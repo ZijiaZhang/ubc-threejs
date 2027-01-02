@@ -59,7 +59,10 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
   // landed there walk out.
   let loose = false, held = false, drop = .54, climb = .36;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const view = {position, yaw:0, pitch:0, speed:0, surface, museum:false, indoors:false};
+  const view = {position, yaw:0, pitch:0, speed:0, surface, museum:false, indoors:false, free:false, left:null, pace:8};
+  // free: the camera flies, through walls as well (fly below). left: where the visitor last stood on the ground.
+  const drift = new Vector3(), aim = new Vector3();
+  let glide = null, storey = 0, soil = 0;
   // New steps that are still on their way: wait in front of the ground dug out
   // for them. Whoever stands in it already may leave.
   const early = (x,z) => props.awaited?.(x,z) && !props.awaited(position.x,position.z);
@@ -181,13 +184,15 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     view.pitch = place.pitch;
     velocity.set(0,0);
     phase = swing = 0;
+    drift.set(0,0,0);
+    view.left = {x:position.x,y:position.y,z:position.z,yaw:view.yaw,pitch:view.pitch};
     update(0,0,0,false);
     return true;
   }
   // A room that opens around someone waiting at its closed door brings its own
   // frames and walls. Step clear of them.
   function settle() {
-    if (step(position.x,position.z,floorY)) return;
+    if (view.free || step(position.x,position.z,floorY)) return;
     const {x,z} = position;
     for (let r=.05;r<1.2;r+=.05) for (let i=0;i<16;i++) {
       if (move(x+r*Math.cos(i*Math.PI/8),z+r*Math.sin(i*Math.PI/8),false) && !shutIn()) return;
@@ -216,7 +221,65 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     }
     return false;
   }
-  function update(dt,right,forward,fast) {
+  // The free camera: forward is where it looks, nothing stops it but the terrain and the end of the map. Exposure and
+  // lamps still have to know when it is in a room.
+  function roomAt(x,z,y) {
+    let solid = false;
+    for (const below of [1.66,.7,2.8]) for (const museum of [true,false]) {
+      const f = museum ? beatyFloor(x,z,y-below,0) : rooms?.floor(x,z,y-below,0);
+      if (f===null) solid = true;
+      else if (f!==undefined && y>f && y-f<4.4) return {y:f,museum};
+    }
+    return solid && y-storey<4.4 ? null : undefined;
+  }
+  // Under a house there is no terrain: that of the way there counts.
+  const terrain = (x,z,y) => [ground.sample(x,z)?.y,shore?.floor(x,z,undefined,y),outer?.floor(x,z,undefined,y)].find(Number.isFinite) ?? (walls(x,z,1) ? soil : 0);
+  function fly(dt,right,forward,fast,up) {
+    const {yaw,pitch} = view, level = Math.cos(pitch);
+    aim.set(right*Math.cos(yaw)-forward*Math.sin(yaw)*level, up+forward*Math.sin(pitch), -right*Math.sin(yaw)-forward*Math.cos(yaw)*level);
+    const over = position.y-terrain(position.x,position.z,position.y);
+    aim.clampLength(0,1).multiplyScalar(view.pace*(fast ? 4 : 1)*MathUtils.clamp(over/15,1,4));
+    drift.lerp(aim,1-Math.exp(-dt*7));
+    let x = position.x+drift.x*dt, y = position.y+eye+drift.y*dt, z = position.z+drift.z*dt;
+    const off = Math.hypot(x-300,z-500);
+    if (off>3500) { x = 300+(x-300)*3500/off; z = 500+(z-500)*3500/off; }
+    const room = over>16 && !view.indoors ? undefined : roomAt(x,z,y);      // no floor is that high above the ground
+    // In a wall or over a table it stays as it was.
+    if (room) { Object.assign(view,{indoors:true,museum:room.museum}); storey = room.y; }
+    else if (room===undefined) view.indoors = view.museum = false;
+    const low = room ? room.y : view.indoors ? -Infinity : terrain(x,z,position.y);
+    if (low>-Infinity && !room) soil = low;
+    y = MathUtils.clamp(y,low+.25,650);
+    position.set(x,y-eye,z);
+    view.speed = 0;
+    camera.position.set(x,y,z);
+    camera.rotation.set(pitch,yaw,0,'YXZ');
+  }
+  // Up from the ground, and back to it: below the camera, or beside the house that is there.
+  function rise() {
+    drift.set(0,0,0);
+    soil = position.y;
+    view.left = {x:position.x,y:position.y,z:position.z,yaw:view.yaw,pitch:view.pitch};
+    view.free = true;
+  }
+  function alight() {
+    const {x,y,z} = position, {yaw,pitch,left} = view, from = camera.position.clone(), room = roomAt(x,z,y+eye);
+    view.free = false;
+    for (const r of [0,22,42,66]) for (let i=0;i<(r ? 8 : 1);i++) {
+      const spot = {x:x+r*Math.cos(i*Math.PI/4),z:z+r*Math.sin(i*Math.PI/4),yaw,pitch};
+      if (!r && room) spot.landing = room.y;
+      // From above a house to the street, neither into the hall below nor on to a roof without a way down.
+      if (!enter(spot) || !room && (view.indoors || position.y-terrain(position.x,position.z,position.y)>6)) continue;
+      glide = {from,t:0,long:Math.min(1.1,.25+from.distanceTo(camera.position)*.03)};
+      return true;
+    }
+    position.set(x,y,z);
+    view.left = left;
+    view.free = true;
+    return false;
+  }
+  function update(dt,right,forward,fast,up=0) {
+    if (view.free) return fly(dt,right,forward,fast,up);
     const {yaw,pitch} = view;
     wish.set(right*Math.cos(yaw)-forward*Math.sin(yaw),-right*Math.sin(yaw)-forward*Math.cos(yaw));
     wish.clampLength(0,1).multiplyScalar(fast ? 4.25 : 1.68);
@@ -249,6 +312,11 @@ export function walker(camera, world, walls, {covered = () => false, barrier = (
     camera.position.set(position.x+sway*Math.cos(yaw),position.y+eye+swing*.022*Math.sin(phase*2),
       position.z-sway*Math.sin(yaw));
     camera.rotation.set(pitch,yaw,0,'YXZ');
+    if (glide) {
+      glide.t += dt/glide.long;
+      if (glide.t>=1) glide = null;
+      else camera.position.lerpVectors(glide.from,camera.position,MathUtils.smoothstep(glide.t,0,1));
+    }
   }
-  return Object.assign(view,{enter,update,settle,stop:()=>velocity.set(0,0)});
+  return Object.assign(view,{enter,update,settle,rise,alight,stop:()=>{velocity.set(0,0);drift.set(0,0,0);}});
 }

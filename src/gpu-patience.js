@@ -13,6 +13,7 @@ export function patientPipelines(backend,scene,camera,ready) {
   // them would stay, so their pipelines are never waited for beside the walk.
   const once=object=>object.scene!==scene && object.camera?.parent?.type==='CubeCamera'
   backend.createRenderPipeline=function(object,promises) {
+    globalThis.madeFor?.push([object.object.name,object.material.name||object.material.type,object.material.defines?Object.keys(object.material.defines).join('+'):''])      // for tests
     if (tried && !promises && (every || object.scene!==scene) && !once(object)) {
       const parts=[], made=this.get(object.pipeline), since=performance.now()
       make.call(this,object,parts)
@@ -35,6 +36,19 @@ export function patientPipelines(backend,scene,camera,ready) {
       const over=()=>{
         jobs.delete(job)
         spare.pending--
+      }
+      const job=Promise.all(parts).then(over,over)
+      jobs.add(job)
+      return
+    }
+    // What a mirror shows, and whose shader was written beside the walk too (gpu-writer.js).
+    if (object.mirrored && !promises) {
+      const parts=[], made=this.get(object.pipeline)
+      make.call(this,object,parts)
+      made.error=true
+      const over=()=>{
+        jobs.delete(job)
+        made.error=!made.pipeline
       }
       const job=Promise.all(parts).then(over,over)
       jobs.add(job)

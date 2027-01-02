@@ -2,10 +2,8 @@ import { traffic } from './assets.js'
 import { periods } from './display.js'
 import { saveDebug, saveSample } from './debug-settings.js'
 import { bakedReflections, disabled, enabledEffects, featureVisible } from './features.js'
-import { mobile } from './device.js'
-import { onAtlasStep, renderStats } from './capture-budget.js'
+import { renderStats } from './capture-budget.js'
 import { atlasTraffic } from './atlas-source.js'
-import { materialCompression } from './astc-textures.js'
 import { frameTiming } from './frame-timing.js'
 import { drawHistory } from './frame-history.js'
 import { gpuTime } from './gpu-time.js'
@@ -18,14 +16,11 @@ const mib=bytes=>(bytes/1048576).toFixed(1)
 const sum=values=>values.reduce((a,b)=>a+b,0)
 const $=id=>document.getElementById(id)
 
-export function monitor(renderer,readMemory,state,camera,display) {
+export function monitor(renderer,state,camera,display) {
   const stats=$('stats'), button=$('debug'), [text,curve]=stats.children
-  // The comparison renderer owns its context. Reuse the CPU timers without
-  // probing WebGL fences, even when Three falls back to its WebGL 2 backend.
-  const comparison=!!renderer.backend
   // For the lines about the slowest pictures: what three.js counts on the card,
-  // and with WebGPU the moment the card is done with what a picture sent.
-  const timing=frameTiming(comparison ? {} : renderer.getContext(),gpuTime(renderer),{
+  // and the moment the card is done with what a picture sent.
+  const timing=frameTiming(gpuTime(renderer),{
     memory:()=>renderer.info.memory,
     done:()=>renderer.backend?.device?.queue?.onSubmittedWorkDone?.(),
   })
@@ -56,8 +51,8 @@ export function monitor(renderer,readMemory,state,camera,display) {
   function sample(stage,rate) {
     if (rate!=null) fps=rate
     const {render,memory}=renderer.info
-    // WebGPURenderer's render.calls accumulates across frames.
-    const calls=comparison ? render.drawCalls : render.calls
+    // render.calls accumulates across frames.
+    const calls=render.drawCalls
     let frame=fps+' fps · '+(render.triangles/1e6).toFixed(2)+' M △ · '+calls+' calls'
     if (!state.debug) {
       if (rate!=null) text.textContent=frame
@@ -75,56 +70,31 @@ export function monitor(renderer,readMemory,state,camera,display) {
       previousBytes=decoded
     }
     const where=stage || $('local').textContent || $('name').textContent || 'Campus walk'
-    const quality=comparison ? ({low:'Low',medium:'Medium',high:'High'}[currentPreset(state)]??'Custom') : state.high?'Quality':'Performance'
+    const quality={low:'Low',medium:'Medium',high:'High'}[currentPreset(state)]??'Custom'
     const view=where+' · '+quality+' · '+periods[state.light].label+' · '+width+'×'+height+' '+aa.toUpperCase()
     const resources='Geometries '+memory.geometries+' · Textures '+memory.textures
     const network='Loading '+(sum(active)+requests.active)+' · Queued '+(sum(waiting)+requests.waiting)+' · Decode '+mib(speed)+' MiB/s'
     const position='X '+x.toFixed(1)+'  Z '+z.toFixed(1)+' · '+(state.distant?'Long':'Standard')
     const {water,glass,waterMap,glassMap,pages,phase,lastFrame}=renderStats()
     const atlas=state.features.atlas && state.baked ? (phase || 'waiting')+' '+pages+(pages===1?' page':' pages') : 'off'
-    const map=(feature,loaded)=>!comparison && !state.high || !state.features[feature]?'off':loaded?'baked':'idle'
+    const map=(feature,loaded)=>!state.features[feature]?'off':loaded?'baked':'idle'
     const reflection=bakedReflections ? 'Glass '+map('glass',glassMap)+' · Water '+map('water',waterMap)
       : 'Live · Glass '+glass+' faces · Water '+water+' frames'
     const lighting='WebP '+atlas+' · '+reflection+(glassWalls?' · Walls '+glassWalls:'')
     const bake=state.baked?'GI on':'GI off'
     const passes=triangles && 'Main '+(triangles.main/1e6).toFixed(2)+' · Shadows '+(triangles.shadow/1e6).toFixed(2)+
       ' · Reflections '+(triangles.reflection/1e6).toFixed(2)+' M'
-    if (comparison) {
-      const backend=renderer.backend
-      const api=backend.isWebGPUBackend?'WebGPU':backend.isWebGLBackend?'WebGL 2':'Starting'
-      const warm=backend.isWebGPUBackend ? (display().prewarmed?' · Preloaded':' · Not preloaded') : ''
-      const lines=[api+' · LOD '+lodLabel(lod??state.lod)+warm+(fast?' · Fast':''),view,frame,history.line]
-      if (passes) lines.push(passes)
-      if (timing.lines.length) lines.push(timing.lines[0],timing.lines[1])
-      if (timing.slow) lines.push(timing.slow)
-      lines.push(...timing.slowest)
-      if (timing.lines[4]) lines.push(timing.lines[4])
-      const extra=['fog','bloom','ao','exposure'].filter(name=>effects?.[name])
-        .map(name=>name==='fog'?volume?'Volumetric · 24 steps':'Screen-space shafts':label(name)).join(', ')
-      const shading=[position,bake,farShadows?'2 cascades':state.features.shadows?'Near shadows':'Shadows off']
-      write([...lines,resources,network,lighting,shading.join(' · '),extra],rate!=null)
-      record(now,rate,effects,lastFrame)
-      return
-    }
-    const value=readMemory()
-    const lines=[
-      view,
-      frame,
-      history.line,
-      ...timing.lines,
-      ...timing.slowest,
-      ...(passes ? [passes] : []),
-      ...(value ? [
-        'WebGL estimate '+mib(value.total)+' MiB · Peak '+mib(value.peak),
-        'Buffers '+mib(value.buffers)+' · Textures '+mib(value.textures)+' · Renderbuffers '+mib(value.renderbuffers),
-      ] : ['WebGL memory unavailable']),
-      resources+' · '+materialCompression(),
-      network,
-      lighting,
-      position+' · '+bake,
-    ]
-    if (mobile) lines.push('Effects · '+(enabledEffects(effects??{}).map(label).join(', ') || 'off'))
-    write(lines,rate!=null)
+    const warm=display().prewarmed?' · Preloaded':' · Not preloaded'
+    const lines=['WebGPU · LOD '+lodLabel(lod??state.lod)+warm+(fast?' · Fast':''),view,frame,history.line]
+    if (passes) lines.push(passes)
+    if (timing.lines.length) lines.push(timing.lines[0],timing.lines[1])
+    if (timing.slow) lines.push(timing.slow)
+    lines.push(...timing.slowest)
+    if (timing.lines[2]) lines.push(timing.lines[2])
+    const extra=['fog','bloom','ao','exposure'].filter(name=>effects?.[name])
+      .map(name=>name==='fog'?volume?'Volumetric · 24 steps':'Screen-space shafts':label(name)).join(', ')
+    const shading=[position,bake,farShadows?'2 cascades':state.features.shadows?'Near shadows':'Shadows off']
+    write([...lines,resources,network,lighting,shading.join(' · '),extra],rate!=null)
     record(now,rate,effects,lastFrame)
   }
   function sync() {
@@ -139,9 +109,6 @@ export function monitor(renderer,readMemory,state,camera,display) {
     previousTime=performance.now()
     previousBytes=traffic().decoded
     speed=0
-    // If iOS terminates the tab before the next FPS sample, keep the last
-    // UV, decode or upload that was about to run. Never write per frame.
-    onAtlasStep(state.debug && !comparison ? ()=>sample() : null)
     if (state.debug) sample(state.busy?'Preparing':null)
   }
   function loading(stage) {

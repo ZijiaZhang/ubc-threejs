@@ -1,3 +1,5 @@
+import { dawnSun, dawnStrength } from './dawn.js'
+import { rough } from './tier.js'
 import { Color, DataArrayTexture, Vector4 } from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, diffuseColor, dot, faceDirection,
@@ -22,6 +24,8 @@ const pageSize=vec2(W,H), extent=vec2(WIDTH,HEIGHT)
 const ring=mobile?3:4, group=mobile?1:2
 const fade=(a,b,d)=>smoothstep(a,b,d).oneMinus()
 const margin=p=>min(p.x,p.y)
+// ?under=0: every layer of the baked light is read, also where the next one hides it.
+const layered=new URLSearchParams(globalThis.location?.search ?? '').get('under')!=='0'
 
 // Keep a single sampled texture for hemispheres, surface charts, depth
 // tests and the near ground ring. Only the small page table is a UBO.
@@ -62,7 +66,7 @@ export function gpuField(scene,renderer) {
     target.needsUpdate=true
   }
   const fineStart=FLAGS+(mobile?BASE/4:0)
-  const entries=Array.from({length:fineStart+(features.groundLight?ring*ring:0)},()=>new Vector4())
+  const entries=Array.from({length:fineStart+(features.groundLight&&!rough()?ring*ring:0)},()=>new Vector4())
   const table=uniformArray(entries,'vec4')
   function sync() {
     const copy=(index,data)=>{
@@ -133,7 +137,7 @@ export function gpuField(scene,renderer) {
       const addr=address(vec2(coord.x,coord.y.sub(band.mul(stride)).add(1)),GROUND_COLS)
       const weight=blend.mul(scalar(addr.tile.add(CELLS,first)))
       const texel=sample(addr,first.add(GROUND)).toVar()
-      if (features.groundLight) fineGround(relative,range,texel)
+      if (features.groundLight&&!rough()) fineGround(relative,range,texel)
       access.assign(mix(access,mix(1,texel.a.mul(.92).add(.08),reach),weight))
       indirect.assign(mix(indirect,texel.rgb.pow2().mul(.25,reach),weight))
     })
@@ -200,26 +204,9 @@ export function gpuField(scene,renderer) {
           : vec4(light.rgb.pow2().mul(.25),light.a.mul(.92).add(.08)))
         return vec4(baked.rgb.mul(bounce,amount),mix(1,baked.a,amount))
       }
-      const p=positionWorld, n=normalWorld, range=cameraPosition.sub(p).length()
-      const offset=paving?vec2(0):n.xz.mul(n.y.abs().oneMinus(),1.5)
-      const cell=p.xz.add(offset).sub(grid.xy).mul(grid.zw)
-      const addr=address(cell.mul(extent),COLS)
-      const upper=sample(addr,0).toVar(), lower=sample(addr,CELLS).toVar()
-      const coverage=scalar(addr.tile)
-      If(coverage.lessThan(1),()=>{
-        const low=cell.mul(pageSize).clamp(vec2(.5),pageSize.sub(.5)).add(1).div(pageSize.add(2))
-        const base=mobile?0:BASE
-        upper.assign(mix(read(low,base),upper,coverage))
-        lower.assign(mix(read(low,base+1),lower,coverage))
-      })
-      const above=p.y.sub(lower.a.mul(127.5).sub(8))
-      // The height of the ground is kept in steps of half a metre.
-      if (foot) foot.assign(max(above,0).div(-.5).exp().mul(.20).add(fade(.5,2.2,above).mul(.05)))
-      const reach=fade(2,17,above).mul(smoothstep(0,.005,margin(min(cell,cell.oneMinus()))))
-      const access=mix(1,upper.a.mul(.84).add(.16),reach).toVar()
-      const indirect=mix(lower.rgb.pow2(),upper.rgb.pow2(),n.y.mul(.5).add(.5)).mul(.5,reach).toVar()
-      if (ground) groundLight(p,range,paving,above,reach,access,indirect)
-      if (building) facadeLight(p,range,access,indirect)
+      const p=positionWorld, n=normalWorld.toVar(), range=cameraPosition.sub(p).length().toVar()
+      const access=float(1).toVar(), indirect=vec3(0).toVar(), reach=float(0).toVar(), seats=paving && builder.hasGeometryAttribute('receiverUV')
+      let lit=null
       if (surface) {
         const {incident,weight}=surface
         // Ground that the bake found under a slab or a court of pavers has
@@ -227,9 +214,40 @@ export function gpuField(scene,renderer) {
         // most. It is in the picture only while the street tile above it is
         // late, or for good where the old road sheet above it is gone. Such
         // ground keeps the light it has without a page until the next bake.
-        const lit=ground && !paving ? weight.mul(mix(1,smoothstep(1.5/255,4/255,incident.a)
-          .max(smoothstep(6/255,14/255,incident.r.max(incident.g).max(incident.b))),covered)) : weight
-        access.assign(mix(access,incident.a.mul(.92).add(.08),lit))
+        lit=(ground && !paving ? weight.mul(mix(1,smoothstep(1.5/255,4/255,incident.a)
+          .max(smoothstep(6/255,14/255,incident.r.max(incident.g).max(incident.b))),covered)) : weight).toVar()
+      }
+      const under=()=>{
+        const offset=data.lightShift?vec2(...data.lightShift):paving?vec2(0):n.xz.mul(n.y.abs().oneMinus(),1.5)
+        const cell=p.xz.add(offset).sub(grid.xy).mul(grid.zw)
+        const addr=address(cell.mul(extent),COLS)
+        const upper=sample(addr,0).toVar(), lower=sample(addr,CELLS).toVar()
+        const coverage=scalar(addr.tile)
+        If(coverage.lessThan(1),()=>{
+          const low=cell.mul(pageSize).clamp(vec2(.5),pageSize.sub(.5)).add(1).div(pageSize.add(2))
+          const base=mobile?0:BASE
+          upper.assign(mix(read(low,base),upper,coverage))
+          lower.assign(mix(read(low,base+1),lower,coverage))
+        })
+        const above=p.y.sub(lower.a.mul(127.5).sub(8)).toVar()
+        // The height of the ground is kept in steps of half a metre.
+        if (foot) foot.assign(max(above,0).div(-.5).exp().mul(.20).add(fade(.5,2.2,above).mul(.05)))
+        reach.assign(fade(2,17,above).mul(smoothstep(0,.005,margin(min(cell,cell.oneMinus())))))
+        access.assign(mix(1,upper.a.mul(.84).add(.16),reach))
+        indirect.assign(mix(lower.rgb.pow2(),upper.rgb.pow2(),n.y.mul(.5).add(.5)).mul(.5,reach))
+        if (ground) groundLight(p,range,paving,above,reach,access,indirect)
+        if (building) facadeLight(p,range,access,indirect)
+      }
+      // Where a page of the surface itself covers all, the other layers would not be seen: up to eight reads.
+      // The dirt at the foot of a wall and the seats need the height above the ground from them.
+      if (lit && !foot && !seats && layered) If(lit.lessThan(1),under)
+      else under()
+      if (surface) {
+        const {incident}=surface
+        // A page counts all rays of a wall, also those that go down to the ground: under an open sky it says one half,
+        // where the field and the charts of the far walls say one. The light of the sky knows by itself which way a wall looks.
+        const open=normalWorldGeometry.y.mul(faceDirection).mul(.5).add(.5).clamp(.4,1)
+        access.assign(mix(access,incident.a.div(open).min(1).mul(.92).add(.08),lit))
         indirect.assign(mix(indirect,incident.rgb.pow2().mul(.25),lit))
       }
       if (paving && builder.hasGeometryAttribute('receiverUV')) {
@@ -245,6 +263,8 @@ export function gpuField(scene,renderer) {
           indirect.assign(mix(indirect,light.rgb.pow2().mul(.25,reach),weight))
         })
       }
+      // Coated sheets (openSheet): the sky lies in them from the side too, and the coarse steps of the bake would be clouds on them.
+      if (material.userData.openSheet) access.assign(mix(access,access.mul(.45).add(.85),material.userData.openSheet()))
       // The new houses and hedges of the outer map take some of the sky away.
       if (ground && builder.hasGeometryAttribute('state')) {
         const open=varying(attribute('state','vec4').x)
@@ -283,8 +303,9 @@ export function gpuField(scene,renderer) {
         const color=bounce.value
         if (night) color.setRGB(.38,.60,1)
         else if (gold) color.setRGB(1,.361,.104)
-        else color.set(0xffe3ba)
-        color.multiplyScalar((night ? .145 : gold ? 7.6 : 6.6)*field.range/Math.PI)
+        else if (key==='dawn') color.setRGB(...dawnSun)
+        else color.set(0xffeace)
+        color.multiplyScalar((night ? .145 : gold ? 7.6 : key==='dawn' ? dawnStrength : 6.6)*field.range/Math.PI)
         sync()
       }
       return field

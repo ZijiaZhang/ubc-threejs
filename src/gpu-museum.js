@@ -5,6 +5,7 @@ import {
 } from 'three/tsl'
 import { uniform, uniformArray, given } from './gpu-uniform.js'
 import { SKYLIGHT } from './beaty.js'
+import { museumSkin } from './gpu-museum-skins.js'
 
 // The blue whale's fine pores are anchored in the exhibit's local coordinates.
 // Fade each octave independently before its period falls below a pixel.
@@ -70,6 +71,8 @@ function exhibit(source,type,standard,lights) {
   const night=uniform(0).onRenderUpdate(()=>source.uniforms.night.value)
   const point=positionLocal, ink=attribute('finish','vec4')
   const access=mix(bone?.43:.24,1,ink.a)
+  // What the surfaces are made of, see beaty-skins.js. Phones at Low and Medium have the colours alone.
+  const skin=!bone && source.uniforms.skinMap ? museumSkin(source) : null
   m.setupLightingModel=()=>new InteriorLighting()
   m.roughness=source.roughness
   m.metalness=source.metalness
@@ -83,14 +86,15 @@ function exhibit(source,type,standard,lights) {
       const patina=octave(13).mul(.27).add(octave(66).mul(.17),octave(340).mul(.26))
       color.mulAssign(vec3(.67,.9,1.15).mul(patina).add(1))
     }
+    if (skin) color.mulAssign(skin.tint(point,attribute('normal','vec3').normalize(),color.dot(vec3(.2126,.7152,.0722))))
     return vec4(color,1)
   })()
   m.emissiveNode=Fn(()=>{
-    const n=attribute('normal','vec3').normalize().mul(faceDirection)
+    const n=(skin ? skin.lean : attribute('normal','vec3').normalize()).mul(faceDirection)
     const v=cameraPosition.sub(positionWorld).normalize()
-    const {diffuse,spec}=lights(point,n,v,given(alloy?55:22))
+    const {diffuse,spec}=lights(point,n,v,skin ? skin.sharp : given(alloy?55:22))
     const warm=vec3(1,.755,.562).mul(night.mul(.32).oneMinus())
-    const lit=diffuseColor.rgb.mul(diffuse,given(1-m.metalness)).add(spec.mul(given(alloy?.34:.047)))
+    const lit=diffuseColor.rgb.mul(diffuse,given(1-m.metalness)).add(spec.mul(skin ? skin.strong.mul(given(alloy?.34:.047)) : given(alloy?.34:.047)))
     return warm.mul(lit,access)
   })()
   return m

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { unpack } from './assets.js'
+import { file } from './dawn.js'
 import manifest from './receivers.json' with {type:'json'}
 
 const {width,height,charts}=manifest
@@ -53,7 +54,7 @@ export function mapReceivers(g,tile) {
   if (uv) g.setAttribute('receiverUV',new T.BufferAttribute(uv,3,true))
 }
 
-const packet=key=>unpack('./finishes/receivers/'+key+'.bin',1)
+const packet=key=>unpack(file('receivers',key)+'.bin',1)
 
 // Only retain the shared sky channel while in walking range. Replacing the
 // request token prevents a late packet from relighting a different sky.

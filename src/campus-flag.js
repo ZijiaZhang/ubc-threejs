@@ -1,11 +1,14 @@
 import * as T from 'three'
 import { offer } from './kinds.js'
+import { flagCloth } from './gpu-flag.js'
+import { makeCloth, smooth, FINE, WIDE, HIGH } from './flag-cloth.js'
+import { start } from './flag-start.js'
+import { squares } from './gpu-hidden.js'
+import { strength } from './wind.js'
 
 // Crescent Road, Garden frame in Flag_Plaza.py. Leave the stone base, pole,
 // halyard and finial in the standard street packets.
 const pole=new T.Vector3(-172.79272,87.32752,-230.28938)
-const width=4.42,height=2.21,cols=64,rows=24
-const {sin,cos}=Math
 
 export function removeStaticFlag(g,tile) {
   if (tile.tier!==2 || tile.right<pole.x || tile.left>pole.x+5 ||
@@ -27,73 +30,48 @@ export function removeStaticFlag(g,tile) {
   return true
 }
 
-const woven=map=>{
-  map.colorSpace=T.SRGBColorSpace
-  map.anisotropy=4
+const plain=map=>{
+  map.colorSpace=T.NoColorSpace
+  map.anisotropy=8
   return map
 }
+// Red channel: where the cloth is red. Green: how near the
+// edge of the leaf is, three centimetres to each side. The cloth itself is in gpu-flag.js.
 function pattern() {
-  const canvas=document.createElement('canvas')
-  canvas.width=1024
-  canvas.height=512
+  const width=1024, height=512, canvas=document.createElement('canvas')
+  canvas.width=width
+  canvas.height=height
   const ctx=canvas.getContext('2d',{alpha:false})
-  ctx.fillStyle='#dc1023'
-  ctx.fillRect(0,0,1024,512)
-  ctx.fillStyle='#fcfaf4'
-  ctx.fillRect(256,0,512,512)
-  ctx.fillRect(0,0,10,512)
-  // Draw the eleven points in cloth coordinates, independent of tessellation.
+  ctx.fillStyle='#000'
+  ctx.fillRect(0,0,width,height)
+  ctx.globalCompositeOperation='lighter'
+  // The eleven points of the leaf in cloth coordinates.
   const side=[[0,-.46],[.078,-.31],[.096,-.302],[.179,-.347],[.14,-.124],
     [.155,-.115],[.252,-.219],[.269,-.151],[.283,-.142],[.43,-.172],
     [.394,-.035],[.401,-.021],[.463,.005],[.235,.19],[.23,.21],[.253,.274],
     [.029,.248],[.016,.26],[.023,.466]]
-  ctx.beginPath()
-  for (const [x,y] of side) ctx.lineTo(512+512*x,256+512*y)
-  for (const [x,y] of side.reverse()) ctx.lineTo(512-512*x,256+512*y)
-  ctx.fillStyle='#dc1023'
-  ctx.fill()
-  ctx.strokeStyle='rgba(64,27,26,.28)'
-  ctx.strokeRect(8.5,4.5,1010,503)
-  ctx.setLineDash([2,1])
-  ctx.strokeStyle='rgba(255,246,207,.52)'
-  ctx.strokeRect(10.5,6.5,1006,499)
-  return woven(new T.CanvasTexture(canvas))
-}
-
-// Integrate the tangent along each row so a gust cannot stretch the maple
-// leaf. The hoist is fixed, short waves accumulate only towards the fly.
-export function flutter(g,t) {
-  const p=g.attributes.position, gust=sin(.86*t)
-  for (let j=0,k=0;j<=rows;j++) {
-    const v=j/rows
-    let x=.17,z=0
-    for (let i=0;i<=cols;i++) {
-      const u=i/cols
-      if (i) {
-        const a=.13+.09*gust+(.27+.12*u)*sin(8.8*u-3.4*t+1.15*v)
-          +(.09+.13*u)*sin(16.3*u-5.4*t-2.3*v)+.11*u*u*sin(28*u-7.1*t+4.8*v)
-        x+=cos(a)*width/cols
-        z-=sin(a)*width/cols
-      }
-      const y=-height*v-(.34+.10*gust)*u**1.4+.075*u*sin(8.8*u-3.4*t-1.5*v)
-        +.055*u*u*sin(19*u-6*t+3.5*v)
-      p.setXYZ(k++,x,y,z)
-    }
-  }
-  p.needsUpdate=true
-  g.computeVertexNormals()
+  const leaf=new Path2D()
+  for (const [x,y] of side) leaf.lineTo(512+512*x,256+512*y)
+  for (const [x,y] of [...side].reverse()) leaf.lineTo(512-512*x,256+512*y)
+  leaf.closePath()
+  ctx.fillStyle='#f00'
+  ctx.fillRect(0,0,256,height)
+  ctx.fillRect(768,0,256,height)
+  ctx.fill(leaf)
+  // Strokes of growing width, each adding a little: a soft edge on every browser.
+  ctx.lineJoin='round'
+  ctx.strokeStyle='#002400'
+  for (let w=1;w<=7;w++) { ctx.lineWidth=2*w; ctx.stroke(leaf) }
+  return plain(new T.CanvasTexture(canvas))
 }
 
 function makeFlag(map=pattern()) {
-  const g=new T.PlaneGeometry(width,height,cols,rows)
+  const g=new T.PlaneGeometry(WIDE,HIGH,FINE.cols,FINE.rows)
   g.attributes.position.setUsage(T.DynamicDrawUsage)
   g.attributes.normal.setUsage(T.DynamicDrawUsage)
   g.boundingSphere=new T.Sphere(new T.Vector3(2.2,-1.3,0),3.9)
-  const cloth=new T.MeshStandardMaterial({
-    map,side:T.DoubleSide,roughness:.92,metalness:0,envMapIntensity:.45,
-    emissiveMap:map,emissive:0xffffff,emissiveIntensity:.035
-  })
-  const flag=new T.Mesh(g,cloth)
+  const flag=new T.Mesh(g,flagCloth(map))
+  flag.userData.map=map
   flag.name='Flag Pole Plaza | Canada'
   flag.position.copy(pole)
   flag.position.y+=20.69
@@ -103,25 +81,28 @@ function makeFlag(map=pattern()) {
 }
 
 // With ?fast=1, see kinds.js: a flag without its picture.
-offer('flag',()=>[makeFlag(woven(new T.Texture()))],{once:true})
+offer('flag',()=>[makeFlag(plain(new T.Texture()))],{once:true})
 
 export function campusFlag(scene) {
-  let flag
+  let flag, cloth, last=0
   const frustum=new T.Frustum(),projection=new T.Matrix4()
   const bounds=new T.Sphere(pole.clone().add(new T.Vector3(2,19.35,-1)),4)
+  // Behind a house the cloth hangs still: its sums took a millisecond of every picture of the garden at the clock tower.
+  const place={box:bounds.getBoundingBox(new T.Box3())}
   return (camera,warm=false)=>{
     const d=camera.position.distanceToSquared(pole)
     if (!flag && d<155**2) {
       flag=makeFlag()
+      cloth=makeCloth(start())
       scene.add(flag)
     }
     if (!flag) return
     if (d>185**2) {
       scene.remove(flag)
       flag.geometry.dispose()
-      flag.material.map.dispose()
+      flag.userData.map.dispose()
       flag.material.dispose()
-      flag=null
+      flag=cloth=null
       return
     }
     flag.frustumCulled=!warm
@@ -129,8 +110,13 @@ export function campusFlag(scene) {
       camera.updateMatrixWorld()
       projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
       frustum.setFromProjectionMatrix(projection,camera.coordinateSystem)
-      if (!frustum.intersectsSphere(bounds)) return
+      if (!frustum.intersectsSphere(bounds) || squares.covered(place)) return
     }
-    flutter(flag.geometry,performance.now()*.001)
+    const now=performance.now()*.001, {position,normal}=flag.geometry.attributes
+    const l=strength().level
+    cloth.advance(now-last,l<1 ? .07+.93*l : 1+.30*(l-1))
+    last=now
+    smooth(cloth.p,position.array,normal.array)
+    position.needsUpdate=normal.needsUpdate=true
   }
 }

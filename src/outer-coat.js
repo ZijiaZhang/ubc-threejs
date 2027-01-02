@@ -3,7 +3,6 @@
 // stands off them, and against the sky their edges would be cut with a knife.
 // Desktop only: a phone does not keep the corners of a tile in its memory.
 import * as T from 'three'
-import { leafLighting } from './leaf-light.js'
 import { plantUsage } from './plant-geometry.js'
 import { inView } from './assets.js'
 import { mobile } from './device.js'
@@ -65,19 +64,13 @@ function spray(kind) {
 const dry=({x,y,z,warm})=>Math.sin(x*.83+2.1*Math.sin(z*.37))*Math.sin(z*.71+1.7*Math.sin(x*.29))*Math.sin(y*1.3+x*.4)>.34 ? warm>.45 : warm>.965
 
 // Leaves let the sun through and are matt at a flat angle, where a plain
-// material turns white. userData.foliage gives the node renderers the same
+// material turns white. userData.foliage gives the renderer the same
 // light from gpu-plants.js.
 function leafSkin() {
   const material=new T.MeshLambertMaterial({side:T.DoubleSide,vertexColors:true})
   material.name='Outer hedge leaves'
   material.userData.vertexLight=true
   material.userData.foliage={kind:'shrub',width:0,height:0,wax:.09}
-  // Whole leaves are a single flat triangle here: against the low sun the wax
-  // of leaf-light.js would turn each one white from end to end.
-  material.onBeforeCompile=shader=>{
-    shader.fragmentShader=leafLighting(shader.fragmentShader,false).replace('+vec3(wax)','+vec3(min(wax,.03))')
-  }
-  material.customProgramCacheKey=()=>'outer-leaves'
   return material
 }
 // With ?fast=1, see kinds.js. A phone has no such leaves.

@@ -1,12 +1,13 @@
-// air.js for the node renderers. Same functions, same numbers.
+// air.js. Same functions, same numbers.
 import { Fn, cameraViewMatrix, float, mix, output, positionView, reference, renderGroup, smoothstep, vec4 } from 'three/tsl'
 import { uniform } from './gpu-uniform.js'
 import { seaHaze } from './far-sea.js'
 import { CLEAR, EVEN, air } from './air.js'
+import { features } from './features.js'
 
 const shared=value=>uniform(value).setGroup(renderGroup)
 const sun=shared(air.sun), away=shared(air.away), toward=shared(air.toward), haze=shared(seaHaze)
-const thin=shared(0).onRenderUpdate(()=>air.thin)
+const thin=shared(0).onRenderUpdate(()=>features.haze===false ? 0 : air.thin)
 
 // ray and sun: unit vectors in the same axes
 const tint=(ray,sun)=>mix(away,toward,ray.dot(sun).mul(.5).add(.5).pow3())

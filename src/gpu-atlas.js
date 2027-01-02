@@ -6,6 +6,7 @@ import {
 import { uniform, uniformArray } from './gpu-uniform.js'
 import { atlasLight, atlasUniforms } from './atlas-light.js'
 import { mobile } from './device.js'
+import { packedPages } from './squeeze.js'
 import { features } from './features.js'
 
 // Use the same index, WebP requests, eviction order and fades in both
@@ -17,7 +18,7 @@ export function gpuAtlas(scene,renderer,field) {
   // WGSL chooses textureLoad or filtered sampling at compile time.
   empty.minFilter=empty.magFilter=LinearFilter
   empty.needsUpdate=true
-  const map=texture(empty,vec2(0)), active=uniform(0), range=uniform(atlasRange.value)
+  const side=packedPages()?644:642, map=texture(empty,vec2(0)), active=uniform(0), range=uniform(atlasRange.value)
   const rows=Array.from({length:atlasPages.value?.length/4 || 0},()=>new Vector4())
   const table=pages && uniformArray(rows,'vec4')
   function bind() {
@@ -45,7 +46,7 @@ export function gpuAtlas(scene,renderer,field) {
     const valid=active.mul(step(.5,base),step(.99999,coord.z))
     const fade=smoothstep(range.x,range.y,positionView.length()).oneMinus()
     const weight=entry.fract().mul(2,valid,fade)
-    return vec4(coord.xy.mod(640).add(1).div(642),entry.max(0).floor(),weight)
+    return vec4(coord.xy.mod(640).add(1).div(side),entry.max(0).floor(),weight)
   },'vec4')().toVar()
   const incident=Fn(builder=>{
     if (!builder.hasGeometryAttribute('atlasUV')) return vec4(0)

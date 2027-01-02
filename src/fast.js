@@ -1,5 +1,5 @@
-import { gpuMode } from './gpu-mode.js'
 import { mobile } from './device.js'
+import { tiled } from './power.js'
 import { bakedReflections } from './features.js'
 import { keepLight } from './light-version.js'
 
@@ -8,10 +8,7 @@ import { keepLight } from './light-version.js'
 // every one is written as `fast && ...` beside the code it replaces. Comments
 // elsewhere that say "with ?fast=1" mean: unless the address says fast=0.
 const params=new URLSearchParams(globalThis.location?.search)
-const asked=params.get('fast')!=='0'
-// The remedies belong to the two node renderers. The original renderer ignores
-// the switch, and its overlay does not claim it.
-export const fast=asked && gpuMode
+export const fast=params.get('fast')!=='0'
 // Whether every shader of the campus is made behind the loading screen
 // (gpu-prepare.js). Not on a page opened for the film through the houses: it
 // meets few of them, and they are made beside it, before the mesh that needs
@@ -21,22 +18,27 @@ export let whole=fast && params.get('demo')!=='inside'
 export const forFilm=()=>{whole=false}
 
 // Leaves and other plants that can discard are drawn after everything solid.
-// The chip of a phone shades a pixel of such a shader as soon as it is drawn,
+// The chip of a phone or a Mac shades a pixel of such a shader as soon as it is drawn,
 // also when a wall drawn later covers it. A computer's card prefers the order
 // from front to back that three.js has.
-export const leavesLast=fast && mobile
+export const leavesLast=fast && tiled && params.get('leaves')!=='mixed'
 
 // A street tile that lies wholly inside the start of its distance fade is drawn
 // with a copy of its material that lacks the fade's discard. Phones alone
 // measure the exact box of a tile.
-export const tilePairs=fast && mobile
+// So does a Mac (user's M1 Pro, 2026-12-30: the street 11.6 of 39.6 ms); ?tiles=masked: as before.
+export const tilePairs=fast && tiled && params.get('tiles')!=='masked'
 // Only where the walker's own view is the only one: a live glass cube or a
 // mirror has its own eye and its own distances. The owner can change this in
 // the settings, so it is asked every frame.
-export const solidTiles=()=>tilePairs && bakedReflections
+// On a Mac a tile without the fade may show whole in a live glass cube, where it would have been fading.
+export const solidTiles=()=>tilePairs && (bakedReflections || !mobile)
 
 // A reload that the page starts itself goes on with the same variant.
 export function keepFast(query) {
-  if (!asked) query.set('fast','0')
+  if (!fast) query.set('fast','0')
+  // The local trials: a page that loads again keeps its trees.
+  const now=new URLSearchParams(location.search)
+  for (const key of ['trees','nitobe','game','phone','season','slider']) if (now.has(key)) query.set(key,now.get(key))
   return keepLight(query)
 }

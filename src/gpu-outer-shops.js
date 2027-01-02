@@ -1,4 +1,3 @@
-// outer-shops.js for the node renderers. Keep them together, line by line.
 import {
   Fn, If, abs, clamp, cos, exp, float, floor, fract, length, max, min, mix, mod, select, smoothstep, step, vec2, vec3,
 } from 'three/tsl'

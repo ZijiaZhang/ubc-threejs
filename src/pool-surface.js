@@ -1,8 +1,7 @@
 import { DataArrayTexture } from 'three'
 import { buck, piper } from './fountain-jets.js'
 
-// The live WebGL site material already uses all 16 fragment samplers. Share
-// its repeating foliage sampler, with independent filtering for each layer.
+// The site material already uses all 16 fragment samplers. Share its repeating foliage sampler, with independent filtering for each layer.
 export function siteSurfaceMap(leaves) {
   const {width:n,data}=leaves.image
   const bytes=new Uint8Array(data.length*2)
@@ -85,72 +84,3 @@ export function siteSurfaceMap(leaves) {
   return map
 }
 
-export const poolShader=/* glsl */ `
-  vec4 currentAt(vec2 uv,float mip) {
-    return textureLod(siteDetail,vec3(uv,1.),mip) - vec4(128./255.);
-  }
-  // Terraces drain east along the rotated campus axis. The Longhouse
-  // spill runs south. Include height in the projection so a vertical
-  // sheet moves down the wall rather than stretching one row of texels.
-  vec2 spillUv(vec3 p) {
-    vec2 run=p.x<0. ? vec2(0.,1.) : vec2(.883,-.469);
-    return p.xz-run*(.79*p.y+1.05*seconds);
-  }
-  // Different headings, scales and speeds keep the surface from moving
-  // like one sheet. Filter short crests before they fall below a pixel.
-  void poolSurface(vec3 p, bool buck, vec3 eye, inout vec3 tint, out vec2 tilt, out float rough) {
-    vec2 plaza=p.xz-vec2(72.3015,228.8995), disc=p.xz-vec2(76.6755,228.3065);
-    bool piper=dot(plaza,plaza)<86. && abs(p.y-91.862)<.015;
-    bool calm=dot(disc,disc)<2.9 && abs(p.y-91.996)<.015;
-    vec2 local=buck ? p.xz-vec2(29.683,-45.451) : plaza;
-    float pixel=.00125*dot(eye,eye)/max(abs(eye.y),.14*length(eye));
-    float lod=max(0.,log2(max(.001,pixel)*53.));
-    // The survey's #496664 steps and #7f99xx cascades have higher
-    // linear red than the #375564 channels and #385b58 reflecting pool.
-    bool spill=tint.r>.049;
-    vec2 waterUv=spill ? spillUv(p) : p.xz;
-    vec2 a=currentAt(waterUv*.103+seconds*vec2(-.019,.013),lod).rg;
-    vec2 b=currentAt(waterUv.yx*.241+seconds*vec2(.031,.017)+a*.021,lod+1.).gr;
-    vec2 c=currentAt(waterUv*.476+seconds*vec2(.025,-.036)+b*.013,lod+2.).rg;
-    tilt=a*.093+b*.078+c*.042;
-    rough=.152+.055*smoothstep(.009,.06,pixel);
-    if (!buck && !piper && !calm) {
-      // The survey preserves the local gradient of the small rills.
-      // Wind occasionally wrinkles still ponds, channels stay active.
-      float flow=spill ? 1. : min(1.,length(vPlane.xz)*11.);
-      float gust=smoothstep(.11,.55,length(a+.66*b));
-      tilt*=.34+.48*gust+.52*flow;
-      rough+=.073*flow-.016;
-      tint=tint*(.67+.22*gust)+vec3(.023,.048,.051)*flow*gust;
-      return;
-    }
-    float edge=min(9.1875-length(plaza),length(disc)-1.918);
-    if (buck) {
-      vec2 d=abs(vec2(dot(local,vec2(.88294759,-.46947156)),dot(local,vec2(.46947156,.88294759))));
-      edge=min(min(3.75-d.x,5.85-d.y),dot(vec2(3.75,4.55)-d,vec2(.6306,.7761)));
-    }
-    if (calm) {
-      edge=min(1.661-length(disc),length(disc)-.418);
-      tilt*=.20;
-      rough=.118;
-    } else {
-      vec2 at=(buck ? vec2(416.,160.)+local/.068 : vec2(160.)+local/.06)+1.18*a+.63*b;
-      float phase=seconds*6.15+.84*a.x+.55*b.y;
-      vec2 spin=vec2(cos(phase),sin(phase));
-      vec2 d=vec2(.65,0.);
-      vec2 dx=currentAt((at+d)/512.,0.).ba-currentAt((at-d)/512.,0.).ba;
-      vec2 dz=currentAt((at+d.yx)/512.,0.).ba-currentAt((at-d.yx)/512.,0.).ba;
-      tilt+=vec2(dot(dx,spin),dot(dz,spin))*.135*(1.-smoothstep(.026,.105,pixel));
-    }
-    // Approximate refraction into a shallow lined pool. Keep the grain
-    // fixed to the bed and move the light with the changing surface.
-    float shoal=1.-smoothstep(.025,1.15,edge);
-    vec2 bed=p.xz-eye.xz/max(length(eye),.001)*(.23-.15*shoal)+tilt*.25;
-    vec3 stoneBed=textureLod(stone,bed/2.7,lod+1.).rgb/stoneMean;
-    float caustic=smoothstep(.18,.57,length(a-b+.54*c));
-    vec3 deep=mix(vec3(.014,.062,.076),tint,.24);
-    tint=mix(deep,vec3(.074,.148,.12),shoal*.76);
-    tint*=mix(vec3(1.),clamp(stoneBed,.45,1.65),.28+.19*shoal);
-    tint*=(.89+.31*caustic)*(.55+.45*smoothstep(.0,.15,edge));
-  }
-`

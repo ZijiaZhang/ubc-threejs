@@ -1,7 +1,7 @@
+import { isEndless, wide } from './far-view.js';
 import * as T from 'three';
 import { mobile, retryAt } from './device.js';
-import { makeRenderer, daylight } from './light.js';
-import { engine, gpuMode } from './gpu-mode.js';
+import { needsFresh } from './tier.js';
 import { levels, setLod } from './lod.js';
 import { startLoad, loadStage, loadGroup, stopLoad } from './loading.js';
 import { displayMode, savePreferences } from './display.js';
@@ -15,18 +15,19 @@ import { createBuildings } from './buildings.js';
 import { createGround } from './ground.js';
 import { createProps } from './props.js';
 import { createTrees } from './trees.js';
+import { nest, nitobe } from './nitobe-area.js';
 import { createGardenBeds } from './garden-beds.js';
 import { Soundscape } from './sound.js';
+import { blow } from './wind.js';
+import { closedBy } from './season-fx.js';
+import { laySheet } from './tree-shade.js';
 import { walker, footprints } from './walk.js';
 import { coveredGround } from './covered.js';
 import { json, traffic, streamScans, walkingStream, turningStream } from './assets.js';
 import { atlasTraffic } from './atlas-source.js';
 import { atlas } from './map.js';
 import { controls } from './controls.js';
-import { createHorizon } from './horizon.js';
 import { lightingViews, roomDoors } from './lighting-views.js';
-import { trackMemory } from './gl-budget.js';
-import { configureASTC } from './astc-textures.js';
 import { monitor } from './debug.js';
 import { renderStats } from './capture-budget.js';
 import { fast } from './fast.js';
@@ -35,8 +36,10 @@ import { staying, stays, rush, shelfRoom, clearShelves } from './film-shelf.js';
 import { fetchAhead } from './ahead.js';
 import { aimGround, groundAwaited } from './terrain-cells.js';
 import { hurry } from './eyes.js';
+import { setLooks } from './next-view.js';
 import { atlasUniforms } from './atlas-light.js';
 import { holdPanorama, keepPanorama, panoramaState } from './reflection-maps.js';
+import { lap } from './frame-notes.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -62,51 +65,46 @@ export async function init(options,openMenu) {
 async function setup(options,openMenu) {
   loadStage('renderer');
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(62,1,.11,900);
-  const comparison = gpuMode ? await (await import('./gpu-renderer.js')).comparisonView(canvas,scene,camera,lost) : null;
-  const renderer = comparison?.renderer ?? makeRenderer(canvas);
-  if (!comparison) configureASTC(renderer);
+  const {renderer,light,reloadView} = await (await import('./gpu-renderer.js')).comparisonView(canvas,scene,camera,lost);
   // Else three.js multiplies the matrix of every mesh again for each picture. Each
   // mesh still does it for itself when it has moved.
-  const lean=fast && engine==='webgpu';
+  const lean=fast;
   if (lean) scene.matrixAutoUpdate=false;
   // What a walk on a computer keeps of the way behind it, see film-shelf.js. A phone
   // keeps nothing: Safari closes a page that takes too much.
   if (lean && !mobile) shelfRoom((navigator.deviceMemory ?? 4)>=8 ? 1.5e9 : 4e8);
-  const readMemory = comparison ? () => null : trackMemory(renderer.getContext());
-  const light = comparison?.light ?? daylight(scene,camera,renderer);
-  const horizon = comparison ? null : createHorizon(scene);
   const sound = new Soundscape();
   const state = {
     ...options, busy:true, baked:options.baked ?? params.get('bake')!=='off',
     get gold() { return this.light==='gold'; },
-    get distant() { return this.range==='auto' ? this.high : this.range==='long'; },
+    get distant() { return wide(this); },
   };
   setLod(state);
-  const setQuality=()=>light.quality(state.high,state.distant,state.aa,state.scale,state.shadow,state.pixels);
+  // The wood and the houses at the far end lie beyond the usual end of the picture.
+  const setQuality=()=>{
+    const far=isEndless() ? 6000 : 900;
+    if (camera.far!==far) { camera.far=far; camera.updateProjectionMatrix(); }
+    light.quality(state.high,state.distant,state.aa,state.scale,state.shadow,state.pixels);
+  };
   setQuality();
   light.bake(state.baked);
-  debug=monitor(renderer,readMemory,state,camera,light.display);
+  debug=monitor(renderer,state,camera,light.display);
   debug.loading('Loading campus');
 
   let view;
-  canvas.addEventListener('webglcontextlost',event=>{
-    event.preventDefault();
-    lost('context');
-  });
-  // The WebGPU renderers report this too, WebGL 2 in both ways.
-  function lost(what='device') {
+  function lost() {
     if (failed) return;
     renderer.setAnimationLoop(null);
     sound.setEnabled(false);
-    if (!mobile) return fail(new Error('Graphics '+what+' lost. Please reload.'));
+    if (!mobile) return fail(new Error('Graphics device lost. Please reload.'));
     failed=true;
-    debug.done('Graphics '+what+' lost');
+    debug.done('Graphics device lost');
     const point=state.busy ? null : view;
     state.busy=true;
     $('menu').hidden=true;
     $('loading').hidden=false;
     $('loading').classList.remove('fade');
-    stopLoad('Graphics '+what+' lost');
+    stopLoad('Graphics device lost');
     $('retry').textContent=point ? 'Resume in Performance mode' : 'Reload in Performance mode';
     $('retry').hidden=false;
     $('retry').onclick=()=>retryAt(state.place,state.light,point,state.baked);
@@ -141,25 +139,37 @@ async function setup(options,openMenu) {
   const rooms = createRooms(scene,state,light.reflection,buildings,camera,renderer);
   const shore = createShore(scene,state,{ground,trees,camera,renderer});
   const outer = createOuter(scene,state,{ground,trees,buildings,camera,renderer,attach:light.attach,toScreen:light.toScreen});
+  const trials = [];
+  if (nest) trials.push(await (await import('./nest.js')).createNest(scene,camera,trees));
+  if (nest) await (await import('./bed-hedges.js')).createBedHedges(scene);
+  if (nest) { const move=await (await import('./places.js')).createPlaces(scene).catch(e=>console.warn('places',e.message));if (move) trials.push(move); }
+  if (nest) { const move=await (await import('./busloop.js')).createBusloop(scene).catch(e=>console.warn('busloop',e.message));if (move) trials.push(move); }
+  if (nest) { const move=await (await import('./parked.js')).createParked(scene,props.carry).catch(e=>console.warn('parked',e.message));if (move) trials.push(move); }
+  if (nest) { const move=await (await import('./library.js')).createLibrary(scene,light.reflection.siteMaterial,props.carry).catch(e=>console.warn('library',e.message));if (move) trials.push(move); }
+  if (nest) { const move=await (await import('./hort.js')).createHort(scene).catch(e=>console.warn('hort',e.message));if (move) trials.push(move); }
+  if (nest) { const move=await (await import('./tall-grass.js')).createTallGrass(scene).catch(e=>console.warn('tall grass',e.message));if (move) trials.push(move); }
+  if (nest) { const move=(await import('./low-cover.js')).createLowCover(scene,camera);if (move) trials.push(move); }
+  if (nest) { const move=await (await import('./pond.js')).createPond(scene).catch(e=>console.warn('pond',e.message));if (move) trials.push(move); }
+  if (nest) { const move=await (await import('./ground-skins.js')).createGroundSkins(scene).catch(e=>console.warn('floors',e.message));if (move) trials.push(move); }
+  if (nitobe) trials.push(await (await import('./nitobe.js')).createNitobe(scene,camera,trees));
   ground.setOaks(trees.mall.trunks);
   // The houses of the outer map are solid from the first landing on.
   const walls = footprints([...data.buildings,...outside.outlines]);
   outside.listen = walls.add;
+  closedBy(walls);
   view = walker(camera,{ground,props,buildings,trees,rooms,shore,outer},walls,open);
-  comparison?.enableSwap(state,view);
   const map = atlas(data,view,walls,go,outside);
-  const input = controls(view,sound,state,{go,places,map,changeQuality,changeSky,changeBake,
-    display:light.display,changeDisplay,changeEffects:()=>light.configurePost(true),menu:pause});
+  const keepSeason=value=>{const q=new URLSearchParams(location.search);q.set('season',value);history.replaceState(history.state,'','?'+q);};
+  const input = controls(view,sound,state,{reseason(value) {keepSeason(value);reloadView(state,view);},keepSeason,go,places,map,changeQuality,changeSky,changeBake,
+    display:light.display,changeDisplay,changeEffects:()=>light.configurePost(true),changeLawn:()=>ground.regrow(),menu:pause,fly});
   async function changeDisplay(values) {
     const same=values.shadow===state.shadow;
     Object.assign(state,values);
     scanDirty=true;
     // Another filter can need new shaders for the whole scene. A walk that went
     // on meanwhile stuttered for many seconds on a phone.
-    const wait=comparison && displayMode(state.aa,true)!==light.display().aa;
+    const wait=displayMode(state.aa,true)!==light.display().aa;
     if (wait) show('Anti-aliasing','graphics');
-    // Windows takes the graphics device from a WebGL 2 page that makes them at once.
-    if (wait && engine==='webgl2') return comparison.reloadView(state,view);
     try {
       if (wait) await pending;
       if (same) light.graphics(state.aa,state.scale,state.pixels);
@@ -207,7 +217,7 @@ async function setup(options,openMenu) {
     pending = loadGroup('nearby',[
       ground.update(point,state.distant),buildings.update(point,state.distant),props.update(point,state.distant),
       trees.prepare(point,state.distant),light.prepare(point,state.distant),
-      beds.prepare(point,state.distant,gpuMode ? state.lod!=='low' : state.high),beaty.update(point),rooms.update(point),
+      beds.prepare(point,state.distant,state.lod!=='low'),beaty.update(point),rooms.update(point),
       shore.update(point),outer.update(point),
     ]).then(()=>{
       if (rooms.sync()) view.settle();
@@ -217,7 +227,7 @@ async function setup(options,openMenu) {
       light.invalidate();
     }).finally(()=>{
       pending=null;
-      if (fast) ground.hold(false);
+      if (fast) return ground.hold(false);
     });
     return pending;
   }
@@ -248,25 +258,25 @@ async function setup(options,openMenu) {
     loadStage('view');
     museumLocation();
     if (failed) return;
+    // The near forms of the trees round the place, on phones: six seconds at most.
+    for (const move of trials) if (move.settled) await Promise.race([move.settled(camera.position),new Promise(done=>setTimeout(done,6000))]);
+    if (failed) return;
     beaty.setSky(state.light);
     rooms.setSky(state.light);
     shore.setSky(state.light);
     outer.setSky(state.light);
     beds.update();
-    horizon?.update(camera.position,state.light);
     light.adapt(inRoom(),state.light,undefined,rooms.mood(camera,true),view.museum);
     light.invalidate(true);
-    if (comparison) {
-      // Only with ?fast=1 and WebGPU: every shader of the campus, see gpu-prepare.js.
-      if (light.ready) {
-        loadStage('prepare')
-        await light.ready(props.reflect,state.light)
-        if (failed) return
-      }
-      loadStage('compile')
-      await light.compile(props.reflect,state.light)
+    // Only with ?fast=1: every shader of the campus, see gpu-prepare.js.
+    if (light.ready) {
+      loadStage('prepare')
+      await light.ready(props.reflect,state.light)
       if (failed) return
     }
+    loadStage('compile')
+    await light.compile(props.reflect,state.light)
+    if (failed) return
     loadStage('draw');
     debug.sample('Drawing first frame');
     walkingStream(true);
@@ -309,19 +319,29 @@ async function setup(options,openMenu) {
       await reveal();
     } catch(error) { fail(error); }
   }
+  // The free camera and the way back to the ground. Where nobody can stand for 70 m around, back to where the flight began.
+  async function fly(on) {
+    if (state.busy || film || on===view.free) return;
+    if (on) return view.rise();
+    // The steps and paving below come with the next request; half a second is all the landing waits for it.
+    if (pending) await Promise.race([pending,new Promise(done=>setTimeout(done,500))]);
+    if (state.busy || !view.free || view.alight()) return;
+    view.free=false;
+    await go({...view.left,landing:view.left.y,name:places[state.place]?.name});
+  }
   async function changeQuality(high,range=state.range,preset) {
     if (state.busy) return;
     if (preset) {
       savePreferences({...state,...preset});
       saveFeatures(preset.features);
       saveReflection(preset.reflection);
-      if (preset.reflection!==state.reflection || needsFeatureReload(preset.features)) {
+      if (preset.reflection!==state.reflection || needsFeatureReload(preset.features) || mobile && needsFresh(preset)) {
         state.busy=true;
         input.reset();
-        comparison.reloadView({...state,...preset},view);
+        reloadView({...state,...preset},view);
         return;
       }
-    } else if (high===state.high && state.distant===(range==='auto'?high:range==='long')) {
+    } else if (high===state.high && state.distant===wide({range,high}) && (range==='endless')===(state.range==='endless')) {
       state.range=range;
       return;
     }
@@ -404,6 +424,7 @@ async function setup(options,openMenu) {
     get pending() { return pending; },
     take(step) {
       film=step;
+      if (step && view.free) {view.free=false;input.showFlight();}
       filmCamera(!!step);
       if (step) return;
       filmPoint=null;
@@ -425,7 +446,7 @@ async function setup(options,openMenu) {
     area(point) {
       const {x,z,yaw}=point, at=Object.assign(new T.Vector3(x,0,z),{yaw,travelYaw:yaw});
       return Promise.all([ground.update(at,state.distant),buildings.update(at,state.distant),props.update(at,state.distant),
-        trees.prepare(at,state.distant),beds.prepare(at,state.distant,gpuMode ? state.lod!=='low' : state.high),shore.update(at),outer.update(at)]);
+        trees.prepare(at,state.distant),beds.prepare(at,state.distant,state.lod!=='low'),shore.update(at),outer.update(at)]);
     },
     // The shaders of the live reflections for all that is there now. The graphics card
     // can take seconds over them: the promise ends when it is through.
@@ -441,7 +462,14 @@ async function setup(options,openMenu) {
     // fetched while its camera is elsewhere (props.js along(), ahead.js);
     // ground around points it names counts as near (terrain-cells.js aim());
     // its flight asks for no walker's rings (film-mode.js flying()).
-    keepStreet:(names,fittings,inside)=>props.keep(names,fittings,inside),
+    keepStreet:(names,fittings,inside,later)=>props.keep(names,fittings,inside,later),
+    // The cameras after the next cuts, see next-view.js. Returns the files of the street in their view.
+    lookAhead(list) { setLooks(list); return props.inLooks(); },
+    // The plants and the beach of a place the film comes to. Nothing of the present picture changes.
+    plantsAhead(point) {
+      const at=new T.Vector3(point.x,0,point.z);
+      return Promise.all([trees.prepare(at,state.distant,true),beds.prepare(at,state.distant,state.lod!=='low',true),mobile ? null : shore.early(at)]);
+    },
     ahead:(points,names,side)=>fetchAhead(points && props.along(points,names),side),
     // The names of all files of the street that a visitor on this way would have around him.
     streetAlong:points=>props.names(points),
@@ -461,17 +489,31 @@ async function setup(options,openMenu) {
       Promise.all([beaty.update(point),rooms.update(point)]).then(()=>{ light.bind(); light.invalidate(); })
         .catch(error=>console.warn('Could not load a house of the film. Asked again.',error));
     },
+    // A film that names no house: everything near the next part of its way, points {x,y,z}.
+    async housesAlong(points) {
+      const codes=await rooms.near(points);
+      return beaty.near(points) ? ['BETY',...codes] : codes;
+    },
+    aimHouses(points) {
+      buildings.aim(points);
+      const at=view.position.clone();
+      at.yaw=view.yaw;
+      if (points) buildings.update(at,state.distant).then(()=>{ light.bind(); light.invalidate(); }).catch(()=>{});
+    },
     houseReady:code=>code==='BETY' ? beaty.ready() : rooms.ready(code),
     houseLoaded:code=>code==='BETY' ? beaty.ready() : rooms.loaded(code),
     tileMesh:name=>props.mesh(name),
     shellMesh:uid=>buildings.shell(uid),
     loadAt(point) { filmPoint=point ? (filmPoint ?? new T.Vector3()).set(point.x,0,point.z) : null; },
     hurryEyes(value) { hurry.value=value; },
+    // What was loaded and never drawn is made ready for the card, see gpu-writer.js. Phones have no memory for it.
+    readyAhead(on) { light.ahead?.(on && !mobile); },
     // Back to the walk where the film's camera is, or at the listed place
     // nearest to it when nobody can stand there.
     async land(spot) {
       const near=[...places].sort((a,b)=>Math.hypot(a.x-spot.x,a.z-spot.z)-Math.hypot(b.x-spot.x,b.z-spot.z))[0];
-      let place={...spot,name:Math.hypot(near.x-spot.x,near.z-spot.z)<75 ? near.name : 'Point Grey'};
+      // Without a pitch the camera would look nowhere, and the page stay black.
+      let place={pitch:0,...spot,name:Math.hypot(near.x-spot.x,near.z-spot.z)<75 ? near.name : 'Point Grey'};
       map.close();
       show(place.name,'move');
       try {
@@ -503,7 +545,8 @@ async function setup(options,openMenu) {
       openMenu({...state,...choice});
     },
   });
-  let time=0, frames=0, start=0;
+  let time=0, frames=0, start=0, swift=false, turnOf=0;
+  const stoodAt=camera.position.clone();
   let lastYaw,lastPitch,turnUntil=0,scanDue=0,streamPhase=0,vegetationDirty=false,shadowDue=0,shadowAt=0;
   function draw(dt=0) {
     light.draw(props.reflect,state.light,display=>rooms.reflect(view,display,dt));
@@ -511,7 +554,8 @@ async function setup(options,openMenu) {
   function tick(now) {
     // Render every foreground animation callback, including at rest.
     if (state.busy || failed || document.hidden) return;
-    if (state.debug) debug.timing.begin();
+    if (state.debug || globalThis.walkLog) debug.timing.begin();
+    globalThis.filmClock?.begin();
     const dt = Math.min(.085,(now-time)/1000);
     time=now;
     if (film) film(dt,now);
@@ -526,13 +570,25 @@ async function setup(options,openMenu) {
       turningStream(now<turnUntil);
     }
     const turning=now<turnUntil;
+    lap('input');
+    // Whoever flies fast sees no room: each house on the way took some 50 ms. They come when he slows down.
+    if (swift!==!!light.display().rushing) {
+      swift=!swift;
+      rooms.pass(swift);
+      if (!swift) rooms.update(view.position.clone()).catch(fail);
+    }
     const {x,z} = view.position, goal = filmPoint ?? view.position;
+    light.flying=view.free;
     museumLocation();
+    blow(dt);
+    laySheet(camera.position);
     sound.update(dt,x,z,view.yaw,view.speed,view.surface,view.indoors,shore.sea(x,z));
     light.adapt(inRoom(),state.light,dt,rooms.mood(camera),view.museum);
+    lap('eyes');
     if ($('hud').classList.contains('indoors')!==inRoom()) $('hud').classList.toggle('indoors',inRoom());
     if (!gathering && !pending && (loadedLevels!==levels || Math.hypot(last.x-goal.x,last.z-goal.z)>8))
       loadAround(goal.clone()).catch(fail);
+    lap('area');
     if (scanDirty) {
       if (!scanDue) scanDue=now+500;
       if (!turning || now>=scanDue) {
@@ -541,6 +597,7 @@ async function setup(options,openMenu) {
       }
     }
     const fieldChanged=!gathering && light.stream(camera,state.distant);
+    lap('light pages');
     if (fieldChanged && !probeDue) probeDue=now+1800;
     // The search for what is in view waits for the area around the visitor.
     // With a film or ?fast=1 it waits a third of a second and then goes on: a
@@ -548,27 +605,35 @@ async function setup(options,openMenu) {
     // shrubs, a slow line) would follow the next at once, and the view would
     // never be searched. Each search already rests while its own part of the
     // request is on its way.
-    if (gathering || now>=nextStream && (!pending || mended() && now-pendingSince>300)) {
+    // In a fast flight the search, the plants and the map of the sun take turns: in one picture together they were a jerk.
+    if (swift) turnOf=(turnOf+1)%3;
+    if (gathering || (!swift || turnOf===0) && now>=nextStream && (!pending || mended() && now-pendingSince>300)) {
       // Spread the three visibility scans over separate mobile frames.
       // loadAround above still handles immediate path and collision data.
       nextStream=now+(mobile ? 170/3 : 170);
       const facades=(!mobile || streamPhase===0) && buildings.stream(camera,state.distant,turning);
+      lap('houses');
       // Not while its own request is open: the ground floors come in with the area.
       // A film that names its houses asks for them by itself, at any time.
       const interior=(!pending || housed()) && rooms.sync();
       if (interior && !housed()) view.settle();
       const exterior=interior || facades;
+      lap('rooms');
       const street=(!mobile || streamPhase===1) && props.stream(camera,state.distant,turning);
+      lap('tiles');
       const terrain=(!mobile || streamPhase===2) && ground.stream(camera,state.distant,turning);
       if (mobile) streamPhase=(streamPhase+1)%3;
+      lap('ground');
       const rootsChanged=terrain && trees.mall.floor(camera.position,ground.sample);
       const beach=shore.stream(camera,state.distant,turning);
       if (outer.stream(camera,state.distant,turning) || beach) {
         light.bind();
         vegetationDirty=true;
       }
+      lap('shore');
       if (exterior || street || terrain) {
         light.bind();
+        lap('bind');
         // Ground and grass receive shadows. Only new casters change the map.
         // With ?fast=1 a street tile counts only if the map holds some of it.
         // And the map is drawn once for all that arrives within a fifth of a second.
@@ -584,19 +649,33 @@ async function setup(options,openMenu) {
       // Indirect lighting changes reflections without changing sun occlusion.
       light.refreshProbes();
       probeDue=0;
+      lap('probes');
     }
     // During a swipe the camera already refreshes the sun map every ~4°.
     // Fold nearby foliage changes into that draw, flushing on release.
-    if (trees.update(camera.position,state.distant)) vegetationDirty=true;
+    if (!swift || turnOf===1) {
+      if (trees.update(camera.position,state.distant)) vegetationDirty=true;
+      lap('plants');
+      for (const move of trials) if (move(camera.position)) vegetationDirty=true;
+      lap('new trees');
+    }
+    light.sunLater=swift && turnOf!==2;
     if (beds.update()) vegetationDirty=true;
+    lap('beds');
     // Each mesh meets the sun once as well.
     if (gathering) light.invalidate();
     if (film && stays()) ground.lawnFor?.(gathering ? null : camera);
     // The map of the sun follows the camera, see gpu-renderer.js. What arrives
     // beside the way waits for that draw, or for a quarter of a second since the last.
     if (light.display().shadowUpdated) shadowAt=now;
-    const later=(lean || film && stays()) && !gathering && now-shadowAt<250;
-    if (vegetationDirty && !turning && !later) {
+    const rushing=light.display().rushing;
+    // Trees that changed their form are in the map already. While the visitor walks that waits for the next
+    // draw, a metre and a half on.
+    const drifts=camera.position.distanceToSquared(stoodAt)>1e-6;
+    stoodAt.copy(camera.position);
+    const rides=!mobile && drifts && !gathering && !rushing && now-shadowAt<1500;
+    const later=(lean || film && stays() || rushing) && !gathering && now-shadowAt<(mobile?600:rushing?120:250);
+    if (vegetationDirty && !turning && !later && !rides) {
       light.invalidate();
       vegetationDirty=false;
     }
@@ -604,12 +683,14 @@ async function setup(options,openMenu) {
       light.invalidate();
       shadowDue=0;
     }
-    horizon?.update(camera.position,state.light);
     map.update();
-    if (state.debug) debug.timing.beforeDraw();
+    lap('map');
+    if (state.debug || globalThis.walkLog) debug.timing.beforeDraw();
+    globalThis.filmClock?.drawn();
     draw(dt);
+    globalThis.filmClock?.end();
     if (vegetationDirty && light.display().shadowUpdated) vegetationDirty=false;
-    if (state.debug) debug.timing.end(light.display().shadowUpdated);
+    if (state.debug || globalThis.walkLog) debug.timing.end(light.display().shadowUpdated);
     frames++;
     if (now-start>750) {
       const fps=Math.round(1000*frames/(now-start));
@@ -617,11 +698,14 @@ async function setup(options,openMenu) {
       start=now; frames=0;
     }
   }
+  globalThis.cardMemory=()=>renderer.info.memory.total;
+  globalThis.walkLog?.({state,camera,renderer,timing:debug.timing,view,go,places})      // the local server for phones listens here
   if (import.meta.env.DEV || params.has('inspect')) {
-    window.campus = {beaty,rooms,shore,outer,props,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,readMemory,renderStats,debug};
+    window.campus = {beaty,rooms,shore,outer,props,camera,scene,renderer,state,go,view,places,sound,ground,light,trees,traffic,renderStats,debug};
   }
 
   await go(first,true);
   if (!failed) await renderer.setAnimationLoop(tick);
+  if (params.has('bench') && !failed) import('./bench.js').then(m=>m.bench({scene,renderer,tick,go,state}));
   return Object.assign(restart,{film:playFilm});
 }

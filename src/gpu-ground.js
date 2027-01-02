@@ -1,8 +1,14 @@
-import { MeshStandardNodeMaterial, PhysicalLightingModel } from 'three/webgpu'
+import { cover } from './beds.js'
+import { REACH as COVER, coverOn, hides } from './low-cover-data.js'
+import { OPEN, fallen, groundCover, lawn as lawnOf } from './grass-map.js'
+import { hasPetals, petalsOnGround, strewnOn } from './season-fx.js'
+import { LAYERS, autumnAt, carpet, freshly, lush, wetAt, witherAt, leafAt, leafTint, seasons, greenTint } from './season.js'
+import { rough as isRough, bare } from './tier.js'
+import { MeshStandardNodeMaterial, PhysicalLightingModel, StorageBufferAttribute } from 'three/webgpu'
 import { DEPTH } from './shore.js'
 import { shoreOn } from './shore-files.js'
 import { seaSurface, seaSilt, shoreFinish, shoreNoise, shorePlace, shoreWay } from './gpu-shore.js'
-import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG, SLABS, ASPHALT, TRENCH } from './ground.js'
+import { SEA_MIRROR, SEA_CLEAR, SEA_AIR, SEA_FOG, SLABS, PAVERS, GRAVEL, ASPHALT, TRENCH } from './ground.js'
 import { airHaze } from './gpu-air.js'
 import { darkness } from './street-light.js'
 import { garden as gardenLawn, paleRoad, paving, scatter, woodFloor, woodPath } from './gpu-outer-paving.js'
@@ -10,9 +16,17 @@ import {
   Fn, If, Loop, Break, exp, materialEnvIntensity, property, attribute, cameraPosition, cameraViewMatrix,
   positionWorld, normalGeometry, normalViewGeometry, faceDirection, time, texture,
   vec2, vec3, ivec2, float, int, mat3, abs, atan, clamp, dot, floor,
-  fract, inverseSqrt, length, max, min, mix, output, select, sign, sin, smoothstep, step, varying, vec4,
+  fract, inverseSqrt, length, max, min, mix, output, select, sign, sin, smoothstep, step, varying, vec4, storage, uint,
 } from 'three/tsl'
 import { uniform } from './gpu-uniform.js'
+import { sod, dense } from './sod.js'
+// The colour of a mown lawn, for the blades and for the ground between and behind them (local trial).
+export const GREEN=[.084,.115,.029], STRAW=[.235,.186,.092]
+// For the corners of the blades, whose shader has no Fn round it.
+export const cornerNoise=Fn(([p])=>noiseText(p)).setLayout({name:'cornerNoise',type:'float',inputs:[{name:'p',type:'vec2'}]})
+// How a lawn is at a place stands in the map of the lawns, grass-map.js; the blades are made from the same.
+const query = new URLSearchParams(globalThis.location?.search ?? '')
+export const YELLOW = [.150,.140,.046]
 
 // Use the survey's east/north frame and the same grid origins as ground.js.
 // The derivatives belong to the continuous surface, before any tile lookup.
@@ -23,6 +37,12 @@ const unRotate = p => vec2(dot(p, vec2(.6,.8)), dot(p, vec2(-.8,.6)))
 const between = (x,a,b) => x.greaterThan(a).and(x.lessThan(b))
 const slopeOf = scan => scan.xy.mul(2).sub(1)
 const fade = (a,b,x) => smoothstep(a,b,x).oneMinus()
+// The gradients of a read whose picture has only coarse detail: the short side of the footprint is widened until
+// the long one is at most n times as long. Fewer steps along it, never less filtering.
+const broaden = (a,b,n) => {
+  const la = max(length(a),1e-9), lb = max(length(b),1e-9)
+  return [a.mul(max(1,lb.div(la.mul(n)))), b.mul(max(1,la.div(lb.mul(n))))]
+}
 
 function hash(p,site=false) {
   const seed = site ? vec3(.1031,.1030,.0973) : vec3(.1031,.11369,.13787)
@@ -31,12 +51,30 @@ function hash(p,site=false) {
   return fract(h.xx.add(h.yz).mul(h.zy))
 }
 
-function noise(p,site=false) {
+// ?noise=old: every corner by itself.
+const fourAtOnce=query.get('noise')!=='old'
+// What ?bench=ground leaves out of a shader while it is being made.
+export const probe={}
+function noiseText(p,site=false) {
   const cell = floor(p).toVar(), f = fract(p).toVar()
-  const t = f.mul(f, vec2(3).sub(f.mul(2)))
-  return mix(mix(hash(cell,site).x,hash(cell.add(vec2(1,0)),site).x,t.x),
+  const t = f.mul(f, vec2(3).sub(f.mul(2))).toVar()
+  if (!fourAtOnce) return mix(mix(hash(cell,site).x,hash(cell.add(vec2(1,0)),site).x,t.x),
     mix(hash(cell.add(vec2(0,1)),site).x,hash(cell.add(1),site).x,t.x),t.y)
+  // hash(corner).x of the four corners in one go: what two of them share is worked out once.
+  const [sx,sy,sz] = site ? [.1031,.1030,.0973] : [.1031,.11369,.13787], K = site ? 33.33 : 19.19
+  const xs = vec2(cell.x,cell.x.add(1)).toVar(), a = fract(xs.mul(sx)).toVar(), c = fract(xs.mul(sz)).toVar()
+  const b = fract(vec2(cell.y,cell.y.add(1)).mul(sy)).toVar(), sum = a.add(c).toVar(), rest = a.mul(c).add(sum.mul(K)).toVar()
+  const row = b=>{
+    const d = sum.mul(b).add(rest).add(b.mul(K)).toVar()
+    return fract(a.add(b).add(d.mul(2)).mul(c.add(d)))
+  }
+  const across = mix(row(b.x),row(b.y),t.y).toVar()
+  return mix(across.x,across.y,t.x)
 }
+// A function of the shader with variables of its own: written out at forty places it filled the 8192 bytes that Safari grants one shader,
+// and the ground near the outer houses was missing on phones.
+const written=[['groundNoise',false],['slabNoise',true]].map(([name,site])=>Fn(([p])=>noiseText(p,site)).setLayout({name,type:'float',inputs:[{name:'p',type:'vec2'}]}))
+export const noise=(p,site=false)=>probe.noise ? dot(p,vec2(1e-7)).add(.5) : written[+site](p)
 
 // Individually modelled slabs sit above the terrain grid in Main Mall and
 // the library courts. Match weatherPaver in paver-finish.js. The original
@@ -61,7 +99,8 @@ export function gpuPaver({paver,base,n,edge,stone,stoneN,stoneMean,wearMap}) {
       }).Else(()=>{
         const pixel = max(length(gx),length(gy))
         const close = fade(.0035,.016,pixel), near = fade(.016,.075,pixel)
-        const wear = wearMap ? texture(wearMap,g.div(5.83)).grad(gx.div(5.83),gy.div(5.83)).rgb.toVar() : vec3(0)
+        const [bx,by] = broaden(gx,gy,4)
+        const wear = wearMap ? texture(wearMap,g.div(5.83)).grad(bx.div(5.83),by.div(5.83)).rgb.toVar() : vec3(0)
         const run = noise(g.mul(.36),true), soil = noise(g.mul(2.57),true)
         const grit = float(.5).toVar(), sand = float(.5).toVar()
         If(near.greaterThan(0),()=>{ grit.assign(mix(.5,noise(g.mul(31.7),true),near)) })
@@ -101,18 +140,21 @@ export function gpuPaver({paver,base,n,edge,stone,stoneN,stoneMean,wearMap}) {
         // marks from both channels so they cannot masquerade as joints.
         const uv = rotate(g).mul(.76).add(batch.mul(.8))
         const sx = rotate(gx).mul(.76), sy = rotate(gy).mul(.76)
-        const scan = stone && stoneMean
-          ? texture(stone,uv).grad(sx,sy).rgb.div(vec3(stoneMean.x,stoneMean.y,stoneMean.z)) : vec3(1)
-        const detail = stoneN ? texture(stoneN,uv).grad(sx,sy).rg.sub(.5) : vec2(0)
+        // Beyond, only the mean of the scan is left, and only in the roughness.
+        const kept = fade(.075,.15,pixel).toVar(), scan = vec3(1).toVar(), detail = vec2(0).toVar()
+        if (stone && stoneMean) If(kept.greaterThan(0),()=>{
+          scan.assign(texture(stone,uv).grad(sx,sy).rgb.div(vec3(stoneMean.x,stoneMean.y,stoneMean.z)))
+        })
+        if (stoneN) If(near.greaterThan(0),()=>{ detail.assign(texture(stoneN,uv).grad(sx,sy).rg.sub(.5)) })
         const spacing = vec2(.25,.5)
         const marks = abs(fract(uv.sub(vec2(.014,.211)).div(spacing).add(.5)).sub(.5)).mul(spacing)
         const skin = smoothstep(.004,.022,min(marks.x,marks.y))
-        const flake = skin.mul(clamp(dot(scan.sub(1),vec3(.31,.52,.17)),-.28,.32))
+        const flake = mix(-.0112,skin.mul(clamp(dot(scan.sub(1),vec3(.31,.52,.17)),-.28,.32)),kept)
         const aggregate = clamp(flake.mul(1.29).add(fine.mul(.74)),-.39,.48)
         const dirt = run.mul(.16).add(soil.mul(.18),sediment.mul(.58),deposit.mul(grit.mul(.26).add(.14))).saturate()
         const damp = max(deposit,damage).mul(smoothstep(.34,.95,sediment.mul(.73).add(soil.mul(.37))))
         result.mulAssign(near.mul(aggregate.add(batch.x.sub(.5).mul(.115))).add(1,soil.sub(.5).mul(.22)))
-        result.mulAssign(mix(vec3(1.08,1.08,1.07),vec3(.54,.46,.39),dirt))
+        result.mulAssign(mix(vec3(1.04,1.075,1.13),vec3(.66,.645,.645),dirt.mul(.55)))
         const exposed = vec3(.112,.098,.084).mul(grit.mul(.37).add(.91,aggregate.mul(1.3)))
         result.assign(mix(result,exposed,damage).mul(vec3(.55,.61,.67).mul(fissure).oneMinus()))
         result.mulAssign(damp.mul(-.26).add(1,bevel.mul(.052)))
@@ -123,6 +165,7 @@ export function gpuPaver({paver,base,n,edge,stone,stoneN,stoneMean,wearMap}) {
           damage.mul(.16),fissure.mul(.097),damp.mul(-.24),sediment.mul(-.065),bevel.mul(-.063)),.37,.94))
       })
     })
+    if (hasPetals) If(paver.greaterThan(.5).and(abs(face.y).greaterThan(.5)),()=>{result.assign(strewnOn(result,autumnLeaves))})
     return result
   })()
   return {color,bump,rough}
@@ -162,9 +205,12 @@ function pave({k,p,dx,dy,maps,crown,g,gx,gy,coarse,medium,age,grain,bank,margin,
   const walk = k.equal(17).and(between(g.y,27,39.2).and(between(g.x,-75.275,-57.38))
     .or(between(g.y,-65.6,-62.17).and(between(g.x,-82.56,-55.42))))
   // Everywhere else the walks are concrete, poured in bays, see SLABS.
-  const slabs = SLABS.map(([x0,x1,y0,y1])=>abs(g.sub(vec2((x0+x1)/2,(y0+y1)/2))).lessThan(vec2((x1-x0)/2,(y1-y0)/2)).all())
-  const poured = k.equal(16).or(bond).or(walk).or(slabs.reduce((a,b)=>a.or(b))).not().toVar()
-  const pitch = select(bond,vec2(.28,.14),vec2(select(k.equal(16),1.8,select(walk,1.72,select(poured,1.5,.6)))))
+  const inside = ([x0,x1,y0,y1])=>abs(g.sub(vec2((x0+x1)/2,(y0+y1)/2))).lessThan(vec2((x1-x0)/2,(y1-y0)/2)).all()
+  const slabs = SLABS.map(inside), pavers = inside(PAVERS).and(k.equal(17)).toVar(), gravel = inside(GRAVEL).and(k.equal(17)).toVar()
+  // The terraces before the Nest are plain concrete.
+  const terraces = length(p.sub(vec2(258.08,-40.65))).lessThan(29)
+  const poured = k.equal(16).or(bond).or(walk).or(slabs.reduce((a,b)=>a.or(b)).and(terraces.not())).not().toVar()
+  const pitch = select(bond,vec2(.28,.14),vec2(select(k.equal(16),1.8,select(walk,1.72,select(gravel,2.9,select(poured,1.5,select(pavers,.3,.6)))))))
   const grid = select(bond.or(walk),g,g.sub(vec2(12.25,-17.95))).div(pitch).toVar()
   If(bond,()=>{grid.x.addAssign(floor(grid.y).mul(.5))})
   const tile = floor(grid), unit = fract(grid)
@@ -172,6 +218,8 @@ function pave({k,p,dx,dy,maps,crown,g,gx,gy,coarse,medium,age,grain,bank,margin,
   const mirror = step(vec2(.5),batch).mul(2).sub(1)
   const local = unit.sub(.5).mul(mirror,pitch).div(pitch.x).add(.5)
   const sx = gx.mul(mirror).div(pitch.x), sy = gy.mul(mirror).div(pitch.x)
+  // Beyond some 25 m the finest grain is smaller than half a step of the screen: there only its mean is left.
+  const seen = fade(.2,.5,pixel).toVar()
   const face = vec3(0).toVar()
   If(k.equal(16),()=>{
     const uv = local.mul(.812).add(pick)
@@ -180,18 +228,23 @@ function pave({k,p,dx,dy,maps,crown,g,gx,gy,coarse,medium,age,grain,bank,margin,
   }).ElseIf(poured,()=>{
     // The scan of the grit runs on under the joints. Stretched across the walk
     // its relief is the mark of the broom that finished the wet surface.
-    const broom = vec2(.35,2.2)
-    color.assign(mix(vec3(.30,.285,.25),sample('gritColor',g.mul(.541).add(pick),gx.mul(.541),gy.mul(.541)).rgb.mul(vec3(1.04,1.12,1.22)),.35))
-    face.assign(detail(2,g.mul(broom).add(pick),gx.mul(broom),gy.mul(broom)).rgb)
+    const broom = vec2(.35,2.2), tone = vec3(.2619,.2025,.1419).toVar()
+    face.assign(vec3(.4999,.4976,.7680))
+    If(seen.greaterThan(0),()=>{
+      tone.assign(mix(tone,sample('gritColor',g.mul(.541).add(pick),gx.mul(.541),gy.mul(.541)).rgb,seen))
+      face.assign(mix(face,detail(2,g.mul(broom).add(pick),gx.mul(broom),gy.mul(broom)).rgb,seen))
+    })
+    color.assign(mix(vec3(.30,.285,.25),tone.mul(vec3(1.04,1.12,1.22)),.35))
   }).Else(()=>{
     const uv = floor(pick.mul(6)).add(.053,local.mul(.894)).div(6)
     color.assign(sample('pavingColor',uv,sx.mul(.149),sy.mul(.149)).rgb.mul(vec3(1.095,1.16,1.30)))
     face.assign(sample('pavingDetail',uv,sx.mul(.149),sy.mul(.149)).rgb)
   })
-  const uv = rotate(g).mul(.242).add(vec2(coarse,medium).mul(.11))
-  const ax = rotate(gx).mul(.242), ay = rotate(gy).mul(.242)
+  const uv = rotate(g).mul(.242).add(vec2(coarse,medium).mul(.11)).toVar()
+  const ax = rotate(gx).mul(.242).toVar(), ay = rotate(gy).mul(.242).toVar()
   const fines = sample('gritColor',uv,ax,ay).g.sub(.199)
-  const aggregate = detail(2,uv,ax,ay)
+  const aggregate = vec3(.4999,.4976,.7680).toVar()
+  If(seen.greaterThan(0),()=>{ aggregate.assign(mix(aggregate,detail(2,uv,ax,ay).rgb,seen)) })
   const wearUV = g.div(5.83), wx = gx.div(5.83), wy = gy.div(5.83)
   // Chips and cracks end at a joint: every slab takes its own piece of the scan,
   // which would repeat every 5.83 m. The short bricks keep the one address.
@@ -212,7 +265,8 @@ function pave({k,p,dx,dy,maps,crown,g,gx,gy,coarse,medium,age,grain,bank,margin,
   })
   const grainSlope = slopeOf(sand).mul(closeUp)
   const pebble = smoothstep(.042,.142,fines.add(sand.z.sub(.769).mul(.35))).mul(closeUp)
-  const silt = detail(1,wearUV,wx,wy).a.mul(.6).add(detail(1,rotate(g).div(21.6),rotate(gx).div(21.6),rotate(gy).div(21.6)).a.mul(.4))
+  const [bx,by] = broaden(gx,gy,4), [cx,cy] = broaden(gx,gy,2)
+  const silt = detail(1,wearUV,bx.div(5.83),by.div(5.83)).a.mul(.6).add(detail(1,rotate(g).div(21.6),rotate(cx).div(21.6),rotate(cy).div(21.6)).a.mul(.4))
   const sediment = smoothstep(.33,.8,silt.add(age.sub(.5).mul(.28)).sub(fines.mul(.27)))
   const rake = garden(toEye).div(max(eyeLift,.12)).mul(closeUp)
   const chip = clamp(fines.mul(-.011).add(grain.sub(.5).mul(.0016),dot(grainSlope,grainSlope).mul(.0012)),-.0012,.0023)
@@ -229,7 +283,7 @@ function pave({k,p,dx,dy,maps,crown,g,gx,gy,coarse,medium,age,grain,bank,margin,
   const dirt = stain.mul(.5).add(deposit.mul(grain.mul(.29).add(.18)),bank.mul(.55),sediment.mul(.65)).saturate()
   color.mulAssign(batch.x.sub(.5).mul(select(bond,.34,select(poured,.07,.16)),near).add(1,medium.sub(.5).mul(.21),clamp(fines.mul(1.56),-.25,.25)))
   color.mulAssign(vec3(.15,.042,-.072).mul(batch.y.sub(.5).mul(select(poured,.25,1)),near).add(1))
-  color.mulAssign(mix(vec3(1),vec3(.49,.43,.36),dirt.mul(polish.mul(.38).oneMinus())))
+  color.mulAssign(mix(vec3(.965,1,1.055),vec3(.62,.61,.60),dirt.mul(.55,polish.mul(.38).oneMinus())))
   color.mulAssign(select(bond,vec3(.76,.62,.54),vec3(.94)))
   color.mulAssign(pebble.mul(.085).add(1,lip.mul(.065)))
   const exposed = vec3(.104,.094,.082).mul(grain.mul(.36).add(.77,clamp(fines.mul(3),-.43,.72),pebble.mul(.38)))
@@ -237,6 +291,11 @@ function pave({k,p,dx,dy,maps,crown,g,gx,gy,coarse,medium,age,grain,bank,margin,
   const dust = vec3(.037,.030,.023).mul(grain.mul(.71).add(.67,pebble.mul(.39)))
   color.assign(mix(color,dust,joint).add(exposed.mul(.76).sub(dust).mul(wall)))
   color.mulAssign(damp.mul(.31).oneMinus().mul(mix(vec3(1),vec3(.53,.46,.38),tracked)))
+  If(pavers.or(gravel),()=>{
+    color.mulAssign(select(gravel,vec3(.33,.345,.35).mul(fines.mul(4.5).add(1).clamp(.35,2.2)),vec3(.44,.45,.45)))
+    const seam = min(unit,unit.oneMinus()).mul(pitch), moss = fade(.006,.060,min(seam.x,seam.y).add(medium.sub(.5).mul(.11),grain.sub(.5).mul(.05)))
+    color.assign(mix(color,vec3(.046,.060,.017).mul(grain.mul(.7).add(.65)),moss.mul(select(gravel,.62,0))))
+  })
   const relief = slopeOf(face).mul(mirror,closeUp.mul(.085).add(.81))
     .add(unRotate(slopeOf(aggregate)).mul(closeUp.mul(.09).add(.34)))
     .mul(joint.mul(.78).oneMinus()).add(grainSlope.mul(joint.mul(.18).add(.22)),stone.mul(.055,near),grainSlope.mul(damage,.58))
@@ -267,16 +326,32 @@ function lawn(surface) {
   if (beach) If(k.equal(5),()=>{tint.assign(vec3(.30,.50,.20))})
   const dry = smoothstep(.44,.82,age.add(grain.mul(.115)))
   const moisture = mix(beach ? vec3(.92,.96,.82) : vec3(.74,.89,.91),beach ? vec3(1.26,1.10,1.12) : vec3(1.64,1.06,1.24),dry)
-  const blend = weight.mul(closeUp)
-  const altScan = detail(0,alt,ax,ay)
-  const gain = inverseSqrt(blend.mul(2,blend.oneMinus()).oneMinus())
-  slope.assign(mix(slopeOf(scan),unRotate(slopeOf(altScan)),blend).mul(gain,closeUp.mul(.16).add(.55)))
-  rough.assign(mix(.89,mix(scan.z,altScan.z,blend),closeUp.mul(.22).add(.46)))
+  const blend = weight.mul(closeUp).toVar()
+  const relief = slopeOf(scan).toVar(), dull = scan.z.toVar()
+  If(blend.greaterThan(0),()=>{
+    const altScan = detail(0,alt,ax,ay).toVar()
+    const gain = inverseSqrt(blend.mul(2,blend.oneMinus()).oneMinus())
+    relief.assign(mix(relief,unRotate(slopeOf(altScan)),blend).mul(gain))
+    dull.assign(mix(dull,altScan.z,blend))
+  })
+  slope.assign(relief.mul(closeUp.mul(.16).add(.55)))
+  rough.assign(mix(.89,dull,closeUp.mul(.22).add(.46)))
   const thatch = smoothstep(.055,.23,blades.r.sub(blades.g)).mul(dry,closeUp)
   tint.mulAssign(mix(vec3(1),vec3(1.27,.96,.92),thatch))
   const shade = closeUp.mul(.14,fade(.065,.2,blades.g)).oneMinus()
   color.assign(mix(blades.mul(tint,moisture,shade,grain.mul(.35).add(.82)),vec3(.071,.042,.019),bank.mul(.71)))
-  if (tall) color.mulAssign(mix(vec3(1),vec3(.83,.85,.77),tall))
+  if (sod && !beach && !street) {
+    const turf = select(k.equal(5),bank.oneMinus(),0).toVar(), away = length(surface.toEye)
+    surface.scan0 = blades.toVar()
+    If(turf.greaterThan(0),()=>{
+      const light = blades.dot(vec3(.3,.6,.1)).div(.251).clamp(.45,1.9)
+      const pace = noise(p.mul(.83).add(41)), lawn1 = vec3(...GREEN).mul(mix(1,light,closeUp.mul(.35).add(.55)),pace.mul(.30).add(1.0),grain.mul(.24).add(.88))
+      color.assign(mix(color,lawn1,turf))
+      // Between the blades it is dark. Where they thin out the ground takes over.
+      if (!bare()) color.mulAssign(mix(1,.52,fade(6,26,away).mul(turf,dense ? 1 : .35)))
+    })
+    turfCover.assign(turf)
+  } else if (tall) color.mulAssign(mix(vec3(1),vec3(.83,.85,.77),tall))
   // The lawns of the homes. The campus has no state and stays as it is.
   if (state) {
     if (street) {
@@ -325,6 +400,24 @@ function lawn(surface) {
     slope.assign(mix(slope,slopeOf(bark).mul(.81),soil))
     rough.assign(mix(rough,grit.mul(.13).add(.81),soil))
   })
+  // Dry grass, bare soil and fallen leaves on the knoll before the Nest and in the oak grove beside it (local trial).
+  if (!beach) {
+    const knoll=fade(24,27,length(p.sub(vec2(253,-43)))).toVar(), grove=fade(.9,1.05,length(p.sub(vec2(192,32)).div(vec2(38,46)))).toVar()
+    If(knoll.add(grove).greaterThan(0),()=>{
+      const wide=noise(p.mul(.21).add(5)), mid=noise(p.mul(.9).add(17)), fine=noise(p.mul(4.7).add(3)), rot=noise(p.mul(17))
+      const trunks=[[245.1,-49.3],[243.8,-32],[241,-37.8],[246.4,-52.5]].map(q=>length(p.sub(vec2(...q))))
+      const near=trunks.reduce((a,b)=>a.min(b))
+      const under=fade(3,9,near).mul(knoll).max(grove.mul(.8)).toVar()
+      const straw=smoothstep(.40,.68,wide.mul(.5).add(mid.mul(.32),fine.mul(.18),smoothstep(86.6,88.6,positionWorld.y).mul(.10))).mul(knoll.mul(.78).max(grove.mul(.42)))
+      color.assign(mix(color,vec3(.150,.122,.060).mul(blades.g.mul(4.2).add(.5),rot.mul(.4).add(.8)),straw))
+      const bare=fade(.5,2.9,near.add(mid.mul(1.6)).sub(.5)).mul(knoll).max(smoothstep(.50,.66,wide.mul(.55).add(mid.mul(.3),fine.mul(.15))).mul(grove)).toVar()
+      const earth=sample('mulchColor',p.mul(.94),dx.mul(.94),dy.mul(.94)).rgb.mul(vec3(1.05,.92,.80))
+      color.assign(mix(color,earth.mul(fine.mul(.4).add(.8)),bare.mul(.82)))
+      const leaf=smoothstep(.66,.74,rot.mul(.62).add(fine.mul(.38))).mul(under,mid.mul(.7).add(.3))
+      color.assign(mix(color,mix(vec3(.17,.095,.040),vec3(.24,.17,.075),mid),leaf.mul(.75)))
+      color.mulAssign(under.mul(-.10).add(1))
+    })
+  }
 }
 
 // The same sparse set of two-metre cells excludes grass around Main Mall's
@@ -338,12 +431,15 @@ function oakSoil({k,p,g,dx,dy,toEye,grain,medium,sample,color,slope,rough},plot,
     const tree = plot.load(ivec2(tile)).toVar()
     If(tree.z.greaterThan(0),()=>{
       const uv = p.mul(.74), ax = dx.mul(.74), ay = dy.mul(.74)
-      const chips = sample('mulchColor',uv,ax,ay).rgb
-      const fleck = smoothstep(.145,.238,chips.r.add(grain.sub(.5).mul(.04)))
+      const chips = vec3(0).toVar(), fleck = float(-1).toVar()
       const cover = float(0).toVar(), contact = float(0).toVar()
       Loop(tree.z.greaterThan(0),()=>{
         const delta = p.sub(tree.xy), d = length(delta)
         If(d.lessThan(2.1),()=>{
+          If(fleck.lessThan(0),()=>{
+            chips.assign(sample('mulchColor',uv,ax,ay).rgb)
+            fleck.assign(smoothstep(.145,.238,chips.r.add(grain.sub(.5).mul(.04))))
+          })
           const phase = dot(tree.xy,vec2(.714,-1.439))
           const angle = atan(delta.y,delta.x.add(.000001))
           const bend = sin(angle.mul(3).sub(phase))
@@ -394,6 +490,25 @@ function litter(surface) {
   })
 }
 
+// What the trees have dropped in autumn, on lawns, walks and roads alike: three layers of leaves, and from afar their colour. Few lie where people walk and drive.
+export function autumnLeaves({k,p,dx,dy,color,rough,edge}) {
+  const time_=autumnAt(positionWorld.xz).toVar()
+  If(time_.greaterThan(.02),()=>{
+    const lies=fallen(p).toVar(), road_=k.equal(11).or(k.greaterThanEqual(13).and(k.notEqual(16)).and(k.notEqual(17))), walk=k.equal(12).or(k.equal(16)).or(k.equal(17))
+    const swept=mix(1,.5,smoothstep(.2,2.2,edge)), much=carpet(lies.a,time_,p).mul(select(road_,swept.mul(.34),select(walk,swept.mul(.70),1))).toVar()
+    If(much.greaterThan(.004),()=>{
+      const tint=freshly(lies.rgb).toVar(), small=length(dx).max(length(dy)), sharp=fade(.03,.10,small).toVar()
+      for (const layer of LAYERS) {
+        const {on,die}=leafAt(p,layer)
+        color.assign(mix(color,leafTint(tint,die),on.mul(select(die.x.lessThan(much.mul(.95)),1,0)).mul(sharp)))
+      }
+      const all=much.mul(.40)
+      color.assign(mix(color,tint.mul(vec3(.90,.74,.62)),all.mul(sharp.oneMinus())))
+      rough.assign(mix(rough,.85,all))
+    })
+  })
+}
+
 // The asphalt of the campus is grey with age, not black: in the air photo of 2025
 // it has two thirds of the light of concrete. Every few metres it is another grey,
 // and trenches were cut, filled with newer asphalt and sealed along their edge.
@@ -416,7 +531,8 @@ function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample
   const scale = vec2(1,-1).div(24), wear = surveyed(sample,maps,p,dx,dy)
   const repair = sample('roadMasks',garden(p).mul(scale).add(vec2(.2,.6)),gx.mul(scale),gy.mul(scale),1)
   const patch = repair.rg.mul(wear.g.mul(.67).add(.33))
-  const chip = mix(.5,noise(p.mul(113.7)),fade(.003,.012,pixel))
+  const speckle = fade(.003,.012,pixel).toVar(), chip = float(.5).toVar()
+  If(speckle.greaterThan(0),()=>{ chip.assign(mix(.5,noise(p.mul(113.7)),speckle)) })
   const blend = smoothstep(.18,.8,age.add(grain.sub(.5).mul(.21)))
   const gain = inverseSqrt(blend.mul(2,blend.oneMinus()).oneMinus())
   const asphalt = dot(mix(tone,altTone,blend),vec3(.22,.70,.08))
@@ -446,6 +562,88 @@ function road({k,p,dx,dy,gx,gy,coarse,medium,grain,age,bank,pixel,closeUp,sample
   })
 }
 
+// Ivy, periwinkle and other low green at the foot of the beds (local trial): two layers of leaves over the dark
+// between them; from afar their mean colour.
+const green = ({medium,grain},ground) => smoothstep(.30,.62,ground.x.add(medium.sub(.5).mul(.42)).add(grain.sub(.5).mul(.12))).mul(smoothstep(.05,.3,ground.x)).toVar()
+function leafy({p,dx,dy,sample,pixel,medium,grain,color,slope,rough},ground,much=green({medium,grain},ground)) {
+  // Beds of our data that are mown grass in truth (see grass-map.js: dry patches begin at .3).
+  If(ground.w.lessThan(.15).and(much.lessThan(1)),()=>{
+    color.assign(mix(sample('grassColor',p.mul(.44),dx.mul(.44),dy.mul(.44)).rgb.mul(vec3(.32,.56,.246),grain.mul(.35).add(.9)),vec3(.071,.045,.020),smoothstep(.62,.8,medium).mul(.35)))
+    const burnt=smoothstep(.05,.14,ground.z).mul(smoothstep(.24,.34,ground.z).oneMinus(),smoothstep(.70,.80,ground.y)).mul(smoothstep(.22,.6,medium.mul(.6).add(grain.mul(.4))).mul(.35).add(.65))   // fix/homes: lawn dead in August
+    color.assign(mix(color,vec3(.172,.112,.050).mul(color.g.mul(7).add(.30),grain.mul(.55).add(.72),medium.mul(.3).add(.85)),burnt))
+    slope.assign(slope.mul(.5))
+  })
+
+  If(much.greaterThan(.01),()=>{
+    const near=fade(.004,.018,pixel).toVar(), tone=vec3(.040,.058,.015).mul(grain.mul(.5).add(.75)).mul(medium.mul(.5).add(.75))
+    const top=vec3(.022,.029,.010).mul(grain.mul(.8).add(.6)).toVar(), tilt=vec2(0).toVar()
+    If(near.greaterThan(0),()=>{
+    for (const [size,turn,shade] of [[15,.4,.55],[21,1.9,.78],[17.7,2.7,.92],[27,.9,1.05]]) {
+      const c=Math.cos(turn), n=Math.sin(turn), q=vec2(p.x.mul(c).add(p.y.mul(n)),p.y.mul(c).sub(p.x.mul(n))).mul(size), id=floor(q), a=hash(id.add(size)), at=q.sub(id).sub(.5).sub(a.sub(.5).mul(.46)), there=step(.42,a.x.mul(7.13).add(a.y.mul(3.7)).fract())
+      const w=a.x.mul(6.28), along=at.x.mul(w.cos()).add(at.y.mul(w.sin())), side=at.y.mul(w.cos()).sub(at.x.mul(w.sin())), d=length(vec2(along.mul(1.05),side.mul(1.32)))
+      const on=fade(.28,.34,d.add(abs(sin(atan(side,along).mul(2.5))).mul(.10),a.y.mul(.08))).mul(there), vein=fade(.01,.045,abs(side)).mul(.35)
+      top.assign(mix(top,mix(vec3(.046,.074,.019),vec3(.082,.066,.028),step(.86,a.x)).mul(shade,a.y.mul(.8).add(.6),vein.mul(.5).add(1)),on))
+      tilt.assign(mix(tilt,a.sub(.5).mul(.9).add(at.mul(.7)),on))
+    }
+    })
+    color.assign(mix(color,seasons ? mix(tone,top,near).mul(greenTint(positionWorld.xz)) : mix(tone,top,near),much))
+    slope.assign(mix(slope,tilt.mul(near),much))
+    rough.assign(mix(rough,.94,much))
+  })
+}
+// Lawns that are dry and thin, and bare soil in the shade of big trees, as far as street view shows them (local trial).
+function worn({p,k,dx,dy,grain,medium,coarse,sample,closeUp,color,toEye,scan},ground) {
+  const early=sod ? null : ground()
+  If(sod ? k.equal(5) : early.y.add(early.z).greaterThan(.02),()=>{
+    const at=early ?? ground(), dry=at.y, bare=at.z
+    if (sod) {
+      const fine=float(.5).toVar(), under=color.g.div(GREEN[1]).toVar(), {state,stand}=lawnOf(p,at)
+      {const wet=wetAt(positionWorld.xz).toVar();state.assign(vec4(state.xyz.mul(wet),state.w));if (seasons) {const w=witherAt(positionWorld.xz).toVar();state.x.assign(state.x.add(w).min(.92));state.y.assign(state.y.add(w.mul(.8)).min(1))}color.mulAssign(lush(positionWorld.xz))}
+      If(closeUp.greaterThan(0),()=>{fine.assign(mix(.5,noise(p.mul(23)),closeUp))})
+      // The scan is one of a dry lawn: dead leaf and stalks. Where ours is dry it may show its own colours.
+      const dead=scan.rgb.mul(vec3(.60,.64,.66)).mul(fine.mul(.4).add(.8))
+      color.assign(mix(color,vec3(...YELLOW).mul(under),state.y.mul(.62)))
+      color.assign(mix(color,vec3(.060,.104,.027).mul(under),state.w.mul(.7)))
+      color.assign(mix(color,mix(vec3(...STRAW).mul(under.pow(1.2).min(1.8)),dead,closeUp.mul(.5).add(.25)),state.x.mul(.88)))
+      // Dead leaf and soil show between the blades where they stand apart.
+      color.assign(mix(color,vec3(.100,.082,.045).mul(fine.mul(1.5).add(.25)),stand.x.mul(OPEN).mul(closeUp.mul(.30).add(.08))))
+      // Grass grows up to most trunks. Only a small worn ring stays bare, of a dull brown; and where the drought is worst.
+      If(bare.greaterThan(.2).or(state.z.greaterThan(0)),()=>{
+        const patch=noise(p.mul(.9).add(9)).mul(.5).add(medium.mul(.25),fine.mul(.25))
+        const soil=smoothstep(.45,.95,bare.add(patch.sub(.5).mul(.5))).max(state.z.mul(smoothstep(.35,.75,noise(p.mul(7.7).add(3)).mul(.6).add(fine.mul(.4)))).mul(.8)).toVar()
+        If(soil.greaterThan(0),()=>{
+          const earth=sample('mulchColor',p.mul(.94),dx.mul(.94),dy.mul(.94)).rgb.dot(vec3(.3,.6,.1))
+          color.assign(mix(color,vec3(.092,.070,.048).mul(earth.mul(7).add(.35).min(1.8)),soil.mul(.75)))
+        })
+      })
+      // Leaves: single ones near, a warmer lawn where they are smaller than a pixel.
+      const leaves=fallen(p).toVar(), place=p.mul(8.3).floor(), die=hash(place.add(37)).toVar(), way=die.z.mul(6.28), off=p.mul(8.3).fract().sub(vec2(die.y,die.z).mul(.4).add(.3))
+      const lies=smoothstep(.75,1.05,length(vec2(off.x.mul(way.cos()).add(off.y.mul(way.sin())).mul(2.7),off.y.mul(way.cos()).sub(off.x.mul(way.sin())).mul(4.6)))).oneMinus()
+      const sharp=isRough()?float(0):fade(.02,.07,length(dx).max(length(dy)))      // at Low no grass hides them: red discs
+      color.assign(mix(color,leaves.rgb.mul(die.y.mul(.7).add(.6)),lies.mul(select(die.x.lessThan(leaves.a.mul(.24)),1,0)).mul(sharp).add(leaves.a.mul(.045).mul(sharp.oneMinus())).min(1)))
+      // Beyond the last modelled flower: specks, then no more than a paler lawn.
+      const far=fade(.012,.05,length(dx).max(length(dy))).mul(smoothstep(8,16,length(toEye))).toVar()
+      If(far.greaterThan(0),()=>{
+        const cell=p.mul(6.5).floor().toVar(), one=hash(cell), spot=length(p.mul(6.5).fract().sub(vec2(one.x,one.y).mul(.6).add(.2)))
+        const speck=smoothstep(.10,.16,spot).oneMinus().mul(far).toVar()
+        If(speck.greaterThan(0),()=>{
+          const field=stand.zw, kind=hash(cell.add(17)).x
+          color.assign(mix(color,vec3(.62,.63,.60),speck.mul(select(kind.lessThan(field.x.mul(.20)),1,0))))
+          color.assign(mix(color,vec3(.60,.42,.03),speck.mul(select(kind.greaterThan(field.y.mul(-.07).add(1)),1,0))))
+        })
+      })
+    } else {
+    const patch=noise(p.mul(.33).add(9)).mul(.45).add(medium.mul(.35),grain.mul(.20)), fine=noise(p.mul(23)).mul(closeUp).add(closeUp.oneMinus().mul(.5))
+    const straw=smoothstep(dry.oneMinus().mul(.75).add(.05),dry.oneMinus().mul(.75).add(.42),patch).mul(dry.mul(.6).add(.4)).mul(smoothstep(0,.08,dry))
+    color.assign(mix(color,vec3(.205,.172,.078).mul(color.g.mul(2.6).add(.62),fine.mul(.5).add(.75)),straw.mul(.72)))
+    const soil=smoothstep(bare.oneMinus().mul(.8).add(.06),bare.oneMinus().mul(.8).add(.24),patch.mul(.75).add(fine.mul(.25))).mul(smoothstep(0,.1,bare))
+    const earth=sample('mulchColor',p.mul(.94),dx.mul(.94),dy.mul(.94)).rgb.mul(vec3(.80,.80,.80))
+    color.assign(mix(color,earth.mul(fine.mul(.4).add(.8)),soil.mul(.85)))
+    }
+  })
+}
+// How much of the pixel is grass: a lawn has no skin that mirrors the sky.
+const turfCover = property('float','turfCover')
 function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
   const { textures, oakUniforms, shore:beach, street } = source.groundInputs
   const maps = Object.fromEntries(Object.entries(textures).map(([id,t])=>[id,texture(t.value,vec2(0))]))
@@ -455,10 +653,14 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
   const reliefs = beach && texture(beach.value,vec2(0))
   const shade = beach && hasShade ? varying(attribute('shade','vec4').xy) : vec2(1,.5)
   const sample = (name,uv,dx,dy,layer) => {
+    if (probe.reads) return vec4(vec3(.2).add(dot(uv,vec2(1e-7))),1)
+    if (probe.round) [dx,dy]=broaden(dx,dy,probe.round)
     const tex = maps[name].sample(uv).grad(dx,dy)
     return layer == null ? tex : tex.depth(layer)
   }
   const detail = (layer,uv,dx,dy)=>sample('surfaceDetail',uv,dx,dy,layer)
+  // The terrain has all the pictures a WebGPU shader may have, so the small map is a buffer, one number a cell.
+  const ground = ()=>groundCover(positionWorld.xz)
   const mat = new MeshStandardNodeMaterial({
     side:source.side, polygonOffset:source.polygonOffset,
     polygonOffsetFactor:source.polygonOffsetFactor, polygonOffsetUnits:source.polygonOffsetUnits,
@@ -484,7 +686,8 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     const gx = garden(dx), gy = garden(dy)
     const coarse = noise(g.mul(.219)), medium = noise(rotate(g).mul(1.153))
     const age = coarse.mul(.60).add(medium.mul(.40))
-    const grain = mix(.5,noise(g.mul(9.481)),fade(.035,.22,pixel))
+    const fineness = fade(.035,.22,pixel).toVar(), grain = float(.5).toVar()
+    If(fineness.greaterThan(0),()=>{ grain.assign(mix(.5,noise(g.mul(9.481)),fineness)) })
     const bank = verge.toVar(), margin = (hasMargin ? near.saturate() : float(0)).toVar(), edge = float(9).toVar()
     if (!beach && !street) {
       // The mark of the edges is one or nought for every corner of the survey, so
@@ -506,6 +709,7 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
     const color = vec3(0).toVar(), slope = vec2(0).toVar(), up = float(0).toVar()
     rough.assign(.88)
     sea.assign(0)
+    turfCover.assign(0)
     const water = {p,dx,dy,pixel,coarse,medium,grain,age,t:time}
     // Height of the ground or of the sea bed. The sheet itself lies at 0.
     const zones = beach && attribute('shore','vec4')
@@ -540,15 +744,24 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
       return moonlit(color)
     }
     if (!beach) when(k.equal(1).or(k.equal(6)),()=>{
-      const uv = p.div(2.13), ax = dx.div(2.13), ay = dy.div(2.13)
-      const chip = sample('mulchDetail',uv,ax,ay)
-      color.assign(sample('mulchColor',uv,ax,ay).rgb.mul(vec3(.49,.65,.63),age.mul(.48).add(.68,bank.mul(-.18))))
-      slope.assign(slopeOf(chip).mul(.76))
-      rough.assign(min(.95,chip.z))
+      const foot = cover ? ground() : null, all = foot ? green(surface,foot) : float(0)
+      // Real leaves stand here near the eye (low-cover.js): the picture of them comes only where they end, and the soil between them lies in their shade.
+      const bareSoil = coverOn ? smoothstep(...COVER,length(vec3(toEye,eyeLift))).oneMinus().toVar() : float(0), much = hides ? all.mul(bareSoil.oneMinus()).toVar() : all
+      If(much.lessThan(1),()=>{
+        const uv = p.div(2.13), ax = dx.div(2.13), ay = dy.div(2.13)
+        const chip = sample('mulchDetail',uv,ax,ay)
+        color.assign(sample('mulchColor',uv,ax,ay).rgb.mul(vec3(.49,.65,.63),age.mul(.48).add(.68,bank.mul(-.18))))
+        slope.assign(slopeOf(chip).mul(.76))
+        rough.assign(min(.95,chip.z))
+        if (coverOn) color.mulAssign(mix(1,.42,all.mul(1.7).min(1).mul(bareSoil)))
+      })
       if (state) If(k.equal(1),()=>woodFloor({hash,noise},surface,state))
+      if (foot) leafy(surface,foot,much)
     })
     when(k.lessThanEqual(8),()=>{
       lawn(surface)
+      surface.scan = surface.scan0
+      if (cover && !beach) worn(surface,ground)
       if (plot) oakSoil(surface,plot,rect)
     })
     if (!beach) when(k.equal(12).or(k.equal(16)).or(k.equal(17)),()=>{
@@ -580,11 +793,13 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
       const footprint=pixel.mul(scale)
       const wave=sin(phase).mul(fade(vec2(.12,.055),vec2(.68,.38),vec2(footprint)))
       const swell=vec2(.90,.438).mul(wave.x).add(vec2(.56,-.50).mul(wave.y))
-      const a=detail(2,q.mul(.24).add(vec2(-.087,.019).mul(t)),gx.mul(scale,.24),gy.mul(scale,.24)).xy
-      const b=detail(2,rotate(q).mul(.61).add(vec2(.023,-.142).mul(t)),
-        rotate(gx).mul(scale,.61),rotate(gy).mul(scale,.61)).xy
-      const small=fade(.016,.15,footprint)
-      const chop=a.sub(.5).add(unRotate(b.sub(.5)).mul(.61)).mul(small,either(.165,.098))
+      const small=fade(.016,.15,footprint).toVar(), chop=vec2(0).toVar()
+      If(small.greaterThan(0),()=>{
+        const a=detail(2,q.mul(.24).add(vec2(-.087,.019).mul(t)),gx.mul(scale,.24),gy.mul(scale,.24)).xy
+        const b=detail(2,rotate(q).mul(.61).add(vec2(.023,-.142).mul(t)),
+          rotate(gx).mul(scale,.61),rotate(gy).mul(scale,.61)).xy
+        chop.assign(a.sub(.5).add(unRotate(b.sub(.5)).mul(.61)).mul(small,either(.165,.098)))
+      })
       slope.assign(unGarden(swell.mul(either(.043,.017)).add(chop)))
       color.assign(mix(either(vec3(.009,.046,.072),vec3(.012,.057,.056)),either(vec3(.025,.103,.12),vec3(.052,.118,.084)),age.mul(.52).add(.19)))
       rough.assign(small.oneMinus().mul(.082).add(either(.147,.105)))
@@ -595,9 +810,12 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
       const tint = beach ? vec3(1.06,1.28,1.64) : select(k.equal(9),vec3(1.82,1.84,1.66),vec3(.84,.78,.66))
       color.assign(sample('gritColor',uv,ax,ay).rgb.mul(tint,age.mul(.28).add(.88,bank.mul(-.23)),select(k.equal(20),.48,1)))
       slope.assign(slopeOf(detail(2,uv,ax,ay)).mul(.63))
+      if (cover && !beach) leafy(surface,ground())
       if (state) woodPath({hash,noise},surface,state)
     })
     if (!beach) litter(surface)
+    if (!beach && cover && seasons) autumnLeaves(surface)
+    if (!beach && hasPetals) petalsOnGround(surface)
     if (state) color.assign(moonlit(color))
     offset.assign(vec3(slope.x,up,slope.y.negate()))
     return color
@@ -624,6 +842,11 @@ function groundNode(source,{grassMargin:hasMargin,shade:hasShade}) {
       super.indirect(builder)
       const light = builder.context.reflectedLight
       light.directSpecular.mulAssign(sea.mul(-.45).add(1))
+      if (sod) {
+        light.directSpecular.mulAssign(mix(1,.12,turfCover))
+        light.indirectSpecular.mulAssign(mix(1,.35,turfCover))
+        light.directDiffuse.mulAssign(mix(vec3(1),vec3(.85,1.05,1),turfCover))
+      }
       light.indirectSpecular.mulAssign(sea.mul(+SEA_MIRROR,smoothstep(.06,.15,materialEnvIntensity)).add(1))
     }
   })()

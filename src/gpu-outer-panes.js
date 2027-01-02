@@ -1,4 +1,3 @@
-// outer-panes.js for the node renderers. Keep them together, line by line.
 import { PhysicalLightingModel } from 'three/webgpu'
 import {
   Fn, If, cameraPosition, cameraWorldMatrix, dFdx, dFdy, dot, exp, float, floor, fract, int, length, mat4, max, min, mix,

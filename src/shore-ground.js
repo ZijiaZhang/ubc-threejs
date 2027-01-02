@@ -2,8 +2,10 @@
 // sea and the land behind the northern beaches. It takes the place of whole old
 // faces (faces.json), whose corners along the seam it keeps to the bit.
 // Tools: tools/shore/ground (surface, zones, mesh, light, pack).
+import { spanOf } from './far-view.js'
 import * as THREE from 'three'
 import { inView, json } from './assets.js'
+import { peekDistance } from './next-view.js'
 import { mobile } from './device.js'
 import { boundTerrain } from './terrain-fallback.js'
 import { shoreOn, shoreIndex, shoreLoad, shoreUrl } from './shore-files.js'
@@ -15,26 +17,6 @@ const TILE=128, MAGIC=0x31474853, DEPTH=4
 const NEAR=mobile ? 40 : 150, KEEP=mobile ? 58 : 190
 const SKY={sun:0,gold:1,night:2}
 const surfaces={0:'grass',1:'grass',2:'grass',5:'grass',10:'gravel',15:'asphalt'}
-
-// Faces taken over by the shore collapse to a point. Their numbers stay, so
-// that the light charts of the other faces still fit. ranges: [from,to,...] of
-// source face numbers, ascending. Comes right after openGround.
-export function closeFaces(data,ranges) {
-  const {index,sources}=data, half=ranges.length/2
-  const out=index.slice(), order=new Uint32Array(index.length/3)
-  for (let t=0;t<order.length;t++) {
-    const source=order[t]=sources ? sources[t] : t
-    let a=0, b=half
-    while (a<b) {
-      const m=(a+b)>>1
-      if (ranges[2*m+1]<=source) a=m+1
-      else b=m
-    }
-    if (a<half && ranges[2*a]<=source) out[3*t+1]=out[3*t+2]=out[3*t]
-  }
-  data.index=out
-  data.sources=order
-}
 
 // One piece of tools/shore/ground/pack.py. The light planes stay packed, one
 // time of day at a time is unpacked for the renderer.
@@ -261,7 +243,7 @@ export function shoreGround(scene,material) {
       const [near,far]=tile.mesh
       if (!near && !far) continue
       const free=!tile.cells.length || !tile.cells.every(cell=>old.has(cell))
-      const reach=!eye || distance(tile,eye.x,eye.z)<=(eye.distant ? 790 : 585)+48
+      const reach=!eye || distance(tile,eye.x,eye.z)<=spanOf(eye.distant,790,585)+48
       const d=eye ? distance(tile,eye.x,eye.z) : Infinity
       tile.close=!!near && d<=(tile.close ? NEAR*1.08 : NEAR)
       if (near) near.visible=free && tile.close
@@ -314,7 +296,7 @@ export function shoreGround(scene,material) {
     show()
     const close=[...tiles.values()].filter(tile=>distance(tile,x,z)<=Math.min(NEAR,44))
     for (const tile of tiles.values()) {
-      if (tile.mesh[0] && distance(tile,x,z)>KEEP && !stays()) drop(tile,0)
+      if (tile.mesh[0] && distance(tile,x,z)>KEEP && !stays() && peekDistance(tile.x0,tile.z0,tile.x1,tile.z1)>KEEP) drop(tile,0)
     }
     // A lost file leaves the coarse tile in place.
     await Promise.all(close.map(tile=>fine(tile,0).catch(error=>console.warn('Coarse shore ground',tile.i,tile.j,error))))
@@ -330,7 +312,8 @@ export function shoreGround(scene,material) {
       let best=null, cost=Infinity
       for (const tile of tiles.values()) {
         if (!tile.detail || tile.piece[0] || tile.request || now<tile.retry) continue
-        const d=distance(tile,x,z)
+        // The place after the next cut of a film behind all that is near now
+        const d=Math.min(distance(tile,x,z),NEAR*.5+peekDistance(tile.x0,tile.z0,tile.x1,tile.z1))
         if (d>NEAR) continue
         const value=d+(inView(camera,tile.x0,tile.z0,tile.x1,tile.z1,10) ? 0 : 60)
         if (value<cost) {

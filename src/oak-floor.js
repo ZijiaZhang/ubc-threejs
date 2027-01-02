@@ -1,3 +1,4 @@
+import { putMatrix } from './plant-geometry.js'
 import * as T from 'three'
 import { dress, offer } from './kinds.js'
 
@@ -13,19 +14,6 @@ function leafSurface(foliage) {
   }
   geo.computeVertexNormals()
   const mat = new T.MeshStandardMaterial({map:foliage, alphaTest:.45, side:T.DoubleSide, roughness:.82})
-  mat.onBeforeCompile = shader => {
-    shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`
-      #include <uv_vertex>
-      float index = mod(float(gl_InstanceID),4.);
-      vMapUv = .5*(uv+vec2(mod(index,2.),floor(index*.5)));
-    `)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-      vec4 sampleLeaf = texture2D(map,vMapUv);
-      vec3 natural = sampleLeaf.rgb / max(.02,sampleLeaf.a);
-      float veins = dot(natural,vec3(.30,.64,.06));
-      diffuseColor *= vec4(veins*veins*4.6 * mix(vec3(1.),natural*2.,.18),sampleLeaf.a);
-    `)
-  }
   return {geo, mat}
 }
 
@@ -33,15 +21,6 @@ function leafSurface(foliage) {
 export function footprint(color = 0x25160d, opacity = .47) {
   const geo = new T.PlaneGeometry(1.4,1.25).rotateX(-Math.PI / 2)
   const mat = new T.MeshBasicMaterial({color, transparent:true, depthWrite:false, opacity})
-  mat.onBeforeCompile = shader => {
-    shader.vertexShader = 'varying vec2 stain;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
-      #include <begin_vertex>
-      stain = (uv-vec2(.5,.46))*2.;
-    `)
-    shader.fragmentShader = 'varying vec2 stain;\n' + shader.fragmentShader.replace('#include <color_fragment>', `
-      diffuseColor.a *= 1.-smoothstep(.07,.90,dot(stain,stain));
-    `)
-  }
   return {geo, mat}
 }
 
@@ -119,7 +98,7 @@ export function createLitter(scene, foliage, sites) {
       const mesh = new T.InstancedMesh(geo,mat,poses.length)
       mesh.receiveShadow = mat===leaf.mat
       poses.forEach((pose,i)=>{
-        mesh.setMatrixAt(i,pose)
+        putMatrix(mesh,i,pose)
         if(mesh.receiveShadow) mesh.setColorAt(i,shades[i])
       })
       batch.add(mesh)

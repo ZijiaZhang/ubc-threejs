@@ -1,15 +1,26 @@
-// Both renderers use the same TSL scene, streaming data and display settings.
+// The WebGPU renderer: TSL scene, streaming data and display settings.
+import { limits } from './power.js'
+import { card } from './shoot-table.js'
+import { dawnSun, dawnStrength } from './dawn.js'
+import { spanOf } from './far-view.js'
+import { wholePictures } from './gpu-views.js'
+import { packPictures } from './pack-pictures.js'
+import { packOnCard } from './gpu-bc7.js'
+import { cardIs } from './squeeze.js'
 import * as T from 'three/webgpu'
 import { Fn, acesFilmicToneMapping, uniform, vec3 } from 'three/tsl'
 import { SunLight } from 'three/addons/lights/SunLight.js'
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { gpuBudget } from './gpu-budget.js'
+import { partDraws } from './gpu-parts.js'
 import { swiftDraws } from './gpu-swift.js'
 import { steadyDraws } from './gpu-steady.js'
+import { shaderWriter } from './gpu-writer.js'
 import { firstMeeting } from './gpu-meet.js'
 import { releaseUploads } from './gpu-release.js'
 import { campusSun } from './gpu-sun.js'
 import { drawFarSun, selectFarSun } from './gpu-sun-far.js'
+import { selectAir } from './tree-air.js'
 import { pipelineSamples } from './gpu-warmup.js'
 import { gpuGate } from './gpu-gate.js'
 import { quickPadding } from './gpu-pad.js'
@@ -17,9 +28,9 @@ import { plainShadows } from './gpu-shadow-plain.js'
 import { keepPipelines, steadyFunctions, steadyOrder } from './gpu-keep.js'
 import { countPipelines } from './gpu-made.js'
 import { pictured, setGate } from './arrival.js'
-import { engine, WebGPUUnavailable } from './gpu-mode.js'
 import { mobile } from './device.js'
-import { shadowSize, sizeFor } from './display.js'
+import { rough, sparing, startLook } from './tier.js'
+import { fixedSize, shadowSize, sizeFor } from './display.js'
 import { lodParam } from './lod.js'
 import { compileProgress } from './loading.js'
 import { floorPass, panorama } from './light.js'
@@ -37,29 +48,20 @@ import { gpuShoreSkins } from './gpu-shore-skins.js'
 import { gpuPlants } from './gpu-plants.js'
 import { gpuArchitecture } from './gpu-architecture.js'
 import { gpuPost } from './gpu-post.js'
+import { hiddenObjects } from './gpu-hidden.js'
 import { openEye } from './gpu-effects.js'
+import { oneKind, shareEmpty } from './gpu-one-kind.js'
 import { sunFilter } from './gpu-penumbra.js'
-import { features, featureLists, adaptFeatures, bakedReflections } from './features.js'
+import { features, featureLists, bakedReflections } from './features.js'
 import { adaptEyes, eyes, SHORT } from './eyes.js'
 import { fast, whole, keepFast, leavesLast, tilePairs, solidTiles } from './fast.js'
 
 // Reload into a fresh canvas and resource pool. Retain only the walking
 // position (including the floor in stacked spaces), lens direction and settings.
-function enableSwap(state,view) {
-  const button=document.getElementById('swap-renderer')
-  button.parentElement.hidden=false
-  button.textContent=engine==='webgpu'?'Use WebGL 2':'Use WebGPU'
-  button.onclick=()=>{
-    if (state.busy) return
-    reloadView(state,view,engine==='webgpu'?'webgl2':'webgpu')
-  }
-}
-
-export function reloadView(state,view,renderer=engine) {
+export function reloadView(state,view) {
     const params=new URLSearchParams(location.search)
-    const {x,y,z}=view.position, {off,on}=featureLists(adaptFeatures(state.features,engine,renderer),renderer)
+    const {x,y,z}=view.free && view.left || view.position, {off,on}=featureLists(state.features)
     const query=new URLSearchParams({
-      renderer,
       place:state.place,pose:[x,y,z,view.yaw,view.pitch].join(','),debug:Number(state.debug),
       light:state.light,range:state.range,quality:state.high?'high':'low',scale:state.scale,
       aa:state.aa,pixels:state.pixels,shadow:state.shadow,lod:lodParam(state.lod),reach:state.reach,textures:state.textures,reflection:state.reflection,bake:state.baked?'on':'off',
@@ -74,8 +76,13 @@ export function reloadView(state,view,renderer=engine) {
 const leavesBehind=late=>(a,b)=>{
   if (a.groupOrder!==b.groupOrder) return a.groupOrder-b.groupOrder
   if (a.renderOrder!==b.renderOrder) return a.renderOrder-b.renderOrder
-  const wait=late.has(a.material)-late.has(b.material)
+  const wait=late ? late.has(a.material)-late.has(b.material) : 0
   if (wait) return wait
+  // The trees behind the walls, which hide much of them.
+  const planted=!!a.object.userData.parts-!!b.object.userData.parts
+  if (planted) return planted
+  const far=(a.object.userData.behind??0)-(b.object.userData.behind??0)
+  if (far) return far
   if (a.z!==b.z) return a.z-b.z
   return a.id-b.id
 }
@@ -90,7 +97,12 @@ function sceneMaterials(field,street,reflection,late) {
   // live has none (null) and keeps its fade.
   const twins=new WeakMap()
   function convert(mesh,source) {
-    if (!source || source.isNodeMaterial) return source
+    if (!source || source.isNodeMaterial) {
+      // The new trees bring their own shaders.
+      if (late && source && (source.alphaTest>0 || source.maskNode)) late.add(source)
+      if (source?.userData.campusLight) { field.apply(source,source,mesh);street.apply(source,source) }
+      return source
+    }
     let material=ground(mesh,source) ?? shore(mesh,source) ?? architecture(mesh,source)
     if (material==null) {
       material=plants(mesh,source) ?? source
@@ -139,6 +151,7 @@ function sceneMaterials(field,street,reflection,late) {
       converted.set(mesh,mesh.material)
     }
     if (tilePairs) choose(mesh)
+    oneKind(mesh)
   }
   prepare.twin=material=>{
     const pair=twins.get(material)
@@ -147,9 +160,10 @@ function sceneMaterials(field,street,reflection,late) {
   return prepare
 }
 
+// A layer with the two lights in it and nothing to draw.
+const LIGHTS=9
 export async function comparisonView(canvas,scene,camera,lost) {
-  const native=engine==='webgpu'
-  if (native && !navigator.gpu) throw new WebGPUUnavailable('WebGPU requires a compatible browser and HTTPS.')
+  if (!navigator.gpu) throw new Error('This browser has no WebGPU. Please update it, or open the walk in a recent Chrome, Edge or Safari.')
   // The TSL scene pass calls compileAsync internally with its own render
   // target. Forward the renderer's work counts without a second compile.
   class WalkRenderer extends T.WebGPURenderer {
@@ -158,37 +172,45 @@ export async function comparisonView(canvas,scene,camera,lost) {
     }
   }
   const renderer=new WalkRenderer({
-    canvas,forceWebGL:!native,antialias:false,powerPreference:'high-performance'
+    canvas,antialias:false,powerPreference:'high-performance',requiredLimits:limits
   })
-  try {
-    await renderer.init()
-  } catch (error) {
-    if (native) throw new WebGPUUnavailable(error.message,{cause:error})
-    throw error
-  }
-  if (native ? !renderer.backend.isWebGPUBackend : !renderer.backend.isWebGLBackend) {
+  // Without a graphics adapter three.js would go on with WebGL 2, which the
+  // materials of the campus are not made for.
+  await renderer.init()
+  cardIs(renderer.backend.device)
+  card.backend=renderer.backend
+  await wholePictures(renderer.backend.device)
+  if (!renderer.backend.isWebGPUBackend) {
     renderer.dispose()
-    if (native) throw new WebGPUUnavailable('Could not start WebGPU')
-    throw new Error('Could not start WebGL 2')
+    throw new Error('Could not start WebGPU on this device.')
   }
   // For the debug overlay: the pipelines that are asked for, see frame-notes.js.
   countPipelines(renderer.backend,fast && (()=>renderer._pipelines?.caches))
+  // Trees of many kinds as one mesh.
+  partDraws(renderer)
   // With ?fast=1 and WebGPU: fewer questions before each draw call.
-  if (fast && native) swiftDraws(renderer)
+  if (fast) swiftDraws(renderer)
   // And hardly any for what is as it was in the last picture.
-  const steady=fast && native ? steadyDraws(renderer) : null
+  const writer=fast ? shaderWriter(renderer,camera,scene) : null
+  const steady=fast ? steadyDraws(renderer,writer) : null
+  globalThis.drawCounts=steady?.counts
   // With ?fast=1 and WebGPU: vertex data is widened for the card in less time.
-  if (fast && native) quickPadding(renderer)
+  if (fast) quickPadding(renderer)
   // With ?fast=1: the shadow shader of an opaque wall or paving without its colour.
   if (fast) plainShadows(renderer)
   // With ?fast=1 and WebGPU: what was compiled stays for the visit.
-  if (fast && native) {
+  if (fast) {
     steadyOrder(renderer)
     steadyFunctions(renderer)
     keepPipelines(renderer)
   }
   // With ?fast=1 on a phone: meshes leave script memory once they are uploaded.
   if (fast) releaseUploads(renderer)
+  if (fast) shareEmpty(renderer)
+  // On a phone: pictures at a quarter of their memory.
+  packPictures(renderer)
+  // On a computer the same, by the card itself.
+  await packOnCard(renderer)
   renderer.onDeviceLost=()=>{
     renderer.setAnimationLoop(null)
     lost()
@@ -225,6 +247,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
     sun.layers.enable(2)
     fill.layers.enable(2)
   }
+  sun.layers.enable(LIGHTS)
+  fill.layers.enable(LIGHTS)
   shadow.camera.updateProjectionMatrix()
   scene.add(sun,fill)
   scene.fog=new T.Fog(0xc6dae3,48,745)
@@ -233,15 +257,18 @@ export async function comparisonView(canvas,scene,camera,lost) {
   const shadowEye=new T.Vector3(), shadowRotation=new T.Quaternion()
   const budgetDraw=gpuBudget(renderer,scene,shadow), meeting=mobile ? null : firstMeeting(renderer,camera,shadow)
   // With ?fast=1 and WebGPU the live cube has its pipelines made beside the walk.
-  const reflection=gpuReflections(renderer,scene,camera,fast && native)
+  const reflection=gpuReflections(renderer,scene,camera,fast)
   reflection.floor=bakedReflections ? null : floorPass(gpuMirrorPass(renderer))
   const field=gpuField(scene,renderer), street=gpuStreet(scene)
   const atlas=gpuAtlas(scene,renderer,field)
   const late=leavesLast ? new WeakSet() : null
-  if (late) renderer.setOpaqueSort(leavesBehind(late))
+  if (late || fast) renderer.setOpaqueSort(leavesBehind(late))
+  if (late) (globalThis.benchSort={on:()=>renderer.setOpaqueSort(leavesBehind(late)),off:()=>renderer.setOpaqueSort(null)})
   const prepareMaterial=sceneMaterials(field,street,reflection,late)
   // The shadows and mirrors that were drawn without the room come again.
-  const patience=native ? patientPipelines(renderer.backend,scene,camera,()=>invalidate()) : null
+  const patience=patientPipelines(renderer.backend,scene,camera,()=>invalidate())
+  // What stands behind buildings is not drawn (computers; ?hide=0 draws it).
+  const hidden=!mobile && new URLSearchParams(location.search).get('hide')!=='0' ? hiddenObjects(renderer,scene,camera) : null
   const post=gpuPost(renderer,scene,camera,sun,{trial:patience?.trial,changed(){configurePost();invalidate()}})
   // With ?fast=1 and WebGPU: what arrives in the walk waits for its shaders,
   // which are made beside it, see arrival.js. sampled: what has a sample.
@@ -253,6 +280,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
   // which only the mirror sees, for a caster of the sun.
   const ahead=gate && (await import('./gpu-prepare.js')).preparation({renderer,scene,camera,sun,patience,prepare:prepareMaterial,sampled,
     view:post.view,compile:post.compile,mirrors:reflection.rehearse,floor:reflection.floor ? gpuMirrorPass(renderer) : null})
+  // Points along a side of the cube the sky is drawn from; ?skycube=0: the one of three.js.
+  const wishedSide=new URLSearchParams(location.search).get('skycube'), skySide=wishedSide!==null?+wishedSide:sparing(startLook())?rough()?192:256:384
+  let cube=null
   let scale,display,samples,aa='auto',pixels='auto',range=175,indoor=false,texels=2048,chosen=false
   // Only ever true with ?fast=1: the picture that nobody sees is being drawn, see compile().
   let rehearsal=false
@@ -263,6 +293,78 @@ export async function comparisonView(canvas,scene,camera,lost) {
       post.reset()
       reflection.invalidate()
     }
+  }
+  // A fast flight (more than 14 m/s, the free camera): every picture is some metres on, and each asked for both maps of the sun, half of
+  // what a picture costs. There the maps reach 6 m farther, lie half a stretch ahead, and last for the way of a ninth of a second.
+  // Away from that: the far level a picture after the near one, and while the camera only goes on, every second time.
+  // Its points are far larger, and the prepared shadows take over along its border. ?halves=0: both together as before.
+  const halves=fast && new URLSearchParams(location.search).get('halves')!=='0'
+  const farEye=new T.Vector3(), farRotation=new T.Quaternion()
+  let farDue=false, farLeft=false, farAt=0, mapSide=0       // farLeft: something changed, and only the near level has it
+  function levels() {
+    shadow.parts=3
+    const wanted=shadow.needsUpdate, far=shadow.getCamera(1).layers.isEnabled(0), now=performance.now()
+    const jumped=shadowEye.distanceToSquared(camera.position)>36 || farEye.distanceToSquared(camera.position)>100 || shadowRotation.angleTo(camera.quaternion)>.35
+    if (!halves || !far || rehearsal || rush.on || jumped || mapSide!==shadow.mapSize.x) {
+      if (wanted) farDue=false
+    } else if (wanted) {
+      // Both wanted for the second time in a row: the far one is not put off for ever.
+      if (!farDue || now-farAt<400) {
+        shadow.parts=1
+        farDue ||= farEye.distanceToSquared(camera.position)>10 || farRotation.angleTo(camera.quaternion)>.06 || now-farAt>300
+        farLeft=!farDue
+      } else farDue=false
+    } else if (farDue || farLeft && now-farAt>300) {
+      shadow.parts=2
+      shadow.needsUpdate=true
+      farDue=false
+    }
+    if (shadow.needsUpdate && shadow.parts&2) {
+      farEye.copy(camera.position)
+      farRotation.copy(camera.quaternion)
+      farAt=now
+      farLeft=false
+      mapSide=shadow.mapSize.x
+    }
+  }
+  let owed=false
+  const rush={on:false,rate:0,at:0,from:new T.Vector3(),ahead:new T.Vector3()}, RUSH=8, fitted=shadow.updateMatrices, placeOf=new T.Vector3(), turnOf=new T.Quaternion()
+  const rushing=typeof shadow._updateMatrix==='function' && new URLSearchParams(location.search).get('rush')!=='0'
+  if (rushing) shadow.updateMatrices=function(sunlight,eye) {
+    fitted.call(this,sunlight,eye)
+    // three.js moves the maps by whole texels, but takes the size of a texel from the view, and that trembles in the fourth digit
+    // (the picture is shifted by parts of a pixel, a film zooms). The grid slid by centimetres with it, and the light through a slit of
+    // one texel came and went. In steps of half a metre the grid lies still.
+    const more=rush.on ? RUSH : 0
+    for (let i=0;i<this.getViewportCount();i++) {
+      const c=this.getCamera(i), wide=Math.ceil(2*c.right+.2)/2+more, step=2*wide/(this.mapSize.x*this._viewports[i].z)
+      turnOf.copy(c.quaternion).invert()
+      placeOf.copy(c.position)
+      if (more) placeOf.add(rush.ahead)
+      placeOf.applyQuaternion(turnOf)
+      placeOf.x=Math.round(placeOf.x/step)*step
+      placeOf.y=Math.round(placeOf.y/step)*step
+      c.position.copy(placeOf).applyQuaternion(c.quaternion)
+      c.left=c.bottom=-wide
+      c.right=c.top=wide
+      c.far+=2*more
+      c.updateProjectionMatrix()
+      c.updateMatrixWorld()
+      this._updateMatrix(c,this._matrices[i],this._frustums[i],this._viewports[i])
+    }
+  }
+  function hurry() {
+    const now=performance.now(), dt=(now-rush.at)/1000, way=camera.position.distanceTo(rush.from)
+    rush.ahead.subVectors(camera.position,rush.from)
+    // A jump to another place is no flight.
+    rush.rate=dt>.3 || way>40 ? 0 : rush.rate+(way/Math.max(dt,.002)-rush.rate)*Math.min(1,dt*9)
+    rush.at=now
+    rush.from.copy(camera.position)
+    const on=rushing && !!light.flying && rush.rate>(rush.on ? 9 : 14)
+    if (on!==rush.on) {rush.on=on;invalidate()}
+    const lag=on ? T.MathUtils.clamp(rush.rate*.11,1.5,2*RUSH) : 1.5
+    rush.ahead.setLength(on ? lag/2 : 0)
+    return lag*lag
   }
   function reach() {
     const near=mobile && indoor, size=near && !chosen ? Math.max(texels,1024) : texels
@@ -280,7 +382,9 @@ export async function comparisonView(canvas,scene,camera,lost) {
     if (far!==display.farShadows) {
       // Keep one stable depth atlas and pipeline. Clearing the second
       // viewport with no casters makes a live single-cascade comparison.
-      shadow.getCamera(1).layers.mask=far?shadow.getCamera(0).layers.mask:0
+      // It still sees the lights (LIGHTS). A camera that sees none gives the scene another set of lights, and three.js then writes the
+      // shaders of every mesh anew, once for that camera and once for the eye: 0.3 s at each shadow map of the walk at Low.
+      shadow.getCamera(1).layers.mask=far?shadow.getCamera(0).layers.mask:1<<LIGHTS
       display.farShadows=far
       invalidate()
     }
@@ -288,6 +392,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     expose()
     return done
   }
+  if (new URLSearchParams(location.search).has('bench')) globalThis.benchPost=()=>configurePost(true)
   function expose() {
     const metered=display.effects.exposure
     const base=sun.userData.night ? 1.72 : sun.userData.gold?1.08:1.04
@@ -298,7 +403,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
   function resize() {
     if (!innerWidth || !innerHeight) return
     const {width,height,limited}=sizeFor(true,scale,pixels,8192)
-    camera.aspect=innerWidth/innerHeight
+    camera.aspect=fixedSize ? fixedSize.width/fixedSize.height : innerWidth/innerHeight
     camera.fov=camera.aspect<.9 ? 72 : T.MathUtils.clamp(T.MathUtils.radToDeg(2*Math.atan(1.58/camera.aspect)),48,62)
     camera.updateProjectionMatrix()
     if (canvas.width!==width || canvas.height!==height) renderer.setDrawingBufferSize(width,height,1)
@@ -332,7 +437,7 @@ export async function comparisonView(canvas,scene,camera,lost) {
     bake(value){field.enabled(value);atlas.enabled(value);invalidate(true)},
     quality(high,distant,mode=aa,next=scale,side='auto',most=pixels) {
       scene.fog.near=distant?48:39
-      scene.fog.far=distant?745:555
+      scene.fog.far=spanOf(distant,745,555)
       // One atlas, two viewports. Keep its mobile footprint close to the
       // old 2048-square map. Both cascades share one comparison sampler.
       chosen=side!=='auto'
@@ -353,13 +458,24 @@ export async function comparisonView(canvas,scene,camera,lost) {
       atlas.select(key,point)
       reflection.select(key)
       selectFarSun(key)
-      const night=key==='night', gold=key==='gold'
-      scene.background?.dispose()
+      selectAir(key)
+      const night=key==='night', gold=key==='gold', dawn=key==='dawn'
+      if (cube) cube.dispose()
+      else scene.background?.dispose()
+      cube=null
       scene.environment=scene.background=texture
+      // three.js makes a cube of 512 points a side out of this picture of 1024 by 512, twice what is in it.
+      if (mobile && skySide) {
+        cube=new T.CubeRenderTarget(skySide).fromEquirectangularTexture(renderer,texture)
+        cube.texture.mapping=T.CubeReflectionMapping
+        // The light of the sky comes from the same cube, and the picture can go.
+        scene.environment=scene.background=cube.texture
+        texture.dispose()
+      }
       scene.environmentRotation.y=scene.backgroundRotation.y=angle-azimuth
-      scene.backgroundIntensity=night ? .048 : gold ? .59 : .69
-      scene.environmentIntensity=night ? .057 : gold ? .16 : .265
-      scene.fog.color.set(night?0x243651:gold?0xeabda1:0xb8d1dd)
+      scene.backgroundIntensity=night ? .048 : gold ? .59 : dawn ? .62 : .69
+      scene.environmentIntensity=night ? .057 : gold ? .16 : dawn ? .215 : .265
+      scene.fog.color.set(night?0x243651:gold?0xeabda1:dawn?0xd9cfc4:0xb8d1dd)
       sun.userData.night=night
       sun.userData.gold=gold
       configurePost()
@@ -367,10 +483,11 @@ export async function comparisonView(canvas,scene,camera,lost) {
       breathe(key,direction)
       if (night) sun.color.setRGB(.38,.60,1)
       else if (gold) sun.color.setRGB(1,.361,.104)
-      else sun.color.set(0xffe3ba)
-      sun.intensity=night ? .145 : gold ? 7.6 : 6.6
-      fill.color.set(night?0xa2c5ff:gold?0xb1d7ff:0xbfdfff)
-      fill.groundColor.set(night?0x8d8176:0xf4cda2)
+      else if (dawn) sun.color.setRGB(...dawnSun)
+      else sun.color.set(0xffeace)   // ffe3ba made concrete yellow; gpu-field.js has the same
+      sun.intensity=night ? .145 : gold ? 7.6 : dawn ? dawnStrength : 6.6
+      fill.color.set(night?0xa2c5ff:gold||dawn?0xb1d7ff:0xbfdfff)
+      fill.groundColor.set(night?0x8d8176:gold||dawn?0xf4cda2:0xe0d2bf)
       fill.intensity=night ? .09 : gold ? .425 : .42
       reflection.evening.value=night ? 1 : gold ? .53 : 0
       reflection.night.value=Number(night)
@@ -401,13 +518,13 @@ export async function comparisonView(canvas,scene,camera,lost) {
       // can begin meanwhile.
       if (fast) await reflection.settled()
       horizon.update(camera.position,key)
-      reflect(camera,false,key,true,native && features.prewarm)
+      reflect(camera,false,key,true,features.prewarm)
       scene.traverse(prepareMaterial)
       scene.updateMatrixWorld()
       camera.updateMatrixWorld()
       // Reuse the same small set across teleports. Three keeps render
       // objects for these alive, even after their last real tile leaves.
-      if (native && features.prewarm) {
+      if (features.prewarm) {
         samples??=pipelineSamples(scene,solidTiles() ? prepareMaterial.twin : null,sampled)
         display.prewarmed=fast ? sampled.size : samples.children.length
         scene.add(samples)
@@ -433,6 +550,8 @@ export async function comparisonView(canvas,scene,camera,lost) {
     },
     // The draws that were repeated from the picture before, see gpu-steady.js.
     steadyCounts:()=>steady?.counts,
+    // For a film: what was never drawn is made ready before its cut, see gpu-writer.js.
+    ahead:on=>writer?.ahead(on ? scene : null),
     // For a film, behind its title card: pictures of nothing but what is new (gpu-meet.js).
     meet(on) {meeting?.on(on)},
     met:()=>meeting?.next() ?? 0,
@@ -447,30 +566,41 @@ export async function comparisonView(canvas,scene,camera,lost) {
       if (fast) {
         pictured()
         gate?.frame()
+        writer?.picture(rehearsal)
       }
-      if (sun.castShadow && (shadowEye.distanceToSquared(camera.position)>2.25 ||
+      const lag=hurry()
+      display.rushing=rush.on
+      if (sun.castShadow && (shadowEye.distanceToSquared(camera.position)>lag && !(rush.on && light.sunLater) ||
           shadowRotation.angleTo(camera.quaternion)>.072)) invalidate()
       if (!rehearsal) drawFarSun()
+      // What else asked for the maps waits for their turn too.
+      if (rush.on && light.sunLater && shadow.needsUpdate) {owed=true;shadow.needsUpdate=false}
+      else if (owed && !light.sunLater) {owed=false;shadow.needsUpdate=sun.castShadow}
+      levels()
       renderer.shadowMap.needsUpdate=shadow.needsUpdate
       horizon.update(camera.position,key)
       reflect(camera,false,key,true)
       scene.traverse(prepareMaterial)
-      display.shadowUpdated=shadow.needsUpdate
+      const drawn=shadow.needsUpdate
+      display.shadowUpdated=drawn && shadow.parts!==2
       if (display.shadowUpdated) {
         shadowEye.copy(camera.position)
         shadowRotation.copy(camera.quaternion)
       }
       // Fit the depth atlas to the walker, never to a cube face or mirror.
       shadow.needsUpdate=false
-      reflection.draw(key,rehearsal || display.shadowUpdated)
+      reflection.draw(key,rehearsal || display.shadowUpdated,rush.on)
       // With ?fast=1: no face of the cube is captured while its pipelines are
       // being made beside the walk. The film waits for that too, see film-ready.js.
       if (fast) display.reflectionsPending=reflection.preparing()
       display.floorMirror=!!floor?.(display)
-      shadow.needsUpdate=display.shadowUpdated
+      shadow.needsUpdate=drawn
       display.glassWalls=reflection.walls?.uniforms.wallCount.value ?? 0
+      hidden?.look()
       budgetDraw(post,display)
+      hidden?.test(post.depth())
+      writer?.drawn()
     }
   }
-  return {renderer,light,enableSwap,reloadView}
+  return {renderer,light,reloadView}
 }

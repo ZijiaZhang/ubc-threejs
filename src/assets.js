@@ -1,3 +1,4 @@
+import { rough } from './tier.js'
 import * as T from 'three';
 import { mobile } from './device.js'
 import { lanes } from './film-shelf.js';
@@ -9,18 +10,17 @@ import { patient } from './patient.js';
 import { restoreTile, restoreOwnedTile, tileExtra } from './tile-codec.js';
 import { scanParts } from './scan-parts.js';
 import { mobileMaps, mobileParts } from './mobile-maps.js';
-import { loadPacked } from './astc-textures.js';
-import { engine } from './gpu-mode.js';
 import { fast } from './fast.js';
 import { notes, stay } from './frame-notes.js';
 import { stroll } from './arrival.js';
+import { fromLight, isBackup } from './light-files.js';
 
 // Keep bandwidth available for the next footstep even while distant layers
 // are streaming. The queue covers transfers, decompression and image decoding.
 const queues = [[], [], []]
 const active = [0, 0, 0]
 const tasks = new Map()
-// On iOS decompression, the resulting JS arrays and the WebGL upload
+// On iOS decompression, the resulting JS arrays and the upload
 // share memory. Surface lighting has its own one-packet queue, so leave
 // just one other background slot when it runs alongside reflections.
 const parallel = mobile ? 4 : 12
@@ -111,7 +111,7 @@ async function load(url,priority,attempt) {
   }
   const options={priority:priority?'low':'high',cache:attempt?'reload':'default'}
   // With a film or ?fast=1 a transfer that hangs is given up and asked again, see patient.js.
-  const response = await (mended() ? patient(url,options) : fetch(url,options))
+  const response = await (isBackup(url) ? fromLight(url,options) : mended() ? patient(url,options) : fetch(url,options))
   if (!response.ok) {
     const e=new Error('HTTP '+response.status)
     e.permanent=response.status<500 && ![408,429].includes(response.status)
@@ -144,8 +144,7 @@ export function binary(url,priority=0) {
 }
 // The files of a room belong together. Raise the version with every export, or
 // the browser cache may pair a new index with old meshes.
-// One of them alone has a newer version: its banner no longer hangs over the roof.
-export const roomFile=path=>'./rooms/'+path+(path.startsWith('aerl/') ? '?v=14' : '?v=13')
+export const roomFile=path=>'./rooms/'+path+'?v=16'
 // An owner may overwrite or detach the packet after use. A simultaneous
 // UV restore needs its own bytes even if the same URL is in flight.
 export function unpackMesh(url,priority=0) {
@@ -168,14 +167,14 @@ export function urgentMesh(url) {
   queues[0].unshift(job)
   pump()
 }
-export const gpuTexture=(key,priority=0)=>loadPacked(key,priority,unpackMesh)
 // With ?fast=1, WebGPU and a computer. The upload of a picture element decodes it
 // on the spot, in the middle of the compilation. A bitmap is decoded beside the
 // page. Phones keep the elements: the browser can drop their pixels, those of a
 // bitmap stay.
-const bitmaps=fast && engine==='webgpu' && !mobile
-async function bitmap(blob) {
+const bitmaps=fast && !mobile
+async function bitmap(blob,file) {
   const map=new T.Texture(await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'}))
+  map.userData.file=file      // gpu-bc7.js leaves some of them as they are
   map.needsUpdate=true
   return map
 }
@@ -197,19 +196,20 @@ export function letGo(map) {
 export async function texture(url,priority=0,raw=false) {
   // Select the encoded asset before fetching or decoding any full parts.
   if (smallTextures) url=mobileMaps[url] ?? url
-  if (smallTextures && !raw) {
-    const compressed=await gpuTexture(url,priority)
-    if (compressed) return compressed
-  }
   const pieces=mobileParts[url] ?? scanParts[url]
   const loader=new T.TextureLoader()
   const asBitmap=bitmaps && !url.includes('/walls/')     // wall-stream.js takes its pictures apart
-  if (!pieces) return request(url,priority,()=>retry(url,asBitmap ? async attempt=>bitmap(await (await load(url,priority,attempt)).blob()) : ()=>loader.loadAsync(url)))
+  if (!pieces) return request(url,priority,()=>retry(url,asBitmap ? async attempt=>bitmap(await (await load(url,priority,attempt)).blob(),url) : isBackup(url) ? async attempt=>{
+    // Through load(), which knows when that address is dead. An element would wait for ever.
+    const blob=URL.createObjectURL(await (await load(url,priority,attempt)).blob())
+    try { return await loader.loadAsync(blob) }
+    finally { URL.revokeObjectURL(blob) }
+  } : ()=>loader.loadAsync(url)))
   // Don't hold a network slot while waiting on the child requests.
   const parts=await Promise.all(pieces.map(path=>request(path,priority,
     ()=>retry(path,async attempt=>(await load(path,priority,attempt)).arrayBuffer()))))
   const joined=new Blob(parts,{type:url.endsWith('.jpg')?'image/jpeg':'image/webp'})
-  if (asBitmap) return bitmap(joined)
+  if (asBitmap) return bitmap(joined,url)
   const blob=URL.createObjectURL(joined)
   try { return await loader.loadAsync(blob) }
   finally { URL.revokeObjectURL(blob) }
@@ -226,20 +226,13 @@ export function refine(task) {
 export async function scan(url) {
   const mip='./mips/'+url.split('/').pop()+'.png'
   const map=await texture(mip)
+  map.userData.whole=true
   map.loadOriginal=refine(async priority=>{
-    if (smallTextures && mobileMaps[url]===mip) return
+    if (smallTextures && (mobileMaps[url]===mip || rough())) return
     const full=await texture(url,priority)
     map.dispose()
     map.image=full.image
     // Keep the sampler shared by cloned materials when promoting the preview.
-    if (full.isCompressedTexture) {
-      map.isCompressedTexture=true
-      map.mipmaps=full.mipmaps
-      map.format=full.format
-      map.generateMipmaps=false
-      map.flipY=false
-      map.onUpdate=full.onUpdate
-    }
     map.needsUpdate=true
     letGo(map)
   })

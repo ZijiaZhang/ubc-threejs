@@ -7,6 +7,7 @@ import { skinNodes } from './gpu-room-skins.js'
 import { roomNodes } from './gpu-room-views.js'
 import { floorNodes } from './gpu-room-mirror.js'
 import { pageNodes } from './gpu-room-light.js'
+import { waterNodes, wetNodes } from './gpu-room-pool.js'
 import { given, uniform } from './gpu-uniform.js'
 
 // The room itself is what shows in its floors and handrails, not the sky. moon:
@@ -33,7 +34,7 @@ function surface(source,type,standard) {
   m.shadowSide=source.shadowSide
   m.userData.plainShadow=true
   const room=roomNodes(source), {skin,f0,sheen}=skinNodes(source), floor=floorNodes(source), alloy=type==='Alloy'
-  const ink=attribute('finish','vec4')
+  const ink=attribute('finish','vec4'), pool=source.userData.pool, water=pool==='water' && waterNodes(), wet=pool==='deck' && wetNodes()
   // The colour runs first and leaves the relief and the gloss for the rest.
   const facing=property('vec3','roomNormal'), rough=property('float','roomRoughness')
   const gloss=property('float','roomGloss'), relief=property('float','roomRelief'), feet=property('float','roomFeet')
@@ -54,8 +55,20 @@ function surface(source,type,standard) {
     const color=sRGBTransferEOTF(ink.rgb).toVar(), rise=vec3(0).toVar(), n=attribute('normal','vec3').normalize().toVar()
     const at=room.axes(positionLocal).toVar(), wall=room.axes(n).toVar(), span=fwidth(positionLocal).length()
     const eye=room.axes(cameraPosition.sub(positionWorld).normalize()).toVar()
+    if (water) {
+      const up=vec3(0,0,1).toVar()
+      water(at,eye,color,up)
+      facing.assign(room.world(up))
+      rough.assign(.08)
+      gloss.assign(1)
+      f0.assign(vec3(.02))
+      sheen.assign(vec3(0))
+      page(wall,vec3(0),0,day,own,feet)
+      return vec4(color,1)
+    }
     // Metal fittings and the rest share one shader with ?fast=1.
     skin(at,wall,eye,given(+alloy),color,rise,rough,gloss,relief)
+    wet && wet(at,color,rise,rough,gloss,f0)
     facing.assign(n.sub(room.world(rise)).normalize().mul(faceDirection))
     relief.mulAssign(smoothstep(.003,.012,span).oneMinus())
     if (page) {
@@ -79,7 +92,9 @@ function surface(source,type,standard) {
       const v=cameraPosition.sub(positionWorld).normalize().toVar(), eye=room.axes(v).toVar(), n=room.axes(facing).toVar()
       const at=room.axes(positionLocal).toVar(), ray=reflect(v.negate(),facing).toVar(), image=vec4(0).toVar(), seen=vec3(0).toVar()
       if (floor) If(floor.on(at,attribute('normal','vec3').normalize().mul(faceDirection).y),()=>{
-        image.assign(floor.image(positionLocal,ray,reflect(v.negate(),vec3(0,1,0)),cameraPosition.sub(positionWorld).length(),rough))
+        // Waves throw the picture about more than the joints of a floor do.
+        const flat=reflect(v.negate(),vec3(0,1,0))
+        image.assign(floor.image(positionLocal,water ? flat.add(ray.sub(flat).mul(2.3)) : ray,flat,cameraPosition.sub(positionWorld).length(),rough))
       })
       // Close to other things the panorama would shine through them.
       If(image.a.lessThan(1),()=>{
@@ -98,7 +113,7 @@ export function gpuRooms(reflections,standard) {
     if (cache.has(source)) return cache.get(source)
     const m=type==='Glass' || type==='Lamp'
       ? panesAndFixtures(source,type,reflections,type==='Glass' && roomNodes(source)) : surface(source,type,standard)
-    m.name='GPU Room '+type
+    m.name='GPU Room '+type+(source.userData.pool ?? '')
     // The mirror in the floor hands each mesh its own numbers in every picture
     // (gpu-room-mirror.js): never drawn from a record, see gpu-steady.js.
     m.userData.restless=true

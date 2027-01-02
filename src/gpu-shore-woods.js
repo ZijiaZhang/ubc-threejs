@@ -1,4 +1,4 @@
-// Leaves, bark, far pictures and the canopy for the node renderers. The same
+// Leaves, bark, far pictures and the canopy. The same
 // light as the campus trees: a leaf lets sun through and has a thin wax gloss.
 import * as T from 'three/webgpu'
 import {
@@ -10,6 +10,8 @@ import {
 import { uniform, uniformArray } from './gpu-uniform.js'
 import { lanternOnLeaves } from './gpu-street.js'
 import { throughAir } from './gpu-air.js'
+import { dressed, painted, seasons } from './season.js'
+import { air, swayed, windAt } from './wind.js'
 
 const root=attribute('root','vec4'), pose=attribute('pose','vec4'), more=attribute('more','vec4')
 const p=positionGeometry, still_=cameraProjectionMatrix.element(2).xy.abs(),
@@ -63,7 +65,7 @@ const CLEAR=.22 // share of a far crown that the fog at the end of the campus le
 // real ones throw back half as much red as green, and less blue than red.
 const LEAFY=[1.42,1.05,.82]
 
-export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,barkTones,cardTones,sun,state,mobile,nightRange,sheet:leafSheet}) {
+export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,barkTones,cardTones,seasonRows,sun,state,mobile,nightRange,sheet:leafSheet}) {
   // Light that came off ground, sea and other trees, per time of day.
   const bounce=uniform(new T.Color()).onRenderUpdate((_,self)=>{
     const c=self.value.copy(sun.color).multiplyScalar(sun.intensity*(sun.userData.night ? nightRange : 1)/Math.PI)
@@ -132,9 +134,9 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
     const slope=attribute('sunny','vec4'), rise=low ? y.add(at.dot(slope.xy)) : y
     const still=vec3(root.x.add(at.x),root.y.add(rise),root.z.add(at.y))
     if (wind) {
-      const gust=still.xz.dot(vec2(.32,.24)).add(time.mul(1.4)).sin(), flick=still.y.mul(3.1).add(still.x.mul(1.9)).add(time.mul(3.3)).sin()
-      m.positionNode=still.add(vec3(.020,.004,.010).mul(gust.add(flick.mul(.45))).mul(leaf.z).mul(wind))
-    } else m.positionNode=still
+      const here=windAt(root.xz), gust=still.xz.dot(vec2(.32,.24)).add(air.z.mul(1.4)).add(here.w).sin(), flick=still.y.mul(3.1).add(still.x.mul(1.9)).add(air.z.mul(3.3)).sin()
+      m.positionNode=swayed(still,root.xyz,here).add(vec3(.020,.004,.010).mul(gust.add(flick.mul(.45))).mul(leaf.z).mul(wind).mul(here.z.mul(air.x)))
+    } else m.positionNode=limit?swayed(still,root.xyz):still
     m.castShadowPositionNode=still
     const g=attribute('normal','vec4').xyz, n=turned(g).div(across)
     m.normalNode=varying(cameraViewMatrix.mul(vec4(n.x,g.y.div(pose.z),n.y,0)).xyz).normalize()
@@ -187,7 +189,7 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
   }
 
   const rect=uniformArray(cells,'vec4'), span=uniformArray(spans,'vec4')
-  function card(toLight,{pictures,normals,size}) {
+  function card(toLight,{pictures,normals,size,ours=false}) {
     const m=new T.MeshLambertNodeMaterial({side:T.DoubleSide,alphaTest:.45})
     m.shadowSide=T.DoubleSide
     const ortho=cameraProjectionMatrix.element(3).w.greaterThan(.5)
@@ -205,8 +207,10 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
     m.positionNode=spot
     const texel=texture(pictures,coord).bias(-.5), step_=coord.mul(vec2(size[0],size[1]))
     const level=dFdx(step_).dot(dFdx(step_)).max(dFdy(step_).dot(dFdy(step_))).log2().mul(.5).clamp(0,5)
-    const colour=varying(green(pose.w).pow(vec3(2.2)).mul(cardTone))
-    m.colorNode=vec4(nightly(texel.rgb.mul(colour).add(veil.mul(1.25))),texel.a.mul(level.mul(.22).add(1)))
+    const own_=green(pose.w).pow(vec3(2.2)).mul(cardTone), colour=varying(own_)
+    const worn=ours&&seasons ? dressed(vec3(own_.x.add(uniformArray(seasonRows,'float').element(sort).mul(8)),own_.yz),root.xyz,float(.45)) : null
+    const green_=worn&&varying(vec4(worn.green,worn.gold.x)), gold_=worn&&varying(vec3(worn.gold.y,worn.keep,worn.prog.add(p.y.sub(.5).mul(1.6))))
+    m.colorNode=vec4(nightly(worn ? painted(texel.rgb,green_.xyz,vec2(green_.w,gold_.x),1/.06,gold_.z.add(coord.x.mul(170).add(coord.y.mul(60)).sin().add(coord.y.mul(150).sub(coord.x.mul(70)).sin()).mul(.6))) : ours ? texel.rgb.mul(colour) : texel.rgb.mul(colour).add(veil.mul(1.25))),worn ? texel.a.mul(level.mul(.22).add(1)).mul(gold_.y) : texel.a.mul(level.mul(.22).add(1)))
     if (toLight) { m.maskShadowNode=holed(spot); return m }
     const limit=select(form.equal(int(spans.length-1)),Lbrush,Lcard)
     m.maskNode=shown(window_(limit))
@@ -222,8 +226,10 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
     m.receivedShadowPositionNode=positionWorld.add(toSun.mul(behind.add(2.2).div(low))).add(place)
     const part=up.mul(more.z).div(pose.z), open_=open(part,bump.z,.85,mobile)
     lit(m,baked(part),bump.z)
+    // Pictures of campus trees take no light that the trees themselves do not get, or they would change as one comes near.
+    if (ours) { m.emissiveNode=vec3(0);m.aoNode=m.aoNode.mul(varying(uniformArray(cardTones,'vec4').element(sort).w)) }
     // A whole crown passes less light than one leaf.
-    m.setupLightingModel=()=>new LeafLight(float(.42),open_,float(.3))
+    m.setupLightingModel=()=>ours ? new LeafLight(float(.42),open_,float(.3),undefined,vec3(0)) : new LeafLight(float(.42),open_,float(.3))
     // The crowns still tell apart where the air has taken everything else.
     m.setupFog=(builder,colour)=>{ const clear=vec4(colour).toVar(); return vec4(throughAir(clear.rgb,CLEAR),clear.a) }
     return m
@@ -232,10 +238,13 @@ export function woodsSkins({lowTone=[.9,.9,2.2],leaves,cells,spans,leafTones,bar
   // The dark inside of the wood behind the far pictures. Never a surface of its own.
   const canopy=new T.MeshLambertNodeMaterial({side:T.DoubleSide})
   {
-    const shade=varying(attribute('shade','float')), w=positionWorld
+    // On the shore (shore-woods.js, readCanopy) the number runs from 2 at the rim to 3 inside: there the sheet goes for those who look down on it. Its squares of 8 m ended as
+    // a row of teeth on the sand, and the green floor of the slope lay hidden under it.
+    const marked=varying(attribute('shade','float')), ours=marked.greaterThan(1.5), shade=select(ours,.35,marked), w=positionWorld
+    const eyeward=cameraPosition.sub(w), fall=eyeward.y.div(eyeward.xz.length().max(1)), from=select(ours,smoothstep(.02,.16,fall).oneMinus(),1)
     const mottle=w.xz.mul(.61).add(w.y.mul(.37)).sin(), speck=mottle.x.mul(mottle.y).mul(.5).add(w.x.mul(1.7).add(w.y.mul(2.3)).sin().mul(w.z.mul(1.9).sub(w.y).sin()).mul(.5))
     canopy.colorNode=mix(vec3(.060,.080,.036),vec3(.120,.155,.062),speck.mul(.5).add(.5)).mul(shade.mul(.4).add(.8))
-    canopy.maskNode=noise.lessThan(varying(smoothstep(sheet.x,sheet.y,cameraPosition.xz.sub(w.xz).length())))
+    canopy.maskNode=noise.lessThan(varying(smoothstep(sheet.x,sheet.y,cameraPosition.xz.sub(w.xz).length())).mul(from)).and(ours.not().or(marked.greaterThan(speck.mul(.16).add(2.66)))) // and a ragged rim of a few metres, above the ground
     canopy.normalNode=cameraViewMatrix.transformDirection(vec3(0,1,0)) // seen from inside the wood it is as dark as leaves in shade, not black
     canopy.setupLightingModel=()=>new LeafLight(float(0),float(.2),float(0))
   }

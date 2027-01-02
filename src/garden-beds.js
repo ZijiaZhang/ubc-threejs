@@ -1,19 +1,21 @@
+import { rough } from './tier.js'
 import * as T from 'three'
 import { inView, json, unpack } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
-import { gpuMode } from './gpu-mode.js'
 import { levels } from './lod.js'
-import { leafLighting } from './leaf-light.js'
 import { plantBatch, sizePlantBatch } from './trees.js'
-import { sameInstances } from './plant-geometry.js'
+import { putMatrix, sameInstances } from './plant-geometry.js'
 import { contactSpots, SPOTS } from './contact-spots.js'
 import { offer, standIn } from './kinds.js'
 import { sameLens, stays } from './film-shelf.js'
+import { bedLeaves } from './leaf-forms.js'
 
 const path='./beds/'
 const baseBudget=mobile ? 100000 : 1050000
-const maxBudget=gpuMode ? mobile ? 550000 : 1550000 : baseBudget
+const maxBudget=mobile ? 550000 : 1550000
+// The leaves get their outline here: whole at hand on computers, with a third of the triangles beyond; on phones never more than before.
+const shaped=new URLSearchParams(location.search).get('lowplants')!=='0', HAND=7, AT_HAND=1400000
 
 function prototype(buffer,{n,faces}) {
   const g=new T.BufferGeometry(), start=faces*6
@@ -52,57 +54,7 @@ function projections(span) {
 
 function foliage(map,range,transmission) {
   const m=new T.MeshLambertMaterial({side:T.DoubleSide,map,alphaTest:map ? .23 : 0})
-  if (gpuMode) m.userData.bed={range,transmission}
-  m.customProgramCacheKey=()=>map?'bed-view':'bed-leaf'
-  // For the numbers in here see `bed` in gpu-plants.js.
-  m.onBeforeCompile=shader=>{
-    shader.vertexShader='varying vec3 vOwn; varying float vInside;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
-      #include <begin_vertex>
-      vec3 root=instanceMatrix[3].xyz;
-      float patch_=.5+.5*sin(root.x*.9+1.3*sin(root.z*.7));
-      vOwn=mix(vec3(.80,.86,.84),vec3(1.18,1.10,.94),mix(fract(dot(root.xz,vec2(5.412,7.831))),patch_,.5))*(1.+.25*position.y);
-      vInside=${map ? 'position.y' : 'mix(.40,1.,smoothstep(.12,.62,length(position*vec3(1.,.8,1.)+vec3(0.,.38,0.))))'};
-    `)
-    shader.fragmentShader='varying vec3 vOwn; varying float vInside;\n'+leafLighting(shader.fragmentShader,false).replace('#include <lights_fragment_end>',`
-      #include <lights_fragment_end>
-      float inside=${map ? 'mix(.45,1.,smoothstep(-.5,.12,vInside))' : 'vInside'};
-      reflectedLight.indirectDiffuse*=inside;
-      reflectedLight.directDiffuse*=.7+.3*inside;
-    `)
-    if(map) {
-      shader.uniforms.bedRange=range
-      shader.uniforms.bedTransmission={value:transmission}
-      shader.fragmentShader='uniform float bedRange,bedTransmission;\n'+shader.fragmentShader.replace(
-        '#include <map_fragment>',`
-          vec4 tint=texture2D(map,vMapUv);
-          tint.rgb/=max(tint.a,.001);
-          diffuseColor.rgb*=tint.rgb*tint.rgb*vOwn;
-          diffuseColor.a*=tint.a;
-          float fade=smoothstep(.84*bedRange,bedRange-1.,length(vViewPosition));
-          if(fade>fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))))) discard;
-        `)
-    } else {
-      // Blender's LeafTint alpha controls transmitted sunlight. Stems are
-      // opaque and must not be discarded when that channel is zero.
-      shader.vertexShader='attribute vec4 pigment; varying vec4 vPigment; varying vec3 vOut;\n'+shader.vertexShader
-        .replace('#include <color_vertex>',`vPigment=vec4(pigment.rgb*pigment.rgb,pigment.a);
-          // Stems are grey brown. The hearts of flowers let no light through either.
-          float leafy=step(.002,pigment.a);
-          if (leafy<.5 && vPigment.r<.12) vPigment.rgb=vec3(.060,.052,.042)*mix(.55,1.,smoothstep(-.5,0.,position.y));
-        `)
-        .replace('#include <defaultnormal_vertex>',`
-          #include <defaultnormal_vertex>
-          vOut=mat3(viewMatrix)*(mat3(instanceMatrix)*(position+vec3(0.,.35,0.)));
-        `)
-      shader.fragmentShader='varying vec4 vPigment; varying vec3 vOut;\n'+shader.fragmentShader
-        .replace('#include <color_fragment>','diffuseColor.rgb*=vPigment.rgb*mix(vec3(1.),vOwn,step(.002,vPigment.a));')
-        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n normal=normalize(mix(normal,normalize(vOut),.40));')
-    }
-    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',`
-      leafT=diffuseColor.rgb*${map?'bedTransmission':'vPigment.a'};
-      #include <lights_fragment_begin>
-    `)
-  }
+  m.userData.bed={range,transmission}
   return m
 }
 
@@ -126,7 +78,7 @@ function upload(mesh,list) {
     const angle=words[k+4]*Math.PI/32768,c=Math.cos(angle),s=Math.sin(angle)
     const a=words[k+5]/16384,b=words[k+6]/16384,d=words[k+7]/16384
     matrix.set(a*c,0,d*s,x, 0,b,0,y, -a*s,0,d*c,z, 0,0,0,1)
-    mesh.setMatrixAt(i,matrix)
+    putMatrix(mesh,i,matrix)
   }
   mesh.instanceMatrix.clearUpdateRanges()
   mesh.instanceMatrix.addUpdateRange(0,16*mesh.count)
@@ -164,13 +116,14 @@ export async function createGardenBeds(scene,camera) {
     group.add(mesh)
     return mesh
   }
-  for(const m of models) {m.near=[];m.far=[]}
+  for(const m of models) {m.near=[];m.far=[];m.hand=[]}
   const last=new T.Vector3(Infinity,0,0), stain=contactSpots(group)
   let roots=[],budget,nearRange,yaw,lens,lastDetail,nextID=0
 
   // Stream by position, never by heading. The small packed rows and shared
   // prototype buffers stay cached, but only nearby plants enter the draw lists.
-  async function prepare(point,distant,high) {
+  // early: only fetch what this place needs, the plants on the page stay those around the visitor.
+  async function prepare(point,distant,high,early=false) {
     const radius=distant?140:92
     const close=mobile?(high?16:12):(high?26:18)
     const tiles=await Promise.all(cells.map(([name,x,z])=>{
@@ -198,7 +151,10 @@ export async function createGardenBeds(scene,camera) {
     await Promise.all([
       ...Array.from(near,id=>once('m'+id,data=>{
         const m=models[id]
-        m.full=batch(m,prototype(data,m),leaves,true)
+        const old=prototype(data,m), plain=shaped&&bedLeaves(old,m.name,mobile?'phone':'plain'), fine=shaped&&!mobile&&bedLeaves(old,m.name,'fine')
+        if (plain) m.faces=plain.index.count/3
+        m.full=batch(m,plain||old,leaves,true)
+        if (fine) { m.fineFaces=fine.index.count/3;m.fine=batch({...m,faces:m.fineFaces,name:m.name+' • at hand'},fine,leaves,true) }
       })),
       ...Array.from(far,id=>once('v'+id,data=>{
         const m=models[id]
@@ -215,6 +171,7 @@ export async function createGardenBeds(scene,camera) {
         }
       })),
     ])
+    if(early) return
     roots=next
     budget=high ? 1 : .62
     nearRange=close
@@ -230,7 +187,7 @@ export async function createGardenBeds(scene,camera) {
     last.copy(eye)
     yaw=camera.rotation.y
     lens=f
-    for(const m of models) m.near.length=m.far.length=0
+    for(const m of models) m.near.length=m.far.length=m.hand.length=0
     const close=[], spots=[]
     for(const root of roots) {
       const {x,z,model:m}=root
@@ -254,14 +211,17 @@ export async function createGardenBeds(scene,camera) {
     // Preserve the entire planted bed when a dense patch exhausts the near
     // budget. Retain full geometry for the closest plants first.
     close.sort((a,b)=>a.rank-b.rank)
-    const area=reach<1 ? Math.max(.35,reach*reach) : 1+(reach-1)*(mobile?10:1)
+    const area=reach<1 ? Math.max(.35,reach*reach) : 1+(reach-1)*(mobile&&!rough()?10:1)
     let remaining=Math.floor(budget*Math.min(maxBudget,baseBudget*area))
     // Reserve a six-triangle projection for every visible root first.
     // Promoting one only costs the extra faces above that projection.
     const card=mobile ? 6 : 0
     if(mobile) remaining-=card*(close.length+models.reduce((n,m)=>n+m.far.length,0))
+    let finest=AT_HAND
     for(const root of close) {
       const m=root.model
+      root.fine=!!m.fine && root.rank<HAND+(root.fine?.75:0) && (finest-=m.fineFaces)>0
+      if(root.fine) {root.full=true;m.hand.push(root);continue}
       const extra=m.faces-card
       root.full=extra<=remaining
       if(root.full) {m.near.push(root);remaining-=extra}
@@ -271,6 +231,7 @@ export async function createGardenBeds(scene,camera) {
     let changed=false
     for(const m of models) {
       if(m.full && upload(m.full,m.near) && m.full.castShadow) changed=true
+      if(m.fine && upload(m.fine,m.hand) && m.fine.castShadow) changed=true
       if(m.shadow && upload(m.shadow,m.near)) changed=true
       if(m.view && upload(m.view,m.far)) changed=true
     }

@@ -4,15 +4,15 @@ import { atlasStep } from './capture-budget.js'
 import { paverEdges } from './paver-edges.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
-import { engine, gpuMode } from './gpu-mode.js'
 import { notes } from './frame-notes.js'
+import { part } from './arrival.js'
 
 // A registration belongs to one lifetime of a full-detail stream. A late
 // response must never patch the next copy of a tile after a teleport.
 const live = new Map()
 // iOS keeps the original geometry and adds only three unsigned shorts
 // per vertex. WebGPU pads the stride to a multiple of four bytes.
-const roomy=engine==='webgpu', vertexLimit=roomy?262144:110000, mobileBytes=(roomy?20:6)*1024*1024
+const vertexLimit=262144, mobileBytes=20*1024*1024
 let used=0
 export function atlasIDs() { return live.keys() }
 
@@ -21,8 +21,8 @@ export function registerAtlas(mesh, id, options = {}) {
   const geometry = mesh.geometry
   const count=geometry.attributes.position.count
   if (mobile && Math.max(count,options.count??0)>vertexLimit) return
-  const record = {geometry, options, retry:0, cost:0, estimate:count*(gpuMode?8:6)}
-  if (gpuMode) record.mesh=mesh
+  const record = {geometry, options, retry:0, cost:0, estimate:count*8}
+  record.mesh=mesh
   live.set(id, record)
   geometry.addEventListener('dispose', function removed() {
     if (record.replacing) return
@@ -64,7 +64,7 @@ export async function ensureUV(id,mesh) {
     } else {
       const source=m && !g.index.array ? await r.options.restore() : g
       if (live.get(id)!==r) return false
-      install(r,source,{base,data,n,m,k})
+      if (!await part('light',()=>live.get(id)===r && (install(r,source,{base,data,n,m,k}),true))) return false
     }
     // Only this plain mesh changed vertex layout. Drop its cached render
     // objects, leaving other tiles sharing the same material untouched.
@@ -128,7 +128,7 @@ function installMobile({geometry:g,options:{removed,opened}}, {base,data,n,m,k})
   }
   // Normalization keeps WebGPU from widening ushort data to uint32.
   // gpu-atlas recovers the integer values before interpolation.
-  g.setAttribute('atlasUV',new BufferAttribute(uv,3,gpuMode).onUpload(function(){this.array=null}))
+  g.setAttribute('atlasUV',new BufferAttribute(uv,3,true).onUpload(function(){this.array=null}))
 }
 
 // A shared corner cannot sample two charts without duplicating the vertex.
@@ -335,6 +335,12 @@ function stitch(g,n,map,splits,copies,patches,uv) {
       }
     }
   }
-  if (remaining) throw Error('Lightmap UV seams do not match the source triangles')
+  // Faces that were taken out of a mesh by hand are no longer found; the others keep their light. It used to fail for the whole
+  // building, which then stood without baked light and tried again every fifteen seconds.
+  // Of a wing that gave way to a newer one nearly all are gone: as many as there are faces without area.
+  let gone=0
+  if (remaining>k*.5) for (let i=0;i<src.length;i+=3) if (src[i]===src[i+1] || src[i+1]===src[i+2] || src[i]===src[i+2]) gone++
+  if (remaining>k*.5 && remaining>gone) throw Error('Lightmap UV seams do not match the source triangles')
+  if (remaining) console.info('Lightmap UV: '+remaining+' of '+k+' seam faces are gone from this mesh')
   return {index:index??src,extra,values}
 }

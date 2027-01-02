@@ -6,7 +6,7 @@ import {atlasVersion} from './ios-atlas-cells.js'
 // "?light-version=3" in the address shows the other one for comparing.
 // It then reads the list of the whole campus, on a phone too, where the lists of
 // pages in sight are missing: compare on a computer.
-const versions=[3,4]
+const versions=[3,4,5]
 const asked=Number(new URLSearchParams(globalThis.location?.search).get('light-version'))
 export const lightVersion=versions.includes(asked) ? asked : atlasVersion
 export const otherLight=lightVersion!==atlasVersion

@@ -9,6 +9,9 @@ import {
 import { uniform, ofObject, given } from './gpu-uniform.js'
 import { fast } from './fast.js'
 import { levels } from './lod.js'
+import { sodBlades } from './sod-gpu.js'
+import { azalea, bedTint, seasons } from './season.js'
+import { air, windAt } from './wind.js'
 import { toSun as sunward } from './leaf-light.js'
 
 // NodeMaterial evaluates positionNode after applying instanceMatrix. Build from
@@ -45,11 +48,14 @@ function materialFor(source) {
 
 // Add the shadowed back-light and wax lobe of leaf-light.js to Lambert.
 // Pigment alpha in the flower beds specifies transmission, not coverage.
-class LeafLight extends T.PhongLightingModel {
+export class LeafLight extends T.PhongLightingModel {
   // crown: one flat picture stands for all leaves of a tree, those that face the
   // sun and those that let it through. open: share of the sun that gets in.
-  constructor(sky,thickness,pass,gloss,{crown,open}={}) {
+  constructor(sky,thickness,pass,gloss,{crown,open,glow,skin,air}={}) {
     super(false)
+    this.skin = skin
+    this.air = air
+    this.glow = glow
     this.crown = crown
     this.open = open
     this.gloss = gloss
@@ -61,6 +67,7 @@ class LeafLight extends T.PhongLightingModel {
     const c = diffuseColor.rgb
     if (this.crown) return c.mul(vec3(1.06,1.14,.60)).mul(this.pass)
     if (this.pass) return c.mul(this.pass)
+    if (this.glow) return c.mul(vec3(1.22,1.30,.55)).mul(this.glow)
     if (this.thickness) return c.mul(vec3(.7,.78,.43))
       .mul(float(.42).sub(this.thickness).mul(2.8).exp2()).min(vec3(.24,.38,.12))
     return c.mul(vec3(.63,.72,.37)).mul(mix(.77,1.14,smoothstep(.02,.28,c.g))).min(vec3(.19,.32,.11))
@@ -94,12 +101,14 @@ class LeafLight extends T.PhongLightingModel {
     const {irradiance,ambientOcclusion,reflectedLight}=builder.context
     // The opposite face sees the ground where the front receives skylight.
     const hemi=builder.lightsNode.getLightNodes(builder).find(node=>node.light?.isHemisphereLight)
-    let diffuse=diffuseColor.rgb.mul(irradiance)
+    const near=this.air?.toward(normalWorld), far=this.air?.toward(normalWorld.negate())
+    let diffuse=diffuseColor.rgb.mul(near ? irradiance.mul(near) : irradiance)
     if (hemi) {
       const side=normalWorld.dot(hemi.lightDirectionNode).mul(.5).add(.5)
       const back=mix(hemi.colorNode,hemi.groundColorNode,side)
-      diffuse=diffuse.add(this.transmission().mul(back))
+      diffuse=diffuse.add(this.transmission().mul(far ? back.mul(far) : back))
     }
+    if (this.skin) diffuse=diffuse.add(irradiance.mul(this.skin))
     reflectedLight.indirectDiffuse.addAssign(diffuse.mul(ambientOcclusion).mul(this.sky).mul(1/Math.PI))
   }
 }
@@ -182,8 +191,9 @@ function card(m,source,oak) {
 
 function flutter() {
   const world=pose(p)
-  const gust=world.xz.dot(vec2(.32,.24)).add(time.mul(1.53)).sin()
-  const flicker=world.y.mul(3.1).add(world.x.mul(1.84)).add(time.mul(3.1)).sin()
+  const here=windAt(root.xz), hard=here.z.mul(air.x.min(3.4)).toVar()
+  const gust=world.xz.dot(vec2(.32,.24)).add(air.z.mul(1.53)).add(here.w).sin().mul(hard)
+  const flicker=world.y.mul(3.1).add(world.x.mul(1.84)).add(air.z.mul(3.1)).sin().mul(hard)
   return {gust,flicker}
 }
 
@@ -235,6 +245,9 @@ function oakTree(m,source,refs,isCard,leaf) {
   m.positionNode=pose(resting.add(bend(vec2(.012,.006).mul(breeze),flicker.mul(.005).mul(tip))))
 }
 
+// A shrub with a picture goes through the year as those without one.
+const turning=m=>{m.colorNode=vec4(m.colorNode.rgb.mul(varying(bedTint(root.xz,root.xz.dot(vec2(5.412,7.831)).fract(),root.x.mul(.9).add(root.z.mul(.7).sin().mul(1.3)).sin().mul(.5).add(.5)))),m.colorNode.a)}
+
 function street(m,source,isCard) {
   const {fade,foliage} = source.userData
   if (fade) {
@@ -253,6 +266,7 @@ function street(m,source,isCard) {
     return
   }
   if (source.map) sampleColour(m,source.map,uv(),-.42)
+  if (seasons && source.map && foliage.kind==='shrub') turning(m)
   const {gust,flicker}=flutter()
   const sway=gust.add(flicker.mul(.38)).mul(smoothstep(0,4,p.y))
   m.positionNode=pose(p.add(vec3(.018,0,.008).mul(sway)))
@@ -271,6 +285,7 @@ function street(m,source,isCard) {
     sky=sky.mul(inside)
     open=varying(inside.mul(.3).add(.7))
     m.normalNode=rounded(p.sub(vec3(0,.14,0)))
+    if (seasons) m.colorNode=vec4(given(m.color.clone()).mul(varying(bedTint(root.xz,root.xz.dot(vec2(5.412,7.831)).fract(),root.x.mul(.9).add(root.z.mul(.7).sin().mul(1.3)).sin().mul(.5).add(.5)))),1)
   }
   const gain=varying(sky)
   m.setupLightingModel=()=>new LeafLight(gain,null,null,wax,{open})
@@ -290,6 +305,7 @@ function bed(m,source) {
   // No two plants have the same green, and neighbours are more alike than others.
   const each=root.xz.dot(vec2(5.412,7.831)).fract(), patch=root.x.mul(.9).add(root.z.mul(.7).sin().mul(1.3)).sin().mul(.5).add(.5)
   const own=mix(vec3(.80,.86,.84),vec3(1.18,1.10,.94),mix(each,patch,.5)).mul(p.y.mul(.25).add(1))
+  const own_=seasons ? own.mul(bedTint(root.xz,each,patch)) : own
   let pass, inside
   if (source.map) {
     const tint=texture(source.map)
@@ -300,14 +316,17 @@ function bed(m,source) {
     m.maskShadowNode=float(1).greaterThan(0)
     pass=fast ? given(transmission) : float(transmission)
     inside=mix(.45,1,smoothstep(-.5,.12,varying(p.y)))
-    m.colorNode=vec4(m.colorNode.rgb.mul(varying(own)),tint.a)
+    const green=m.colorNode.rgb.mul(varying(own_))
+    if (seasons) {const bloom=azalea(varying(root.xz),varying(p),varying(each),varying(patch)).toVar();m.colorNode=vec4(mix(green,bloom.rgb.mul(tint.g.mul(.6).add(.7)),bloom.a),tint.a)}
+    else m.colorNode=vec4(green,tint.a)
   } else {
     const pigment=attribute('pigment','vec4')
     // Stems let no light through. So do the hearts of flowers, which are bright.
     // Those of real shrubs are grey brown, not terracotta, and dull at the foot.
     const paint=pigment.rgb.pow2(), stem=pigment.a.lessThan(.002).and(paint.r.lessThan(.12))
     const bark=vec3(.060,.052,.042).mul(mix(.55,1,smoothstep(-.5,0,p.y)))
-    m.colorNode=vec4(varying(select(stem,bark,select(pigment.a.lessThan(.002),paint,paint.mul(own)))),1)
+    const bloom=seasons ? azalea(root.xz,p,each,patch).toVar() : null, leafy=seasons ? mix(paint.mul(own_),bloom.rgb,bloom.a) : paint.mul(own_)
+    m.colorNode=vec4(varying(select(stem,bark,select(pigment.a.lessThan(.002),paint,leafy))),1)
     m.userData.plainShadow=!(source.alphaTest>0)
     pass=varying(pigment.a)
     inside=varying(inBush(p.mul(vec3(1,.8,1)).add(vec3(0,.38,0))))
@@ -328,9 +347,10 @@ function lawn(m) {
   const fade=smoothstep(reach.mul(.66),reach,d).oneMinus()
   const tip=smoothstep(0,.056,p.y)
   const moisture=root.xz.dot(vec2(1.47,.86)).add(root.z.mul(2.34).sin()).sin()
-  const gust=time.mul(1.78).sub(root.xz.dot(vec2(.83,.42))).sin().mul(.38)
-    .add(time.mul(3.26).sub(root.x.mul(2.4)).add(root.z).add(moisture).sin().mul(.19)).add(.53)
-  const wind=vec3(.86,0,.51)
+  const here=windAt(root.xz)
+  const gust=air.z.mul(1.78).sub(root.xz.dot(vec2(.83,.42))).sin().mul(.38)
+    .add(air.z.mul(3.26).sub(root.x.mul(2.4)).add(root.z).add(moisture).sin().mul(.19)).add(.53).mul(here.z.mul(air.x))
+  const wind=vec3(here.x,0,here.y)
   const bendTip=vec2(wind.dot(bx),wind.dot(bz)).mul(.009).mul(tip.pow2()).mul(gust)
     .mul(smoothstep(9,34,d).oneMinus())
   const spread=attribute('spread','vec2').mul(d.sub(6).mul(.00034).clamp(0,.022))
@@ -389,9 +409,13 @@ export function gpuPlants() {
     } else if (group==='Campus planting' || source.userData.foliage || mesh.userData.instanceLimit) {
       m=materialFor(source)
       street(m,source,card)
+      if (seasons && card && /shrub/i.test(mesh.name)) turning(m)
     } else if (mesh.name==='Lawn') {
       m=materialFor(source)
       lawn(m)
+    } else if (mesh.name==='Sod') {
+      m=materialFor(source)
+      sodBlades(m,skyShare)
     } else if (mesh.name.startsWith('Oak roots ')) {
       m=materialFor(source)
       m.map=source.map

@@ -1,14 +1,15 @@
-// shore.js for the node renderers. Same functions, same numbers, same names.
+// shore.js. Same functions, same numbers, same names.
 import {
   If, abs, clamp, cos, dot, exp, float, floor, fract, length, max, min, mix, normalize,
   distance, select, sign, sin, smoothstep, sqrt, step, vec2, vec3, vec4,
-  Fn, dFdx, dFdy, texture,
+  Fn, dFdx, dFdy, texture, cameraPosition,
 } from 'three/tsl'
 import { uniform } from './gpu-uniform.js'
 import { mobile } from './device.js'
 import { NOISE, noiseMap } from './shore-reliefs.js'
 import { RELIEF, SAND, TIDE } from './shore.js'
 import { seaHaze } from './far-sea.js'
+import { air } from './wind.js'
 
 const X=vec4(.86,.47,.99,.12), Y=vec4(-.51,-.88,.12,-.99)
 const K=vec4(1.21,1.93,2.94,4.62), W=vec4(3.445,4.351,5.370,6.732)
@@ -30,6 +31,7 @@ export const shoreNoise=Fn(([p])=>{
 const seaLoss=silt=>mix(vec3(.62,.26,.31),vec3(.95,.80,1.35),silt)
 export const seaSilt=p=>smoothstep(-1300,900,p.y).mul(-.46).add(.60)
 const haze=uniform(seaHaze)
+// The user wants the bluer water of before (1 January 2027), not the brown grey mud of the river.
 const seaBody=silt=>mix(vec3(.012,.043,.041),vec3(.058,.100,.072),silt).add(vec3(0,.060,.20).mul(smoothstep(1.2,1.8,haze.r.div(haze.b))))
 
 // tools: gusts(vec2)->float computed noise that the campus has as well,
@@ -39,12 +41,17 @@ const seaBody=silt=>mix(vec3(.012,.043,.041),vec3(.058,.100,.072),silt).add(vec3
 export function seaSurface({gusts,detail},{p,dx,dy,pixel,coarse,medium,t},silt,rake,reach) {
   const gust=mix(smoothstep(.12,.88,gusts(vec2(dot(p,vec2(.0190,-.0113)),dot(p,vec2(.0052,.0088)))
     .add(vec2(-.021,.004).mul(t)))),.5,smoothstep(15,90,pixel)).toVar()
+  // Who looks down from high up sees a flat grey sheet, no ranks of waves: the four waves and the picture of the ripples would
+  // show as a grid. over: 1 from above, 0 from the beach and towards the horizon.
+  const over=fade(2.6,7,length(rake)).mul(smoothstep(.035,.11,pixel),smoothstep(.14,.36,silt).mul(.45).add(.55)).toVar(), calm=over.mul(-.86).add(1)
   const phase=X.mul(p.x).add(Y.mul(p.y)).mul(K).sub(W.mul(t))
     .add(vec4(3.1,-2.3,1.7,-1.1).mul(coarse),vec4(.4,1.1,-1.6,2).mul(medium))
-  const seen=fade(vec4(.26),vec4(1.6),K.mul(pixel)).toVar()
-  const crest=cos(phase).mul(seen,vec4(.043,.047,.046,.040)).mul(gust.mul(.95).add(.42).mul(reach)).toVar()
+  const seen=fade(vec4(.26),vec4(1.6),K.mul(pixel)).mul(calm).toVar()
+  // Steeper in a strong wind, nearly smooth in none; 1 in a light one.
+  const swell=air.w.mul(.4).pow(.35).toVar()
+  const crest=cos(phase).mul(seen,vec4(.043,.047,.046,.040)).mul(swell).mul(gust.mul(.95).add(.42).mul(reach)).toVar()
   const tilt=vec2(dot(crest,X),dot(crest,Y)).negate().toVar()
-  const small=fade(.024,.22,pixel).mul(max(reach,.55)).toVar()
+  const small=fade(.024,.22,pixel).mul(max(reach,.55),calm).mul(swell).toVar()
   If(small.greaterThan(0),()=>{
     const a=detail(2,p.mul(.163).add(vec2(-.087,.019).mul(t)),dx.mul(.163),dy.mul(.163)).xy
     const b=detail(2,turn(p).mul(.415).add(vec2(.023,-.142).mul(t)),turn(dx).mul(.415),turn(dy).mul(.415)).xy
@@ -53,7 +60,14 @@ export function seaSurface({gusts,detail},{p,dx,dy,pixel,coarse,medium,t},silt,r
   const lost=dot(seen,vec4(.25)).oneMinus().mul(reach).toVar()
   tilt.addAssign(rake.div(max(1,length(rake))).mul(lost.mul(.72).add(reach.mul(.28)),gust.mul(.09).add(.10)))
   const rough=gust.mul(.055,reach).add(.085,lost.mul(.125))
-  return {body:seaBody(silt).mul(coarse.mul(.28).add(.86)),tilt,rough}
+  // Instead there are broad faint clouds of mud, drawn out along the coast.
+  // Off Wreck Beach the arm of the river keeps its mud a long way out.
+  const body=seaBody(silt).mul(mix(coarse.mul(.28).add(.86),1,over)).toVar()
+  If(over.greaterThan(0),()=>{
+    const a=gusts(p.mul(vec2(.021,.011)).add(vec2(t.mul(.003),17))), b=gusts(turn(p).mul(.057).add(vec2(5,9)))
+    body.mulAssign(a.mul(.62).add(b.mul(.38)).sub(.5).mul(.62,over,smoothstep(.12,.4,silt)).add(1))
+  })
+  return {body,tilt,rough}
 }
 
 // ------------------------------------------------------------------- shore --
@@ -184,6 +198,17 @@ function shoreWood(tools,s,o,{q:flat,h,dh,up,steep,forest,trail,cavity}) {
   const turf=smoothstep(.35,.6,steep).mul(fade(-620,-560,flat.x),smoothstep(.012,.05,pixel))
   ground.assign(mix(ground,vec3(.066,.080,.034).mul(grain.mul(1.1).add(.45),medium.mul(.6).add(.7)),turf.mul(.80)))
   const tilt=tilted(leaf.xy).mul(-.8).toVar(), rough=float(.90).toVar()
+  // Beyond the reach of the low plants (shore-woods.js, low) the floor itself takes their place: salmonberry, fern and young maple in
+  // rounded masses, light green where they look at the sky. The masses are estimated after an air picture.
+  const under=smoothstep(46,74,distance(vec3(flat.x,h,flat.y.negate()),cameraPosition)).toVar()
+  If(under.greaterThan(0),()=>{
+    const lump=u=>shoreNoise(u.mul(.46)).mul(.50).add(shoreNoise(turn(u).mul(1.17).add(9)).mul(.34),shoreNoise(u.mul(3.3).add(4)).mul(.16))
+    const a=lump(q).toVar(), e=.35, bx=lump(q.add(vec2(e,0))).sub(a), by=lump(q.add(vec2(0,e))).sub(a)
+    const sort=shoreNoise(flat.mul(.085).add(31)).toVar(), top=smoothstep(.34,.68,a).toVar()
+    const green=mix(mix(vec3(.018,.034,.009),vec3(.024,.040,.011),sort),mix(vec3(.066,.104,.022),vec3(.100,.108,.026),smoothstep(.45,.75,sort)),top)
+    ground.assign(mix(ground,green,under.mul(.93)))
+    tilt.assign(mix(tilt,tilted(vec2(bx,by)).mul(-.95/e).clamp(-.8,.8),under))
+  })
   const way=trail.add(grain.sub(.5).mul(.50),medium.sub(.5).mul(.34),leaf.w.sub(.5).mul(near,-.30)).toVar()
   const bare=smoothstep(.43,.64,way).toVar()
   If(bare.greaterThan(0),()=>{
@@ -445,6 +470,13 @@ export function shoreFinish(tools,surface,{h,dh,slope,zones,forest,trail:mark,ca
     const torn=smoothstep(.34,.62,tools.noise(p.mul(.085).add(vec2(3.7,1.9).mul(row))).mul(.72).add(tools.noise(p.mul(.41).add(vec2(1.3,5.1).mul(row))).mul(.28))).toVar()
     foam.assign(max(foam,smoothstep(0,.05,behind).mul(exp(behind.mul(-5.5)),torn,smoothstep(.03,.10,mean),fade(.34,.62,mean),1.25)))
     waves.subAssign(up.mul(fade(0,.14,abs(behind.sub(.03))).mul(torn,.16,smoothstep(.04,.12,mean)).mul(fade(.4,.7,mean),smoothstep(.004,.03,steep),still)))
+    // From high up the torn lines run together to one soft pale band.
+    const high=smoothstep(.05,.13,pixel).toVar()
+    If(high.greaterThan(0),()=>{
+      const wisps=tools.noise(p.mul(.17).add(vec2(t.mul(.02),5))).mul(.55).add(tools.noise(p.mul(.63).add(7)).mul(.45)).toVar()
+      const band=smoothstep(0,.05,mean).mul(fade(.10,.52,mean.add(wisps.sub(.5).mul(.34)))).mul(wisps.mul(.75).add(.12)).mul(.62)
+      foam.assign(mix(foam,foam.mul(.42).add(band),high))
+    })
     foam.mulAssign(still)
     If(brook.greaterThan(0),()=>{
       // Dark clear water that slides over stones towards the sea.
@@ -463,7 +495,7 @@ export function shoreFinish(tools,surface,{h,dh,slope,zones,forest,trail:mark,ca
   })
 
   const bed=vec3(body).toVar(), bedRough=float(.9).toVar(), bedTilt=vec2(0).toVar()
-  const through=exp(seaLoss(silt).mul(brook.mul(2).add(1)).add(vec3(2.5,2.3,3.0).mul(stir)).mul(depth).mul(float(.5).div(down).add(.5)).negate()).toVar()
+  const through=exp(seaLoss(silt).mul(brook.mul(2).add(1)).add(vec3(2.5,2.3,3.0).mul(stir)).mul(depth).mul(float(.5).div(down).add(.5)).negate()).mul(fade(2.2,3.4,depth)).toVar() // no bed where its sheet ends, or its rim shows
   If(depth.lessThanEqual(0).or(through.g.greaterThan(.015)),()=>{
     const q=p.sub(bent).add(waves.mul(depth,.45)).toVar()
     const ground=shoreBed(tools,s,{q,h,dh,zones,forest,trail,cavity,place,up,steep}), stone=ground.stone

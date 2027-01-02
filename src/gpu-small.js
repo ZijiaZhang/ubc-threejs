@@ -2,7 +2,6 @@
 // picture of small-sheet.js on the parts that have a place on it, and on every thing dust where it
 // faces the sky and thin marks of water down its sides. Within nine metres on a phone, twelve on a
 // computer; beyond that nothing is read and the look is that of the street tiles.
-// props.js has the same for the original renderer, keep them together.
 import {
   Fn, If, abs, attribute, float, interleavedGradientNoise, inverseSqrt, length, max, mix, positionWorld, property,
   screenCoordinate, sign, smoothstep, step, texture, vec2, vec3,
@@ -10,7 +9,7 @@ import {
 import { uniform, ofObject } from './gpu-uniform.js'
 import { sheet, strength } from './small-sheet.js'
 
-export function gpuSmall({wear,n,distance}) {
+export function gpuSmall({wear,n,distance,tag}) {
   const small=ofObject(0).onObjectUpdate(({object})=>object.userData.small ? 1 : 0)
   const share=uniform(0).onRenderUpdate(()=>sheet.share.value)
   const at=attribute('paverEdge','vec4').mul(65535)
@@ -62,6 +61,14 @@ export function gpuSmall({wear,n,distance}) {
       const top=n.y.greaterThan(.7), east=abs(n.x).greaterThan(abs(n.z))
       const across=p=>top.select(vec2(p.x,p.z).div(.9),vec2(east.select(p.z,p.x).div(.55),p.y.div(6)))
       const g=texture(wear,across(P)).grad(across(px),across(py)).g.toVar()
+      // No part of the picture is for it: handled paint, drawn from the same soil at the size of a hand. Its mean is 1.
+      const bare=step(8,at.y).oneMinus().mul(step(tag,5.5),abs(tag.sub(1)).min(1)).toVar()
+      If(bare.greaterThan(0),()=>{
+        const close2=p=>top.select(vec2(p.x,p.z),vec2(east.select(p.z,p.x),p.y)).div(.47)
+        const w=texture(wear,close2(P)).grad(close2(px),close2(py)).rgb.toVar()
+        factor.mulAssign(w.g.sub(.46).mul(-.18).add(1,w.b.mul(-.22)).mul(close,bare).add(close.mul(bare).oneMinus()))
+        gloss.mulAssign(w.g.sub(.46).mul(.9).add(w.b.mul(.5)).mul(close,bare).add(1))
+      })
       dust.assign(smoothstep(.55,.95,n.y).mul(smoothstep(.32,.60,g).mul(.75).add(.25),close))
       // On a post the marks change from one side of the map to the other. None there, or a line would show.
       const turn=smoothstep(0,.2,abs(abs(n.x).sub(abs(n.z))))

@@ -1,29 +1,38 @@
 import { mobile } from './device.js'
-import { engine } from './gpu-mode.js'
+import { strong } from './power.js'
+import { choiceNames } from './choices.js'
 import { featureDefaults, featureVisible } from './features.js'
 
-const tiers={low:'Low',medium:'Medium',high:'High'}
-const settings={
+const tiers={low:'Low',medium:'Medium',high:'High',ultra:'Ultra'}
+// A phone and a computer have a table each. A phone's High is about 30 pictures a second on the user's
+// good iPhone; Medium and Low leave room for weaker ones and take less memory. Ultra is for who wants to try.
+const settings=mobile ? {
+  low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75', shadow:'auto',pixels:'0.5'},
+  medium:{lod:'balanced', high:false,range:'long',    aa:'fxaa',scale:'100',shadow:'auto',pixels:'0.7'},
+  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'100',shadow:'auto',pixels:'1'},
+  ultra: {lod:'ultra',    high:true, range:'long',    aa:'taa', scale:'125',shadow:'auto',pixels:'1.3'}
+} : {
   low:   {lod:'low',      high:false,range:'standard',aa:'off', scale:'75', shadow:'auto'},
   medium:{lod:'balanced', high:false,range:'long',    aa:'fxaa',scale:'100',shadow:'auto'},
-  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'125',shadow:'auto'}
+  high:  {lod:'high',     high:true, range:'long',    aa:'taa', scale:'125',shadow:'auto'},
+  ultra: {lod:'ultra',    high:true, range:'long',    aa:'taa', scale:strong?'150':'125',shadow:'4096'}
 }
 
 // Only graphics fields belong to a preset. Keep the current location, time,
-// renderer, debug state, textures and options exclusive to a different backend.
-function graphics(id,renderer) {
-  const high=id==='high', mid=id!=='low'
+// debug state and textures.
+function graphics(id) {
+  const high=mobile ? id==='ultra' : id==='high' || id==='ultra', mid=id!=='low'
   const options={...featureDefaults,farShadows:mid,volume:high,fog:mid,bloom:mid,ao:high,exposure:mid}
-  const features=Object.fromEntries(Object.entries(options).filter(([name])=>featureVisible(name,renderer)))
-  return {display:{...settings[id],pixels:'auto',reach:'auto',reflection:high && !mobile?'live':'baked',baked:true},features}
+  const features=Object.fromEntries(Object.entries(options).filter(([name])=>featureVisible(name)))
+  return {display:{pixels:'auto',...settings[id],reach:'auto',...Object.fromEntries(choiceNames.map(name=>[name,'auto'])),reflection:high && !mobile?'live':'baked',baked:true},features}
 }
-const profiles=Object.fromEntries(['webgpu','webgl2'].map(renderer=>
-  [renderer,Object.fromEntries(Object.keys(tiers).map(id=>[id,graphics(id,renderer)]))]))
+const profiles=Object.fromEntries(Object.keys(tiers).map(id=>[id,graphics(id)]))
+// ?preset=low|medium|high|ultra: a walk with exactly this preset, whatever the visitor chose before.
+export const presetSettings=id=>Object.hasOwn(profiles,id) ? profiles[id] : null
 const matches=(current,values)=>Object.keys(values).every(key=>current[key]===values[key])
 export function currentPreset(state) {
-  const available=profiles[state.renderer??engine]
-  if (available) return Object.keys(tiers).find(id=>{
-    const {display,features}=available[id]
+  return Object.keys(tiers).find(id=>{
+    const {display,features}=profiles[id]
     return matches(state,display) && matches(state.features,features)
   })
 }
@@ -37,15 +46,13 @@ export function presetMenu(row,apply) {
     button.textContent=name
     button.onclick=()=>{
       if (currentPreset(state)===id) return
-      const {display,features}=profiles[state.renderer??engine][id]
+      const {display,features}=profiles[id]
       apply({...display,features:{...state.features,...features}})
     }
     group.append(button)
   }
   return next=>{
     state=next
-    row.hidden=(state.renderer??engine)==='original'
-    if (row.hidden) return
     const id=currentPreset(state)
     row.querySelector('small').hidden=!!id
     for (const button of group.children) {

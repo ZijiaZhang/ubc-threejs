@@ -1,3 +1,4 @@
+import { stored } from './dawn.js'
 import * as T from 'three/webgpu'
 import {
   Fn, If, Loop, asin, atan, cameraPosition, float, int, max, min, mix, output, positionLocal,
@@ -12,6 +13,11 @@ import { panoramaBank } from './reflection-maps.js'
 import { wallReflections } from './wall-reflections.js'
 import { createFountain } from './fountain.js'
 import { captured, holdCapture } from './capture-budget.js'
+import { lean, moves } from './lean.js'
+
+// How far away the things in a mirror are taken to be, metres: round the pool, and across a street from a window. Between two pictures
+// the last one is moved by that. Without it (?steadymirror=0) the old picture stuck to the water, and the windows did not notice a step.
+const BEHIND=35, ACROSS=60, FAR=40, STEP=moves&&!mobile?3.5:7, PACE=mobile?95:moves?50:0
 
 const equirect=R=>vec2(atan(R.z,R.x).mul(.1591549431),asin(R.y.clamp(-1,1)).mul(.3183098862)).add(.5)
 function radiance(encoded) {
@@ -142,8 +148,12 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   const config={type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter}
   const blank=glass ? new T.CubeRenderTarget(1,{...config,depthBuffer:false}) : null
   if (blank) renderer.initRenderTarget(blank)
-  const current=glass && uniformCubeTexture(blank.texture)
-  const prior=glass && uniformCubeTexture(blank.texture)
+  // Both cubes stay bound for good, and a number says which is the new one. Every wall and every
+  // street tile shows them: a texture exchanged there is a new binding for each of these meshes.
+  const pair=glass && [0,1].map(()=>uniformCubeTexture(blank.texture)), held=[blank?.texture,blank?.texture]
+  const front=uniform(0)
+  // From where each of the two cubes was drawn.
+  const stood=uniform(new T.Vector3()), stoodBefore=uniform(new T.Vector3())
   const blend=uniform(1), view=uniform(new T.Matrix4())
   const black=new T.DataTexture(new Uint16Array(4),1,1,T.RGBAFormat,T.HalfFloatType)
   black.generateMipmaps=true
@@ -153,12 +163,14 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   const mirror=uniformTexture(black)
   const targets=glass && [0,1].map(()=>new T.CubeRenderTarget(mobile?128:256,config))
   const cube=glass && new T.CubeCamera(.55,275,targets[0])
+  // A mesh is drawn into both by the same commands, see gpu-steady.js.
+  if (targets) for (const target of targets) target.kin=targets
   if (cube) {
     cube.coordinateSystem=renderer.coordinateSystem
     cube.updateCoordinateSystem()
     if (mobile) cube.layers.set(2)
   }
-  let face=0, next=0, wanted=true, ready=false, fade=1, last=0, shot=0
+  let face=0, next=0, wanted=true, ready=false, first=false, fade=1, last=0, shot=0
   // `beside` comes with ?fast=1 and WebGPU. Without it the cube counts as made.
   // kept: gpu-prepare.js has made them for the whole visit.
   let made=!beside, making=null, again=false, kept=false
@@ -170,7 +182,7 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   const pool=water && createFountain(scene,renderer,eye=>{
     basin.value=0
     mirror.value=black
-    renderer.render(scene,eye)
+    lean(scene,()=>renderer.render(scene,eye))
   })
   function reset() {
     face=next=0
@@ -178,7 +190,6 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
     ready=false
     fade=blend.value=1
     weight.value=basin.value=0
-    if (glass) current.value=prior.value=blank.texture
     mirror.value=black
     made=!beside || kept
     again=!!making
@@ -228,21 +239,22 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
   }
   function capture(target) {
     const rt=renderer.getRenderTarget(), side=renderer.getActiveCubeFace(), mip=renderer.getActiveMipmapLevel()
-    const old=current.value, active=weight.value
+    const active=weight.value
     weight.value=0
-    current.value=prior.value=blank.texture
+    for (const one of pair) one.value=blank.texture
     try {
       target.texture.mipmapsAutoUpdate=face===5
       renderer.setRenderTarget(target,face)
-      renderer.render(scene,cube.children[face])
+      lean(scene,()=>renderer.render(scene,cube.children[face]))
     } finally {
       target.texture.mipmapsAutoUpdate=true
       renderer.setRenderTarget(rt,side,mip)
-      current.value=old
+      pair.forEach((one,i)=>{one.value=held[i]})
       weight.value=active
     }
   }
-  function draw(key,dirty) {
+  // flight: too fast for a cube of six pictures, which would be thrown away unfinished 35 m on.
+  function draw(key,dirty,flight) {
     const now=performance.now()
     if (mobile && previous.angleTo(camera.quaternion)>.045) resume=now+170
     previous.copy(camera.quaternion)
@@ -264,15 +276,12 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
       fade=Math.min(1,fade+Math.min(.13,(now-last)/420))
       last=now
       const amount=T.MathUtils.smoothstep(fade,0,1)
-      if (prior.value===blank.texture) weight.value=amount
+      if (first) weight.value=amount
       else blend.value=amount
-      if (fade===1) {
-        prior.value=blank.texture
-        forget(renderer,black,blank.texture,...targets.map(target=>target.texture))
-      }
+      if (fade===1) forget(renderer,black,blank.texture,...targets.map(target=>target.texture))
       return
     }
-    if (defer || reflected || (mobile && now-shot<95) || (!face && !wanted && travel<49)) return
+    if (defer || flight || reflected || ((mobile || ready) && now-shot<PACE) || (!face && !wanted && travel<STEP*STEP)) return
     if (!face) {
       if (indoors) return
       if (!ready || travel>4) cube.position.copy(camera.position)
@@ -293,8 +302,11 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
     captured('glass')
     if (++face!==6) return
     face=0
-    prior.value=current.value
-    current.value=targets[next].texture
+    pair[next].value=held[next]=targets[next].texture
+    front.value=next
+    first=!ready
+    stoodBefore.value.copy(stood.value)
+    stood.value.copy(cube.position)
     next=1-next
     blend.value=ready?0:1
     last=performance.now()
@@ -302,13 +314,28 @@ function liveProbes(renderer,scene,camera,glass,water,weight,basin,beside) {
     ready=true
   }
   function environment(ray,lod) {
-    const color=current.sample(ray).level(lod).rgb.toVar()
-    If(blend.lessThan(1),()=>{color.assign(mix(prior.sample(ray).level(lod).rgb,color,blend))})
+    // A pane at hand shows what stands across the street from itself, not from the cube: the sky stays, the houses move with each step.
+    const reach=mix(ACROSS,1000,smoothstep(.35,.8,ray.y))
+    const from=at=>{
+      if (!moves) return ray
+      const off=positionWorld.xz.sub(at.xz), near=smoothstep(FAR*.4,FAR,off.length()).oneMinus()
+      return ray.mul(reach).add(vec3(off.x,0,off.y).mul(near))
+    }
+    const color=vec3(0).toVar(), [a,b]=pair, at=(one,stand)=>one.sample(from(stand)).level(lod).rgb
+    If(front.lessThan(.5),()=>{
+      color.assign(at(a,stood))
+      If(blend.lessThan(1),()=>{color.assign(mix(at(b,stoodBefore),color,blend))})
+    }).Else(()=>{
+      color.assign(at(b,stood))
+      If(blend.lessThan(1),()=>{color.assign(mix(at(a,stoodBefore),color,blend))})
+    })
     return color
   }
   function planar(ray,incident,color,coverage) {
     const smooth=reflect(incident,vec3(0,1,0))
-    const warped=positionWorld.add(ray.sub(smooth).mul(positionWorld.sub(cameraPosition).length()).mul(.60))
+    const distance=positionWorld.sub(cameraPosition).length()
+    const warped=moves ? positionWorld.add(smooth.mul(BEHIND),ray.sub(smooth).mul(distance.add(BEHIND)).mul(.60)) :
+      positionWorld.add(ray.sub(smooth).mul(distance).mul(.60))
     const q=view.mul(vec4(warped,1))
     // Node render targets use top-left UVs on both backends.
     const uv=q.xy.div(max(q.w,.001)).mul(vec2(.5,-.5)).add(.5)
@@ -351,16 +378,16 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
   function select(key) {
     if (key!==sky) { reset(); sky=key }
   }
-  function draw(key,dirty=false) {
+  function draw(key,dirty=false,flight=false) {
     select(key)
     if (probes) {
-      probes.updateMaps(key,state.places ?? [])
+      probes.updateMaps(stored(key),state.places ?? [])
       const u=probes.uniforms
       map.value=u.reflectionMap.value ? panoramaTexture(u.reflectionMap.value) : black
       weight.value=u.hasReflection.value
       basin.value=u.basinWeight.value
       if (walls) { walls.update(key,state.wallRows); fitted.sync() }
-    } else live?.draw(key,dirty)
+    } else live?.draw(key,dirty,flight)
   }
   const pano=(ray,lod)=>radiance(map.sample(equirect(ray)).level(lod))
   // The closed windows of the campus. A stored view of its own wall or the live
@@ -395,7 +422,10 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
           })
           If(weight.greaterThan(0),()=>{ color.assign(mix(color,baked ? pano(ray,1.08) : live.environment(ray,1.08),mix(weight,1,night))) })
           if (fitted) fitted.shade(ray,normal,color,coverage)
-          const fresnel=mix(grazing.pow(3.2).mul(.86).add(.14),grazing.pow(4).mul(.54).add(.18).mul(coverage),night)
+          // A pane takes the warm end out of what it mirrors, more so straight on than along the wall: sunlit houses opposite lay in it like gold leaf.
+          const cold=color.dot(vec3(.25,.6,.15)), pale=grazing.pow(4).mul(.7).oneMinus().mul(night.oneMinus())
+          color.assign(mix(color,mix(color,vec3(cold),.35).mul(vec3(.80,1,1.01)),pale))
+          const fresnel=mix(grazing.pow(3.2).mul(.80).add(.20),grazing.pow(4).mul(.54).add(.18).mul(coverage),night)
           base.rgb.assign(mix(base.rgb,color,fresnel))
         })
         return base
@@ -403,7 +433,8 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
       return T.MeshStandardNodeMaterial.prototype.setupFog.call(this,builder,seen)
     }
   }
-  function apply(material,normal,glazing,liquid,facade=false,pane=null) {
+  // tint: what the glass leaves of its mirror picture, by colour; null: all of it.
+  function apply(material,normal,glazing,liquid,facade=false,pane=null,tint=null) {
     const offset=liquid && positionWorld.sub(vec3(29.683,86.63696,-45.451))
     const pool=liquid && offset.x.abs().lessThan(5.5).and(offset.z.abs().lessThan(6.2)).and(offset.y.abs().lessThan(.015))
     if (liquid) {
@@ -434,6 +465,7 @@ export function gpuReflections(renderer,scene,camera,beside=false) {
           const lod=material.transparent ? .68 : 1.08
           If(weight.greaterThan(0),()=>{ color.assign(baked ? pano(ray,lod) : live.environment(ray,lod)) })
           if (facade && fitted) fitted.shade(ray,normal,color,coverage)
+          if (tint) color.mulAssign(mix(tint,vec3(1),grazing.pow(4).mul(.5)))
           const fresnel=grazing.pow(4).mul(.54).add(material.transparent ? .27 : .18)
           base.assign(mix(base,color,coverage.mul(fresnel)))
         })

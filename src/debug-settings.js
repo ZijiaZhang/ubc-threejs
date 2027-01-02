@@ -23,7 +23,6 @@ export function showLastSample() {
     const lines=data.text.split('\n')
     const report=lines.filter(line=>!/\p{Script=Han}/u.test(line))
     if (report.length!==lines.length) report.push('Some details from an older report are unavailable in English.')
-    if (data.text.includes('WebGL estimate')) report.push('WebGL estimates exclude browser and decoding memory.')
     item.querySelector('pre').textContent=report.join('\n')
     item.open=false
     item.hidden=false

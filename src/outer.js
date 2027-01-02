@@ -1,6 +1,7 @@
 // The neighbourhood round the campus: homes, village, hedges, curbs and the
 // woods behind them. Every part stands alone. A lost file costs its things,
 // never the walk, and is asked for again.
+import { stored } from './dawn.js'
 import { mobile } from './device.js'
 import * as codec from './shore-codec.js'
 import { outerOn, outerIndex, outerLoad, outerUrl } from './outer-files.js'
@@ -50,7 +51,7 @@ export function createOuter(scene,state,{ground,trees,buildings,camera,renderer,
       height:(x,z)=>ground.shore?.height?.(x,z) ?? ground.sample(x,z)?.y,
       material:buildings.outerMaterial}
     part.api=ctx.modules[name]=PARTS[name](scene,{...ctx,manifest:index[name] ?? null})
-    part.api.setSky(state.light)
+    part.api.setSky(stored(state.light))
     return part
   }
   async function run(name,point) {
@@ -92,6 +93,7 @@ export function createOuter(scene,state,{ground,trees,buildings,camera,renderer,
       return cast
     },
     setSky(key) {
+      key=stored(key)
       for (const [name,part] of parts) {
         try {part.api?.setSky(key)}
         catch (error) {warn(name,error)}

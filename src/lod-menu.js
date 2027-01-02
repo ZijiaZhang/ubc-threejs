@@ -1,4 +1,3 @@
-import { engine } from './gpu-mode.js'
 import { lodNames, lodRows, lodLabel, nearby } from './lod.js'
 
 function add(parent,tag,text) {
@@ -43,7 +42,7 @@ function compare(settings) {
     add(row,'th',label).scope='row'
     tiers.forEach((tier,j)=>mark(add(row,'td',columns[j][i].value),tier))
   })
-  const view=settings.range==='long'?'Long':'Standard'
+  const view=settings.range==='endless'?'Unlimited':settings.range==='long'?'Long':'Standard'
   document.getElementById('lod-note').textContent=lodLabel(settings.lod)+' · '+view+
     ' view distance · '+(nearby(settings)?'Near':'Far')+' model distance. Models may switch sooner in dense areas.'+(columns[0].some(r=>r.disabled)?' Grey rows are off.':'')
   dialog.onpointerdown=dialog.onkeydown=event=>event.stopPropagation()
@@ -55,8 +54,6 @@ function compare(settings) {
 export function lodMenu(button,commit) {
   const row=button.closest('.lod-control'), container=row.closest('#launch,#preferences')
   const group=row.querySelector('.lod-tiers')
-  const quality=container.querySelector('.quality-control')
-  const auto=container.querySelector('[data-range="auto"],[data-distance="auto"]')
   const reachRow=container.querySelector('.reach-control'), distances=reachRow.querySelectorAll('button')
   let settings
   for (const [tier,label] of Object.entries(lodNames)) {
@@ -71,12 +68,6 @@ export function lodMenu(button,commit) {
   button.onclick=()=>compare(settings)
   return next=>{
     settings=next
-    const original=(settings.renderer??engine)==='original'
-    row.hidden=reachRow.hidden=original
-    auto.hidden=!original
-    // Only the original renderer bundles its details in two quality modes.
-    quality.hidden=!original
-    if (original) return
     button.querySelector('small').textContent=typeof settings.lod==='string'?'Distances ›':'Custom ›'
     for (const option of [...group.children,...distances]) {
       const {lod,reach}=option.dataset, active=lod ? settings.lod===lod : settings.reach===reach

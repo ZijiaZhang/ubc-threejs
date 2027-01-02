@@ -1,9 +1,12 @@
 import { Matrix4, RenderPipeline, WebGPUCoordinateSystem } from 'three/webgpu'
-import { pass, output, positionWorld, vec4, mrt, renderOutput, convertToTexture } from 'three/tsl'
+import { pass, output, positionWorld, vec2, vec4, mrt, renderOutput, convertToTexture, screenCoordinate, fract, dot } from 'three/tsl'
 import { uniform } from './gpu-uniform.js'
+import { seenBy } from './season-fx.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
+import { sharpen } from 'three/addons/tsl/display/SharpenNode.js'
+import { chosen } from './choices.js'
 import { displayMode } from './display.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
@@ -11,6 +14,16 @@ import { gpuEffects } from './gpu-effects.js'
 import { eyes } from './eyes.js'
 import { fast } from './fast.js'
 import { has, r187, usual } from './gpu-internals.js'
+
+// Half a step of a screen's 256 greys, in a fixed pattern: a clear sky and a dim wall show no bands. ?dither=0 without.
+const dithered=new URLSearchParams(location.search).get('dither')!=='0'
+const dither=node=>{
+  if (!dithered) return node
+  const grain=fract(fract(dot(screenCoordinate.xy,vec2(.06711056,.00583715))).mul(52.9829189)).sub(.5).div(255)
+  return vec4(node.rgb.add(grain),node.a)
+}
+// How far the contrast between neighbours is raised after the filter: 0 most, 2 none.
+const crisp={soft:.9,strong:.25}
 
 // Share the scene depth between the effects. Only temporal AA needs a
 // velocity attachment; avoid both history and MRT on the direct path.
@@ -25,6 +38,7 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
   // Instanced trees already use most of the 16 vertex attributes. The
   // campus is fixed in world space, so reproject the final vertex with
   // two stable camera transforms instead of a second instance matrix.
+  seenBy(current,prior)
   const ndc=matrix=>{
     const clip=matrix.mul(vec4(positionWorld,1))
     return clip.xy.div(clip.w.max(.00001))
@@ -40,7 +54,7 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
     }
     return views[kind]
   }
-  function build(key,aa,active) {
+  function build(key,aa,active,sharp) {
     const owned=new Set(), chain={key,aa,active}
     function retain(node) {owned.add(node);return node}
     function image(node) {
@@ -57,7 +71,7 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
       chain.settle()
     }
     const effects=Object.values(active).some(Boolean)
-    if (aa==='off' && !effects) return chain
+    if (aa==='off' && !effects && !sharp) return chain
     const view=chain.view=scenePass(aa.startsWith('taa') ? 'moving' : 'plain')
     const color=view.getTextureNode('output')
     const depth=view.getTextureNode('depth')
@@ -75,10 +89,11 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
       result=gain ? seen.div(vec4(gain,gain,gain,1)) : seen
     }
     const pipeline=chain.pipeline=new RenderPipeline(renderer)
-    if (aa==='fxaa') {
-      pipeline.outputColorTransform=false
-      result=retain(fxaa(image(renderOutput(result,renderer.toneMapping,renderer.outputColorSpace))))
-    }
+    pipeline.outputColorTransform=false
+    result=renderOutput(result,renderer.toneMapping,renderer.outputColorSpace)
+    if (aa==='fxaa') result=retain(fxaa(image(result)))
+    if (sharp) result=retain(sharpen(image(result),crisp[sharp]))
+    result=dither(result)
     pipeline.outputNode=result
     return chain
   }
@@ -126,11 +141,12 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
       exposure:rich && features.exposure!==false,
     }
     active.volume=active.fog && camera.coordinateSystem===WebGPUCoordinateSystem && features.volume!==false
-    const key=[aa,...Object.values(active)].join('/')
+    const sharp=crisp[chosen('sharpen')] ? chosen('sharpen') : ''
+    const key=[aa,...Object.values(active),sharp].join('/')
     if (key===shown?.key) forget()
     else if (key!==next?.key) {
       forget()
-      next=build(key,aa,active)
+      next=build(key,aa,active,sharp)
       if (walking && shown) prepare(next)
       else swap()
     }
@@ -146,7 +162,6 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
   let flat=false, lean
   function canvasDepth(on) {
     const {backend}=renderer
-    if (!backend.isWebGPUBackend) return
     lean??=r187 && has(renderer,'getCanvasTarget') && has(backend,'get','_getDefaultRenderPassDescriptor') &&
       renderer.depth===true || usual('the canvas without a depth buffer')
     if (!lean) return
@@ -187,6 +202,8 @@ export function gpuPost(renderer,scene,camera,sun,{trial,changed}) {
       return shown.view ? shown.view.compileAsync(renderer) : renderer.compileAsync(scene,camera)
     },
     reset:restart,
+    // For gpu-hidden.js: the depth picture of the scene that was just drawn.
+    depth:()=>shown?.view?.getTextureNode('depth').value,
     // For gpu-prepare.js. settle: which view it is stands from here on. kind: the
     // shaders of the scene are written once for each. view: draws the scene
     // alone, without the effects and the filter behind it.

@@ -1,4 +1,4 @@
-// far-shore.js for the node renderers. Same functions, same numbers.
+// far-shore.js. Same functions, same numbers.
 import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, cameraProjectionMatrix, cameraViewMatrix, clamp, degrees, dot, exp2,

@@ -50,6 +50,8 @@ kbd{display:inline-grid;place-items:center;font:600 12px/1 "Segoe UI",sans-serif
 #preferences:not([hidden])~#guide{display:none}
 #guide span{display:flex;align-items:center;gap:3px}
 #note{position:absolute;top:17%;left:50%;transform:translateX(-50%);padding:11px 18px;border-radius:24px;font-size:14px;text-align:center;width:max-content;max-width:calc(100% - 2 * var(--edge));text-wrap:balance}
+#hud:not(.flying) .fly,#hud.flying .walk{display:none!important}
+#hud.flying #flight{background:#ffffff38}
 #guide svg,#guide kbd:last-child{margin-right:4px}
 .fade{opacity:0}
 #stats{position:fixed;z-index:3;pointer-events:none;top:calc(var(--edge) + 62px);left:var(--edge);

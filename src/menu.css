@@ -167,7 +167,6 @@
 #start-lod:hover small,#preferences #lod:hover small {text-decoration:underline;text-underline-offset:3px}
 #preferences .switch.lod-tiers {width:70%;gap:2px}
 #preferences .switch.lod-tiers button {min-height:34px;padding:0}
-#try-webgl2 {margin:auto;padding:10px 20px;border-radius:20px;background:var(--mint);color:#0a322f}
 .select-box {width:var(--field);position:relative;display:block;min-width:0;flex-shrink:1}
 .select-box:after {content:"";position:absolute;right:15px;top:calc(50% - 5px);width:6px;height:6px;
   transform:rotate(45deg);border-right:1.5px solid;border-bottom:1.5px solid;pointer-events:none;color:#dcece9}
@@ -396,3 +395,10 @@
 @media (prefers-reduced-motion:reduce) {
   #menu *,#menu ::after {animation:none!important;transition:none!important}
 }
+
+#preferences .year {width:var(--field);flex:none}
+#preferences .year input {display:block;width:100%;height:26px;margin:0;accent-color:#a9e2cf;cursor:pointer;touch-action:none}
+#preferences .year div {position:relative;height:26px;margin:0 8px}
+#preferences .year button {position:absolute;top:0;transform:translateX(-50%);min-height:26px;padding:0 3px;border:0;background:none;color:inherit;font-size:12px;opacity:.65;cursor:pointer}
+#preferences .year button:first-child {transform:translateX(-25%)}
+#preferences .year button.chosen {opacity:1;font-weight:700;color:#a9e2cf}

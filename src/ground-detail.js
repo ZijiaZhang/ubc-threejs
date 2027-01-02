@@ -1,4 +1,5 @@
-import {texture} from './assets.js'
+import {binary,texture} from './assets.js'
+import {beside,hasBeside} from './beside.js'
 import {mobile} from './device.js'
 import {W,H,PAGE} from './field-pages.js'
 
@@ -9,7 +10,9 @@ import {W,H,PAGE} from './field-pages.js'
 const size=mobile ? 3 : 4, group=mobile ? 1 : 2
 const step=.05, cols=8, rows=32, perPacket=2/group
 export const detailLayers=size*size*group*group
-const root='./finishes/ground-detail/'
+import { far } from './dawn.js'
+import { backup } from './light-files.js'
+const root=backup('ground-detail/')
 const imageW=W*2+4, imageH=H*2+4
 let context
 
@@ -52,6 +55,12 @@ function upload(tex,target,color,visibility,copy,staging) {
   return first
 }
 
+function send(tex,{slot},pages,copy) {
+  const first=tex.image.depth-detailLayers+slot*group*group
+  for (let k=0;k<group*group;k++) copy(tex,first+k,pages.subarray(k*PAGE,(k+1)*PAGE))
+  return first
+}
+
 export function groundDetail(key,tex,origin,copy,scratch) {
   const staging=copy ? scratch.subarray(0,PAGE) : null
   const table=new Float32Array(size*size*4)
@@ -61,8 +70,15 @@ export function groundDetail(key,tex,origin,copy,scratch) {
     if (pending.has(t.id)) return pending.get(t.id)
     t.queued=false
     const suffix='-'+t.x+'-'+t.y+'.webp'
-    const job=Promise.all([texture(root+key+suffix,priority),texture(root+'sky'+suffix,priority)])
-      .then(([rgb,sky])=>{
+    // With workers the packet arrives as its four pages, ready for the card.
+    const apart=copy && !mobile && hasBeside(), from=[far('ground-detail',key)+suffix,root+'sky'+suffix]
+    const plain=()=>Promise.all(from.map(f=>texture(f,priority)))
+    const job=(apart ? Promise.all(from.map(f=>binary(f,priority))).then(([color,sky])=>beside('ground',{color,sky,W,H})).then(pages=>{
+      if (!pages) throw Error('No worker')
+      return {pages}
+    }).catch(plain) : plain())
+      .then(got=>{
+        const [rgb,sky]=got.pages ? [] : got
         try {
           // A moving window can request different pages of the same packet
           // mid-flight. Only publish targets from the latest window.
@@ -70,14 +86,15 @@ export function groundDetail(key,tex,origin,copy,scratch) {
           if (disposed || !current) return
           current.queued=false
           for(const page of current.pages) {
-            const first=upload(tex,page,rgb.image,sky.image,copy,staging)
+            const first=got.pages ? send(tex,page,got.pages,copy) : upload(tex,page,rgb.image,sky.image,copy,staging)
             resident[page.slot]=page.id
             table.set([page.x,page.y,1,first],page.slot*4)
             dirty=true
           }
-        } finally {rgb.dispose();sky.dispose()}
+        } finally {rgb?.dispose();sky?.dispose()}
       }).catch(error=>{
         console.warn('Temporarily using the mid-range ground lightmap',suffix,error)
+        setTimeout(()=>{t.queued=true},30000)
       }).finally(()=>pending.delete(t.id))
     pending.set(t.id,job)
     return job
@@ -132,23 +149,3 @@ export function groundDetail(key,tex,origin,copy,scratch) {
   return {table,near,stream,retire(){disposed=true}}
 }
 
-export const groundDetailShader=/* glsl */ `
-  uniform vec4 groundDetailPages[${size*size}];
-  vec4 localIrradiance(vec2 relative, float range, vec4 fallback) {
-    // Fade before a cache slot can be needed by the next strip.
-    float amount=1.-smoothstep(${mobile?'7.,15.':'29.,47.'},range);
-    if(amount<=0.) return fallback;
-    vec2 pixel=relative/${step};
-    vec2 packet=${group}.*pageSize;
-    ivec2 id=ivec2(floor(pixel/packet));
-    if(any(lessThan(id,ivec2(0))) || any(greaterThanEqual(id,ivec2(${cols*perPacket},${rows*perPacket})))) return fallback;
-    ivec2 cell=id%${size};
-    vec4 info=groundDetailPages[cell.x+cell.y*${size}];
-    if(info.z==0. || any(notEqual(ivec2(info.xy),id))) return fallback;
-    vec2 p=pixel-vec2(id)*packet;
-    vec2 page=${mobile?'vec2(0.)':'floor(p/pageSize)'};
-    vec2 uv=(p-page*pageSize+1.)/(pageSize+2.);
-    vec3 addr=vec3(uv,info.w+page.x+page.y*2.);
-    return mix(fallback,textureLod(campusField,addr,0.),amount);
-  }
-`

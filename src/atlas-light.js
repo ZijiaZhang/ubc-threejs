@@ -1,20 +1,23 @@
 import * as T from 'three'
 import { inView } from './assets.js'
+import { looks } from './next-view.js'
 import { atlasArea, atlasIndex, atlasViews, loadAtlasPage } from './atlas-source.js'
 import { advanceAtlas, reserveAtlas, setAtlasState } from './capture-budget.js'
 import { atlasIDs, ensureUV, uvStatus } from './atlas-uv.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
-import { engine } from './gpu-mode.js'
-import { lightUpload } from './light-upload.js'
+import { lightUpload, packedUpload } from './light-upload.js'
+import { packedPages } from './squeeze.js'
 import { notes } from './frame-notes.js'
 import { pageSlots } from './light-version.js'
+import { sparing, startLook } from './tier.js'
 
-// A page takes 1.6 MiB. Both WebGL renderers on iOS keep the small budget that
-// fits beside their reflections and shadow maps.
-const tight=mobile&&engine!=='webgpu'
-const slots=tight?4:mobile?32:pageSlots
+// A page takes 1.6 MiB, packed .4.
+// A power of two, for the search in gpu-atlas.js.
+const slots=mobile?sparing(startLook())?16:32:pageSlots
 const edge=642, bytes=edge*edge*4
+// Blocks of four points: two more columns and rows, which no surface reads.
+const PACKED=644
 // A phone shows no page light that ends closer than this to the visitor.
 const near=4
 const table=features.atlas ? new Float32Array(slots*2) : null
@@ -27,74 +30,15 @@ export const atlasUniforms={
   atlasBounce:{value:new T.Color()}
 }
 
-// The mobile attribute stores quarter texels and a one-based mesh number.
-// Each mesh reserves 16 x 26 pages. Zero is the missing-coordinate sentinel.
-export const atlasVertex=mobile ? /* glsl */ `
-  vAtlasUV=vec3(atlasUV.xy*.25,step(.5,atlasUV.z));
-  vAtlasBase=(atlasUV.z-1.)*416.+1.;
-` : /* glsl */ `
-  vAtlasUV=vec3(atlasUV.xy,step(.5,atlasUV.z));
-  vAtlasBase=atlasUV.z;
-`
 
-// Secondary cameras on iOS only render landscape, building shells and tree
-// cards. Use their base irradiance there. Keep the high-resolution pages
-// and fades on the walking camera, without rebinding the atlas for mirrors.
-export function renderCapture(renderer,scene,camera) {
-  if (!mobile || !features.atlas) return renderer.render(scene,camera)
-  const {atlasMap,atlasActive}=atlasUniforms
-  const map=atlasMap.value,active=atlasActive.value
-  atlasMap.value=null
-  atlasActive.value=0
-  try {renderer.render(scene,camera)}
-  finally {
-    atlasMap.value=map
-    atlasActive.value=active
-  }
-}
 
-// Each pair is [global page, physical layer + fade/2]. Zero IDs sort
-// before the first valid page. Binary search takes 1, 4 or 5 comparisons
-// and leaves the sixteenth fragment sampler free for this one array.
-// Beaty also embeds this function in its own exhibit shader. Keep the
-// gallery's local lighting path without consuming an array sampler.
-export const atlasFragment=!features.atlas ? /* glsl */ `
-  uniform vec3 atlasBounce;
-  float sampleAtlas(float range, out vec4 incident) {
-    incident=vec4(0.);
-    return 0.;
-  }
-` : /* glsl */ `
-  varying highp vec3 vAtlasUV;
-  flat varying highp float vAtlasBase;
-  uniform highp sampler2DArray atlasMap;
-  uniform highp vec4 atlasPages[${slots/2}];
-  uniform float atlasActive;
-  uniform vec2 atlasRange;
-  uniform vec3 atlasBounce;
-  float sampleAtlas(float range, out vec4 incident) {
-    incident=vec4(0.);
-    if (atlasActive<.5 || vAtlasBase<.5 || vAtlasUV.z<.99999 || range>=atlasRange.y) return 0.;
-    highp vec2 tile=floor(vAtlasUV.xy/640.);
-    highp float page=vAtlasBase+dot(tile,vec2(1.,16.));
-    int pos=0;
-    for (int jump=${slots/4};jump>0;jump/=2) {
-      if (atlasPages[pos+jump].x<=page) pos+=jump;
-    }
-    highp vec4 pair=atlasPages[pos];
-    float entry=pair.x==page ? pair.y : pair.z==page ? pair.w : -1.;
-    if (entry<0.) return 0.;
-    vec2 st=(mod(vAtlasUV.xy,640.)+1.)/642.;
-    incident=texture(atlasMap,vec3(st,floor(entry)));
-    return 2.*fract(entry)*(1.-smoothstep(atlasRange.x,atlasRange.y,range));
-  }
-`
 
 export function atlasLight(renderer) {
-  const copy=lightUpload(renderer,edge,edge)
+  const packed=packedPages(), copy=packed?packedUpload(renderer):lightUpload(renderer,edge,edge)
+  const weight=packed?(PACKED*PACKED):bytes
   const {atlasMap,atlasActive,atlasRange}=atlasUniforms
   // A phone decodes one page at a time. Keep enough of them on the way.
-  const limit=tight?1:mobile?6:3
+  const limit=mobile?6:3
   const physical=Array(slots).fill(null)
   const wanted=new Map(), resident=new Map(), ready=new Map(), pending=new Map()
   const retry=new Map(), failed=new Set(), uvJobs=new Set()
@@ -102,7 +46,7 @@ export function atlasLight(renderer) {
   let views, seen=null, owners, reach=0, before=0, height
   const missing=new Map()
   let nextPlan=0, nextUpload=0, lastFrame=0, idleSince=0, changed=false
-  let movingUntil=0, lastYaw, lastPitch, decoding=0
+  let decoding=0
 
   function cancel() {
     // The request objects are also generation tokens. A late response
@@ -149,7 +93,7 @@ export function atlasLight(renderer) {
     }
     if (!index) {
       if (!indexing && now>=retryIndex) {
-        indexing=Promise.all([atlasIndex(sector),tight ? null : atlasViews(sector)]).then(([result,visible])=>{
+        indexing=Promise.all([atlasIndex(sector),atlasViews(sector)]).then(([result,visible])=>{
           if (sector!==area) return
           index=result
           views=visible
@@ -169,6 +113,14 @@ export function atlasLight(renderer) {
     seen=listed(x,z)
     // A phone shows no page light where nothing was traced, so it loads none.
     const candidates=seen ? visible(x,z,dx*pace,dz*pace,camera,now) : views ? [] : around(point,camera,now)
+    // In the last seconds before a cut of the film the walls of the next place take the slots of those
+    // that are too far away here to be lit by their pages.
+    const next=!mobile && !views && looks[0]?.seconds<8 && looks[0]
+    if (next) {
+      const here=new Set(candidates.map(row=>row.page))
+      for (const row of around(next.position,next,now))
+        if (row.score<50 && !here.has(row.page)) candidates.push({...row,behind:true,score:62+row.score*.5})
+    }
     candidates.sort((a,b)=>a.score-b.score || a.page-b.page)
     wanted.clear()
     // Fetch what is in front of the walker first.
@@ -286,7 +238,7 @@ export function atlasLight(renderer) {
     pending.set(page,task)
     task.then(data=>{
       if (pending.get(page)!==task || !wanted.has(page)) return
-      if (!(data instanceof Uint8Array) || data.length!==bytes) throw Error('Invalid lightmap packet size')
+      if (!(data instanceof Uint8Array) || data.length!==weight) throw Error('Invalid lightmap packet size')
       ready.set(page,data)
       failed.delete(page)
     }).catch(error=>{
@@ -305,13 +257,12 @@ export function atlasLight(renderer) {
   function work() {
     // Include stale jobs until they actually finish. A cancelled fetch
     // can still be decoding a pair of 642² images during a teleport.
-    if (mobile && !index || tight && (decoding || uvJobs.size)) return
+    if (mobile && !index) return
     for (const [page,{id,mesh}] of wanted) {
       // An identical mesh ID can be re-created independently of the
       // texture's residency. Its new BufferGeometry needs fresh UVs.
       const state=uvStatus(id)
       if (state==='absent' || state==='failed') continue
-      if (tight && ready.size && !ready.has(page)) continue
       if (state==='cold') {
         if (uvJobs.has(id) || uvJobs.size>=limit) continue
         uvJobs.add(id)
@@ -322,25 +273,24 @@ export function atlasLight(renderer) {
         })
           .catch(error=>console.warn('Skipping lightmap',id,error))
           .finally(()=>uvJobs.delete(id))
-        if (tight) return
       }
       if (pending.size+ready.size<limit && !pending.has(page) && !ready.has(page)
           && !resident.has(page) && !retry.has(page)) {
         request(page,mesh)
-        if (tight) return
       }
     }
   }
 
   function upload(now) {
-    if (now<nextUpload || tight && now<movingUntil || !ready.size) return
+    if (now<nextUpload || !ready.size) return
     const slot=physical.indexOf(null)
     if (slot<0) return
     for (const [page,{id}] of wanted) {
       const pixels=ready.get(page)
       if (!pixels || uvStatus(id)!=='ready') continue
       if (!atlasMap.value) {
-        const tex=new T.DataArrayTexture(copy?null:new Uint8Array(bytes*slots),edge,edge,slots)
+        const tex=packed?new T.CompressedArrayTexture([{data:null,width:PACKED,height:PACKED}],PACKED,PACKED,slots,T.RGBA_ASTC_4x4_Format):
+          new T.DataArrayTexture(copy?null:new Uint8Array(bytes*slots),edge,edge,slots)
         tex.minFilter=tex.magFilter=T.LinearFilter
         atlasMap.value=tex
       }
@@ -355,7 +305,7 @@ export function atlasLight(renderer) {
       ready.delete(page)
       physical[slot]=page
       resident.set(page,{page,slot,fade:0})
-      nextUpload=now+(tight?100:45)
+      nextUpload=now+45
       changed=true
       return
     }
@@ -376,7 +326,7 @@ export function atlasLight(renderer) {
     }
     upload(now)
     // Follow a missing page quickly and a loaded one gently.
-    const range=mobile && !tight ? complete(camera,now) : 95
+    const range=mobile ? complete(camera,now) : 95
     const next=range===95 ? 95 : reach+(range-reach)*(1-Math.exp(-elapsed/(range<reach?250:450)))
     if (Math.abs(next-atlasRange.value.y)>.01) {
       reach=next
@@ -437,23 +387,10 @@ export function atlasLight(renderer) {
     },
     stream(camera) {
       const now=performance.now()
-      if (mobile && enabled) {
-        const {x:pitch,y:yaw}=camera.rotation
-        if (lastYaw==null || Math.abs(yaw-lastYaw)+Math.abs(pitch-lastPitch)>.012) {
-          movingUntil=Math.max(movingUntil,now+(lastYaw==null?1600:320))
-          lastYaw=yaw
-          lastPitch=pitch
-        }
-      }
-      // Decoding waits for a steady view on WebGL. WebGPU phones keep going,
-      // or a visitor who looks around while walking would never get any light.
-      const hold=tight && now<movingUntil
-      advanceAtlas(enabled && hold)
+      advanceAtlas()
       if (enabled) {
-        if (!hold) {
-          if (now>=nextPlan) plan(camera.position,camera,now)
-          work()
-        }
+        if (now>=nextPlan) plan(camera.position,camera,now)
+        work()
         updateTable(now,camera)
       }
       // Avoid allocating a second large array on a sky change. Give a

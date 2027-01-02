@@ -1,9 +1,11 @@
+import { rough } from './tier.js'
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js'
 import { SunShadowNode } from 'three/addons/lights/SunShadowNode.js'
-import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Vector4 } from 'three/webgpu'
-import { If, float, mix, normalWorld, positionView, positionWorld, reference, renderGroup, shadowPositionWorld, smoothstep, uniform, vec4 } from 'three/tsl'
+import { DepthTexture, UnsignedShortType, GreaterEqualCompare, LessEqualCompare, Vector4, Matrix4, Frustum, OrthographicCamera, Scene, Mesh, PlaneGeometry, MeshBasicNodeMaterial, Camera } from 'three/webgpu'
+import { If, float, positionGeometry, mix, normalWorld, positionView, positionWorld, reference, renderGroup, shadowPositionWorld, smoothstep, uniform, vec4 } from 'three/tsl'
 import { has, r187, usual } from './gpu-internals.js'
 import { farSun, farSunFits, farSunReady } from './gpu-sun-far.js'
+import { restingShade, shadeMoves } from './tree-shade.js'
 
 // Only with ?fast=1, see fast.js and gpu-renderer.js. Without it the sun is
 // three's own SunLightNode.
@@ -27,6 +29,26 @@ const lastOf=(shadow,i)=>uniform('vec4').setGroup(renderGroup).onRenderUpdate(()
   return last
 })
 
+// The near and the far level of the sun's map share one picture, and three.js draws both together: twice as many
+// draws in one picture of the screen, then none in the next few. shadow.parts (1 near, 2 far, 3 both) says what is
+// due, see halves in gpu-renderer.js. The level that is not drawn keeps its camera as well, so what is in
+// the map and where it is looked up stay together. WebGPU clears only whole pictures: one half is wiped by a sheet.
+let wiper=null
+function wipe(renderer) {
+  if (!wiper) {
+    const material=new MeshBasicNodeMaterial({depthTest:false,depthWrite:true,colorWrite:false,fog:false,lights:false})
+    material.vertexNode=vec4(positionGeometry.xy,renderer.reversedDepthBuffer ? 0 : 1,1)
+    const sheet=new Mesh(new PlaneGeometry(2,2),material)
+    sheet.frustumCulled=false
+    sheet.castShadow=true              // three.js draws nothing else while it is at the map of a sun
+    wiper={scene:new Scene(),camera:new Camera()}
+    wiper.scene.add(sheet)
+    wiper.camera.coordinateSystem=renderer.coordinateSystem
+  }
+  renderer.render(wiper.scene,wiper.camera)
+}
+const kept={camera:new OrthographicCamera(),matrix:new Matrix4(),frustum:new Frustum()}
+
 class CampusShadowNode extends SunShadowNode {
   static get type() {return 'CampusShadowNode'}
 
@@ -34,10 +56,10 @@ class CampusShadowNode extends SunShadowNode {
   // light shafts. WebGPU can draw the depth without one.
   setupRenderTarget(shadow,builder) {
     const {renderer}=builder
-    if (!renderer.backend.isWebGPUBackend || renderer.shadowMap.transmitted) return super.setupRenderTarget(shadow,builder)
+    if (renderer.shadowMap.transmitted) return super.setupRenderTarget(shadow,builder)
     try {
       const extents=shadow.getFrameExtents(), width=shadow.mapSize.width*extents.x, height=shadow.mapSize.height*extents.y
-      const depthTexture=new DepthTexture(width,height)
+      const depthTexture=rough() ? new DepthTexture(width,height,UnsignedShortType) : new DepthTexture(width,height)
       depthTexture.name='SunShadowDepthTexture'
       depthTexture.compareFunction=renderer.reversedDepthBuffer ? GreaterEqualCompare : LessEqualCompare
       const shadowMap=builder.createRenderTarget(width,height,{count:0})
@@ -58,7 +80,23 @@ class CampusShadowNode extends SunShadowNode {
       image.width=shadow.mapSize.width*extents.x
       image.height=shadow.mapSize.height*extents.y
     }
-    super.renderShadow(frame)
+    if (!(shadow.parts===1 || shadow.parts===2) || !shadowMap?.depthTexture || shadowMap.textures.length) return super.renderShadow(frame)
+    const {renderer,scene,camera}=frame, i=shadow.parts-1, other=1-i, still=shadow.getCamera(other)
+    kept.camera.copy(still,false)
+    kept.matrix.copy(shadow.getMatrix(other))
+    kept.frustum.copy(shadow.getFrustum(other))
+    shadow.updateMatrices(this.light,camera)
+    still.copy(kept.camera,false)
+    shadow.getMatrix(other).copy(kept.matrix)
+    shadow.getFrustum(other).copy(kept.frustum)
+    const w=shadow.mapSize.width, h=shadow.mapSize.height, view=shadow.getViewport(i), {name}=scene
+    renderer.autoClear=false
+    shadowMap.viewport.set(w*i,0,w,h)
+    wipe(renderer)
+    scene.name=`Shadow Map [ ${this.light.name || 'ID: '+this.light.id} ]`
+    shadowMap.viewport.set(w*view.x,shadowMap.height-h*(view.y+view.w),w*view.z,h*view.w)
+    renderer.render(scene,shadow.getCamera(i))
+    scene.name=name
   }
 
   // As in three, but for the two callbacks above.
@@ -72,7 +110,9 @@ class CampusShadowNode extends SunShadowNode {
     const {depthTexture}=shadowMap
     const strength=reference('intensity','float',shadow).setGroup(renderGroup)
     const normalBias=reference('normalBias','float',shadow).setGroup(renderGroup)
-    const position=vec4(shadowPositionWorld.add(normalWorld.mul(normalBias)),1).toVar()
+    // Plants move themselves and ask at their own place.
+    const own=builder.material.userData.ownSway || builder.material.isMeshLambertNodeMaterial && !builder.material.userData.lowSway, seen=shadeMoves && !own && farSunFits(builder) ? restingShade(shadowPositionWorld) : shadowPositionWorld
+    const position=vec4(seen.add(normalWorld.mul(normalBias)),1).toVar()
     const depth=positionView.z.negate().toVar()
     const value=float(1).toVar('shadowValue')
     const count=shadow.getViewportCount(), beyond=farSunFits(builder) ? lastOf(shadow,count-1) : null

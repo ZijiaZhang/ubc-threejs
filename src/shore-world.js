@@ -1,6 +1,7 @@
 // The shore of Point Grey: driftwood, stairs, towers, breakwater and cliff
 // woods. The ground itself belongs to terrain-cells.js and shore-ground.js.
 // Every module stands alone. A lost file costs its things, never the walk.
+import { stored } from './dawn.js'
 import { mobile } from './device.js'
 import * as codec from './shore-codec.js'
 import { shoreOn, shoreIndex, shoreLoad, shoreUrl, shoreCoast } from './shore-files.js'
@@ -79,7 +80,7 @@ export function createShore(scene,state,{ground,trees,camera,renderer}) {
     if (part.api) return part
     ctx??={index,load:shoreLoad,url:shoreUrl,height,codec,state,camera,renderer,mobile,ground,trees,modules:{}}
     part.api=ctx.modules[name]=PARTS[name](scene,{...ctx,manifest:index[name] ?? null})
-    part.api.setSky(state.light)
+    part.api.setSky(stored(state.light))
     return part
   }
   async function run(name,point) {
@@ -118,6 +119,12 @@ export function createShore(scene,state,{ground,trees,camera,renderer}) {
       if (away<PATHS) jobs.push(paths())
       await Promise.race([Promise.all(jobs),later(PATIENCE)])
     },
+    // Film only: the parts of the beach that are not there yet begin before the camera comes.
+    async early(point) {
+      if (!index?.strip) return
+      const away=distance(point)
+      await Promise.all(Object.keys(PARTS).filter(name=>away<REACH[name] && !parts.get(name)?.api).map(name=>run(name,point)))
+    },
     // True when something that casts a shadow came or went.
     stream(view,distant,turning) {
       let cast=false
@@ -129,6 +136,7 @@ export function createShore(scene,state,{ground,trees,camera,renderer}) {
       return cast
     },
     setSky(key) {
+      key=stored(key)
       for (const [name,part] of parts) {
         try { part.api?.setSky(key) }
         catch (error) { warn(name,error) }

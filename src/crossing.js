@@ -16,9 +16,7 @@
 // Whatever stood there before both is drawn before both, so no pixel is empty.
 import * as T from 'three'
 import { inView } from './assets.js'
-import { gpuMode } from './gpu-mode.js'
 import { offer, standIn } from './kinds.js'
-import { decodePosition } from './position-pack.js'
 
 // Milliseconds for the two halves. Shares of the distance from the eye: the old version
 // steps back so that equal walls belong to the new one, the shield steps forward.
@@ -26,22 +24,10 @@ const COME=460, GO=260, BACK=1.0006, FRONT=.9994
 const alive=new Set(), eye=new T.Vector3(Infinity,0,0), scaled=new T.Matrix4()
 let last=-Infinity, camera=null, material
 // Asked for early: the page waits for nothing.
-const gpu=gpuMode ? import('./gpu-shield.js') : null
+const early=import('./gpu-shield.js')
 
 export async function createCrossing(scene) {
-  if (gpu) material=(await gpu).shield()
-  else {
-    material=new T.MeshBasicMaterial({side:T.DoubleSide,colorWrite:false,fog:false})
-    material.defaultAttributeValues={positionBits:[0]}
-    const share={value:new T.Vector2()}
-    material.onBeforeCompile=shader=>{
-      decodePosition(shader)
-      shader.uniforms.share=share
-      shader.fragmentShader='uniform vec2 share;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`
-        if ((fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-share.x)*share.y<0.) discard;`)
-    }
-    material.userData.share=share
-  }
+  material=(await early).shield()
   offer('shield',()=>[standIn('Shield',material,{position:'f32x3'},{receives:false})])
 
   function guard(mesh) {
@@ -58,10 +44,6 @@ export async function createCrossing(scene) {
     if (Object.hasOwn(mesh,'intersectsFrustum')) shield.intersectsFrustum=mesh.intersectsFrustum
     // [share, side], see gpu-shield.js.
     const share=shield.userData.share=new T.Vector2(0,1)
-    if (!gpuMode) shield.onBeforeRender=()=>{
-      material.userData.share.value.copy(share)
-      material.uniformsNeedUpdate=true
-    }
     scene.add(shield)
     return shield
   }

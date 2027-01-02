@@ -1,148 +1,29 @@
+import { spanOf } from './far-view.js'
 import * as THREE from 'three'
+import { pace } from './arrival.js'
+import { bedsOn, loadBeds, planted, raised } from './beds.js'
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js'
 import { json, unpack, texture, letGo } from './assets.js'
 import { mobile } from './device.js'
 import { features } from './features.js'
-import { gpuMode } from './gpu-mode.js'
 import { levels } from './lod.js'
 import { fields, restoreMeshes, restoreRows } from './plant-codec.js'
-import { geometry, plantUsage, sameInstances, staticPlant } from './plant-geometry.js'
+import { arrangeInstances, from, geometry, plantUsage, putMatrix, slots, staticPlant } from './plant-geometry.js'
 import { createMallOaks } from './oaks.js'
-import { crownLighting, leafLighting, toSun } from './leaf-light.js'
+import { cleared, inGarden, zone } from './nitobe-area.js'
+import { toSun } from './leaf-light.js'
 import { oldPlants } from './shore-old-plants.js'
 import { behindCrest, lookAround } from './shore-crest.js'
 import { corners, offer } from './kinds.js'
 import { contactSpots, SPOTS } from './contact-spots.js'
 import { sameLens, stays } from './film-shelf.js'
+import { shrubLeaves } from './leaf-forms.js'
 
 const CELL = 24
 const cellKey = (x, z) => x * 65536 + z
 
-// Both the colour and shadow passes use an upright quad anchored to the surveyed
-// root. Select the closest of four Cycles azimuths plus their reverse views.
-export function faceCamera(shader) {
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <uv_vertex>', `
-      vec3 root = instanceMatrix[3].xyz;
-      vec2 toEye = isOrthographic ? vec2(viewMatrix[0].z, viewMatrix[2].z)
-                                  : cameraPosition.xz - root.xz;
-      vec2 front = normalize(toEye + vec2(0.0001, 0.0));
-      vec2 right = vec2(front.y, -front.x);
-      vec3 basisX = instanceMatrix[0].xyz;
-      vec3 basisZ = instanceMatrix[2].xyz;
-      float bearing = atan(dot(front, normalize(basisX.xz)), dot(front, normalize(basisZ.xz)));
-      float azimuth = mod(floor(bearing * 1.27323954 + 0.5), 8.0);
-      vec2 st = vec2(azimuth >= 4.0 ? 1.0 - uv.x : uv.x, 1.0 - uv.y);
-      vMapUv = 0.5 * (st + vec2(mod(azimuth, 2.0), mod(floor(azimuth * 0.5), 2.0)));
-    `)
-    .replace('#include <color_vertex>', `
-      #include <color_vertex>
-      #ifdef BROAD_CROWN
-        // The jacaranda sheet was baked with
-        // different sun exposure on each face. Balance the four frame means.
-        float frame = mod(azimuth, 4.0);
-        vColor.rgb *= frame < 0.5 ? vec3(1.08) : frame < 1.5 ? vec3(0.97)
-                    : frame < 2.5 ? vec3(1.36, 1.30, 1.24) : vec3(0.48, 0.66, 0.81);
-      #endif
-    `)
-    .replace('#include <defaultnormal_vertex>', `
-      vec2 lateral = right * (uv.x - 0.5) * 1.7 + front * 0.64;
-      vec3 transformedNormal = mat3(viewMatrix) * vec3(lateral.x, (uv.y - 0.46) * 1.9, lateral.y);
-    `)
-    .replace('#include <project_vertex>', `
-      vec2 offset = right * position.x * length(basisX);
-      vec4 worldPosition = vec4(root + vec3(offset.x, position.y * length(instanceMatrix[1].xyz), offset.y), 1.0);
-      vec4 mvPosition = viewMatrix * worldPosition;
-      gl_Position = projectionMatrix * mvPosition;
-    `)
-    .replace('#include <worldpos_vertex>', '')
-  // Resolve the same branch gaps when seen from the sun and the camera.
-  shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <map_fragment>', `
-      vec4 picture = texture2D(map, vMapUv, -0.58);
-      #ifdef BARK
-        // The tint is for the leaves. Bark is all that is redder than green.
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.74, .82, 1.0), smoothstep(.92, 1.08, picture.r / max(.001, picture.g)));
-      #endif
-      diffuseColor *= picture;`)
-}
 
-export function leafDepth(shader) {
-  // Keep the cached shadow map in the resting pose so wind doesn't make
-  // shadows jump each time the cascades are refreshed.
-  shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <map_fragment>', 'diffuseColor.a *= texture2D(map, vMapUv, -0.42).a;')
-}
 
-export function leafShader(clock, model) {
-  const { kind } = model
-  return shader => {
-    shader.uniforms.breezeTime = clock
-    // Scale diffuse skylight by the plant model.
-    shader.uniforms.skyGain = { value: kind === 'tree' ? 1.7 : 1.34 }
-    shader.uniforms.crownSize = { value: new THREE.Vector2(model.width, model.height) }
-    shader.vertexShader = `
-      uniform float breezeTime, skyGain;
-      uniform vec2 crownSize;
-      varying float vLeafSky, vLeafSun;
-      #ifndef USE_MAP
-        varying vec3 vOut;
-      #endif
-    ` + shader.vertexShader
-      .replace('#include <begin_vertex>', `
-        #include <begin_vertex>
-        vLeafSky = skyGain;
-        // For crowns without baked occlusion, attenuate diffuse skylight
-        // deeper inside the crown, leaving its top and edges exposed.
-        if (crownSize.x > 0.0) {
-          float radius = length(position.xz) / crownSize.x;
-          float openness = position.y / crownSize.y + 1.65 * radius * radius;
-          vLeafSky *= mix(0.58, 1.06, smoothstep(0.45, 1.0, openness));
-        }
-        #ifdef USE_MAP
-          // Close to the ground little sky is left.
-          else vLeafSky *= 0.5 + 0.5 * smoothstep(0.0, 0.5, position.y);
-          vLeafSun = 1.0;
-        #else
-          // The shrubs without a picture, see inBush in gpu-plants.js.
-          float inside = mix(0.40, 1.0, smoothstep(0.12, 0.62, length(vec3(position.x * 0.69, position.y * 0.89 - 0.02, position.z * 0.69))));
-          vLeafSky *= inside;
-          vLeafSun = 0.7 + 0.3 * inside;
-          vOut = mat3(viewMatrix) * (mat3(instanceMatrix) * (position - vec3(0.0, 0.14, 0.0)));
-        #endif
-        vec3 p = (instanceMatrix * vec4(position, 1.0)).xyz;
-        float gust = sin(dot(p.xz, vec2(0.32, 0.24)) + breezeTime * 1.53);
-        float flutter = sin(p.y * 3.1 + p.x * 1.84 + breezeTime * 3.1);
-        transformed.xz += vec2(0.018, 0.008) * (gust + 0.38 * flutter)
-                          * smoothstep(0.0, 4.0, position.y);
-      `)
-    // Thin leaves scatter light forward when looking towards the sun.
-    // Both transmission and the broad surface highlight use shadowed light.
-    shader.fragmentShader = 'varying float vLeafSky, vLeafSun;\n#ifndef USE_MAP\n varying vec3 vOut;\n#endif\n' + leafLighting(shader.fragmentShader,false)
-      .replace('#include <normal_fragment_maps>', `
-        #include <normal_fragment_maps>
-        #ifndef USE_MAP
-          normal = normalize(mix(normal, normalize(vOut), .40));
-        #endif
-      `)
-      .replace('#include <map_fragment>', `
-        #ifdef LEAF_COVERAGE
-          // Undo the coverage weighting after filtering, then linearize
-          // the recovered leaf colour for the lighting calculation.
-          vec4 leaf = texture2D(map, vMapUv, -0.42);
-          leaf.rgb /= max(leaf.a, 0.001);
-          diffuseColor *= sRGBTransferEOTF(leaf);
-        #else
-          #include <map_fragment>
-        #endif
-      `)
-      .replace('#include <lights_fragment_end>', `
-        #include <lights_fragment_end>
-        reflectedLight.indirectDiffuse *= vLeafSky*.64;
-        reflectedLight.directDiffuse *= vLeafSun;
-      `)
-  }
-}
 
 export function closeMaterial(s, model, textures, clock) {
   const leaf = s.cut || s.map.includes('leaves') || model.kind === 'shrub'
@@ -152,8 +33,7 @@ export function closeMaterial(s, model, textures, clock) {
     side: THREE.DoubleSide, vertexColors: true, alphaTest: s.cut ? (model.kind === 'tree' ? 0.45 : 0.27) : 0,
   })
   if (leaf) {
-    if (gpuMode) m.userData.foliage = {kind:model.kind, width:model.width, height:model.height}
-    m.onBeforeCompile = leafShader(clock, model)
+    m.userData.foliage = {kind:model.kind, width:model.width, height:model.height}
     if (m.map?.premultiplyAlpha) m.defines = { LEAF_COVERAGE: 1 }
     if (model.kind === 'tree') {
       if (model.name.includes('jacaranda')) m.color.setRGB(0.56, 0.76, 0.81)
@@ -197,7 +77,7 @@ export function sizePlantBatch(mesh, count) {
   if (mesh.count <= size) return
   // Keep headroom for turns, double on growth and never shrink while walking.
   // The caller rewrites all active rows. Dispose with the old attributes still
-  // attached so Three releases both WebGL buffers and their vertex bindings.
+  // attached so Three releases both buffers and their vertex bindings.
   const next = Math.min(limit, Math.max(size * 2, 128, 16 * Math.ceil(mesh.count * 1.5 / 16)))
   if (size) mesh.dispose()
   const dynamic = n => new THREE.InstancedBufferAttribute(new Float32Array(n * next), n)
@@ -215,8 +95,6 @@ export function batch(group, model, geometry, material, count, card) {
   if (mobile && !card && model.sheet) mesh.castShadow = false
   mesh.receiveShadow = true
   if (!card && mesh.castShadow && material.alphaTest > 0) {
-    mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-    mesh.customDepthMaterial.onBeforeCompile = leafDepth
   }
   group.add(mesh)
   return mesh
@@ -232,11 +110,7 @@ export function billboard(group, model, textures, jacaranda) {
   })
   // The sky that reaches the leaves, as for the near model of the same plant.
   const open = (model.kind === 'tree' ? 1.7 : 1.34) * .64
-  if (gpuMode) m.userData.crown = { open, bark: model.kind === 'tree' }
-  m.onBeforeCompile = shader => {
-    faceCamera(shader)
-    crownLighting(shader, open, 'offset')
-  }
+  m.userData.crown = { open, bark: model.kind === 'tree' }
   if (model.kind === 'tree') m.defines = { BARK: 1 }
   if (sheet === jacaranda.sheet) m.defines.BROAD_CROWN = 1
   // The pictures hold the shade between the leaves as well. Lift them to the
@@ -254,15 +128,8 @@ export function billboard(group, model, textures, jacaranda) {
     shadow.name = model.name + ' • sun'
     shadow.layers.set(1)
     shadow.castShadow = true
-    shadow.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-    shadow.customDepthMaterial.onBeforeCompile = faceCamera
     model.shadow = shadow
     group.add(shadow)
-  }
-  if (mesh.castShadow) {
-    mesh.customDepthMaterial = model.shadow?.customDepthMaterial ??
-      new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-    mesh.customDepthMaterial.onBeforeCompile = faceCamera
   }
   return mesh
 }
@@ -270,32 +137,7 @@ export function billboard(group, model, textures, jacaranda) {
 // At the outer edge of the planting beds, thin out the last few pixels of
 // each plant over several metres before releasing the instance.
 function fadeAtDistance(material, range, span = 0) {
-  if (gpuMode) material.userData.fade = {range,span}
-  const compile = material.onBeforeCompile
-  const key = material.customProgramCacheKey()
-  material.customProgramCacheKey = () => key + '-plant-fade'
-  material.onBeforeCompile = shader => {
-    compile(shader)
-    shader.uniforms.plantRange = range
-    shader.uniforms.plantSpan = { value: span }
-    shader.vertexShader = 'uniform float plantRange, plantSpan;\nvarying float vPlantFade;\n' +
-      shader.vertexShader.replace('#include <fog_vertex>', `
-        #include <fog_vertex>
-        float d = length(cameraPosition.xz - instanceMatrix[3].xz);
-        float reach = plantRange;
-        if (plantSpan > 0.0) {
-          float scale = max(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
-          reach *= clamp(plantSpan * scale * 0.62, 0.56, 1.0);
-        }
-        vPlantFade = smoothstep(0.80 * reach, reach - 1.3, d);
-      `)
-    shader.fragmentShader = 'varying float vPlantFade;\n' +
-      shader.fragmentShader.replace('#include <alphatest_fragment>', `
-        #include <alphatest_fragment>
-        float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.005837))));
-        if (noise < vPlantFade) discard;
-      `)
-  }
+  material.userData.fade = {range,span}
 }
 
 // All tiers share their vertex buffers. Trees keep their entire crown and
@@ -318,7 +160,8 @@ function simplerGeometry(source, kind, textured, full = source.index.count) {
 
 const capacity = { tree: 256, herb: 640, shrub: 768, stone: 48 }
 // Main Mall has its own instanced meshes and budget across all distances.
-const detailed = { tree: 3250000, herb: 820000, shrub: 1460000, stone: 300000 }
+const SHAPED = new URLSearchParams(location.search).get('lowplants') !== '0'
+const detailed = { tree: 3250000, herb: 820000, shrub: SHAPED ? 1700000 : 1460000, stone: 300000 }
 // Reserve room for the projected cards outside these mesh budgets.
 const mobileDetailed = { tree: 284000, herb: 94000, shrub: 116000, stone: 35000 }
 const mobileReduced = { tree: 187000, herb: 67000, shrub: 82000, stone: 25000 }
@@ -333,7 +176,8 @@ export async function createTrees(scene, renderer, camera) {
   const textures = new Map()
   const [manifest, trunksData, mall, reseat] = await Promise.all([
     json(plantPath+'index.json?v=lean'), unpack(plantPath+'trunks.bin?v=eleven'),
-    createMallOaks(scene, renderer, camera), oldPlants(), MeshoptSimplifier.ready,
+    // The avenue is planted anew too: nothing of the old red oak is fetched.
+    zone ? { place(){}, update:()=>false, floor(){}, prepareBark(){}, radii:new Map(), group:new THREE.Group(), trunks:[] } : createMallOaks(scene, renderer, camera), oldPlants(), MeshoptSimplifier.ready, loadBeds(),
   ])
   const { models, trees, count } = manifest
   // The model library precedes the 1.3M planting rows in the desktop export.
@@ -417,14 +261,18 @@ export async function createTrees(scene, renderer, camera) {
     model.cost = model.midCost = 0
     for (const s of model.meshes) {
       const { buffer, local } = compact ? pendingSurfaces.get(s) : { buffer:data, local:s }
-      const g = geometry(buffer, local)
-      if (model.kind === 'shrub' && !s.map) dullStems(g)
+      let g = geometry(buffer, local), middle = null
+      if (model.kind === 'shrub' && !s.map) {
+        dullStems(g)
+        // The leaves with their outline, and for the middle distance a part of them, larger, in place of shards.
+        if (SHAPED) { middle = shrubLeaves(g, simplerGeometry(g, 'shrub', false, s.full ?? s.count).index.count); if (!mobile) g = shrubLeaves(g) ?? g }
+      }
       pendingSurfaces.delete(s)
       const material = closeMaterial(s, model, textures, clock)
       if (model.kind === 'herb') fadeAtDistance(material, herbFade)
       const mesh = batch(group, model, g, material, limit, false)
       // Trees with leaner bark switch where the full models did.
-      const full = s.full ?? s.count
+      const full = middle && !mobile ? g.index.count : s.full ?? s.count
       model.cost += full / 3
       if (split && model.kind === 'tree' && s.cut) {
         model.leaves.push(mesh)
@@ -432,7 +280,7 @@ export async function createTrees(scene, renderer, camera) {
       } else {
         model.near.push(mesh)
         if (split) {
-          const simple = simplerGeometry(g, model.kind, !!s.map, full)
+          const simple = middle ?? simplerGeometry(g, model.kind, !!s.map, full)
           const mid = batch(group, model, simple, material, limit, false)
           mid.name += ' • mid'
           model.mid.push(mid)
@@ -455,7 +303,7 @@ export async function createTrees(scene, renderer, camera) {
   const surface = { position:'f32x3', normal:'i8x3n', color:'u8x3n', uv:'f32x2' }
   offer('plant', name => {
     const model = models.find(m => m.name === name), list = []
-    if (!model) return list
+    if (!model || model.kind === 'tree' && !kept.has(model)) return list
     if ((features.plants || model.kind === 'stone') && !model.near.length && !model.leaves.length) for (const s of model.meshes) {
       const material = closeMaterial(s, model, empty, clock)
       if (model.kind === 'herb') fadeAtDistance(material, herbFade)
@@ -500,8 +348,12 @@ export async function createTrees(scene, renderer, camera) {
   const beds = new Map()
   const herbs = new Map()
   const trunks = new Map()
-  function register(i) {
+  // Old trees that gave way to new ones ask for no mesh, no picture and no shader.
+  const remains = new Uint8Array(trees), kept = new Map()
+  // stands: what settle() found out about this plant before.
+  function register(i, stands) {
     const x = roots[3 * i], z = roots[3 * i + 2]
+    if (i < trees ? cleared(x, z) && (types[i] !== 127 || zone) : !(stands ?? (!inGarden(x, z) && planted(i, modelAt(i).kind, types, axes, roots, x, z)))) return
     const key = cellKey(Math.floor(x / CELL), Math.floor(z / CELL))
     const grid = i < trees ? trunks : modelAt(i).kind === 'herb' ? herbs : beds
     if (!grid.has(key)) grid.set(key, [])
@@ -511,6 +363,8 @@ export async function createTrees(scene, renderer, camera) {
     if (!bin.length || sourceID(bin[bin.length-1]) < sourceID(i)) bin.push(i)
     else bin.splice(bin.findIndex(id => sourceID(id) > sourceID(i)), 0, i)
     if (i < trees) {
+      if (!remains[i]) kept.set(modelAt(i), (kept.get(modelAt(i)) ?? 0) + 1)
+      remains[i] = 1
       const oakRadius = mall.radii.get(i)
       // tools/trees.py reserves code 127 for the separate avenue renderer.
       // Reject a stale manifest before any street tree can be drawn twice.
@@ -545,10 +399,31 @@ export async function createTrees(scene, renderer, camera) {
   // Rebuild only when crossing a cell boundary. Keep the previous neighbourhood
   // usable during downloads, then replace all three transform arrays together.
   let resident = []
+  // The rows of one cell with everything the beds make of its plants. That takes longer than all else here, and a cell stays for many
+  // crossings: it is worked out once, a cell at a time between two pictures.
+  const settled = new Map()
+  function settle(buffer) {
+    const n = buffer.byteLength/35, room = Math.ceil(n/4)*4, own = {species:0, roots:room, axes:13*room, count}, rows = new ArrayBuffer(31*room)
+    const cell = {n, ids:restoreRows(rows, own, buffer, 0), types:new Uint8Array(rows, 0, n), roots:new Float32Array(rows, room, 3*n), axes:new Int16Array(rows, 13*room, 9*n), stands:new Uint8Array(n), up:[]}
+    reseat(cell.ids, cell.roots, 0)
+    for (let i = 0; i < n; i++) {
+      const x = cell.roots[3*i], z = cell.roots[3*i+2]
+      raised.delete(i)
+      cell.stands[i] = !inGarden(x, z) && planted(i, models[cell.types[i] & 127].kind, cell.types, cell.axes, cell.roots, x, z) ? 1 : 0
+      if (raised.has(i)) cell.up.push(i)
+    }
+    return cell
+  }
   async function replaceCells(next) {
     if (next.length === resident.length && next.every((c,i) => c === resident[i])) return
     const buffers = await Promise.all(next.map(cell => requests.get(cell.name)))
-    for (const cell of resident) if (!next.includes(cell)) requests.delete(cell.name)
+    const work = pace('tile')
+    for (const [k, buffer] of buffers.entries()) if (!settled.has(next[k])) {
+      const turn = work.turn()
+      if (turn) await turn
+      settled.set(next[k], settle(buffer))
+    }
+    for (const cell of resident) if (!next.includes(cell)) {requests.delete(cell.name);settled.delete(cell)}
     resident = next
     const n = trees + buffers.reduce((sum,b) => sum + b.byteLength/35, 0)
     if (n > types.length) allocate(Math.ceil(n/16384)*16384)
@@ -556,25 +431,30 @@ export async function createTrees(scene, renderer, camera) {
     beds.clear()
     herbs.clear()
     let first = trees
-    for (const buffer of buffers) {
-      const original = restoreRows(rows, layout, buffer, first)
-      reseat(original, roots, first)
-      ids.set(original, first)
-      for (let end = first + original.length; first < end; first++) register(first)
+    raised.clear()
+    for (const place of next) {
+      const cell = settled.get(place)
+      types.set(cell.types, first)
+      roots.set(cell.roots, 3*first)
+      axes.set(cell.axes, 9*first)
+      ids.set(cell.ids, first)
+      for (const i of cell.up) raised.add(first + i)
+      for (let i = 0; i < cell.n; i++) register(first++, cell.stands[i])
     }
   }
 
   // The next request starts after 8 m of walking. Keep enough extra room
   // for adjacent model tiers, the spawn search and a delayed response.
   const margin = 32
-  async function prepare(point, high) {
+  async function prepare(point, high, early = false) {
+    if (early && compact) return
     const {x, z} = point
     const reach = high ? meshRange : shortMeshRange
-    const treeRadius = (high ? 780 : 580) + margin
+    const treeRadius = spanOf(high,780,580) + margin
     const shrubRadius = (high ? 185 : 122) + margin
     const close = new Set(), cards = new Set(), cells = []
     for (let i = 0; i < trees; i++) {
-      if (types[i] === 127) continue
+      if (types[i] === 127 || !remains[i]) continue
       const d2 = (x - roots[3*i]) ** 2 + (z - roots[3*i+2]) ** 2
       if (d2 > treeRadius * treeRadius) continue
       cards.add(modelAt(i))
@@ -586,8 +466,8 @@ export async function createTrees(scene, renderer, camera) {
       if (!features.plants && cell.kind === 'herb') continue
       const d = Math.hypot(Math.max(cell.x0-x, x-cell.x1, 0), Math.max(cell.z0-z, z-cell.z1, 0))
       const radius = reach[cell.kind] + 3 + margin
-      if (d > (cell.kind === 'shrub' ? shrubRadius : radius)) continue
-      for (const type of cell.types) {
+      if (d > (cell.kind === 'shrub' || bedsOn && cell.kind === 'herb' ? shrubRadius : radius)) continue
+      for (const type of bedsOn && cell.kind === 'herb' ? [...cell.types,29,30,31] : cell.types) {
         if (d <= radius && (features.plants || cell.kind === 'stone')) close.add(models[type])
         if (models[type].sheet) cards.add(models[type])
       }
@@ -607,9 +487,13 @@ export async function createTrees(scene, renderer, camera) {
       ...Array.from(close, m => once(m, () => prepareMesh(m))),
       ...Array.from(cards, m => once(m.sheet + ':card', () => prepareCard(m))),
     ])
+    // What has just arrived is shown at once, also to a visitor who stands still: after a fast flight all shrubs were missing until the next step.
+    last.x = Infinity
   }
 
+  const api = {}
   function blocked(x, z) {
+    if (api.also?.(x, z)) return true
     for (let a = Math.floor((x - collisionReach) / CELL); a <= Math.floor((x + collisionReach) / CELL); a++) {
       for (let b = Math.floor((z - collisionReach) / CELL); b <= Math.floor((z + collisionReach) / CELL); b++) {
         const list = trunks.get(cellKey(a, b))
@@ -624,15 +508,21 @@ export async function createTrees(scene, renderer, camera) {
   const pose = new THREE.Matrix4(), tint = new THREE.Color()
   function upload(mesh, indices) {
     sizePlantBatch(mesh, indices.length)
-    if (!mesh.visible || sameInstances(mesh, indices, sourceID)) return
-    for (let j = 0; j < mesh.count; j++) {
-      const i = indices[j], k = i * 9, x = roots[3 * i], z = roots[3 * i + 2]
+    if (!mesh.visible) return
+    const fresh = arrangeInstances(mesh, indices, sourceID)
+    if (fresh < 0) return
+    let low = Infinity, high = -1
+    for (let at = 0; at < fresh; at++) {
+      const j = slots[at], i = from[at]
+      if (j < low) low = j
+      if (j > high) high = j
+      const k = i * 9, x = roots[3 * i], z = roots[3 * i + 2]
       pose.set(
         axes[k] / 2048, axes[k + 1] / 2048, axes[k + 2] / 2048, x,
         axes[k + 3] / 2048, axes[k + 4] / 2048, axes[k + 5] / 2048, roots[3 * i + 1],
         axes[k + 6] / 2048, axes[k + 7] / 2048, axes[k + 8] / 2048, z,
         0, 0, 0, 1)
-      mesh.setMatrixAt(j, pose)
+      putMatrix(mesh, j, pose)
       if (!mesh.instanceColor) continue
       // No two plants are alike, and one in eight is olive. A near model and its
       // far picture take the same colour.
@@ -645,8 +535,12 @@ export async function createTrees(scene, renderer, camera) {
     }
     for (const attr of [mesh.instanceMatrix, mesh.instanceColor]) {
       if (!attr) continue
-      attr.clearUpdateRanges()
-      attr.addUpdateRange(0, mesh.count * attr.itemSize)
+      if (high < 0) continue
+      // A batch nobody has drawn since it last changed keeps what it still has to send.
+      if (attr.updateRanges.length > 7) {
+        attr.clearUpdateRanges()
+        attr.addUpdateRange(0, mesh.count * attr.itemSize)
+      } else attr.addUpdateRange(low * attr.itemSize, (high - low + 1) * attr.itemSize)
       attr.needsUpdate = true
     }
     mesh.computeBoundingSphere()
@@ -660,7 +554,7 @@ export async function createTrees(scene, renderer, camera) {
   const understorey = models.filter(m => m.kind === 'shrub' || m.kind === 'stone')
   const groundCover = models.filter(m => m.kind === 'herb')
   const previous = new Map([[trunks, new Map()], [beds, new Map()], [herbs, new Map()]])
-  let previousQuality, previousLens, previousDetail, previousCrest
+  let previousQuality, previousLens, previousDetail, previousCrest, since = 0
 
   function update(position, high) {
     if (sunlight) toSun.copy(sunlight).normalize()
@@ -675,14 +569,14 @@ export async function createTrees(scene, renderer, camera) {
     look.normalize()
     const lens = camera.projectionMatrix.elements[0]
     const moved = previousQuality !== high || previousDetail!==levels || previousCrest !== crest ||
-      last.distanceToSquared(position) >= (stays() ? 7 : 1.44)
+      last.distanceToSquared(position) >= (stays() ? 7 : last.distanceToSquared(position) / (performance.now() - since) ** 2 > 2e-4 ? 9 : 1.44)
     // A film goes faster than a walk, and what is near changes 3 m late at most.
     if (!moved && lastLook.dot(look) > (stays() ? 0.991 : 0.996) && sameLens(previousLens, lens) && lastShadow.equals(shadow)) return mallDirty
     previousQuality = high
     previousDetail = levels
     previousCrest = crest
     previousLens = lens
-    if (moved) last.copy(position)
+    if (moved) { last.copy(position); since = performance.now() }
     lastLook.copy(look)
     lastShadow.copy(shadow)
     // Compare preset distances with one baseline. Switching to the shorter
@@ -779,7 +673,7 @@ export async function createTrees(scene, renderer, camera) {
               priority = d * (0.92 + 0.16 * ((sourceID(i) * 37) % 101) / 100) + Math.max(0, outside)
               coverage[m.kind] += m.midCost
             }
-            if (m.kind === 'shrub' && d < SPOTS) {
+            if (m.kind === 'shrub' && d < SPOTS && !raised.has(i)) {
               const k = 9 * i
               spots.push({ key: sourceID(i), x: roots[3*i], y: roots[3*i+1], z: roots[3*i+2],
                 size: Math.hypot(axes[k], axes[k+3], axes[k+6]) / 2048 * m.size[0] * .72, turn: axes[k] })
@@ -836,11 +730,11 @@ export async function createTrees(scene, renderer, camera) {
         if (m.far) upload(m.far, m.cards)
       }
     }
-    refresh(trunks, high ? 780 : 580, street)
+    refresh(trunks, spanOf(high,780,580), street)
     refresh(beds, shrubFade.value, understorey)
     stain(spots, position)
     if (features.plants) refresh(herbs, ranges.herb, groundCover)
     return dirty || mallDirty
   }
-  return { prepare, update, blocked, mall }
+  return Object.assign(api, { prepare, update, blocked, mall })
 }

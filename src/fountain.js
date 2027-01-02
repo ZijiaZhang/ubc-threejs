@@ -1,24 +1,22 @@
 import { bakedReflections } from './features.js';
 import * as T from 'three';
 import { mobile } from './device.js';
-import { gpuMode } from './gpu-mode.js';
 import { sameLens } from './film-shelf.js';
-import { renderCapture } from './atlas-light.js';
+import { moves } from './lean.js';
 import { reflectCamera, cropCamera, clipCamera } from './mirror-camera.js';
 
-// Eight corners of the actual water face in props/0_0_-1.bin, in campus metres.
+// Eight corners round the water of the new basin (library/), in campus metres.
 const height = 86.636962890625;
 const rim = [
-  [28.835,-51.625], [25.038,-49.607], [24.236,-47.708], [28.508,-39.673],
-  [30.531,-39.276], [34.328,-41.295], [35.130,-43.194], [30.858,-51.229]
+  [30.438,-50.699], [28.856,-51.331], [25.059,-49.312], [24.436,-47.395],
+  [28.380,-39.978], [30.317,-39.423], [34.114,-41.442], [34.475,-43.106]
 ].map(([x,z]) => new T.Vector3(x,height,z));
 const bounds = new T.Box3().setFromPoints(rim);
 const center = bounds.getCenter(new T.Vector3());
 const mirrorReach = 78;
 
 export function createFountain(scene,renderer,drawMirror) {
-  if (bakedReflections || (gpuMode && !drawMirror)) return {uniforms:{basinHeight:{value:height}}};
-  const supported = drawMirror || renderer.extensions.has('EXT_color_buffer_float');
+  if (bakedReflections || !drawMirror) return {uniforms:{basinHeight:{value:height}}};
   const mirror = new T.PerspectiveCamera();
   const frustum = new T.Frustum(), viewProjection = new T.Matrix4();
   const eye = new T.Vector3(), point = new T.Vector3(), last = new T.Vector3();
@@ -37,11 +35,10 @@ export function createFountain(scene,renderer,drawMirror) {
     // Spend the texture on the visible part of the pool. Leave a margin for
     // ripple displacement and for head motion between successive captures.
     viewProjection.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
-    const near=mirror.coordinateSystem===T.WebGPUCoordinateSystem?0:-1;
     let l=1, r=-1, b=1, t=-1;
     for (const p of rim) {
       point.copy(p).applyMatrix4(viewProjection);
-      if (point.z < near || point.z > 1) {
+      if (point.z < 0 || point.z > 1) {
         // At the lip the near plane can pass through the octagon.
         l=b=-1; r=t=1;
         break;
@@ -57,8 +54,7 @@ export function createFountain(scene,renderer,drawMirror) {
   }
 
   function capture() {
-    const Target=drawMirror?T.RenderTarget:T.WebGLRenderTarget;
-    target ??= new Target(mobile?384:576,mobile?192:288,{
+    target ??= new T.RenderTarget(mobile?384:576,mobile?192:288,{
       type:T.HalfFloatType, generateMipmaps:true, minFilter:T.LinearMipmapLinearFilter
     });
     const prior = renderer.getRenderTarget();
@@ -74,8 +70,7 @@ export function createFountain(scene,renderer,drawMirror) {
       shadows.autoUpdate = shadows.needsUpdate = false;
       renderer.autoClear = true;
       renderer.setRenderTarget(target);
-      if (drawMirror) drawMirror(mirror);
-      else renderCapture(renderer,scene,mirror);
+      drawMirror(mirror);
     } finally {
       renderer.setRenderTarget(prior,face,level);
       renderer.autoClear = autoClear;
@@ -88,7 +83,7 @@ export function createFountain(scene,renderer,drawMirror) {
 
   function reflect(camera,high,gold,defer) {
     uniforms.basinWeight.value = 0;
-    if (!high || !supported) {
+    if (!high) {
       if (mobile && target) {
         target.dispose();
         target=uniforms.basinMap.value=null;
@@ -114,7 +109,7 @@ export function createFountain(scene,renderer,drawMirror) {
     if (mobile && (defer || renderer.shadowMap.needsUpdate || age<110)) {
       if (changed || travel>4 || turn>.45) return;
     } else if (changed ||
-        travel>.25 || turn>.11 || age>(moved ? (distance>35 ? 96 : 44) : 400)) {
+        travel>Math.max(.25,moves&&distance>25 ? (distance*.02)**2 : 0) || turn>.11 || age>(moved ? (distance>35 ? moves?170:96 : moves?90:44) : 400)) {
       if (!frame(camera)) return;
       capture();
       captured=true;

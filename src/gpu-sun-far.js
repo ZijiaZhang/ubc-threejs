@@ -14,6 +14,7 @@ import { Fn, If, float, int, ivec2, mix, normalWorld, storage, uint, vec2, vec4 
 import { uniform } from './gpu-uniform.js'
 import { json, unpack } from './assets.js'
 import { mobile } from './device.js'
+import { backup } from './light-files.js'
 
 const FOLDER='./finishes/sun-far/', FADE=700
 const across=uniform(new Vector4()), up=uniform(new Vector4())
@@ -23,8 +24,7 @@ const shape=uniform(new Vector4(4,1,0,0))
 const texels=mobile ? 3072*1536 : 6144*3072
 let table=null, buffer=null, wanted=null, asked=null, since=0
 
-export const farSunFits=builder=>!!builder.renderer.backend.isWebGPUBackend &&
-  !(builder.renderer.backend.device?.limits.maxStorageBuffersPerShaderStage<1)
+export const farSunFits=builder=>!(builder.renderer.backend.device?.limits.maxStorageBuffersPerShaderStage<1)
 export const farSunReady=()=>shape.value.w>0
 
 // 1 in the sun, 0 in the shade
@@ -62,7 +62,7 @@ export function drawFarSun() {
   if (!buffer) return
   if (wanted && asked!==wanted) {
     const key=asked=wanted
-    Promise.all([json(FOLDER+'index.json',2),unpack(FOLDER+key+(mobile ? '-small' : '')+'.bin',2)]).then(([{maps},bytes])=>{
+    Promise.all([json(key==='dawn' ? './finishes/dawn/sun-far/index.json' : FOLDER+'index.json',2),unpack(backup((key==='dawn' ? 'dawn/' : '')+'sun-far/'+key+(mobile ? '-small' : '')+'.bin'),2)]).then(([{maps},bytes])=>{
       if (asked!==key) return
       const {size,u,v,sun:[azimuth,elevation]}=maps[key], [w,h]=size.map(n=>mobile ? n/2 : n)
       if (bytes.byteLength!==w*h || w*h>texels) throw Error('The size of '+key)
@@ -73,7 +73,10 @@ export function drawFarSun() {
       buffer.array.set(new Uint32Array(bytes))
       buffer.needsUpdate=true
       since=performance.now()
-    }).catch(error=>console.warn('No prepared sun shadows',error))
+    }).catch(error=>{
+      console.warn('No prepared sun shadows',error)
+      setTimeout(()=>{if (asked===key && !since) asked=null},30000)
+    })
   }
   if (since) shape.value.w=Math.min(1,Math.max(.01,(performance.now()-since)/FADE))
 }

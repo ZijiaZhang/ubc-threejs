@@ -1,33 +1,36 @@
 import places from './starts.json'
 import { offers } from './destinations.js'
 import { mobile, recovery, watchWalk, markWalk, closedWalk } from './device.js'
-import { engine, gpuMode, autoRenderer, WebGPUUnavailable } from './gpu-mode.js'
-import { demanding, displayInputs, periods, preferences, resolveRange, savePreferences } from './display.js'
+import { needsFresh, startWith } from './tier.js'
+import { demanding, displayInputs, periods, preferences, savePreferences } from './display.js'
 import { loadedTextures } from './detail-size.js'
 import { lodParam, lodLabel } from './lod.js'
 import { lodMenu } from './lod-menu.js'
-import { presetMenu, currentPreset } from './graphics-presets.js'
+import { presetMenu, currentPreset, presetSettings } from './graphics-presets.js'
 import { locationLabel } from './location-label.js'
 import { startLoad, stopLoad } from './loading.js'
-import { features, featureSettings, featureVisible, originalFeatures, needsFeatureReload, disabled, optedIn, featureLists, adaptFeatures, saveFeatures,
+import { features, featureSettings, featureVisible, needsFeatureReload, disabled, optedIn, featureLists, saveFeatures,
   bakedReflections, reflectionSetting, setReflection, saveReflection } from './features.js'
 import { detailMenu } from './detail-menu.js'
 import { debugEnabled, saveDebug, showLastSample } from './debug-settings.js'
 import { menuPhotos } from './menu-photos.js'
 import { menuPlaces, menuSwipe } from './menu-places.js'
 import { menuGraphics, suggestedGraphics } from './menu-graphics.js'
-import { fast, keepFast, forFilm } from './fast.js'
+import { fast, keepFast } from './fast.js'
 import { filmMode } from './film-mode.js'
 import './menu.css'
+import { choiceNames, choiceRows, pickChoices } from './choices.js'
 
 const $=id=>document.getElementById(id)
-const menu=$('menu'), spawn=$('spawn'), renderer=$('renderer')
+const menu=$('menu'), spawn=$('spawn')
 const params=new URLSearchParams(location.search)
 const calm=matchMedia('(prefers-reduced-motion:reduce)')
 const initial={...preferences(params),features:featureSettings(params),reflection:reflectionSetting(params),
-  baked:params.get('bake')!=='off',debug:(!autoRenderer && gpuMode && !params.has('debug')) || debugEnabled(params)}
+  baked:params.get('bake')!=='off',debug:debugEnabled(params)}
+const given=presetSettings(params.get('preset'))
+if (given) Object.assign(initial,given.display,{features:{...initial.features,...given.features}})
 const choices=menu.querySelectorAll('.pills:not(.lod-tiers,.lod-reach,.presets) button')
-let draft, defaultDebug, session, resume, starting=false
+let draft, session, resume, starting=false
 
 // Only UI, location names and the selected still are needed before launch.
 const stops=offers(places.map(([name])=>name))
@@ -45,18 +48,11 @@ const syncDisplay=displayInputs({aa:$('start-antialias'),scale:$('start-resoluti
   })
 const syncPreset=presetMenu(menu.querySelector('.preset-row'),values=>{Object.assign(draft,values);update()})
 const syncLod=lodMenu($('start-lod'),value=>{Object.assign(draft,value);update()})
-const needsReload=()=>draft.renderer!==engine || draft.textures!==loadedTextures || session && ((draft.reflection==='baked')!==bakedReflections ||
+const needsReload=()=>draft.textures!==loadedTextures || session && (needsFresh(draft) || (draft.reflection==='baked')!==bakedReflections ||
   needsFeatureReload(draft.features))
-renderer.onchange=()=>{
-  draft.features=adaptFeatures(draft.features,draft.renderer,renderer.value)
-  draft.renderer=renderer.value
-  if (draft.renderer!=='original') resolveRange(draft)
-  if (defaultDebug) draft.debug=(!autoRenderer && draft.renderer!=='original') || debugEnabled(params)
-  update()
-}
+const syncChoices=choiceRows($('graphics'),value=>{Object.assign(draft,value);update()})
 detailMenu(()=>draft,update)
 $('start-debug').onchange=e=>{
-  defaultDebug=false
   draft.debug=e.target.checked
 }
 $('last-debug').ontoggle=e=>{
@@ -65,12 +61,13 @@ $('last-debug').ontoggle=e=>{
 function update() {
   const {light,high,range,place}=draft
   const name=places[place][0]
-  renderer.value=draft.renderer
-  $('comparison-note').hidden=draft.renderer==='original'
-  $('reflection-row').querySelector('small').hidden=draft.renderer!=='original'
-  $('reflection-row').querySelector('.pills').setAttribute('aria-label',draft.renderer==='original'?'Reflections (Quality only)':'Reflections')
   syncPreset(draft)
   syncLod(draft)
+  syncChoices(draft)
+  // What the walk behind the menu holds on the graphics chip. A phone closes a page that takes too much.
+  const used=mobile && session ? Math.round((globalThis.cardMemory?.() ?? 0)/1048576) : 0, note=$('memory-note')
+  note.hidden=!used
+  note.textContent=`Graphics memory in use: ${used} MB. Less is safer on a phone.`
   spawn.value=String(place)
   if ($('start-name').textContent!==name) {
     $('start-name').textContent=name
@@ -81,8 +78,8 @@ function update() {
   $('place-count').textContent=String(stops.indexOf(place)+1).padStart(2,'0')+' / '+stops.length
   $('start-time').textContent=periods[light].time
   $('start-debug').checked=draft.debug
-  const count=disabled(draft.features,draft.renderer).filter(name=>featureVisible(name,draft.renderer)).length
-  const extra=optedIn(draft.features,draft.renderer).length
+  const count=disabled(draft.features).filter(name=>featureVisible(name)).length
+  const extra=optedIn(draft.features).length
   $('detail-count').textContent=extra || count ? String(count+extra) : ''
   $('start-walk').querySelector('span').textContent=needsReload()?'Reload & walk':'Start walk'
   for (const button of choices) {
@@ -116,8 +113,7 @@ for (const button of choices) button.onclick=()=>{
 function openMenu(options,back) {
   const {high,range,light,aa,scale,pixels,shadow,place,baked,lod,reach,textures}=options
   markWalk(false)
-  defaultDebug=!back && !params.has('debug')
-  draft={renderer:engine,high,range,light,aa,scale,pixels,shadow,baked,lod,reach,textures,place:stops.includes(place)?place:2,
+  draft={high,range,light,aa,scale,pixels,shadow,baked,lod,reach,textures,...pickChoices(options),place:stops.includes(place)?place:2,
     features:{...initial.features,...options.features},reflection:options.reflection,debug:options.debug}
   resume=back && (()=>{
     markWalk(demanding(options))
@@ -169,7 +165,6 @@ window.addEventListener('resize',()=>{
 async function launch(options,title) {
   if (starting) return
   starting=true
-  if (!gpuMode) options={...options,features:originalFeatures(options.features)}
   closeMenu()
   markWalk(demanding(options))
   startLoad(session?'restart':'start',title??places[options.place]?.[0]??'UBC Vancouver')
@@ -178,65 +173,47 @@ async function launch(options,title) {
     if (!session) {
       setReflection(options.reflection)
       saveDebug(options.debug)
+      startWith(options)
       const {init}=await import('./main.js')
       session=await init(options,openMenu)
     } else await session(options)
     return true
   } catch(error) {
-    if (autoRenderer && error instanceof WebGPUUnavailable) {
-      console.warn('WebGPU unavailable, starting WebGL (original).',error)
-      return retryRenderer(options,'original')
-    }
     console.error(error)
-    stopLoad((engine==='webgpu'?'WebGPU failed to load':'Loading failed')+' · '+error.message)
+    stopLoad('Loading failed · '+error.message)
     $('retry').hidden=false
     $('retry').onclick=()=>location.reload()
   } finally {
     starting=false
-    if (engine==='webgpu' && !$('retry').hidden) {
-      const fallback=$('try-webgl2')
-      fallback.hidden=false
-      fallback.onclick=()=>retryRenderer(options,'webgl2')
-    }
   }
 }
-function retryRenderer(options,backend) {
-  // An explicit backend prevents a failed adapter request from looping.
-  const query=new URLSearchParams(params)
-  if (query.has('menu')) for (const key of ['menu','view','yaw','pitch','pose']) query.delete(key)
-  const features=adaptFeatures(options.features,engine,backend)
-  for (const [key,value] of startParams({...options,features},backend)) query.set(key,value)
-  // A film that was asked for is still wanted with the other renderer.
-  if (filming) query.set('demo',filming)
-  location.replace('?'+query)
-}
-// A backend switch and a WebGPU fallback must replay the same selection,
-// including any in-world changes that superseded the original deep link.
-function startParams({place,light,high,range,aa,scale,pixels,shadow,debug,reflection,features,baked,lod,reach,textures},renderer) {
-  const {off,on}=featureLists(features,renderer)
-  const query=new URLSearchParams({renderer,place,light,quality:high?'high':'low',aa,range,scale,pixels,shadow,reflection,
-    lod:lodParam(lod),reach,textures,off,bake:baked?'on':'off',debug:Number(debug)})
+// A reload must replay the same selection, including any in-world changes
+// that superseded the original deep link.
+function startParams({place,light,high,range,aa,scale,pixels,shadow,debug,reflection,features,baked,lod,reach,textures,...rest}) {
+  const {off,on}=featureLists(features)
+  const query=new URLSearchParams({place,light,quality:high?'high':'low',aa,range,scale,pixels,shadow,reflection,
+    lod:lodParam(lod),reach,textures,...pickChoices(rest),off,bake:baked?'on':'off',debug:Number(debug)})
   if (mobile) query.set('on',on)
   return query
 }
 function save() {
   savePreferences(draft)
-  saveFeatures(draft.features,draft.renderer)
+  saveFeatures(draft.features)
   saveReflection(draft.reflection)
   saveDebug(draft.debug)
 }
 $('use-suggested').onclick=()=>{
-  Object.assign(draft,suggestedGraphics(draft.renderer))
-  for (const key of ['quality','range','aa','scale','pixels','shadow','lod','triangles','reach','textures','reflection','off','on'])
+  Object.assign(draft,suggestedGraphics())
+  for (const key of ['quality','range','aa','scale','pixels','shadow','lod','triangles','reach','textures','reflection','off','on',...choiceNames])
     params.delete(key)
   history.replaceState(history.state,'','?'+params)
   save()
   $('closed-note').hidden=true
   update()
 }
-// Release the old GL context and module caches before changing asset sets.
+// Release the graphics device and module caches before changing asset sets.
 function reload(film) {
-  const query=startParams(draft,draft.renderer)
+  const query=startParams(draft)
   query.set('restart','1')
   if (film) query.set('demo',film)
   for (const key of ['inspect','v']) if (params.has(key)) query.set(key,params.get(key))
@@ -262,13 +239,22 @@ let filming=null
 async function playFilm(which,options,clicked) {
   if (starting || filming) return
   filming=which
+  // ?demo=morning: the film to the opening of Morning Mood; ?demo=new: the cut before it. See film-trial.js.
+  // The settings in the words of the menu, for the film's result.
+  const describe=state=>({period:periods[state.light]?.label,phone:mobile,fast,lod:lodLabel(state.lod),
+    quality:{low:'Low',medium:'Medium',high:'High'}[currentPreset(state)] ?? 'Custom'})
+  if (which==='new' || which==='morning') {
+    try {
+      const {play}=await import('./film-trial.js')
+      if (await launch({...options,place:9,light:'gold'},'影片')) await session.film(stage=>play(stage,{x:229.52,z:76.68,yaw:-.78},which==='new' ? 'trial' : 'morning',
+        {clicked,describe,choice:{place:options.place,light:options.light}}))
+    } catch(error) {console.error(error)} finally {filming=null}
+    return
+  }
   // From here until the page is the walk's again, see film-mode.js.
   filmMode(true)
   try {
     const [player,film]=await Promise.all([import('./film.js'),films[which]()])
-    // The settings in the words of the menu, for the film's result.
-    const describe=state=>({period:periods[state.light]?.label,phone:mobile,fast,lod:gpuMode ? lodLabel(state.lod) : '',
-      quality:gpuMode ? ({low:'Low',medium:'Medium',high:'High'}[currentPreset(state)] ?? 'Custom') : state.high ? 'Quality' : 'Performance'})
     if (await launch({...options,...film.opening},film.words.title))
       await session.film(stage=>player.play(stage,{film,clicked,choice:{place:options.place,light:options.light},describe}))
   } catch(error) {
@@ -279,18 +265,16 @@ async function playFilm(which,options,clicked) {
     filmMode(false)
   }
 }
-// The menu offers the film through the houses; the demo film is played by its link alone.
+// The menu offers the film to Morning Mood with the settings chosen there; the
+// others are played by their links alone.
 $('play-film').onclick=()=>{
   const clicked=performance.now()
   save()
-  // The film through the houses has its own way of loading (fast.js). Nothing is opened yet, so it can
-  // still be chosen here; a new page would have no click, and some browsers would keep its music silent.
-  if (needsReload() || gpuMode && !fast) return reload('inside')
-  forFilm()
-  playFilm('inside',draft,clicked)
+  // A new page would have no click, and some browsers would keep its music silent.
+  if (needsReload()) return reload('morning')
+  playFilm('morning',draft,clicked)
 }
-// The film through the houses is made for a computer: it holds two or three
-// ground floors at a time. On a phone only its link plays it.
+// The film is made for a computer. On a phone only its link plays it.
 $('play-film').hidden=mobile
 // Existing deep links from the lighting gallery and benchmark tools still
 // enter their exact camera. A normal visit always starts with the menu.
@@ -298,16 +282,16 @@ const retry=recovery()
 // Do not repeat a walk that was too much for the device.
 let closed=!retry && closedWalk()
 watchWalk()
-// iOS can reload a tab without firing webglcontextlost or pagehide.
+// iOS can reload a tab without firing pagehide.
 // A direct link may enter 3D once. Reopening the same history entry
 // must leave a lightweight menu where the previous sample is readable.
 const repeated=mobile && history.state?.campusDirect
 const direct=!params.has('menu') && (params.has('inspect')||params.has('view')||params.has('place'))
 // ?demo=1 plays the demo film without the menu, ?demo=inside the one through the houses.
-const demo=!params.has('menu') && params.has('demo') && params.get('demo')!=='0' && (params.get('demo')==='inside' ? 'inside' : '1')
+const demo=!params.has('menu') && params.has('demo') && params.get('demo')!=='0' && (['inside','new','morning'].includes(params.get('demo')) ? params.get('demo') : '1')
 if (params.has('restart')) {
-  const clean=new URLSearchParams({renderer:engine,menu:1,place:initial.place,light:initial.light})
-  if (gpuMode && !initial.debug) clean.set('debug','0')
+  const clean=new URLSearchParams({menu:1,place:initial.place,light:initial.light})
+  if (!initial.debug) clean.set('debug','0')
   for (const key of ['inspect','bake','v']) if (params.has(key)) clean.set(key,params.get(key))
   history.replaceState(null,'','?'+keepFast(clean))
 } else if (mobile && (direct || demo) && !repeated) {
@@ -318,7 +302,7 @@ else if (demo && !repeated && !closed) playFilm(demo,initial,0)
 else if (direct && !repeated && !closed) launch(initial)
 else {
   openMenu(initial)
-  if (gpuMode && params.get('panel')==='lod') {
+  if (params.get('panel')==='lod') {
     graphics.open()
     $('start-lod').click()
   }

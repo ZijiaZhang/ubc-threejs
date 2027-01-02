@@ -1,10 +1,10 @@
 // Houses, village, hedges and curbs: near meshes per tile of 64 m and far ones
 // per block of 256 m. A near tile takes its place out of the far block, so
 // nothing is drawn twice.
+import { spanOf } from './far-view.js'
 import { BufferAttribute, BufferGeometry, Mesh, Sphere, Vector3 } from 'three'
 import { staticUpload } from './assets.js'
 import { decodeTile, tileLight } from './outer-codec.js'
-import { outerWarm } from './outer-warm.js'
 import { note } from './frame-notes.js'
 import { gate } from './arrival.js'
 import { stays, lanes } from './film-shelf.js'
@@ -23,7 +23,6 @@ export function createOuterTiles(scene,ctx) {
   const {index,load,material,mobile}=ctx, limit=mobile ? PHONE : DESKTOP
   let sky='sun', dirty=false, running=0
   const near=new Map(), far=[]
-  const warm=outerWarm(scene,ctx,()=>{dirty=true})
   // [i, j, triangles, lowest and highest point, then the box x0 z0 x1 z1]
   const rows=(list,kind)=>{
     for (let k=0;k<list.length;k+=9) {
@@ -170,7 +169,7 @@ export function createOuterTiles(scene,ctx) {
       if (arrived) fresh=true
       end=fresh ? goal : end+Math.max(-5,Math.min(5,goal-end))
     }
-    const last=Math.min(limit.end,ctx.state.distant ? 745 : 555)
+    const last=Math.min(limit.end,spanOf(ctx.state.distant,745,555))
     for (const row of far) {
       row.d=away(row,x,z)
       row.wanted=row.d<last+(row.mesh ? 60 : 0)
@@ -228,7 +227,6 @@ export function createOuterTiles(scene,ctx) {
       const {x,z}=point, wanted=choose(x,z,true), wait=[]
       for (const row of wanted) if (row.d<limit.stand+14) wait.push(quiet(row,0))
       for (const row of far) if (row.wanted && row.d<180) wait.push(quiet(row,0))
-      if (wait.length) wait.push(warm.wait())
       await Promise.all(wait)
       settle()
     },
@@ -240,7 +238,6 @@ export function createOuterTiles(scene,ctx) {
       if (!jobs.length && !running) fresh=false
       for (const [row,d] of jobs) {
         if (running>=lanes(limit.jobs)) break
-        warm.start()
         quiet(row,d<limit.reach ? 1 : 2)
       }
       settle()

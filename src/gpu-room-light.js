@@ -2,7 +2,7 @@ import { If, attribute, cross, int, mix, select, texture, varying, vec2, vec3, v
 import { uniform } from './gpu-uniform.js'
 import { LAYERS } from './room-light.js'
 
-// A texture node that follows a uniform of the original renderer at once. The
+// A texture node that follows a uniform at once. The
 // render update of a node comes too late for compileAsync(), which would bring
 // a released texture back.
 const nodes=new WeakMap()
@@ -40,7 +40,7 @@ export function pageNodes(source) {
     day.assign(vec4(a.rgb.pow2().mul(gain.x,.25),a.a.pow2()))
     own.assign(b.rgb.pow2().mul(gain.y))
     open.assign(b.a)
-    if (LAYERS>2) If(relief.greaterThan(0),()=>{
+    if (LAYERS>2 && relief!==0) If(relief.greaterThan(0),()=>{
       const tilt=read(layer.add(2)).toVar()
       const t1=select(wall.z.abs().greaterThan(.7),vec3(1,0,0).sub(wall.mul(wall.x)),vec3(wall.y.negate(),wall.x,0)).normalize().toVar()
       const t2=cross(wall,t1).toVar()

@@ -8,6 +8,9 @@ import { gpuLeaf } from './gpu-outer-leaf.js'
 import { gpuShops } from './gpu-outer-shops.js'
 import { gpuPanes } from './gpu-outer-panes.js'
 import { gpuSmall } from './gpu-small.js'
+import { blades } from './pitch.js'
+import { gpuField, fieldKinds, underside } from './gpu-fields.js'
+import { gpuMetal } from './gpu-metal.js'
 import { strength as strong, dustColour, roughness, FLOOR, openness } from './small-sheet.js'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, dFdx, dFdy, faceDirection, float, fract, fwidth,
@@ -17,21 +20,12 @@ import {
 } from 'three/tsl'
 import { uniform, ofObject, given } from './gpu-uniform.js'
 
-// The two legacy material factories close over the campus scans and their
-// live lighting controls. Read their bindings once, without compiling GLSL
-// or cloning textures. Streaming upgrades the same Texture objects in place.
-function bindings(source) {
-  const shader={uniforms:{},vertexShader:'',fragmentShader:''}
-  source.onBeforeCompile?.(shader)
-  return shader.uniforms
-}
+// buildings.js and props.js close over the campus scans and their live lighting
+// controls. Streaming upgrades the same Texture objects in place.
+const bindings=source=>source.inputs?.() ?? {}
 
 const level=control=>control ? uniform(0).onRenderUpdate(()=>control.value) : float(0)
 const is=(value,id)=>step(.5,value.sub(id).abs()).oneMinus()
-const scan=(map,uv,mean)=>map && mean
-  ? texture(map,uv).rgb.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4)
-  : vec3(1)
-const detail=(map,uv)=>map ? texture(map,uv).rgb : vec3(.5,.5,.81)
 const sunward=uniform(new Vector3(0,1,0)).onRenderUpdate(({scene},self)=>{
   const sun=scene?.children.find(o=>o.isSunLight)
   if (sun) self.value.copy(sun.position).normalize()
@@ -119,6 +113,7 @@ function siteWater(m,raw,water,jet,u,base,n) {
     })
     return result
   })().toVar()
+  // The bluer water of before, at the user's wish (1 January 2027); brown after street view looked yellow.
   const deep=mix(vec3(.014,.062,.076),base,.24)
   const tint=mix(deep,vec3(.074,.148,.12),layer.z.mul(.76)).mul(layer.w)
   const flow=layer.z.add(2), gust=layer.w, pond=layer.z.lessThan(0)
@@ -147,9 +142,9 @@ const behindGlass=Fn(([pane,ray,face,distance,room,height,taken,low,own,cloth])=
   const down=height.sub(ray.y.mul(.04)).sub(fract(phase.mul(7.3)).oneMinus()), soft=distance.mul(.0008).add(.008)
   const blind=smoothstep(soft.negate(),soft,down).mul(step(.63,bay),taken,low).toVar()
   const ceiling=smoothstep(.74,.98,height.sub(ray.y.mul(.61))).mul(taken)
-  const inside=mix(own.mul(.54),vec3(.054,.047,.039),wall).toVar()
-  inside.assign(mix(inside,vec3(.099,.093,.083).mul(folds,fract(phase.mul(3.1)).mul(1.4).add(.8)),curtain.mul(.72)))
-  inside.assign(mix(inside,vec3(.17,.168,.163).mul(slats),blind))
+  const inside=mix(own.mul(.68),vec3(.050,.064,.062),wall).toVar()
+  inside.assign(mix(inside,vec3(.086,.093,.090).mul(folds,fract(phase.mul(3.1)).mul(1.4).add(.8)),curtain.mul(.72)))
+  inside.assign(mix(inside,vec3(.155,.168,.165).mul(slats),blind))
   const glow=mix(wall.mul(.062).add(.045,ceiling.mul(wall.mul(.117).add(.05))),mix(folds,slats,blind).mul(cloth),max(curtain.mul(.94),blind))
   // Only a pale blind still shows from further off, under the sky in the glass. Of
   // the rest the mean light.
@@ -191,7 +186,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   // Tiles of paving and the small things have the same corners. What a slab says of its edges is
   // the place on the shared picture for a small thing. No small thing is drawn with the copy
   // for tiles without a fade, and nothing would work out its factors there: they were 0, black.
-  const near=site && edges && !solid && !source.transparent ? gpuSmall({wear:u.paverWear?.value,n,distance:cameraPosition.sub(positionWorld).length()}) : null
+  const near=site && edges && !solid && !source.transparent ? gpuSmall({wear:u.paverWear?.value,n,tag,distance:cameraPosition.sub(positionWorld).length()}) : null
   if (site) {
     // Every vertex has the same tile radius. Keep it as an object uniform
     // rather than uploading a widened Uint32 per vertex on WebGPU.
@@ -222,7 +217,9 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     m.opacityNode=mix(given(source.opacity),.85,grazing)
     m.roughness=.072
     m.emissiveNode=vec3(.027,.032,.04).mul(night)
-    reflections?.apply(m,n,float(1),null,!site)
+    // Glass with a strong colour of its own (Koerner) mirrors in that colour too: the sunlit walls opposite made it beige from afar.
+    const most=max(base.r,max(base.g,base.b)).max(.001), least=min(base.r,min(base.g,base.b))
+    reflections?.apply(m,n,float(1),null,!site,null,site ? null : mix(vec3(1),base.div(most).mul(vec3(1,.82,1)).add(.05).mul(.72),smoothstep(.70,.84,least.div(most).oneMinus())))
     return m
   }
   const metal=is(kind,2), cedar=is(kind,5)
@@ -245,8 +242,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   const woodMean=site ? u.woodMean?.value : u.averages?.value[2]
   const uv=st.div(site ? 2.18 : mix(4,.91,is(kind,7)))
   const grain=st.div(site ? 1.64 : 1.8), pane=vec2(T.dot(positionLocal),B.dot(positionLocal))
-  let tint=mix(scan(stone,uv,stoneMean),scan(wood,grain,woodMean),cedar)
-  let texel=mix(detail(stoneN,uv),detail(woodN,grain),cedar)
+  let tint=null, texel=null, pairs=null
   let strength=site ? mix(.61,.23,is(kind,0)) : float(.41)
   if (!site) {
     // Masonry and granite share a sampler. A higher-resolution scan can
@@ -259,15 +255,11 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     // of the masonry scan, folded back at its edges.
     const block=is(kind,12).add(is(kind,13)), size=vec2(.28,.13), fold=st.div(3.55).div(size).mod(2).toVar()
     const face=vec2(.385,.488).add(size.mul(fold.sub(1).abs().oneMinus())), turn=mix(vec2(1),step(fold,vec2(1)).mul(2).sub(1),block)
-    for (const [id,layer,scale] of [[4,1,3.55],[6,3,2.65]]) {
+    pairs=[[4,1,3.55],[6,3,2.65]].map(([id,layer,scale])=>{
       const mask=layer===1 ? is(kind,id).add(block) : is(kind,id), coord=layer===1 ? mix(st.div(scale),face,block) : st.div(scale)
-      const mean=u.averages.value[layer]
-      tint=mix(tint,albedo.sample(coord).depth(layer>>1).rgb.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4),mask)
-      if (relief) texel=mix(texel,relief.sample(coord).depth(layer>>1).rgb,mask)
       strength=mix(strength,layer===1 ? .81 : .66,mask)
-    }
-    tint=tint.mul(mix(vec3(1),vec3(.994,.983,.975),block))
-    texel=vec3(texel.xy.sub(.5).mul(turn).add(.5),texel.z)
+      return {mask,coord,layer,scale,mean:u.averages.value[layer],relief,albedo,block,turn}
+    })
     strength=mix(strength,.4,is(kind,13))
   }
   // Houses whose brick courses are modelled, see courses in buildings.js: height of a
@@ -285,14 +277,79 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   const surface=glass.add(metal,coat).add(water).add(jet).add(paver).oneMinus()
   const fade=smoothstep(site?32:90,site?134:290,distance).oneMinus()
   let amount=mix(strength,.66,cedar).mul(fade).mul(surface)
+  // Sports fields, raked sand, soil and court paint; sheets of metal. Not on the houses of the outer map.
+  const fields=outer ? null : fieldKinds(ink,tag,n)
+  if (fields) amount=amount.mul(fields.any.oneMinus())
+  // The cool pale greys of roller doors and coated panels (USB, Angus, Ponderosa, Sauder; 207,212,217 the ICICS tower), finish 0: sheets too, and no concrete.
+  let coated=site || outer ? null : step(min(ink.rgb.mul(255).sub(vec3(150,153,155)).abs().dot(vec3(1)),min(ink.rgb.mul(255).sub(vec3(165,168,173)).abs().dot(vec3(1)),ink.rgb.mul(255).sub(vec3(207,212,217)).abs().dot(vec3(1)))),1.2).mul(step(tag,.5)).toVar()
+  // Smooth cladding, coated in a works and washed by every rain: no clouds, no runs, hardly a bulge, and a share of the sky in it, which keeps it bright in
+  // the shade. 207,212,217 ICICS tower; 229,232,234 panels, 122,128,135 corners of Orchard Commons; 219,215,232 and 210,218,219 panes of the gymnasium.
+  const sheetOf=()=>step([[207,212,217],[229,232,234],[122,128,135],[219,215,232],[210,218,219],[186,208,210],[96,108,122]].map(c=>ink.rgb.mul(255).sub(vec3(...c)).abs().dot(vec3(1))).reduce((a,b)=>min(a,b)),1.2).mul(step(tag,.5))
+  const smooth=coated && sheetOf().toVar()
+  if (smooth) {
+    coated=max(coated,smooth).toVar()
+    m.userData.openSheet=sheetOf
+  }
+  if (coated) amount=amount.mul(coated.oneMinus())
   // The scans are for walls. On the paint and the boards of a small thing they drew upright streaks,
   // which went away one level nearer. Concrete keeps its own.
   if (near) amount=amount.mul(near.small.mul(is(kind,4).oneMinus()).oneMinus())
-  let color=base.mul(mix(vec3(1),tint,amount))
+  if (!site) {
+    // Of the four pairs of scans a face shows one, and where amount is 0 none: paving, panes, metal,
+    // far walls. Reading all eight for every pixel was a third of the cost of a wall.
+    texel=property('vec3','wallTexel')
+    tint=Fn(()=>{
+      const out=vec3(1).toVar(), dx=st.dFdx().toVar(), dy=st.dFdy().toVar()
+      const even=(c,mean)=>c.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4)
+      const read=(map,at,size)=>texture(map,at).grad(dx.div(size),dy.div(size)).rgb
+      const layer=(map,p)=>map.sample(p.coord).depth(p.layer>>1).grad(dx.div(p.scale),dy.div(p.scale)).rgb
+      const [brick,board]=pairs
+      texel.assign(vec3(.5,.5,.81))
+      If(amount.greaterThan(0),()=>{
+        If(brick.mask.greaterThan(.5),()=>{
+          out.assign(even(layer(brick.albedo,brick),brick.mean).mul(mix(vec3(1),vec3(.994,.983,.975),brick.block)))
+          if (brick.relief) texel.assign(layer(brick.relief,brick))
+          texel.assign(vec3(texel.xy.sub(.5).mul(brick.turn).add(.5),texel.z))
+        }).ElseIf(board.mask.greaterThan(.5),()=>{
+          out.assign(even(layer(board.albedo,board),board.mean))
+          if (board.relief) texel.assign(layer(board.relief,board))
+        }).ElseIf(cedar.greaterThan(.5),()=>{
+          if (wood && woodMean) out.assign(even(read(wood,grain,1.8),woodMean))
+          if (woodN) texel.assign(read(woodN,grain,1.8))
+        }).Else(()=>{
+          const size=mix(4,.91,is(kind,7))
+          if (stone && stoneMean) out.assign(even(read(stone,uv,size),stoneMean))
+          if (stoneN) texel.assign(read(stoneN,uv,size))
+        })
+      })
+      return out
+    })().toVar()
+  }
+  if (site) {
+    // Read only what shows: on paving, panes, water and small things amount is 0, and stone and timber exclude each other.
+    texel=property('vec3','siteTexel')
+    tint=Fn(()=>{
+      const out=vec3(1).toVar(), dx=st.dFdx().toVar(), dy=st.dFdy().toVar()
+      const read=(map,at,size)=>texture(map,at).grad(dx.div(size),dy.div(size)).rgb
+      const even=(c,mean)=>c.div(vec3(mean.x,mean.y,mean.z)).clamp(.22,2.4)
+      texel.assign(vec3(.5,.5,.81))
+      If(amount.greaterThan(0),()=>{
+        If(cedar.greaterThan(.5),()=>{
+          if (wood && woodMean) out.assign(even(read(wood,grain,1.64),woodMean))
+          if (woodN) texel.assign(read(woodN,grain,1.64))
+        }).Else(()=>{
+          if (stone && stoneMean) out.assign(even(read(stone,uv,2.18),stoneMean))
+          if (stoneN) texel.assign(read(stoneN,uv,2.18))
+        })
+      })
+      return out
+    })().toVar()
+  }
+  let color=base.mul(mix(vec3(1),tint,amount)), sheen=null
   let bump=T.mul(texel.r.sub(.5)).add(B.mul(texel.g.sub(.5))).mul(amount)
   let rough=mix(.81,.55,cedar).add(texel.b.sub(.81).mul(amount))
   let metallic=metal.mul(.55).add(glass.mul(.29))
-  let emission=vec3(0), clear=base.mul(vec3(.50,.61,.65)), turn=vec2(0)
+  let emission=vec3(0), clear=base.mul(vec3(.58,.77,.78)), turn=vec2(0)
   // 242: a shop window. Its colour is a place in the room behind it, or what
   // is lit from inside and mirrors nothing. No varyings of its own: a pane has
   // the same bytes in all corners, and WebGPU stops at 16.
@@ -395,8 +452,12 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     emission=vec3(2.4,1.44,.65).mul(is(tag,64)).mul(evening)
       .add(vec3(.087,.054,.035).mul(night).mul(glass))
     if (u.siteDetail?.value) {
-      const leaf=texture(u.siteDetail.value,st.div(.64)).depth(0)
       const body=is(tag.div(16).floor().mod(4),1)
+      const leaf=Fn(()=>{
+        const out=vec4(.5,.5,1,0).toVar(), dx=st.dFdx().div(.64).toVar(), dy=st.dFdy().div(.64).toVar()
+        If(body.greaterThan(.5),()=>{ out.assign(texture(u.siteDetail.value,st.div(.64)).depth(0).grad(dx,dy)) })
+        return out
+      })().toVar()
       color=mix(color,base.mul(mix(vec3(.66,.83,.82),vec3(1.17,1.04,.73),leaf.a)).mul(leaf.b).mul(1.67),body)
       bump=bump.add(T.mul(leaf.r.sub(.5)).add(B.mul(leaf.g.sub(.5))).mul(body))
     }
@@ -446,15 +507,26 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     }
   }
   if (!site && !outer && u.paverWear?.value) {
-    const upright=surface.mul(smoothstep(.35,.6,n.y.abs()).oneMinus(),smoothstep(150,290,distance).oneMinus())
-    color=color.mul(weatherWall(u.paverWear.value,st,dFdx(st).toVar(),dFdy(st).toVar(),upright,
-      smoothstep(50,140,distance).oneMinus(),smoothstep(.35,.5,palest)))
+    const sheet=gpuMetal({metal:max(metal,coated),base,st,T,B,distance})
+    color=mix(color,mix(sheet.color,base,smooth.mul(.85)),max(metal,coated))
+    bump=bump.add(sheet.bump.mul(smooth.mul(.55).oneMinus()))
+    const upright=surface.sub(coated.mul(.5),smooth.mul(.47)).add(metal.mul(.5)).mul(smoothstep(.35,.6,n.y.abs()).oneMinus(),smoothstep(150,290,distance).oneMinus())
+    const washed=weatherWall(u.paverWear.value,st,dFdx(st).toVar(),dFdy(st).toVar(),upright,
+      smoothstep(50,140,distance).oneMinus(),smoothstep(.35,.5,palest)).toVar()
+    color=color.mul(washed)
+    // Soffits, within 90 m; timber and metal have their own look.
+    color=color.mul(underside(st,max(fwidth(st.x),fwidth(st.y)),surface.mul(cedar.oneMinus(),step(n.y,-.7),smoothstep(50,90,distance).oneMinus())))
+    sheen=sheet.dull.add(washed.y.oneMinus().mul(1.5))
+    const white=step(.85,ink.r)   // white coats are duller than silver ones
+    rough=mix(mix(rough,sheen.add(.44),coated),mix(.40,.60,white),smooth)
+    metallic=metallic.add(smooth.mul(mix(.58,.22,white)))
     m.userData.wallFoot=true
   }
   bump=mix(bump,slab.bump,paver)
   if (joint) bump=bump.mul(joint.w.oneMinus()).add(joint.xyz)
   rough=mix(rough,slab.rough,paver)
   let shine=float(.32)
+  if (sheen) shine=shine.add(sheen)
   if (near) {
     // In place of the scans, not on top of them.
     const {factor,on,dust,water}=near, own=mix(mix(mix(roughness[0],roughness[1],metal),roughness[2],is(kind,4)),roughness[3],cedar).mul(near.gloss)
@@ -462,8 +534,9 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     color=mix(color,base,on)
     color=color.mul(factor.min(1)).add(max(color,vec3(FLOOR)).mul(factor.sub(1).max(0)))
     bump=mix(bump,near.bump,on.min(1))
-    rough=mix(rough,own,on)
-    shine=mix(shine,own,on)
+    const handled=mix(near.gloss,1,on.min(1))
+    rough=mix(rough.mul(handled),own,on)
+    shine=mix(shine.mul(handled),own,on)
     clear=clear.mul(factor)
     gloss=gloss.mul(near.gloss)
     // Not on lamps that glow, on water or leaves.
@@ -475,6 +548,21 @@ function campus(source,u,site,edges,reflections,outer,solid) {
     // sees half of it and an underside none: without this every post in the shade was a grey one.
     const open=mix(1,openness(n.y),near.small)
     m.aoNode=joint ? jointShade.mul(open) : open
+  }
+  if (fields) {
+    const px=P.dFdx().toVar(), pz=P.dFdy().toVar(), field=gpuField({kinds:fields,base,P,px,pz})
+    color=mix(color,field.color,fields.any)
+    bump=mix(bump,field.bump,fields.any)
+    rough=mix(rough,field.rough,fields.any)
+    // Blades and sand have no skin that mirrors the sky.
+    const sky=m.setupSpecular, pitched=blades()
+    m.setupSpecular=function() {
+      sky.call(this)
+      const dull=mix(1,pitched ? smoothstep(6,26,P.sub(cameraPosition).length()).mul(.30).add(.06) : .36,fields.turf.add(fields.sand,fields.soil).min(1))
+      specularColor.mulAssign(dull)
+      specularColorBlended.mulAssign(dull)
+      specularF90.mulAssign(dull)
+    }
   }
   const warp=sin(pane.mul(vec2(3.3,1.9)).add(sin(pane.yx.mul(3)).mul(.21)))
   bump=bump.add(T.mul(warp.x).add(B.mul(warp.y)).mul(glass).mul(.004))
@@ -497,7 +585,7 @@ function campus(source,u,site,edges,reflections,outer,solid) {
   } else {
     // Paving casts a shadow too, and where it slopes the coarse shadow map of a phone
     // drew it in stripes: ripples on roads and walks. A hand's breadth clears them.
-    m.receivedShadowPositionNode=positionWorld.add(n.mul(paver.mul(.065)))
+    m.receivedShadowPositionNode=positionWorld.add(n.mul(max(paver,fields.any).mul(.065)))
   }
   m.emissiveNode=emission
   m.roughnessNode=mix(mix(mix(rough,shine,metal),.34,coat),gloss,glass).clamp(.065,1)
@@ -516,7 +604,7 @@ export function gpuArchitecture(reflections) {
     const a=mesh.geometry?.attributes
     const beaty=material.name?.match(/^Beaty (Glass|Proxy|Lamp|Alloy|Bone|Surface)$/)?.[1]
     if (beaty) return museum(material,beaty)
-    const room=material.name?.match(/^Room (Glass|Lamp|Alloy|Surface)$/)?.[1]
+    const room=material.name?.match(/^Room (Glass|Lamp|Alloy|Surface)(?: water| deck)?$/)?.[1]
     if (room) return rooms(material,room)
     if (a?.finish?.itemSize!==4) return null
     // Native unorm16x4 preserves the 0.1 mm scale without widening each

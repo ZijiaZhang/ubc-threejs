@@ -1,4 +1,4 @@
-// shore-skins.js for the node renderers. Same functions, same numbers.
+// shore-skins.js. Same functions, same numbers.
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, cameraPosition, clamp, cross, dFdx, dFdy, dot, exp, float, floor, fract,

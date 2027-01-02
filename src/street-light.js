@@ -74,42 +74,8 @@ function glow(lamps) {
   g.setAttribute('origin',new T.InstancedBufferAttribute(new Float32Array(offsets),3))
   g.setAttribute('profile',new T.InstancedBufferAttribute(new Float32Array(profiles),2))
   g.instanceCount=lamps.length
-  const m=new T.ShaderMaterial({
-    transparent:true,blending:T.AdditiveBlending,depthWrite:false,
-    vertexShader:`
-      attribute vec3 origin;
-      attribute vec2 profile;
-      varying vec2 disk;
-      varying vec3 tint;
-      varying float attenuation;
-      void main(){
-        vec4 eye=viewMatrix*vec4(origin,1.);
-        float d=length(eye.xyz);
-        float width=profile.x*6.5+.15;
-        float size=max(width,d*.013);
-        disk=position.xy*2.;
-        bool globe=profile.y<.5 || profile.y>3.5;
-        tint=profile.y>1.5 && !globe?vec3(1.,.61,.28):vec3(1.,.72,.41);
-        attenuation=(1.-smoothstep(120.,290.,d))*min(1.,width/size);
-        attenuation*=globe ? 1. : smoothstep(-.09,.14,(origin.y-cameraPosition.y)/max(d,.01));
-        eye.xyz-=normalize(eye.xyz)*(globe?profile.x*1.02:.065);
-        eye.xy+=position.xy*size;
-        gl_Position=projectionMatrix*eye;
-        if(attenuation<.001) gl_Position=vec4(2.,2.,2.,1.);
-      }`,
-    fragmentShader:`
-      varying vec2 disk;
-      varying vec3 tint;
-      varying float attenuation;
-      void main(){
-        float r=length(disk);
-        if(r>=1.) discard;
-        float energy=.135*exp(-r*5.)+.35*exp(-r*r*99.);
-        gl_FragColor=vec4(tint*energy*(1.-r)*attenuation,1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`
-  })
+  // gpu-street.js puts its own material on it.
+  const m=new T.MeshBasicMaterial()
   const lights=new T.Mesh(g,m)
   lights.frustumCulled=false
   lights.name='Campus luminaires'
@@ -161,84 +127,3 @@ export function streetLighting(scene) {
   return {uniforms,select}
 }
 
-export const streetShader = /* glsl */ `
-  uniform float afterDark;
-  uniform highp sampler2D streets;
-  vec4 lampData(ivec2 address) { return floor(texelFetch(streets,address,0)*255.+.5); }
-  vec4 recordAt(int i) { return lampData(ivec2(i%1024,${H}+i/1024)); }
-  float lampTap(ivec2 origin,ivec2 uv,int channel,float range,float bias) {
-    float t=texelFetch(streets,origin+clamp(uv,ivec2(0),ivec2(127)),0)[channel];
-    return smoothstep(range-bias,range-.05*bias,t*t*24.);
-  }
-  float lampShadow(int id,vec3 d,float range,float nl) {
-    // Octahedral projection of the downward hemisphere. Four-tap PCF
-    // softens quantization while keeping occlusion locked to the world.
-    vec2 q=vec2(d.x+d.z,d.z-d.x)/dot(abs(d),vec3(1.))*64.+63.5;
-    ivec2 uv=ivec2(floor(q));
-    vec2 f=fract(q);
-    ivec2 o=ivec2(((id>>2)&7)*128,${top}+(id>>5)*128);
-    int c=id&3;
-    float bias=.09+range*(.012+.04*(1.-nl));
-    return mix(mix(lampTap(o,uv,c,range,bias),lampTap(o,uv+ivec2(1,0),c,range,bias),f.x),
-               mix(lampTap(o,uv+ivec2(0,1),c,range,bias),lampTap(o,uv+ivec2(1),c,range,bias),f.x),f.y);
-  }
-  vec3 streetLight(vec3 p,vec3 n,vec3 base,out vec3 emission) {
-    vec3 result=vec3(0.);
-    emission=vec3(0.);
-    ivec2 cell=ivec2(floor((p.xz+vec2(640.,${north}.))/6.));
-    if(any(lessThan(cell,ivec2(0)))||any(greaterThanEqual(cell,ivec2(512,${H})))) return result;
-    cell.x*=2;
-    vec4 low=lampData(cell),high=lampData(cell+ivec2(1,0));
-    if(low.x==0. && high.x==0.) return result;
-    ivec4 lamps=ivec4(low+high*256.)-1;
-    for(int k=0;k<4;k++){
-      int id=lamps[k];
-      if(id<0) break;
-      vec4 a=recordAt(3*id), b=recordAt(3*id+1), e=recordAt(3*id+2);
-      vec3 center=vec3((a.x+256.*a.y)/24.-640.,(a.z+256.*a.w)/512.,(b.x+256.*b.y+65536.*e.y)/20.-${north}.);
-      vec3 d=center-p;
-      float h=b.z/28.,r=b.w/500.;
-      float reach=min(24.,3.*h+3.);
-      float d2=dot(d,d);
-      if(d2>reach*reach) continue;
-      float type=e.x;
-      float distanceToBulb=sqrt(max(d2,.0001));
-      vec3 L=d/distanceToBulb;
-      bool globe=type<.5;
-      // 4: a lantern on a street. Its glass throws most of the light sideways,
-      // and some up into the crowns, until its lid ends it.
-      bool post=type>2.5 && type<3.5, lantern=type>3.5;
-      vec3 rgb=type>1.5 && !lantern?vec3(1.,.555,.234):vec3(1.,.678,.37);
-      float radial=length(d.xz);
-      // Restrict emission to the diffuser, not the stem or upper metal shell.
-      bool lens=globe ? radial<r+.028 && abs(d.y)<r+.035 :
-        (radial<r+.03 && abs(d.y)<.072 && n.y<-.28);
-      if(post && r>.12 && radial<r+.03 && d.y<.04 && d.y> -1.72) lens=true;
-      if(lens) emission+=rgb*(globe ? 2.15 : 4.25);
-      if(distanceToBulb<r) continue;
-      float cutoff=1.-smoothstep(.4*reach,reach,distanceToBulb);
-      float nl=max(0.,dot(n,L));
-      #ifdef LEAVES
-        // Leaves hang at every angle and let light through: the near side of a crown glows.
-        if(lantern) { nl=.5+.5*dot(n,L); nl*=.5*nl; }
-      #endif
-      float beam=globe ? .41+.59*max(0.,L.y) : smoothstep(.025,.49,L.y);
-      if(post) beam=.35+.65*smoothstep(-.2,.44,L.y);
-      if(lantern) beam=smoothstep(-.75,-.25,L.y)*(1.5-.95*max(L.y,0.));
-      if(beam<=0.) continue;
-      float visibility=1.;
-      if(d.y>.02) visibility=lampShadow(id,-d,distanceToBulb,nl);
-      float power=(globe||lantern?.55:post?.44:.82)*h*h*e.z*.01;
-      #ifdef LEAVES
-        // no leaf beside the glass burns out
-        float irradiance=power*beam*cutoff/(d2+3.5);
-      #else
-        float irradiance=power*beam*cutoff/(d2+.24);
-      #endif
-      vec3 halfWay=normalize(L+normalize(cameraPosition-p));
-      float sheen=.044*pow(max(dot(halfWay,n),0.),22.);
-      result+=rgb*irradiance*(visibility*nl*(base+sheen)+.034*base);
-    }
-    return result;
-  }
-`

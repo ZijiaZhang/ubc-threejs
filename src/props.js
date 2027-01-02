@@ -3,33 +3,30 @@ import { registerAtlas } from './atlas-uv.js';
 import { currentTiles } from './light-version.js';
 import { mapReceivers } from './receiver-light.js';
 import { paverEdges, paverWear } from './paver-edges.js';
-import { jointLanes, jointShader, paverShader } from './paver-finish.js';
-import { reflectionShader } from './reflections.js';
 import { geometry, json, unpack, unpackMesh, promoteMesh, urgentMesh, finishMap, inView, staticUpload } from './assets.js';
 import { mobile } from './device.js';
+import { looks } from './next-view.js';
 import { mended, filmed, flying } from './film-mode.js';
-import { packPositions, decodePosition } from './position-pack.js';
-import { features, bakedReflections } from './features.js';
+import { features } from './features.js';
 import { levels } from './lod.js';
+import { rough } from './tier.js';
 import { fast, tilePairs, solidTiles } from './fast.js';
-import { gpuMode } from './gpu-mode.js';
 import { note, notes } from './frame-notes.js';
 import { pace, gate } from './arrival.js';
 import { keeps, shelve, shelved, unshelve, lanes } from './film-shelf.js';
 import { offer, standIn } from './kinds.js';
 import { createFountain } from './fountain.js';
 import { fountainJets, removeFountainSpray } from './fountain-jets.js';
-import { tagEntrances, entranceLight } from './entrances.js';
+import { tagEntrances } from './entrances.js';
 import { boxwoodMap } from './boxwood-map.js';
-import { siteSurfaceMap, poolShader } from './pool-surface.js';
+import { siteSurfaceMap } from './pool-surface.js';
 import { plantSurfaces, shootMaterial, updateShoots } from './hedges.js';
-import { nightGlazing, separatePanels } from './glazing.js';
+import { separatePanels } from './glazing.js';
 import { roundCrowns } from './round-crowns.js';
 import { foldGroundcover } from './groundcover.js';
 import { settleSedgewick } from './sedgewick-grade.js';
 import { campusFlag, removeStaticFlag } from './campus-flag.js';
 import { createSmallThings } from './small-things.js';
-import { sheet, sheetShader } from './small-sheet.js';
 import { crossings } from './crossing.js';
 import opened from './open-ground.json' with {type:'json'};
 import pits from './step-pits.json' with {type:'json'};
@@ -48,250 +45,12 @@ async function siteMaterial(renderer, reflection, fountain) {
   const material = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:.78 });
   material.userData.surfaceLight = 'paving';
   material.userData.atlasLight = true;
-  material.defaultAttributeValues = {paverEdge:[0,0,0,0],positionBits:[0],siteFrom:[0]};
   material.onBeforeRender = () => { now.value = performance.now()*.001; };
-  const steady=new THREE.Vector2(0,1);
-  material.onBeforeCompile = function(shader) {
-    Object.assign(shader.uniforms, fountain.uniforms, {
-      siteFade:{value:this.userData.fade ?? steady}, smallSheet:sheet.map, smallShare:sheet.share,
-      stone, wood, stoneN, woodN, paverWear:{value:wear}, seconds:now, siteDetail, evening:reflection.evening,
-      stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
-      ...reflection.uniforms
-    });
-    const vary = 'varying vec4 vSurface, vPaverEdge, vJoint; varying vec3 vSite; varying vec3 vPlane; varying vec2 vSiteRange; uniform float seconds;\n';
-    shader.vertexShader = vary + jointLanes + 'attribute vec4 finish, paverEdge; attribute float siteRange, siteFrom;\n' + shader.vertexShader.replace(
-      '#include <begin_vertex>', `
-      #include <begin_vertex>
-      vSite = transformed;
-      #ifdef SMALL_THING
-      vPaverEdge = paverEdge*.0001;
-      vJoint = vec4(0.);
-      #else
-      jointLanes(paverEdge,vPaverEdge,vJoint);
-      #endif
-      vPlane = normal;
-      vSiteRange = vec2(siteRange,siteFrom)*2.;
-      vSurface = vec4(pow(finish.rgb,vec3(2.2)),finish.a*255.);
-      if (vSurface.w > 6.5 && vSurface.w < 7.5) {
-        // Retain the surveyed nozzle positions and move only the water.
-        float phase = dot(transformed, vec3(3.9,9.7,6.4)) - seconds*10.;
-        transformed.y += .012*sin(phase);
-        transformed.xz += .006*vec2(sin(phase*.73),cos(phase*.91));
-      }
-      `);
-    decodePosition(shader);
-    shader.fragmentShader = vary + `
-      uniform sampler2D stone, wood, stoneN, woodN;
-      uniform highp sampler2DArray siteDetail;
-      uniform float evening;
-      uniform vec2 siteFade;
-      ${entranceLight}
-      ${nightGlazing}
-      uniform vec3 stoneMean, woodMean;
-      ${reflectionShader}
-      ${paverShader}
-      ${jointShader}
-      // The copy of this material for small-things.js. A computer has no place left for one more texture,
-      // so that copy does without water and hedges, and this one without the shared picture.
-      #ifdef SMALL_THING
-      ${sheetShader}
-      #endif
-      ${bakedReflections?'':'uniform sampler2D basinMap; uniform mat4 basinView;'}
-      uniform float basinHeight, basinWeight;
-      ${poolShader}
-      ` + shader.fragmentShader.replace('#include <clipping_planes_fragment>', `
-      #include <clipping_planes_fragment>
-      // Each tile is an additive layer. Fade only its outermost sliver in
-      // horizontal metres, so the whole 96 m cell never blinks in at once.
-      // A stand-in fades in where the layer it stands for fades out.
-      // siteFade: two levels of a small thing share the pixels, see small-things.js.
-      float metres = length(vSite.xz-cameraPosition.xz);
-      float outer = max(siteFade.x,smoothstep(vSiteRange.x*.88,vSiteRange.x,metres));
-      float inner = vSiteRange.y>0. ? smoothstep(vSiteRange.y*.88,vSiteRange.y,metres) : 1.;
-      if (outer>0. || inner<1. || siteFade.y<0.) {
-        float coverage = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        if ((coverage<outer)==(siteFade.y>0.) || coverage>=inner) discard;
-      }
-      #ifdef SMALL_THING
-      // Of a small thing the four numbers are its place on the shared picture, see small-sheet.js.
-      vec4 smallAt = vPaverEdge*10000., slabEdge = vec4(0.);
-      vec2 smallUv = vec2(smallAt.x+smallAt.z,smallAt.y)/16384., smallDu = dFdx(smallUv), smallDv = dFdy(smallUv);
-      vec3 sitePx = dFdx(vSite), sitePy = dFdy(vSite);
-      if (smallHole(vSite,smallAt,smallUv,smallDu,smallDv)) discard;
-      #else
-      vec4 slabEdge = vPaverEdge;
-      #endif
-      `).replace('#include <normal_fragment_maps>', `
-      int tag = int(round(vSurface.w));
-      int finishId = tag & 15;
-      int plant = (tag >> 4) & 3;
-      diffuseColor.rgb = vSurface.rgb;
-      bool walked = (tag==0 || tag==4) && normalize(vPlane).y>.9 && isPoured(vSurface.rgb);
-      bool inBasin = finishId==6 && abs(vSite.y-basinHeight)<.015 &&
-                     all(lessThan(abs(vSite.xz-vec2(29.68,-45.45)),vec2(5.5,6.2)));
-      if (plant == 1) {
-        #ifndef SMALL_THING
-        // Scale the leaf relief in metres on the top and both flanks.
-        vec3 axis = abs(vPlane);
-        vec3 T = axis.x > max(axis.y,axis.z) ? vec3(0.,0.,1.) : vec3(1.,0.,0.);
-        vec3 B = axis.y >= max(axis.x,axis.z) ? vec3(0.,0.,1.) : vec3(0.,1.,0.);
-        vec2 uv = vec2(dot(vSite,T),dot(vSite,B))/.64;
-        vec4 leaf = texture(siteDetail,vec3(uv,0.));
-        float growth = leaf.a;
-        vec2 slope = (leaf.rg*2.-1.)*.84;
-        vec3 bend = mat3(viewMatrix)*(T*slope.x+B*slope.y);
-        normal = normalize(normal+bend-normal*dot(bend,normal));
-        diffuseColor.rgb *= mix(vec3(.66,.83,.82),vec3(1.17,1.04,.73),growth)*leaf.b*1.67;
-        roughnessFactor = .66-.19*growth;
-        #endif
-      } else if (plant == 2) {
-        roughnessFactor = .54;
-      } else if (plant == 3) {
-        vec2 dirt=vSite.xz*1.64;
-        vec3 fleck=texture2D(wood,dirt).rgb/woodMean;
-        diffuseColor.rgb *= clamp(fleck,.5,1.6);
-        vec2 slope=texture2D(woodN,dirt).rg-.5;
-        normal=normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
-        roughnessFactor=.96;
-      } else if (finishId == 6) {
-        #ifndef SMALL_THING
-        vec2 slope;
-        poolSurface(vSite,inBasin,cameraPosition-vSite,diffuseColor.rgb,slope,roughnessFactor);
-        if (inBasin) normal = mat3(viewMatrix)*vec3(0.,1.,0.);
-        normal = normalize(normal+mat3(viewMatrix)*vec3(slope.x,0.,slope.y));
-        metalnessFactor = 0.;
-        #endif
-      } else if (finishId == 7) {
-        #ifndef SMALL_THING
-        vec2 spray=currentAt(spillUv(vSite)*.56+vec2(.017,-.042)*seconds,1.).rg;
-        float foam = smoothstep(-.42,.42,spray.x+spray.y);
-        diffuseColor.rgb = mix(vec3(.09,.18,.21),vec3(.69,.82,.84),foam);
-        roughnessFactor = .12+.15*foam;
-        #endif
-      } else if (finishId == 1) {
-        // A clear guard has two exposed surfaces. Opaque spandrels and the
-        // windows use the underlying finish and a recessed room projection.
-        bool clearPane = (tag & 128) != 0;
-        roughnessFactor = clearPane ? .072 : .136;
-        metalnessFactor = clearPane ? 0. : .13;
-        if (clearPane) diffuseColor.rgb = vec3(.033,.073,.08);
-        else if (abs(vPlane.y)<.20 && length(vViewPosition)<90.) {
-          vec3 V = normalize(cameraPosition-vSite);
-          vec3 T = normalize(vec3(vPlane.z,0.,-vPlane.x));
-          vec3 rear = vSite - V * (1.85/max(.18,abs(dot(V,vPlane))));
-          float shade = smoothstep(-.4,.6,sin(dot(T,rear)*1.63+.22*sin(rear.y*3.6)));
-          float fade = 1.-smoothstep(50.,90.,length(vViewPosition));
-          diffuseColor.rgb *= mix(1.,.40+.32*shade,fade);
-        }
-      } else if (finishId == 2) {
-        metalnessFactor = .57;
-        roughnessFactor = .34;
-      } else if (finishId == 9 || finishId == 11 || walked) {
-        weatherPaver(vSite,walked || vJoint.w>2. ? vec4(0.) : slabEdge-vJoint.x,stone,stoneN,stoneMean,diffuseColor.rgb,normal,roughnessFactor);
-        if (walked) pouredPaving(vSurface.rgb,finishId==0,normal,diffuseColor.rgb);
-      } else if (finishId == 0 || finishId == 4 || finishId == 5) {
-        vec3 N = normalize(vPlane);
-        vec3 T = abs(N.y) > .85 ? vec3(1.,0.,0.) : normalize(vec3(N.z,0.,-N.x));
-        vec3 B = normalize(cross(N,T));
-        bool cedar = finishId == 5;
-        vec2 uv = vec2(dot(T,vSite),dot(B,vSite))/(cedar ? 1.64 : 2.18);
-        vec3 albedo = cedar ? texture2D(wood,uv).rgb/woodMean : texture2D(stone,uv).rgb/stoneMean;
-        vec2 bump = (cedar ? texture2D(woodN,uv).rg : texture2D(stoneN,uv).rg)-.5;
-        float mask = (1.-smoothstep(32.,134.,length(vViewPosition))) * (finishId == 0 ? .23 : .61);
-        #ifdef SMALL_THING
-        if (finishId != 4) mask = 0.;
-        #endif
-        diffuseColor.rgb *= mix(vec3(1.),clamp(albedo,.28,2.3),mask);
-        normal = normalize(normal+mat3(viewMatrix)*(T*bump.x+B*bump.y)*mask);
-        roughnessFactor = cedar ? .55 : .77;
-      }
-      #ifdef SMALL_THING
-      if (tag<16) smallFinish(vSite,sitePx,sitePy,normalize(vPlane),smallAt,smallUv,smallDu,smallDv,finishId,vSurface.rgb,paverWear,diffuseColor.rgb,normal,roughnessFactor);
-      #else
-      if (vJoint.x>0.) {
-        vec3 tone;
-        vec3 toSun=vec3(0.,1.,0.);
-        #if NUM_DIR_LIGHTS > 0
-          toSun=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
-        #endif
-        vec4 joint=drawnJoint(vSite,vPaverEdge,vJoint,normalize(vPlane),toSun,tone);
-        diffuseColor.rgb=mix(diffuseColor.rgb,vSurface.rgb*tone,joint.w);
-        vec3 plane=mat3(viewMatrix)*normalize(vPlane)*(gl_FrontFacing ? 1. : -1.);
-        normal=normalize(mix(normal,plane,joint.w)+mat3(viewMatrix)*joint.xyz);
-      }
-      #endif
-      `).replace('#include <lights_physical_fragment>', `
-      #include <lights_physical_fragment>
-      material.specularColor*=jointGloss;
-      material.specularColorBlended*=jointGloss;
-      material.specularF90*=jointGloss;
-      `).replace('#include <opaque_fragment>', `
-      if (evening>0. && tag<64)
-        outgoingLight += evening*diffuseColor.rgb*entranceSpill(vSite,(vec4(normal,0.)*viewMatrix).xyz);
-      if (plant == 3) {
-        outgoingLight += diffuseColor.rgb*vec3(.24,.21,.16)*(1.-.97*afterDark);
-      } else if (plant != 0) {
-        outgoingLight += diffuseColor.rgb * vec3(.21,.24,.16)*(1.-.97*afterDark);
-      } else if (tag == 64) {
-        outgoingLight += evening * vec3(2.4,1.44,.65);
-      } else if (finishId == 1) {
-        vec3 V = normalize(vViewPosition);
-        vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
-        float fresnel = pow(clamp(1.-abs(dot(V,normal)),0.,1.),4.);
-        if (afterDark>.5 && (tag & 64)==0) {
-          outgoingLight += nightGlass(vSite,normalize(vPlane),normalize(cameraPosition-vSite),
-                                      length(vViewPosition),(tag & 128)!=0);
-        }
-        vec3 reflected;
-        if (afterDark>.5)
-          reflected = mix(vec3(.003,.005,.008),vec3(.015,.032,.07),smoothstep(-.18,.14,R.y));
-        else reflected = mix(vec3(.065,.055,.043),mix(vec3(.30,.46,.70),vec3(.58,.36,.21),
-                             evening),smoothstep(-.16,.23,R.y));
-        reflected=localEnvironment(R,9.5*roughnessFactor,reflected);
-        outgoingLight = mix(outgoingLight,reflected,.18+.54*fresnel);
-        if ((tag & 128) != 0) diffuseColor.a = mix(opacity,.85,fresnel);
-      } else if (finishId == 6) {
-        vec3 V = normalize(vViewPosition);
-        vec3 R = transformDirectionByInverseViewMatrix(reflect(-V,normal),viewMatrix);
-        float grazing = clamp(1.-abs(dot(V,normal)),0.,1.);
-        float fresnel=.0204+.9796*pow(grazing,5.);
-        // Water's F0 is about half the standard material's dielectric F0.
-        vec3 sunGlint=reflectedLight.directSpecular*.51;
-        outgoingLight=totalDiffuse+sunGlint+reflectedLight.indirectSpecular*.51;
-        if (!inBasin && hasReflection>0. && ${features.water?'true':'false'}) {
-          vec3 reflected=localEnvironment(R,1.32,vec3(0.));
-          outgoingLight=mix(outgoingLight,totalDiffuse*(1.-fresnel)+sunGlint,hasReflection)+reflected*fresnel;
-        }
-        #ifndef SMALL_THING
-        if (inBasin && basinWeight>0.) {
-          ${bakedReflections ? `
-          // Keep the measured ripples, view direction and Fresnel term.
-          // Approximate the nearby facade with a 30 m radius around the
-          // bake origin. Sky rays remain parallel across the entire basin.
-          vec3 offset = vec3(vSite.x-29.683,0.,vSite.z+45.451);
-          vec3 ray = normalize(vec3(R.x,max(R.y,.01),R.z) +
-                               offset*((1.-smoothstep(.15,.65,R.y))/30.));
-          vec3 mirrored = panoramaRadiance(ray,1.28);
-          float fade = 1.;
-          ` : `
-          // Project a world point through the previous reflected view. Bending
-          // the ray in world space keeps distortion aligned when looking down.
-          vec3 smoothRay = reflect(normalize(vSite-cameraPosition),vec3(0.,1.,0.));
-          vec3 displaced = vec3(vSite.x,basinHeight,vSite.z)
-                         + (R-smoothRay)*length(vViewPosition)*.60;
-          vec4 q = basinView * vec4(displaced,1.);
-          vec2 uv = .5+.5*q.xy/max(.001,q.w);
-          vec2 edge = min(uv,1.-uv);
-          float fade = smoothstep(.0,.055,min(edge.x,edge.y));
-          vec3 mirrored = textureLod(basinMap,uv,1.11).rgb;
-          `}
-          vec3 surface = mix(totalDiffuse,mirrored,fresnel) + sunGlint;
-          outgoingLight = mix(outgoingLight,surface,fade*basinWeight);
-        }
-        #endif
-      }
-      #include <opaque_fragment>`);
-  };
+  // What the street material of gpu-architecture.js is made of.
+  material.inputs = () => ({
+    stone, wood, stoneN, woodN, paverWear:{value:wear}, siteDetail, evening:reflection.evening,
+    stoneMean:{value:new THREE.Vector3(...mean[0])}, woodMean:{value:new THREE.Vector3(...mean[2])},
+  });
   // Building courtyard pools reuse the same program, probe and wave map.
   reflection.siteMaterial = material;
   return material;
@@ -315,15 +74,17 @@ const lead = 10; // The walker requests another batch every 8 metres.
 // of these bevels alone expands to 49 MiB, mostly behind the camera.
 const initial = mobile ? [22,17,3] : [32,26,18];
 const walkRadius=17, fittingBytes=24*1024*1024;
+// Low on a phone: what stands outside the picture may only use what is left above this.
+const reserve=rough() ? 15*1024*1024 : 0;
 // The new steps, rails, walls and paving (`solid` in createProps) carry a
 // visitor alone, so they are fetched well before he is there.
 const ring=tile=>tile.far ? -1 : tile.solid ? 40 : initial[tile.tier];
 
 function rangeFor(tile,high) {
-  const {tier,density} = tile;
+  const {tier,density,solid} = tile;
   const span = (high ? highRange : lowRange)[tier];
   const reduction = (high ? highReduction : lowReduction)[tier];
-  const metres = levels ? levels[rangeKeys[tier]]*(1-reduction/span*density)
+  const metres = levels ? levels[solid && tier===1 ? 'steps' : rangeKeys[tier]]*(1-reduction/span*density)
                         : span-reduction*density;
   return 2*Math.round(metres*.5);
 }
@@ -480,7 +241,7 @@ function mobilePropViews(sun) {
     const {shadow}=sun, g=mesh.geometry, kept=g.groups;
     try {
       return mesh.intersectsFrustum(shadow.getFrustum(0)) ||
-        (shadow.getCamera(1).layers.mask!==0 && mesh.intersectsFrustum(shadow.getFrustum(1)));
+        (shadow.getCamera(1).layers.isEnabled(0) && mesh.intersectsFrustum(shadow.getFrustum(1)));
     } finally {g.groups=kept;}
   }
   return {fit,attach,casting,square};
@@ -555,7 +316,7 @@ function* siteSteps(data,tile,options) {
     const p=g.attributes.position;
     g.boundingBox=new THREE.Box3().setFromBufferAttribute(p).expandByScalar(.02);
     g.boundingSphere=g.boundingBox.getBoundingSphere(new THREE.Sphere());
-    for (const name of gpuMode ? ['siteRange'] : ['siteRange','siteFrom']) g.setAttribute(name,new THREE.BufferAttribute(new Uint8Array(p.count),1));
+    g.setAttribute('siteRange',new THREE.BufferAttribute(new Uint8Array(p.count),1));
     staticUpload(g);
     return {g,clear:0,shrubs:[],movable:false};
   }
@@ -582,7 +343,7 @@ function* siteSteps(data,tile,options) {
   const movable=tile.tier===2 && tile.left < -46 && tile.right > -62 && tile.top < -21 && tile.bottom > -48;
   if (movable) settleSedgewick(g);
   const p = g.attributes.position;
-  if (mobile && !movable) {
+  if ((mobile || tilePairs) && !movable) {
     // These positions are already in world space. Include jet animation.
     g.boundingBox=new THREE.Box3().setFromBufferAttribute(p).expandByScalar(.02);
   } else {
@@ -638,7 +399,6 @@ function* siteParts(data,tile,material,pane,views) {
   yield;
   if (views && !movable) views.attach(mesh,tile,g.index.count-clear);
   if (!tile.far) registerAtlas(mesh,tile.url.slice(2,tile.url.indexOf('.bin')),options);
-  if (mobile && !movable) packPositions(mesh);
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
   return mesh;
@@ -808,14 +568,11 @@ export async function createProps(scene,renderer,reflection,attach) {
     })
   ]);
   const pane = material.clone();
-  pane.onBeforeCompile = material.onBeforeCompile;
-  pane.defaultAttributeValues = material.defaultAttributeValues;
+  pane.inputs = material.inputs;
   pane.transparent = true;
   pane.opacity = .105;
   pane.depthWrite = false;
   pane.forceSinglePass = true;
-  // For copies made later: attach() wraps the function above.
-  material.plainCompile = material.onBeforeCompile;
   // A streamed tile can be reflected before the next scene-wide bind.
   attach(material);
   attach(pane);
@@ -843,7 +600,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     // those end. Seen from afar only, so nobody walks on them, they stop
     // nobody and cast no shadow.
     const far = tier===0 && i>=980 && i<990 ? i-979 : 0;
-    const parent = {tier,left,top,right,bottom,far,density:far ? 0 : THREE.MathUtils.smoothstep(count,10000,65000)};
+    const parent = {tier,left,top,right,bottom,far,solid,density:far ? 0 : THREE.MathUtils.smoothstep(count,10000,65000)};
     const parts = cells[key] ?? [[left,top,right,bottom]];
     parent.parts = parts.flatMap(([left,top,right,bottom],id) => {
       const short=cells[key] ? key+'_'+id : key, span=tier===2 ? 0 : heights[heightIndex++];
@@ -866,7 +623,9 @@ export async function createProps(scene,renderer,reflection,attach) {
     parent.under = parents.filter(p=>p.tier===parent.far && !p.far && p.left<right && p.right>left && p.top<bottom && p.bottom>top);
     if (!parent.under.length) parent.under=null;
   }
-  const resident = new Set(), nearby = new Set();
+  const resident = new Set(), nearby = new Set(), extra = [];
+  // What other files put up (library.js) stops and carries a walker like the tiles at hand.
+  const firm = {*[Symbol.iterator]() { yield* nearby; yield* extra; }};
   const small = createSmallThings(scene,{material,pane,attach,casters:views?.square,nearby});
   const carries = tile=>tile.tier!==2 && !tile.far && !tile.displayOnly && (tile.solid || tile.d<=32);
   // Where such a file is still on its way there is only the dug out ground,
@@ -900,9 +659,9 @@ export async function createProps(scene,renderer,reflection,attach) {
     // probe or main camera until at least one corner is within range.
     if (views && renderer.shadowMap.needsUpdate) views.fit(camera);
     const {x,z} = camera.position;
-    const solid=solidTiles();
+    const solid=solidTiles() && !globalThis.benchMasked;      // bench.js
     for (const {parent,mesh,exact} of resident) {
-      const box=mobile ? mesh.geometry.boundingBox : null;
+      const box=mobile || tilePairs && exact ? mesh.geometry.boundingBox : null;
       const dx = box ? Math.max(0,box.min.x-x,x-box.max.x) : Math.max(0,parent.left-x,x-parent.right);
       const dz = box ? Math.max(0,box.min.z-z,z-box.max.z) : Math.max(0,parent.top-z,z-parent.bottom);
       mesh.visible = dx*dx+dz*dz <= parent.metres*parent.metres;
@@ -1178,6 +937,7 @@ export async function createProps(scene,renderer,reflection,attach) {
       const wanted=front || shadow || d<=close+(fine?0:4) ||
         (d<=parent.metres+lead && inView(camera,left,top,right,bottom,fine?1:4));
       if (mobile && tier>0 && wanted) {
+        if (front) tile.frontAt=now;
         tile.priority=front || shadow ? 1 : 2;
         tile.score=d+(front?0:shadow?15:35)+(tier===2?6:0);
         // Never compete with collision tiles or remove a close detail
@@ -1209,7 +969,8 @@ export async function createProps(scene,renderer,reflection,attach) {
     if (mobile) {
       fittings.sort((a,b)=>a.score-b.score);
       for (const tile of fittings) {
-        if (remaining<tile.cost) {
+        // In view within the last second and a half counts as in view, so a small turn drops nothing.
+        if (remaining<tile.cost+(reserve && !(now-tile.frontAt<1500) ? reserve : 0)) {
           if (tile.mesh) {
             if (fast && casting(tile)) shaded=true;
             unload(tile);
@@ -1260,11 +1021,12 @@ export async function createProps(scene,renderer,reflection,attach) {
       tile.d=distance(tile,at.x,at.z);
       // The small pieces come one after the other at the loader's pace for what is
       // not underfoot: six of them unpacked in a row would be seen as a stall.
-      load(tile,tile.tier ? 1 : 0).then(added=>{ if (added) dirty=true; },()=>{ tile.retryAt=performance.now()+15000; });
+      load(tile,tile.later ? 2 : tile.tier ? 1 : 0).then(added=>{ if (added) dirty=true; },()=>{ tile.retryAt=performance.now()+15000; });
     }
   }
-  function keep(names,fittings=false,inside=null) {
-    const named=new Set(names ?? []);
+  // later: names that may come behind all others.
+  function keep(names,fittings=false,inside=null,later=null) {
+    const named=new Set([...names ?? [],...later ?? []]), now=new Set(names ?? []);
     for (const tile of kept ?? []) {
       if (named.has(tile.name)) continue;
       if (tile.mesh && tile.cut!=null) tile.mesh.geometry.setDrawRange(0,Infinity);
@@ -1275,6 +1037,7 @@ export async function createProps(scene,renderer,reflection,attach) {
     kept=named.size ? parents.flatMap(parent=>parent.parts.filter(tile=>named.has(tile.name))) : null;
     for (const tile of kept ?? []) {
       tile.court=mobile ? inside : null;
+      tile.later=!now.has(tile.name);
       tile.kept=tile.tier===0 || fittings;
       // Here already, with its court somewhere in its list: it comes again.
       if (tile.court && tile.mesh && tile.cut===undefined) unload(tile);
@@ -1301,10 +1064,18 @@ export async function createProps(scene,renderer,reflection,attach) {
   const names=points=>parents.flatMap(parent=>parent.parts.filter(tile=>!tile.far && tile.tier<2 &&
     points.some(p=>distance(tile,p.x,p.z)<=initial[tile.tier])).map(tile=>tile.name));
 
+  // The names of the files that the film sees after its next cuts, see next-view.js.
+  const inLooks=()=>mobile || !looks.length || quality===undefined ? [] : parents.flatMap(parent=>{
+    const metres=rangeFor(parent,quality);
+    return parent.parts.filter(tile=>tile.tier<2 && looks.some(look=>
+      distance(tile,look.position.x,look.position.z)<=(tile.tier ? Math.min(metres,110) : metres) &&
+      inView(look,tile.left,tile.top,tile.right,tile.bottom))).map(tile=>tile.name);
+  });
+
   // For the film: the mesh of a file by its name, once it is there.
   const mesh=name=>{
     for (const tile of resident) if (tile.name===name) return tile.mesh;
     return null;
   };
-  return {update, stream, reflect, keep, along, names, mesh, awaited, small, shaded:()=>shaded, ...collisions(nearby)};
+  return {update, stream, reflect, keep, along, names, inLooks, mesh, awaited, small, shaded:()=>shaded, carry:tile=>extra.push(tile), ...collisions(firm)};
 }

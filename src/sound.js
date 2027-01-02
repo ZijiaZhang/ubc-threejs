@@ -1,3 +1,4 @@
+import { strength } from './wind.js';
 // Campus coordinates are metres east / south. Water locations come from
 // Street.tscn and LandscapeStudies_*, rotated from the 28° garden frame.
 const water = [
@@ -241,7 +242,8 @@ export class Soundscape {
       node.pan.setTargetAtTime(0.78 * right / Math.max(5, Math.hypot(dx, dz)), t, 0.055);
     };
     const gust = 0.72 + 0.21 * Math.sin(t * 0.57) + 0.13 * Math.sin(t * 1.26);
-    this.wind.forEach((node, i) => node.gain.setTargetAtTime(gust + 0.15 * Math.sin(t * 1.84 + i * 2), t, 0.3));
+    const level = strength().level, loud = level < 1 ? 0.2 + 0.8 * level : 1 + 0.75 * (level - 1);
+    this.wind.forEach((node, i) => node.gain.setTargetAtTime(loud * (gust + 0.15 * Math.sin(t * 1.84 + i * 2)), t, 0.3));
     // Approximate Wesbrook Mall corridor and the bus exchange.
     const lateral = (564 + 0.529 * z - x) / 1.28;
     const corridor = falloff(lateral, 90);

@@ -1,3 +1,4 @@
+import { putMatrix } from './plant-geometry.js'
 import * as T from 'three'
 import { footprint } from './oak-floor.js'
 import { plantUsage } from './plant-geometry.js'
@@ -45,7 +46,7 @@ export function contactSpots(group,limit=700) {
       pose.quaternion.setFromUnitVectors(up,normal.set(-tilt[0],1,-tilt[1]).normalize()).multiply(turn.setFromAxisAngle(up,at.turn))
       pose.scale.set(size,1,size)
       pose.updateMatrix()
-      mesh.setMatrixAt(i,pose.matrix)
+      putMatrix(mesh,i,pose.matrix)
     }
     mesh.instanceMatrix.clearUpdateRanges()
     mesh.instanceMatrix.addUpdateRange(0,16*mesh.count)

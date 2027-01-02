@@ -1,7 +1,4 @@
-// Measure foreground callbacks only. A fence samples whether the submitted
-// work is still outstanding. If the early check misses, check again after
-// another 20 ms and at the next animation callback. Timers can run late,
-// so report their observed delay. Never flush or gate rendering on a result.
+// Measure foreground callbacks only. Never flush or gate rendering on a result.
 import { frameHistory } from './frame-history.js'
 import { notes, noted, kinds, clearNotes, stay } from './frame-notes.js'
 
@@ -31,23 +28,21 @@ function tell(r) {
   if (r.shadow) made.push('shadow map')
   if (r.held>=30) made.push('held '+whole(r.held))
   if (r.card?.ms!=null) made.push('card '+whole(r.card.ms))
+  if (r.steps) made.push('steps '+r.steps)
   return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' · '+whole(r.interval)+' ms = '+parts.join(' + ')+
     (made.length ? ' · '+made.join(' · ') : '')
 }
 
 // graphics: for the lines about slow pictures. memory() gives the counters of the
-// node renderers (shaders, buffers and textures that exist), done() a promise for
+// renderer (shaders, buffers and textures that exist), done() a promise for
 // the moment the graphics card has finished what was sent to it. Both may be absent.
-export function frameTiming(gl,gpu,graphics={}) {
+export function frameTiming(gpu,graphics={}) {
   // Kept over a pause, a hidden tab and settings changed during the walk without a
   // loading screen; the time in between is no frame and is left out. It begins again
   // with every loading screen and when the overlay is switched on.
   const history=frameHistory()
-  let supported=!!(gl.fenceSync && gl.clientWaitSync && gl.deleteSync)
-  let fence=null, next=0, last=0, start=0, drawing=0
-  let submitted=0, timer=0, delay=0
-  let first=0, second=0, late=0, retries=0, retryDelay=0, crossed=0
-  let intervals=0, elapsed=0, frames=0, update=0, draw=0, shadows=0, busy=0, checks=0
+  let last=0, start=0, drawing=0
+  let intervals=0, elapsed=0, frames=0, update=0, draw=0
   let lines=[], initial=null, measured=null
   const stalls=[]
   let peak=0
@@ -62,19 +57,12 @@ export function frameTiming(gl,gpu,graphics={}) {
     if (data===ping && held<0) held=performance.now()-ended
   }
 
-  function discard() {
-    clearTimeout(timer)
-    if (fence) gl.deleteSync(fence)
-    fence=null
-  }
   function clear() {
-    intervals=elapsed=frames=update=draw=shadows=busy=checks=delay=0
-    late=retries=retryDelay=crossed=0
+    intervals=elapsed=frames=update=draw=0
   }
   function reset() {
-    discard()
     clear()
-    next=last=0
+    last=0
     gpu.reset()
     lines=[]
     initial=measured=null
@@ -98,7 +86,7 @@ export function frameTiming(gl,gpu,graphics={}) {
   }
   function begin() {
     start=performance.now()
-    const grown=counted()
+    const grown=counted(), steps=globalThis.marks?.take()
     // Not the pictures behind a loading screen, nor the first one after it.
     const walk=stay.walking && walked
     walked=stay.walking
@@ -118,7 +106,7 @@ export function frameTiming(gl,gpu,graphics={}) {
           tile:notes.tile,ground:notes.ground,house:notes.house,light:notes.light,lawn:notes.lawn,
           bytes:notes.bytes,made:notes.made,beside:notes.beside,call:notes.call,last:notes.last,
           shaders:grown[0],chars:grown[1],buffers:grown[2],textures:grown[3],
-          held:held<0 ? start-ended : held,card}
+          held:held<0 ? start-ended : held,card,steps}
         stalls.push(slow)
         if (walk && interval>=50 && (worst.length<3 || interval>worst[2].interval)) {
           worst.push(slow)
@@ -131,36 +119,6 @@ export function frameTiming(gl,gpu,graphics={}) {
     }
     clearNotes()
     last=start
-    if (fence) probe(true)
-  }
-  function probe(nextFrame=false) {
-    const age=performance.now()-submitted
-    const status=gl.clientWaitSync(fence,0,0)
-    if (status===gl.WAIT_FAILED) {
-      supported=false
-      discard()
-      return
-    }
-    const pending=status===gl.TIMEOUT_EXPIRED
-    if (!nextFrame && pending) {
-      if (!first) {
-        first=age
-        timer=setTimeout(probe,20)
-      } else second=age
-      return
-    }
-    // Count all results for this fence in one reporting window, even
-    // if a statistics refresh occurred between two timer callbacks.
-    if (first || pending) busy++
-    if (pending) crossed++
-    if (second || (first && !nextFrame)) {
-      retries++
-      retryDelay+=second || age
-      if (second) late++
-    }
-    delay+=first || age
-    checks++
-    discard()
   }
   function beforeDraw() {
     gpu.begin()
@@ -173,7 +131,6 @@ export function frameTiming(gl,gpu,graphics={}) {
     update+=drawing-start
     draw+=now-drawing
     frames++
-    if (shadow) shadows++
     // Arrivals that worked inside the picture are counted under their own kind.
     lastUpdate=Math.max(0,drawing-start-inUpdate)
     lastSubmit=Math.max(0,now-drawing-(noted()-inUpdate))
@@ -187,24 +144,13 @@ export function frameTiming(gl,gpu,graphics={}) {
       const asked=card={ms:null}, since=start
       graphics.done?.()?.then(()=>{asked.ms=performance.now()-since},()=>{})
     }
-    if (supported && now>=next) {
-      fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
-      if (!fence) supported=false
-      else {
-        submitted=now
-        first=second=0
-        timer=setTimeout(probe,16)
-      }
-      next=now+140
-    }
   }
   // Without a timer in the browser, what is left of the frame after the CPU's
   // part. Too much while the frame waits for the screen, and too little while the
   // card works at the same time as the CPU.
   function gpuLine(rest) {
     measured=gpu.take() ?? measured     // a slow card may not answer in every window
-    const limit=gpu.limit ? '≤ ' : ''
-    if (gpu.supported && measured) return 'GPU '+limit+measured.mean.toFixed(1)+' ms · Peak '+limit+measured.peak.toFixed(1)+' ms'
+    if (gpu.supported && measured) return 'GPU '+measured.mean.toFixed(1)+' ms · Peak '+measured.peak.toFixed(1)+' ms'
     if (gpu.supported) return 'GPU –'
     return 'GPU ≈ '+Math.max(0,rest).toFixed(1)+' ms (Frame − CPU, rough guess)'
   }
@@ -215,7 +161,6 @@ export function frameTiming(gl,gpu,graphics={}) {
     peak=0
     for (const event of stalls) peak=Math.max(peak,event.interval)
     if (frames && intervals) {
-      const pending=checks?busy+'/'+checks+' @'+Math.round(delay/checks)+' ms':'–'
       const interval=elapsed/intervals
       const cpu=(update+draw)/frames
       const costs=' · Update '+(update/frames).toFixed(1)+' · Submit '+(draw/frames).toFixed(1)+' ms'
@@ -228,8 +173,6 @@ export function frameTiming(gl,gpu,graphics={}) {
       lines=[
         'Frame '+interval.toFixed(1)+costs,
         card,
-        supported||checks?'GPU pending '+pending+(retries?' · '+late+'/'+retries+' @'+Math.round(retryDelay/retries)+' ms':''):'GPU timing unavailable',
-        'Pending at next frame '+(checks?crossed+'/'+checks:'–')+' · Shadow updates '+shadows,
       ]
       if (initial && interval>initial.interval*1.35)
         lines.push('Start '+Math.round(1000/initial.interval)+' fps'+
@@ -237,7 +180,15 @@ export function frameTiming(gl,gpu,graphics={}) {
     }
     clear()
   }
-  return {begin,beforeDraw,end,report,reset,fresh,history,get lines(){return lines},
+  // For the log of the local server: pictures of the walk of 90 ms and more since the last question.
+  let asked=0
+  function stops() {
+    const list=stalls.filter(slow=>slow.time>asked && slow.walk && slow.interval>=33.9).map(tell)
+    asked=start
+    while (stalls.length && start-stalls[0].time>5000) stalls.shift()
+    return list
+  }
+  return {begin,beforeDraw,end,report,reset,fresh,history,stops,get lines(){return lines},
     get slow(){return peak ? 'Last 5 s · '+stalls.length+' over 33 ms · Peak '+Math.round(peak)+' ms' : ''},
     // The three slowest pictures of the stay and of the last five seconds, from
     // 50 ms on, and what the walk has made since the loading screen.

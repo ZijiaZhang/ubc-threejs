@@ -1,3 +1,4 @@
+import { stored } from './dawn.js'
 import * as T from 'three'
 import { binary, json, roomFile, unpack } from './assets.js'
 import { geometry, material as fixture, vertexLight } from './beaty.js'
@@ -9,13 +10,15 @@ import { levels } from './lod.js'
 import { flying, housed } from './film-mode.js'
 import { lux, places as spots, readRoom } from './eyes.js'
 import { decks } from './room-walk.js'
-import { skinMaps, skinRows, skinShader, skinTable } from './room-skins.js'
+import { skinMaps, skinRows, skinTable } from './room-skins.js'
 import { roomTraces } from './room-traces.js'
-import { roomViews, roomViewShader } from './room-views.js'
-import { floorMirror, mirrorShader, smoothFloors } from './room-mirror.js'
-import { pageBegin, pageShader, pageVertex, roomPages, unpackViews } from './room-light.js'
+import { roomViews } from './room-views.js'
+import { floorMirror, smoothFloors } from './room-mirror.js'
+import { roomPages, unpackViews } from './room-light.js'
+import { splitPools } from './room-pool.js'
+import { laneRopes } from './room-ropes.js'
 import { offer, standIn } from './kinds.js'
-import { gate } from './arrival.js'
+import { gate, pace } from './arrival.js'
 import codes from './rooms.json' with {type:'json'}
 
 // Ground floors behind the glass of ordinary buildings, one package each from
@@ -42,80 +45,6 @@ function surface(type,shared,paged) {
   m.uniforms=shared
   if (shared.floorMap) m.defines={...m.defines,FLOOR_MIRROR:1}
   if (paged) m.defines={...m.defines,PAGED:1}
-  m.customProgramCacheKey=()=>'room'
-  m.onBeforeCompile=function(shader) {
-    Object.assign(shader.uniforms,this.uniforms)
-    shader.vertexShader='attribute vec4 finish,grain;\nvarying vec4 tint;\nvarying vec3 point,upward;\nvarying vec4 fibre;\n'+(paged ? pageVertex : '')+
-      shader.vertexShader.replace('#include <begin_vertex>',`
-        #include <begin_vertex>
-        tint=finish;
-        point=position;
-        upward=normal;
-        fibre=grain*255.;
-        ${paged ? pageBegin : ''}
-      `)
-    shader.fragmentShader='varying vec4 tint;\nvarying vec3 point,upward;\nvarying vec4 fibre;\nuniform float lamps,lens,night;\n'+
-      roomViewShader+(shared.floorMap ? mirrorShader : '')+(paged ? pageShader : '')+skinShader+
-      shader.fragmentShader.replace('#include <color_fragment>',`
-        #include <color_fragment>
-        vec3 ink=sRGBTransferEOTF(tint).rgb,rise;
-        float rough,gloss,relief;
-        float side=gl_FrontFacing?1.:-1.;
-        vec3 at=roomAxes(point),wall=roomAxes(normalize(upward)),eye=roomAxes(normalize((vec4(vViewPosition,0.)*viewMatrix).xyz));
-        roomSkin(at,wall,eye,fibre,step(.1,metalness),ink,rise,rough,gloss,relief);
-        float feet,span=length(fwidth(point));
-        vec3 own;
-        relief*=1.-smoothstep(.003,.012,span);
-        #ifdef PAGED
-          vec4 pageLight;
-          roomPage(wall,normalize(wall-rise)-wall,relief,pageLight,own,feet);
-        #else
-          own=vec3(tint.a*tint.a);
-          feet=roomContact(at,abs(wall.z));
-          ink*=feet;
-          // The light of a vertex has no direction. Close up, the relief takes
-          // it from the brightness of the room around.
-          if (relief>0.) ink*=mix(1.,roomRelief(at,wall*side,normalize(wall-rise)*side),relief);
-        #endif
-        diffuseColor.rgb*=ink;
-      `).replace('#include <roughnessmap_fragment>',`
-        float roughnessFactor=rough;
-      `).replace('#include <metalnessmap_fragment>','float metalnessFactor=0.;'
-      ).replace('#include <lights_physical_fragment>',`
-        #include <lights_physical_fragment>
-        // roomSkin has split the metal into what it mirrors and a dark rest.
-        // Only the sun asks for this one. The indirect term would scatter the
-        // whole sky in a metal, roof or not.
-        material.specularColorBlended=skinF0;
-      `).replace('#include <normal_fragment_maps>',`
-        #include <normal_fragment_maps>
-        normal=normalize(normal-(viewMatrix*vec4(roomWorld(rise),0.)).xyz*faceDirection);
-      `).replace('#include <lights_fragment_end>',`
-        #ifndef USE_SHADOWMAP
-          // Without a roof depth test the sun would reach every room.
-          reflectedLight.directDiffuse=vec3(0.);
-          reflectedLight.directSpecular=vec3(0.);
-        #endif
-        // Beside its lamps nobody sees the moon in a room. It laid blue bars on the walls.
-        reflectedLight.directDiffuse*=1.-.75*night;
-        reflectedLight.directSpecular*=1.-.75*night;
-        // The room itself is what shows in its floors and handrails, not the sky.
-        radiance=vec3(0.);
-        if (gloss>0.) {
-          vec3 n=(vec4(normal,0.)*viewMatrix).xyz, v=roomWorld(eye), ray=reflect(-v,n);
-          vec4 image=vec4(0.);
-          #ifdef FLOOR_MIRROR
-            if (floorPlane.y>0. && abs(at.z-floorPlane.x)<.0125 && wall.z*side>.99)
-              image=floorMirror(point,ray,reflect(-v,vec3(0.,1.,0.)),length(vViewPosition),rough);
-          #endif
-          // Close to other things the panorama would shine through them.
-          vec3 seen=image.a<1.?feet*feet*roomSeen(at,roomAxes(ray),rough):vec3(0.);
-          totalEmissiveRadiance+=roomShare(roomAxes(n),eye,skinF0,skinSheen,rough,gloss)*mix(seen,image.rgb*mix(1.,feet,.5),image.a);
-        }
-        totalEmissiveRadiance+=diffuseColor.rgb*own*lamps*vec3(1.,.80,.60);
-        #include <lights_fragment_end>
-      `)
-  }
   return m
 }
 
@@ -259,11 +188,11 @@ function standInRoom(shared,skylight) {
 export function createRooms(scene,state,reflection,buildings,camera,renderer) {
   const mirror=reflection.floor && floorMirror(scene,camera,reflection.floor)
   const shared={...reflection.uniforms,...mirror?.uniforms,sunset:{value:0},night:{value:0},lamps:{value:1},lens:{value:1},roomKey:{value:0}}
-  const patient=!!renderer.backend?.isWebGPUBackend
   const rooms=Object.entries(codes).map(([code,uid])=>({code,uid,path:code.toLowerCase()+'/',group:null,sky:[]}))
   // What shows, and what loads meanwhile
   let key, coming
   function setSky(next) {
+    next=stored(next)
     key=coming=next
     shared.sunset.value=key==='gold'?1:0
     shared.night.value=key==='night'?1:0
@@ -294,6 +223,7 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
   }
   // The pages of the next time of day, before setSky() shows it
   async function prepare(next) {
+    next=stored(next)
     coming=next
     await Promise.all(rooms.map(relight))
   }
@@ -364,9 +294,11 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     group.name=room.code+' ground floor'
     group.position.fromArray(index.origin)
     group.visible=false
+    // In the gaps between pictures, a mesh at a time.
+    const work=pace('house')
     for (const [i,record] of index.meshes.entries()) {
-      const g=geometry(record,packets[2*i],index.units,index.pages?.size)
-      await traces.mark(g)
+      await work.turn()
+      const g=await traces.geometry(record,packets[2*i],index.units,index.pages?.size)
       // An older package has the three times of day in one file.
       const lit=packets[2*i+1], own=pages?.attributes[record.name]
       if (own) g.setAttribute('bakedLight',own)
@@ -384,6 +316,14 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
         }
         return materials.get(name)
       })
+      await work.turn()
+      if (index.code==='AQUA') splitPools(g,record,part=>{
+        const m=surface('Surface',uniforms,true)
+        m.name='Room Surface '+part
+        m.userData.pool=part
+        materials.set(m.name,m)
+        return finishes.push(m)-1
+      })
       const mesh=new T.Mesh(g,finishes), glass=record.name==='Glazing'
       mesh.name=room.code+' '+record.name
       // A phone has a mesh of its own for the shadows.
@@ -392,9 +332,22 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
       mesh.renderOrder=glass ? 1 : 0
       group.add(mesh)
     }
+    await work.turn()
+    if (index.code==='AQUA' && !mobile) {
+      const m=surface('Surface',uniforms,false), ropes=laneRopes(group.children,index.walk.kinds.indexOf('gloss'),m)
+      m.name='Room Surface'
+      materials.set('ropes',m)
+      if (ropes) {
+        ropes.follow(camera.position,index.origin)
+        for (const mesh of ropes.meshes) group.add(mesh)
+        room.sky.push(ropes.relight)
+        room.ropes=ropes
+      }
+    }
+    work.end()
     // The room opens before the paths across its floors are known.
     const paths=fast ? pathsLater(room,traces) : traces.finish()
-    paths.catch(console.warn)
+    paths.catch(console.warn).finally(traces.close)
     if (shadows) {
       const g=geometry(cast,shadows,index.units)
       g.deleteAttribute('normal')
@@ -413,20 +366,32 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     room.group=group
     room.plane=plane
     room.look=glances(views,panoramas,view[0],index.outlook,sight)
-    room.floors=mirror && smoothFloors(index,group.children.map(mesh=>mesh.geometry))
+    room.floors=mirror && smoothFloors(index,group.children.filter(mesh=>!mesh.isInstancedMesh).map(mesh=>mesh.geometry))
     room.materials=materials
     room.views=views
     room.uniforms=uniforms
     room.pages=pages
-    if (patient) group.userData.waits={open:false,count:0,made:[]}
+    group.userData.waits={open:false,count:0,made:[]}
     scene.add(group)
   }
 
+  // Film only: the floors within reach of these points {x,y,z}, nearest in time first. Not from high above.
+  async function near(points,reach=120) {
+    const found=[]
+    await Promise.all(rooms.map(async room=>{
+      try {room.index??=await json(roomFile(room.path+'index.json'),2)} catch {return}
+      const first=points.findIndex(p=>gap(room,p)<=reach && p.y-room.index.origin[1]<45)
+      if (first>=0) found.push([first,room.code])
+    }))
+    return found.sort((a,b)=>a[0]-b[0]).map(row=>row[1])
+  }
   // Distance to the building's own rectangle.
   function gap(room,{x,z}) {
     const {origin,bounds:[x0,,z0,x1,,z1]}=room.index
     return Math.hypot(Math.max(origin[0]+x0-x,0,x-origin[0]-x1),Math.max(origin[2]+z0-z,0,z-origin[2]-z1))
   }
+  // Nor from a fast flight of the free camera.
+  let passing=false
   async function update(point) {
     const named=housed()
     await Promise.all(rooms.map(async room=>{
@@ -443,7 +408,7 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
         // A computer keeps it for longer, or whoever turns round fetches all of it again.
         if (d>reach+(fast && !mobile ? 55 : 25)) return release(room)
         // Not from the flight of the demo film: nobody looks into a ground floor from there.
-        if (d<=reach && !room.group && !flying()) {
+        if (d<=reach && !room.group && !flying() && (!passing || named)) {
           room.pending??=load(room,d<20 ? 0 : 1,closeUp(room,d)).finally(()=>{room.pending=null})
           await room.pending
         }
@@ -498,6 +463,7 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
         changed||=renderer.info.frame===room.stagedAt     // its shadows too
         continue
       }
+      room.ropes?.follow(camera.position,room.index.origin)
       unstage(room)
       if (group.userData.waits) group.userData.waits.open=true
       const open=!!buildings.openRoom?.(uid,true,shade)
@@ -548,5 +514,5 @@ export function createRooms(scene,state,reflection,buildings,camera,renderer) {
     const room=rooms.find(room=>room.code===code)
     return !!room?.group && !room.pending
   }
-  return {update,around,prepare,setSky,sync,floor,mood,reflect,ready,loaded,mirror,list:rooms}
+  return {update,near,pass(on) {passing=on},around,prepare,setSky,sync,floor,mood,reflect,ready,loaded,mirror,list:rooms}
 }

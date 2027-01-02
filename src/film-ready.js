@@ -120,7 +120,7 @@ export function listed(reasons) {
 //   shaders   a shader or a pipeline is new
 //   released  something left the graphics card and nothing came (not named in the result, but not a frame that only drew)
 // The counters are the walk's own (assets.js traffic().decoded, capture-budget.js renderStats(), wall-stream.js stats())
-// and three's (renderer.info.memory: what is on the card; the original WebGL renderer has geometries, textures and a list of programs).
+// and three's (renderer.info.memory: what is on the card).
 export const WORK={shaders:'new shaders',uploaded:'uploads',unpacked:'files unpacked'}
 export function work(stage) {
   let before=null

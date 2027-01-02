@@ -23,7 +23,9 @@ export const keeps=()=>on || room>0
 export function shelfRoom(bytes) {room=bytes}
 // The camera of a film zooms a little in every picture. What is chosen by the
 // opening of its lens is not chosen anew for a hundredth of it.
-export const sameLens=(a,b)=>a===b || on && Math.abs(a-b)<.03*Math.abs(b)
+// (Once only for a film that keeps all of its way. The film of the morning is another one: all shrubs of the campus
+// were sorted anew in every picture of it, 3 ms at a time, 2027-01-01.)
+export const sameLens=(a,b)=>a===b || Math.abs(a-b)<.03*Math.abs(b)
 // While the title card has the page there is no picture to keep smooth: the
 // loaders may have several times as many files on their way.
 let hurry=1

@@ -23,7 +23,7 @@ export function busyTime(spans,until=-Infinity) {
   return total
 }
 
-// WebGPU: the card notes the time at both ends of each pass. Three can do this
+// The card notes the time at both ends of each pass. Three can do this
 // for every frame, with its own pool. This one stands in for that pool and is
 // connected for the measured frames only. The first pass of a frame can begin
 // while the card still works on the frame before, so two frames are timed in a
@@ -90,35 +90,6 @@ function passClock(backend) {
   }
 }
 
-// WebGL: one query around all draw calls of the frame. It cannot tell when the
-// card waits for the next call, so the result is an upper limit.
-function drawClock(gl) {
-  const timer=gl?.beginQuery && gl.getExtension('EXT_disjoint_timer_query_webgl2')
-  if (!timer) return null
-  const query=gl.createQuery()
-  let waiting=null
-  return {
-    limit:true,
-    begin() {
-      gl.getParameter(timer.GPU_DISJOINT_EXT)     // reading it clears an interruption from before
-      gl.beginQuery(timer.TIME_ELAPSED_EXT,query)
-    },
-    end(done) {
-      gl.endQuery(timer.TIME_ELAPSED_EXT)
-      waiting=done
-    },
-    cancel() {
-      gl.endQuery(timer.TIME_ELAPSED_EXT)
-    },
-    poll() {
-      if (!waiting || !gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE)) return
-      const done=waiting
-      waiting=null
-      done(gl.getParameter(timer.GPU_DISJOINT_EXT) ? null : gl.getQueryParameter(query,gl.QUERY_RESULT)/1e6)
-    },
-  }
-}
-
 export function gpuTime(renderer) {
   const {backend}=renderer
   let clock, next=0, visit=0, misses=0, asked=0, frames=0
@@ -138,9 +109,8 @@ export function gpuTime(renderer) {
     // False where the browser offers no timer, or where its timer never answers
     // with a usable time.
     get supported() { return clock!==null },
-    get limit() { return !!clock?.limit },
     begin() {
-      if (clock===undefined) clock=(backend?.isWebGPUBackend ? passClock(backend) : drawClock(backend ? backend.gl : renderer.getContext())) ?? null
+      if (clock===undefined) clock=passClock(backend) ?? null
       clock?.poll()
       if (!clock) return
       if (state==='open') breakOff()     // the last frame was never finished

@@ -21,6 +21,14 @@ const QUIET=5
 // What was done in frames, in the result's words: [{name,frames}] → ' · new shaders 14 · uploads 371'
 const kinds=(why,word='')=>why.filter(({name})=>name in WORK).map(({name,frames})=>' · '+WORK[name]+word+' '+count(frames)).join('')
 
+// Where the time of a picture goes, from film-clock.js. The card works beside the script, so these do not add up.
+const ms=n=>n.toFixed(1)+' ms'
+function spent(where) {
+  if (!where) return []
+  const own=where.script+where.sending
+  return [['A picture takes',ms(where.frame)+' · page script '+ms(where.script)+' · sending '+ms(where.sending)+(where.card==null ? '' : ' · graphics card '+ms(where.card))],
+    ...(where.card==null ? [] : [['Waits mostly for',own>where.card*1.15 ? 'the processor' : where.card>own*1.15 ? 'the graphics card' : 'both alike']])]
+}
 function frames(part,offset,where) {
   if (!part.frames) return {rows:[],notes:[]}
   const {longest,freezes,quiet,work}=part, doing=longest.did.filter(name=>name in WORK).map(name=>WORK[name])
@@ -90,7 +98,7 @@ export function report(data) {
   const ran=(part,whole)=>Math.round(part.rail.metres)+' m'+(whole ? ' in '+secs(part.seconds)+' s' : '')
   const sections=[
     {id:'pass',title:words.pass.title,what:words.pass.what(ran(pass,data.flight ? flight.frames>0 : data.complete),first),
-      big:pass.frames ? [rate(pass.average),'fps on average'] : ['–','not reached'],rows:a.rows,notes:a.notes},
+      big:pass.frames ? [rate(pass.average),'fps on average'] : ['–','not reached'],rows:[...a.rows,...spent(data.where)],notes:a.notes},
   ]
   if (data.flight) sections.push({id:'flight',title:words.flight.title,what:words.flight.what(ran(flight,data.complete),Math.round(flight.rail.top)),
     big:flight.frames ? [rate(flight.average),'fps on average'] : ['–','not reached'],
@@ -119,6 +127,7 @@ export function report(data) {
   const long=data.complete && took-data.length>=1 ? ' took '+clock(took)+' instead of '+clock(data.length) : ''
   const held=!stood ? '' : 'The picture stood still '+times(stood)+', '+secs(pass.freezes.seconds+flight.freezes.seconds)+' s in all. '+
     (quick>=1 ? 'The film ran up to a quarter faster for '+secs(quick)+' s to make up for it'+(long ? ' and still'+long : '')+'.' :
+     data.clock?.music ? 'The film goes on with its music meanwhile.' :
      long ? 'The film does not jump over that and so'+long+'.' : 'The film does not jump over that.')
   const line=[data.period,facts.renderer,facts.size,facts.quality].filter(Boolean).join(' · ')+(data.run>1 ? ' · run '+data.run+' of this visit' : '')
   return {title,ended,held,line,sections}

@@ -119,7 +119,7 @@ class ExposureMeter extends T.Node {
   }
 }
 
-// The WebGL 2 path and scenes without a comparison shadow map can still
+// Scenes without a comparison shadow map can still
 // estimate sun visibility from the depth of the surrounding pixels.
 function screenVisibility(p,light,projection,depth,distance) {
   const inside=within()
@@ -255,8 +255,9 @@ function sunShafts(camera,sun,depth,distance,keep,volume) {
 export function gpuEffects({color,depth,camera,sun,active}) {
   const owned=[]
   const keep=node=>{owned.push(node); return node}
-  const {near,far}=camera
-  const distance=z=>perspectiveDepthToViewZ(z,float(near),float(far)).negate()
+  // The far end moves with the view distance, see far-view.js.
+  const near=uniform(camera.near).onRenderUpdate(()=>camera.near), far=uniform(camera.far).onRenderUpdate(()=>camera.far)
+  const distance=z=>perspectiveDepthToViewZ(z,near,far).negate()
   const indoors=within()
   let rgb=color.rgb, meter
   if (active.exposure) meter=keep(new ExposureMeter(color))
@@ -272,7 +273,11 @@ export function gpuEffects({color,depth,camera,sun,active}) {
     // there the occlusion only marks where small things touch, and leaves
     // sunlight and lamps alone.
     const bright=color.rgb.dot(luma).mul(meter ? meter.r : uniform(1).onRenderUpdate(()=>eyes.gain),1.6)
-    rgb=rgb.mul(mix(1,ambient.r,mix(1,bright.mul(bright).add(1).reciprocal().mul(.45),indoors)))
+    // The steps of the depth grow with the distance: two centimetres at 190 m, enough to darken a
+    // level sea in stripes. What they can amount to is taken off; real corners keep their shade.
+    const metres=distance(depth.r).toVar()
+    const shade=mix(ambient.r.add(metres.sub(30).max(0).mul(.0008)).min(1),1,smoothstep(250,500,metres))
+    rgb=rgb.mul(mix(1,shade,mix(1,bright.mul(bright).add(1).reciprocal().mul(.45),indoors)))
   }
   if (active.fog) rgb=rgb.add(sunShafts(camera,sun,depth,distance,keep,active.volume))
   if (active.bloom) {

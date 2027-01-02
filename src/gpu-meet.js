@@ -10,7 +10,7 @@ const MOST=300                      // new meshes in one picture of a view
 export function firstMeeting(renderer,camera,shadow) {
   const pipeline=renderer.drawingPipeline
   if (typeof pipeline?.isCulled!=='function') return null
-  const cull=pipeline.isCulled
+  let cull=null                     // what stood there when the film took over, the test of gpu-hidden.js with it
   let met=new WeakMap(), left=0, count=[0,0,0]
   function isCulled(object,view) {
     const v=view===camera ? 0 : view===shadow.getCamera(0) ? 1 : view===shadow.getCamera(1) ? 2 : -1
@@ -29,7 +29,8 @@ export function firstMeeting(renderer,camera,shadow) {
   }
   return {
     on(value) {
-      pipeline.isCulled=value ? isCulled : cull
+      if (value && !cull) {cull=pipeline.isCulled;pipeline.isCulled=isCulled}
+      else if (!value && cull) {pipeline.isCulled=cull;cull=null}
       left=0
       count=[0,0,0]
     },

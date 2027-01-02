@@ -3,7 +3,7 @@
 // One unit of irradiance in the scene stands for this many lux. The sun shines
 // at 6.6 and 7.6 units; under a clear sky at 32 and 7.5 degrees it gives 90 000
 // and 27 000 lux. After dark the lit paths and rooms are balanced by eye.
-export const lux={sun:17000,gold:7400}
+export const lux={sun:17000,gold:7400,dawn:11000}
 
 // The automatic exposure works like that of Unreal Engine 5: one gain for the whole
 // picture, which leaves the ratio of light and dark as it is. A histogram of the
@@ -60,6 +60,7 @@ const day=curve(.15,.45,3,.62)
 const times={
   sun:  {curve:day,bounds:bounds(0,5.9,4,5.2),calm:.95,share:.7,still:1.2},
   gold: {curve:day,bounds:bounds(0,5.9,4.6,5.8),calm:1,share:.5,still:2.2},
+  dawn: {curve:day,bounds:bounds(0,5.9,4.3,5.5),calm:1,share:.55,still:1.9},
   night:{curve:curve(.1,.4,99,0),bounds:bounds(0,1.2,4.6,3.4),calm:1.52,share:.42,still:1.36},
 }
 // The lamps of the Beaty museum are set for an eye of their own.
@@ -117,12 +118,6 @@ export const frame={gain:1,awake:0,live:false}
 // white left. Above HELD, as the picture shows it, GIVE of each stop is taken back.
 export const HELD=1, GIVE=.5
 export const held=y=>(1+(y/HELD)**4)**(-GIVE/4)
-// The luminance before openEye, from the one after it
-export function unopened(seen,gain) {
-  let y=seen
-  for (let i=0;i<14;i++) y=seen/held(y)
-  return y/gain
-}
 
 // inside runs from 0 on the street to 1 in a room, for the shade in the corners,
 // which the light of a room already holds. The eye does not go by it.
@@ -134,19 +129,6 @@ export const eyes={gain:1,cool:0,awake:0}
 // hang over the whole view as a white veil.
 export const glow=()=>.079*Math.min(1,calm.value/eyes.gain)
 
-export const eyeShader=/* glsl */`
-  // white: what the eye multiplies the light with to see white as white. What is
-  // much brighter than the rest of the picture keeps its own colour.
-  vec3 openEye(vec3 color,float gain,vec3 white,float awake) {
-    float y=gain*dot(max(color,vec3(0.)),vec3(.2126,.7152,.0722)), own=.5*y, far=y/${HELD.toFixed(3)};
-    return color*mix(vec3(1.),white,awake/(1.+own*own))*gain*pow(1.+far*far*far*far,${-GIVE/4});
-  }
-  // The reading of the meter: gain, red and blue of the white, awake
-  vec3 openEye(vec3 color,vec4 eye) {
-    return openEye(color,eye.r,vec3(eye.g,(1.-.2126*eye.g-.0722*eye.b)/.7152,eye.b),eye.a);
-  }
-  vec3 coolWhite(float cool) { return vec3(1.-.42*cool,1.+.08*cool,1.+cool); }
-`
 
 // The view inside is short. A phone keeps its small shadow map within this many
 // metres there, so that the bars of the windows still show on the floor.
